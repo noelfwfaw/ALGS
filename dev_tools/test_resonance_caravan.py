@@ -1308,6 +1308,26 @@ class TestResonanceCaravan(unittest.TestCase):
             '荒原站', 'dump', 'island_clean', '阿妮塔发射中心',
         ])
 
+    def test_wilderness_skips_island_friend_clean_and_second_dump_when_friend_clean_disabled(self):
+        from module.resonance.caravan import ISLAND_FRIEND_CLEAN, ResonanceCaravan
+
+        caravan = ResonanceCaravan.__new__(ResonanceCaravan)
+        caravan.config = SimpleNamespace(
+            config_name='TEST',
+            ResonanceTrade_RecycleAtWilderness=True,
+            cross_get=Mock(side_effect=lambda key, default=None: False if key == ISLAND_FRIEND_CLEAN else default),
+        )
+        caravan.get_current_city = Mock(return_value='荒原站')
+        caravan.recycle_wilderness_garbage = Mock(return_value=True)
+        caravan._mark_garbage_cleaned = Mock()
+        caravan._clean_island_friends_at_wilderness = Mock(return_value=1)
+
+        self.assertTrue(caravan._clean_at_wilderness('TEST', city_verified=True))
+        caravan.recycle_wilderness_garbage.assert_called_once_with()
+        caravan._mark_garbage_cleaned.assert_called_once_with('TEST')
+        caravan._clean_island_friends_at_wilderness.assert_not_called()
+        caravan.config.cross_get.assert_called_once_with(ISLAND_FRIEND_CLEAN, True)
+
     def test_wilderness_second_dump_failure_raises_task_failed_and_keeps_pending_state(self):
         from module.exception import TaskFailed
         from module.resonance.caravan import ResonanceCaravan, load_trade_state, save_trade_state

@@ -330,15 +330,13 @@ class ResonanceIsland(ResonanceUI):
         friend_clean = getattr(self.config, 'ResonanceIsland_FriendClean', True)
 
         config_name = getattr(self.config, 'config_name', '') or 'default'
-        free_recycle_done = False
         if self.is_recycle_at_wilderness():
-            # The switch only delegates the work; it is the shared 05:00 day record
-            # that proves the free 荒原站 pass really ran today.
             is_cleaned_today, _ = load_garbage_clean_record()
-            free_recycle_done = bool(is_cleaned_today(config_name))
-        if free_recycle_done:
-            logger.info('跑商顺路荒原站免费回收今日已完成，海岛跳过车厢付费清理与好友清扫')
-            friend_clean = False
+            if is_cleaned_today(config_name):
+                logger.info('跑商顺路荒原站免费回收今日已完成，海岛跳过车厢付费清理与好友清扫')
+                friend_clean = False
+            else:
+                logger.info('已开启跑商顺路荒原站回收，海岛跳过车厢付费清理')
         else:
             self.clean_train_garbage_once()
 

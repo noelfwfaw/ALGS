@@ -278,3 +278,5 @@ BOOK_MAZE_TAP_EXIT = Button(area={'resonance': (574, 672, 708, 694)}, color={'re
 BOOK_MAZE_UPGRADE_BTN = Button(area={'resonance': (666, 364, 814, 408)}, color={'resonance': (232, 193, 193)}, button={'resonance': (666, 364, 814, 408)}, file={'resonance': './assets/resonance/resonance/BOOK_MAZE_UPGRADE_BTN.png'})
 BOOK_MAZE_UPGRADE_CHECK = Button(area={'resonance': (845, 22, 1195, 92)}, color={'resonance': (187, 63, 20)}, button={'resonance': (845, 22, 1195, 92)}, file={'resonance': './assets/resonance/resonance/BOOK_MAZE_UPGRADE_CHECK.png'})
 TEMPLATE_BOOK_MAZE_TAB = Template(file={'resonance': './assets/resonance/resonance/TEMPLATE_BOOK_MAZE_TAB.png'})
+LOGIN_UPDATE_CONFIRM = Button(area={'resonance': (575, 482, 705, 530)}, color={'resonance': (90, 138, 231)}, button={'resonance': (575, 482, 705, 530)}, file={'resonance': './assets/resonance/resonance/LOGIN_UPDATE_CONFIRM.png'})
+LOGIN_UPDATE_MODAL = Button(area={'resonance': (476, 344, 650, 376)}, color={'resonance': (89, 93, 97)}, button={'resonance': (476, 344, 650, 376)}, file={'resonance': './assets/resonance/resonance/LOGIN_UPDATE_MODAL.png'})

@@ -1068,7 +1068,7 @@ class TestResonanceIsland(unittest.TestCase):
         task_only_clean.goto_island_hub.assert_not_called()
         m_fr_skip.assert_not_called()
 
-    def test_island_paid_clean_runs_when_wilderness_on_but_free_pass_did_not_run(self):
+    def test_island_paid_clean_skipped_when_wilderness_on_and_free_pass_pending(self):
         task = _new_island_task(
             recycle_at_wilderness=True,
             promo_type='none',
@@ -1087,13 +1087,31 @@ class TestResonanceIsland(unittest.TestCase):
              patch('module.resonance.island.run_island_friends') as m_fr:
             task.run()
 
-        task.clean_train_garbage.assert_called_once()
-        mark_cleaned.assert_called_once_with('island_test')
-        self.assertGreaterEqual(is_cleaned_today.call_count, 2)
+        task.clean_train_garbage.assert_not_called()
+        mark_cleaned.assert_not_called()
+        is_cleaned_today.assert_called_once_with('island_test')
         task.goto_island_hub.assert_called_once()
         m_fr.assert_called_once_with(task, fight=False, clean=True, arrest=False)
         task.ui_goto_main.assert_called_once()
         task.config.task_delay.assert_called_once_with(server_update=True)
+
+        task_no_friend_clean = _new_island_task(
+            recycle_at_wilderness=True,
+            promo_type='none',
+            play_vb=False,
+            collect_income=False,
+            friend_fight=False,
+            friend_clean=False,
+        )
+        task_no_friend_clean.clean_train_garbage = Mock()
+        task_no_friend_clean.goto_island_hub = Mock()
+        with patch('module.resonance.island.load_garbage_clean_record',
+                   return_value=(Mock(return_value=False), Mock())), \
+             patch('module.resonance.island.run_island_friends') as m_fr_off:
+            task_no_friend_clean.run()
+        task_no_friend_clean.clean_train_garbage.assert_not_called()
+        task_no_friend_clean.goto_island_hub.assert_not_called()
+        m_fr_off.assert_not_called()
 
     def test_clean_friend_islands_only_and_return_counts(self):
         from module.resonance.island_friends import _run_friend_clean_phase
@@ -1264,3 +1282,61 @@ class TestResonanceIsland(unittest.TestCase):
             cleaned_count = _run_friend_clean_phase(phase_task)
         self.assertEqual(cleaned_count, 1)
         self.assertEqual(seen_rows, [set(), {3}])
+
+    def test_friend_clean_handles_nongold_bubble_delayed_pin_and_1_of_3_fallback(self):
+        from module.resonance import assets
+        from module.resonance.island_friends import (
+            _clean_current_friend, _run_friend_clean_phase, has_friend_clean_coin,
+        )
+
+        # 1) Non-gold item inside pink teardrop pin must still be recognized as cleanable
+        plain = _make_friend_island(with_coin=False)
+        self.assertFalse(has_friend_clean_coin(plain))
+        pink_nongold = plain.copy()
+        pink_nongold[490:570, 715:765] = (235, 150, 180)
+        pink_nongold[505:545, 725:755] = (120, 120, 125)
+        self.assertTrue(has_friend_clean_coin(pink_nongold))
+
+        # 2) Delayed bubble pop-in waits briefly instead of aborting on the arrival frame
+        task_delay = _new_island_task()
+        task_delay.device.image = plain
+        reward = _blank_with(assets.ISLAND_FRIEND_CLEAN_RESULT)
+        delay_frames = iter([pink_nongold, reward, plain])
+        task_delay.device.screenshot.side_effect = lambda: setattr(task_delay.device, 'image', next(delay_frames))
+        with patch('module.resonance.island_friends.read_friend_clean_remaining', side_effect=[1, 0]), \
+             patch('module.base.timer.time', side_effect=count(100, 0.2)):
+            self.assertEqual(_clean_current_friend(task_delay), 'cleaned')
+        self.assertIn('ISLAND_FRIEND_CLEAN', [c[0][0].name for c in task_delay.device.click.call_args_list])
+
+        # 3) Broom-marked phase (`require_bubble=False`) with 1/3 and no bubble still attempts cleaning;
+        #    0/3 skips without clicking, and a no-op fallback returns 'none' without inflating cleaned_count.
+        task_fallback = _new_island_task()
+        task_fallback.device.image = plain
+        fb_frames = iter([plain, plain, plain, plain, plain, reward, plain])
+        task_fallback.device.screenshot.side_effect = lambda: setattr(task_fallback.device, 'image', next(fb_frames))
+        with patch('module.resonance.island_friends.read_friend_clean_remaining', side_effect=[1, 0]), \
+             patch('module.base.timer.time', side_effect=count(100, 0.3)):
+            self.assertEqual(_clean_current_friend(task_fallback, require_bubble=False), 'cleaned')
+
+        task_zero = _new_island_task()
+        task_zero.device.image = plain
+        z_frames = iter([plain, plain, plain, plain])
+        task_zero.device.screenshot.side_effect = lambda: setattr(task_zero.device, 'image', next(z_frames))
+        with patch('module.resonance.island_friends.read_friend_clean_remaining', return_value=0), \
+             patch('module.base.timer.time', side_effect=count(100, 0.3)):
+            self.assertEqual(_clean_current_friend(task_zero, require_bubble=False), 'none')
+        task_zero.device.click.assert_not_called()
+
+        task_noop = _new_island_task()
+        task_noop.device.image = plain
+        task_noop.device.screenshot.side_effect = lambda: setattr(task_noop.device, 'image', plain)
+        with patch('module.resonance.island_friends.read_friend_clean_remaining', return_value=1), \
+             patch('module.base.timer.time', side_effect=count(100, 0.5)):
+            self.assertEqual(_clean_current_friend(task_noop, require_bubble=False), 'none')
+
+        phase_task = _new_island_task()
+        phase_task.device.image = plain
+        with patch('module.resonance.island_friends._open_friend_and_visit_first', side_effect=[0, False]), \
+             patch('module.resonance.island_friends._clean_current_friend', return_value='none') as m_clean:
+            self.assertEqual(_run_friend_clean_phase(phase_task), 0)
+        m_clean.assert_called_once_with(phase_task, require_bubble=False)

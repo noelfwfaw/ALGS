@@ -1,8 +1,15 @@
+import os
 import unittest
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, patch
+
+import numpy as np
 
 from module.base.utils import load_image
 from module.config import server
+
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+UPDATE_SHOT = os.path.join(ROOT, 'screenshots', 'resonance', 'login_update_popup_20261129.png')
 
 
 class TestResonanceLogin(unittest.TestCase):
@@ -35,3 +42,62 @@ class TestResonanceLogin(unittest.TestCase):
         ui.device.app_start.assert_called_once_with()
         self.assertIs(ui.ui_current, ui.page_main)
         self.assertEqual(ui.device.click.call_args_list, [call(button) for button in flow])
+
+    def test_update_popup_screenshot_and_login_download_flow(self):
+        self.addCleanup(server.set_server, server.server)
+        server.set_server('resonance')
+        from module.resonance.assets import (
+            LOGIN_ENTER, LOGIN_START, LOGIN_UPDATE_CONFIRM, LOGIN_UPDATE_MODAL, MAIN_CHECK,
+        )
+        from module.resonance.resonance_ui import (
+            LOGIN_UPDATE_CONFIRM_OFFSET, LOGIN_UPDATE_MODAL_OFFSET, ResonanceUI,
+        )
+
+        update_img = load_image(UPDATE_SHOT)
+        start_img = load_image(LOGIN_START.file)
+        enter_img = load_image(LOGIN_ENTER.file)
+        main_img = load_image(MAIN_CHECK.file)
+        downloading_img = np.zeros_like(update_img)
+
+        ui = ResonanceUI.__new__(ResonanceUI)
+        ui.device = Mock()
+        ui.device.image = update_img
+        ui.interval_timer = {}
+        self.assertTrue(ui.appear(LOGIN_UPDATE_MODAL, offset=LOGIN_UPDATE_MODAL_OFFSET))
+        self.assertTrue(ui.appear(LOGIN_UPDATE_CONFIRM, offset=LOGIN_UPDATE_CONFIRM_OFFSET))
+        for other in (start_img, enter_img, main_img):
+            ui.device.image = other
+            self.assertFalse(ui.appear(LOGIN_UPDATE_MODAL, offset=LOGIN_UPDATE_MODAL_OFFSET))
+            self.assertFalse(ui.appear(LOGIN_UPDATE_CONFIRM, offset=LOGIN_UPDATE_CONFIRM_OFFSET))
+
+        # Test app_start with >60s download: update popup -> downloading -> LOGIN_START -> LOGIN_ENTER -> MAIN_CHECK
+        clock = [100.0]
+        ui2 = ResonanceUI.__new__(ResonanceUI)
+        ui2.device = Mock()
+        ui2.interval_timer = {}
+        frames = iter([update_img, downloading_img, downloading_img, downloading_img, start_img, enter_img, main_img])
+
+        def screenshot():
+            clock[0] += 30.0
+            ui2.device.image = next(frames)
+
+        ui2.device.screenshot.side_effect = screenshot
+        with patch('module.base.timer.time', side_effect=lambda: clock[0]):
+            ui2.app_start()
+
+        self.assertIs(ui2.ui_current, ui2.page_main)
+        self.assertEqual(
+            ui2.device.click.call_args_list,
+            [call(LOGIN_UPDATE_CONFIRM), call(LOGIN_START), call(LOGIN_ENTER)],
+        )
+        self.assertGreaterEqual(ui2.device.stuck_record_clear.call_count, 4)
+
+        # Test ui_additional also handles update popup encountered during ui_ensure
+        ui3 = ResonanceUI.__new__(ResonanceUI)
+        ui3.device = Mock()
+        ui3.device.image = update_img
+        ui3.interval_timer = {}
+        frames3 = iter([downloading_img, start_img])
+        ui3.device.screenshot.side_effect = lambda: setattr(ui3.device, 'image', next(frames3))
+        self.assertTrue(ui3.ui_additional())
+        self.assertEqual(ui3.device.click.call_args_list, [call(LOGIN_UPDATE_CONFIRM)])

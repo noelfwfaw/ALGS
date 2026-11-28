@@ -34,6 +34,7 @@ from module.resonance.wilderness_recycle import ResonanceWildernessRecycle
 
 TRADE_STATE_PATH = os.path.join('config', 'state', 'resonance_trade_state.json')
 PROFIT_OCR = Ocr((1050, 534, 1255, 566), lang='cnocr', threshold=128, alphabet='0123456789,+-', name='Sell profit')
+ISLAND_FRIEND_CLEAN = 'ResonanceIsland.ResonanceIsland.FriendClean'
 
 
 def load_trade_state(path=TRADE_STATE_PATH):
@@ -265,19 +266,29 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle):
         from module.resonance.island import ResonanceIsland
         return ResonanceIsland(config=self.config, device=self.device).clean_friend_islands_only()
 
+    def _island_friend_clean_enabled(self):
+        """Return True when 海岛物语 has friend garbage cleaning enabled."""
+        cross_get = getattr(self.config, 'cross_get', None)
+        if callable(cross_get):
+            return bool(cross_get(ISLAND_FRIEND_CLEAN, True))
+        return bool(getattr(self.config, 'ResonanceIsland_FriendClean', True))
+
     def _clean_at_wilderness(self, config_name, city_verified=False):
-        """Dump at 荒原站, clean ready island friends (no cooldown wait), then dump again if needed."""
+        """Dump at 荒原站, clean ready island friends if enabled, then dump again if needed."""
         if not self._wilderness_enabled():
             return True
         if not self._recycle_wilderness_once(city_verified=city_verified):
             return False
         self._mark_garbage_cleaned(config_name)
-        cleaned_friends = self._clean_island_friends_at_wilderness()
-        if cleaned_friends:
-            if not self._recycle_wilderness_once(city_verified=False):
-                return False
+        if self._island_friend_clean_enabled():
+            cleaned_friends = self._clean_island_friends_at_wilderness()
+            if cleaned_friends:
+                if not self._recycle_wilderness_once(city_verified=False):
+                    return False
+            else:
+                logger.info('海岛好友本次无可清扫垃圾，跳过荒原站二次回收')
         else:
-            logger.info('海岛好友本次无可清扫垃圾，跳过荒原站二次回收')
+            logger.info('海岛好友清扫已关闭，跳过前往海岛清扫与荒原站二次回收')
         self._wilderness_dock_cleaned = True
         return True
 

@@ -338,6 +338,28 @@ class TestPromiliaActivityPageGraph(unittest.TestCase):
             self.assertIs(page_main.parent, page_activity)
             self.assertIsNone(page_activity.parent)
 
+    def test_activity_click_boxes_stay_inside_ui_hitboxes(self):
+        # Weekly tab pill: x=656..854, y=24..55
+        wx1, wy1, wx2, wy2 = ACTIVITY_WEEKLY_ACTIVE._button
+        self.assertGreaterEqual(wx1, 656)
+        self.assertLessEqual(wx2, 854)
+        self.assertGreaterEqual(wy1, 24)
+        self.assertLessEqual(wy2, 55)
+
+        # Daily tab pill: x=432..623, y=24..55
+        dx1, dy1, dx2, dy2 = ACTIVITY_DAILY_TAB._button
+        self.assertGreaterEqual(dx1, 432)
+        self.assertLessEqual(dx2, 623)
+        self.assertGreaterEqual(dy1, 24)
+        self.assertLessEqual(dy2, 55)
+
+        # Top-right close icon: x=1220..1255, y=20..55
+        cx1, cy1, cx2, cy2 = ACTIVITY_CLOSE._button
+        self.assertGreaterEqual(cx1, 1220)
+        self.assertLessEqual(cx2, 1255)
+        self.assertGreaterEqual(cy1, 20)
+        self.assertLessEqual(cy2, 55)
+
 
 if __name__ == '__main__':
     unittest.main()

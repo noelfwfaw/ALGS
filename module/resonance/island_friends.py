@@ -80,10 +80,14 @@ def detect_friend_monsters(image):
 
 
 def has_friend_clean_coin(image):
-    """Return True when the gold coin bubble sits above the friend 清扫 button."""
+    """Return True when the clean bubble (pink teardrop pin or gold icon) sits above 清扫."""
     roi = image[470:560, 705:780]
     r, g, b = roi[:, :, 0].astype(np.int16), roi[:, :, 1].astype(np.int16), roi[:, :, 2].astype(np.int16)
-    return int(((r > 130) & (g > 100) & (b < 60) & ((r - b) > 90)).sum()) >= 120
+    if int(((r > 130) & (g > 100) & (b < 60) & ((r - b) > 90)).sum()) >= 120:
+        return True
+    pin = image[480:595, 700:785]
+    pr, pg, pb = pin[:, :, 0].astype(np.int16), pin[:, :, 1].astype(np.int16), pin[:, :, 2].astype(np.int16)
+    return int(((pr > 210) & (pr - pg >= 55) & (pb - pg >= 10) & (pb > 130)).sum()) >= 400
 
 
 def has_friend_clean_cooldown(image):
@@ -343,13 +347,24 @@ def _click_and_fight_monster(ui, target, arrest=False):
     return False
 
 
-def _clean_current_friend(ui):
+def _clean_current_friend(ui, require_bubble=True):
     """Click 清扫 once and require positive evidence before reporting it cleaned."""
+    if not has_friend_clean_cooldown(ui.device.image) and not has_friend_clean_coin(ui.device.image):
+        # Allow island fade-in / floating bubble pop-in to settle after visiting a friend.
+        for _ in ui.loop(timeout=0.8):
+            if has_friend_clean_cooldown(ui.device.image) or has_friend_clean_coin(ui.device.image):
+                break
     if has_friend_clean_cooldown(ui.device.image):
+        logger.info('[Friend clean] 当前好友处于清理冷却中，跳过')
         return 'cooldown'
-    if not has_friend_clean_coin(ui.device.image):
+    bubble_seen = has_friend_clean_coin(ui.device.image)
+    if not bubble_seen and require_bubble:
+        logger.info('[Friend clean] 未检测到清扫气泡，跳过')
         return 'none'
     before_remaining = read_friend_clean_remaining(ui.device.image)
+    if not bubble_seen and before_remaining is not None and before_remaining <= 0:
+        logger.info('[Friend clean] 当前好友可被清理次数为 0，跳过')
+        return 'none'
     clicked = False
     reward_seen = False
     settle = Timer(0.8).start()
@@ -389,7 +404,9 @@ def _clean_current_friend(ui):
         return 'cleaned'
     if has_friend_clean_cooldown(ui.device.image):
         return 'cooldown'
-    return 'unknown' if clicked else 'none'
+    if clicked:
+        return 'unknown' if bubble_seen else 'none'
+    return 'none'
 
 
 def _advance_next_friend(ui):
@@ -483,7 +500,7 @@ def _run_friend_clean_phase(ui):
         if row is False or row is None:
             logger.info('好友列表无更多可清扫候选，结束好友清扫')
             break
-        res = _clean_current_friend(ui)
+        res = _clean_current_friend(ui, require_bubble=False)
         if res == 'garbage_full':
             cleaned_count = max(cleaned_count, 1)
             break

@@ -6,9 +6,11 @@ import numpy as np
 from module.base.button import Button
 from module.base.timer import Timer
 from module.exception import GameStuckError
+from module.logger import logger
 from module.resonance.assets import (
     ARREST_RESULT, BENTO_CONFIRM_MODAL, BENTO_RESULT_MODAL, DAILY_HOME, DISPATCH_REPORT, EXCHANGE_MODAL_ARROW,
     FATIGUE_CONFIRM_CANCEL, FATIGUE_CONFIRM_MODAL, LOGIN_DAILY_CHECK_IN, LOGIN_ENTER, LOGIN_REWARD, LOGIN_START,
+    LOGIN_UPDATE_CONFIRM, LOGIN_UPDATE_MODAL,
     MAP_ASSIST_PANEL, MAP_DRIVE_ASSIST, OP_NEXT, OP_WIN, PRESTIGE_MODAL_CHECK, PRESTIGE_MODAL_CONFIRM,
     PREP_REWARD_MODAL, SHOP_CANCEL, SHOP_MAX, SHOP_MODAL_PRICE, TAP_BLANK_EXIT, TRADE_BUY_REPORT,
     TRADE_ITEMS_MODAL, TRADE_RESTOCK_CANCEL, TRADE_RESTOCK_MODAL, TRADE_SELL_REPORT,
@@ -48,6 +50,9 @@ TRANSIT_FORBIDDEN_BOXES = (
     (840, 340, 1080, 520),  # 诱饵气球
     (1040, 180, 1180, 340),  # 暂不可用
 )
+LOGIN_UPDATE_MODAL_OFFSET = (80, 20)
+LOGIN_UPDATE_CONFIRM_OFFSET = (20, 20)
+LOGIN_UPDATE_DOWNLOAD_TIMEOUT = 1800
 
 
 def _inside_box(point, box):
@@ -214,7 +219,11 @@ class ResonanceUI(UI):
 
     def app_start(self):
         super().app_start()
-        for _ in self.loop(skip_first=False, timeout=60):
+        boot_timer = Timer(60).start()
+        for _ in self.loop(skip_first=False):
+            self.device.stuck_record_clear()
+            if self.handle_update_popup():
+                boot_timer.reset()
             if self.ui_additional() or self.handle_transit_recovery():
                 continue
             if any(self.ui_page_appear(page) for page in self.pages if page is not self.page_main):
@@ -223,7 +232,39 @@ class ResonanceUI(UI):
             if self.is_in_main():
                 self.ui_current = self.page_main
                 return
+            if boot_timer.reached():
+                break
         raise GameStuckError('Resonance did not reach the main page after login')
+
+    def handle_update_popup(self, timeout=LOGIN_UPDATE_DOWNLOAD_TIMEOUT):
+        """Confirm resource pack download modal and wait until download completes."""
+        if not (self.appear(LOGIN_UPDATE_MODAL, offset=LOGIN_UPDATE_MODAL_OFFSET)
+                and self.appear(LOGIN_UPDATE_CONFIRM, offset=LOGIN_UPDATE_CONFIRM_OFFSET)):
+            return False
+
+        logger.info('Resonance resource update popup detected, confirming download')
+        self.interval_clear(LOGIN_UPDATE_CONFIRM)
+        download_timer = Timer(timeout).start()
+        report = Timer(30).start()
+        next_checks = (LOGIN_START, LOGIN_ENTER, LOGIN_DAILY_CHECK_IN, LOGIN_REWARD)
+        for _ in self.loop(skip_first=True):
+            self.device.stuck_record_clear()
+            if self.appear(LOGIN_UPDATE_MODAL, offset=LOGIN_UPDATE_MODAL_OFFSET):
+                if self.appear_then_click(LOGIN_UPDATE_CONFIRM, offset=LOGIN_UPDATE_CONFIRM_OFFSET, interval=3):
+                    logger.info('Resonance update confirm clicked')
+                if download_timer.reached():
+                    raise GameStuckError('Resonance update popup did not clear in time')
+                continue
+            if (any(self.appear(btn, offset=(5, 5)) for btn in next_checks)
+                    or any(self.ui_page_appear(page) for page in self.pages)):
+                logger.info('Resonance resource download finished')
+                return True
+            if download_timer.reached():
+                raise GameStuckError('Resonance resource download did not finish in time')
+            if report.reached():
+                report.reset()
+                logger.info(f'Resonance downloading resource pack ({int(download_timer.current_time())}s elapsed)')
+        return True
 
     def transit_encounter_target(self):
         """Locate the safe guard encounter option in the current frame."""
@@ -326,7 +367,7 @@ class ResonanceUI(UI):
         return self.appear_then_click(TRADE_ITEMS_MODAL, offset=offset, interval=2)
 
     def ui_additional(self):
-        if (self.handle_reward_popup() or self.handle_operation_victory()
+        if (self.handle_update_popup() or self.handle_reward_popup() or self.handle_operation_victory()
                 or self.handle_shop_preview() or self.handle_trade_report() or self.handle_trade_modal()):
             return True
         return any(
