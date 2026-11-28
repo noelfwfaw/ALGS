@@ -67,13 +67,13 @@ class ManualConfig:
     SCHEDULER_PRIORITY = """
     Restart
     > HazeworldMail > HazeworldRoom > HazeworldSupport > HazeworldExercise > HazeworldFriend > HazeworldCore > Hazeworldevent > HazeworldPass > HazeworldTask > HazeworldShop > HazeworldLogistics > HazeworldHonor
-    > LostswordTreasure > LostswordSummon > LostswordShop > LostswordMail > LostswordGuild > LostswordBoss > LostswordDungeon > LostswordCopy > LostswordEvent > LostswordStar > LostswordAvalon > LostswordArena > LostswordMaze > LostswordMain > LostswordRound > LostswordAffection > LostswordTask > LostswordPass > LostswordRedeem
+    > LostswordTreasure > LostswordSummon > LostswordShop > LostswordMail > LostswordGuild > LostswordBoss > LostswordDungeon > LostswordCopy > LostswordEvent > LostswordStar > LostswordWorldBoss > LostswordAvalon > LostswordArena > LostswordMaze > LostswordMain > LostswordRound > LostswordAffection > LostswordTask > LostswordRoulette > LostswordSlime > LostswordPass > LostswordRedeem
     > BrowndustSummon > BrowndustHunt > BrowndustManager > BrowndustMail > BrowndustTask > BrowndustEvent > BrowndustPass
     > BrowndustRedeem
     > ChaoszeroArk > ChaoszeroSimulation > ChaoszeroDaily > ChaoszeroPass > ChaoszeroRedeem > ChaoszeroMain > ChaoszeroRogue
     > CrosscoreMain > CrosscoreRedeem > CrosscoreMail > CrosscoreExplore > CrosscoreChip > CrosscoreExercise > CrosscoreWeekly > CrosscoreBase > CrosscoreTask > CrosscorePass
     > TrickcalLogin > TrickcalMail > TrickcalFriend > TrickcalOrder > TrickcalDoll > TrickcalEvent > TrickcalDungeon > TrickcalClass > TrickcalPvp > TrickcalTask > TrickcalShop > TrickcalNormalShop > TrickcalPass
-    > ResonanceMail > ResonanceDispatch > ResonanceOperations > ResonancePreparation > ResonanceIsland > ResonanceDaily > ResonancePass > ResonanceShop > ResonanceExchange > ResonanceLocalShop > ResonanceTrade
+    > ResonanceMail > ResonanceDispatch > ResonanceOperations > ResonancePreparation > ResonanceIsland > ResonanceBookMaze > ResonanceDaily > ResonancePass > ResonanceShop > ResonanceExchange > ResonanceLocalShop > ResonanceTrade
     > PromiliaActivity
     """
 

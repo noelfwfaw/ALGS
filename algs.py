@@ -142,6 +142,10 @@ class AlGS(GameScheduler):
         from module.lostsword.star import LostswordStar
         LostswordStar(config=self.config, device=self.device).run()
 
+    def lostsword_world_boss(self):
+        from module.lostsword.world_boss import LostswordWorldBoss
+        LostswordWorldBoss(config=self.config, device=self.device).run()
+
     def lostsword_copy(self):
         from module.lostsword.copy import LostswordCopy
         LostswordCopy(config=self.config, device=self.device).run()
@@ -173,6 +177,14 @@ class AlGS(GameScheduler):
     def lostsword_task(self):
         from module.lostsword.task import LostswordTask
         LostswordTask(config=self.config, device=self.device).run()
+
+    def lostsword_roulette(self):
+        from module.lostsword.roulette import LostswordRoulette
+        LostswordRoulette(config=self.config, device=self.device).run()
+
+    def lostsword_slime(self):
+        from module.lostsword.slime import LostswordSlime
+        LostswordSlime(config=self.config, device=self.device).run()
 
     def lostsword_pass(self):
         from module.lostsword.battle_pass import LostswordBattlePass
@@ -441,6 +453,10 @@ class AlGS(GameScheduler):
     def resonance_island(self):
         from module.resonance.island import ResonanceIsland
         ResonanceIsland(config=self.config, device=self.device).run()
+
+    def resonance_book_maze(self):
+        from module.resonance.book_maze import ResonanceBookMaze
+        ResonanceBookMaze(config=self.config, device=self.device).run()
 
     def resonance_pass(self):
         from module.resonance.battle_pass import ResonancePass

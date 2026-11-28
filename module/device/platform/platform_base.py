@@ -68,28 +68,57 @@ class PlatformBase(Connection, EmulatorManagerBase):
         """
         logger.info(f'Current platform {sys.platform} does not support emulator_stop, skip')
 
+    @staticmethod
+    def _parse_emulator_info(value):
+        if isinstance(value, str):
+            value = value.strip().replace('\n', '')
+            if value in ['None', 'False', 'True']:
+                value = ''
+            return value
+        return ''
+
+    def get_emulator_target(self, config=None):
+        """Return the configured serial, type, name and path of one emulator target."""
+        config = self.config if config is None else config
+        emulator = self._parse_emulator_info(getattr(config, 'EmulatorInfo_Emulator', ''))
+        if emulator == 'auto':
+            emulator = ''
+        return (
+            self._parse_emulator_info(getattr(config, 'Emulator_Serial', '')),
+            emulator,
+            self._parse_emulator_info(getattr(config, 'EmulatorInfo_name', '')),
+            self._parse_emulator_info(getattr(config, 'EmulatorInfo_path', '')),
+        )
+
+    def emulator_instance_matches_config(self):
+        """Confirm the cached instance is the emulator described by the config."""
+        serial, emulator, name, path = self.get_emulator_target()
+        if not serial or serial == 'auto':
+            return False
+        instance = self.emulator_instance
+        if instance is None:
+            return False
+        port_serial, _ = get_serial_pair(serial)
+        if instance.serial not in (serial, port_serial):
+            return False
+        if emulator and instance.type != emulator:
+            return False
+        if name and instance.name != name:
+            return False
+        if path and instance.path != path:
+            return False
+        return True
+
     @cached_property
     def emulator_info(self) -> EmulatorInfo:
-        emulator = self.config.EmulatorInfo_Emulator
+        emulator = self._parse_emulator_info(self.config.EmulatorInfo_Emulator)
         if emulator == 'auto':
             emulator = ''
 
-        def parse_info(value):
-            if isinstance(value, str):
-                value = value.strip().replace('\n', '')
-                if value in ['None', 'False', 'True']:
-                    value = ''
-                return value
-            else:
-                return ''
-
-        name = parse_info(self.config.EmulatorInfo_name)
-        path = parse_info(self.config.EmulatorInfo_path)
-
         return EmulatorInfo(
             emulator=emulator,
-            name=name,
-            path=path,
+            name=self._parse_emulator_info(self.config.EmulatorInfo_name),
+            path=self._parse_emulator_info(self.config.EmulatorInfo_path),
         )
 
     @cached_property
@@ -116,6 +145,15 @@ class PlatformBase(Connection, EmulatorManagerBase):
             path=data.path,
             emulator=data.emulator,
         )
+
+        # Explicit identity fields must not be overwritten by a serial-only match.
+        if instance is not None and (
+                (data.emulator and instance.type != data.emulator)
+                or (data.name and instance.name != data.name)
+                or (data.path and instance.path != data.path)
+        ):
+            logger.warning(f'Emulator instance does not match configured target: {instance}')
+            return None
 
         # Write complete emulator data
         if instance is not None:

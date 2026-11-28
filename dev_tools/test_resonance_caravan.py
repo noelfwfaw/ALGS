@@ -174,6 +174,51 @@ class TestResonanceCaravan(unittest.TestCase):
                 call('TEST', 120, from_city='A', to_city='B', estimated=True, restock_used=1),
             ])
 
+    def test_buy_failure_keeps_confirmed_restock_consumption(self):
+        """Books spent in the restock modal must be recorded even if the buy leg then fails."""
+        from module.resonance.caravan import ResonanceCaravan
+        from module.resonance.columba import load_columba_data
+
+        data = load_columba_data()
+        caravan = ResonanceCaravan.__new__(ResonanceCaravan)
+        caravan.config = SimpleNamespace(
+            config_name='TEST', ResonanceTrade_RecycleAtWilderness=False,
+            ResonanceTrade_RaisePercent=20, task_delay=Mock(),
+        )
+        caravan.sell_all = Mock(return_value=False)
+        caravan._last_restock_used = 0
+        caravan._last_restock_owned = None
+        caravan._open_restock_modal = Mock()
+        caravan._adjust_restock_quantity = Mock(
+            side_effect=lambda qty: setattr(caravan, '_last_restock_owned', 8) or 2)
+
+        def fail_buy(*args, **kwargs):
+            caravan.use_restock_books(kwargs.get('restock_books', 0))
+            return False
+
+        caravan.buy_plan = Mock(side_effect=fail_buy)
+        caravan._read_current_fatigue = Mock(return_value=(0, 912))
+        caravan._check_market_gate = Mock(return_value=True)
+        caravan._plan_leg_for_mode = Mock(return_value=self._wilderness_plan())
+        caravan._garbage_cleaned_today = Mock(return_value=True)
+        caravan.get_current_city = Mock(return_value='阿妮塔发射中心')
+        caravan.travel_to = Mock(return_value=True)
+        state = {}
+
+        with patch('module.resonance.caravan.clear_trade_state'), \
+                patch('module.resonance.caravan.save_trade_state') as save_state, \
+                patch('module.resonance.caravan.update_smart_books') as m_books, \
+                patch('module.resonance.caravan.record_restock_usage') as record_usage:
+            next_city, ok = caravan._execute_one_leg(
+                '阿妮塔发射中心', {}, {'roles': {}}, state, self._wilderness_leg_opts(data))
+
+        self.assertEqual((next_city, ok), ('岚心城', True))
+        m_books.assert_called_once_with('TEST', 8)
+        record_usage.assert_called_once_with('TEST', 2, from_city='阿妮塔发射中心', to_city='岚心城')
+        self.assertEqual(caravan._last_restock_used, 2)
+        self.assertIsNone(caravan._last_restock_owned)
+        save_state.assert_not_called()  # a failed buy without a wilderness stop writes no checkpoint
+
     def test_pending_checkpoint_distinguishes_legacy_unknown_from_zero_books(self):
         from module.resonance.caravan import ResonanceCaravan
 
@@ -620,8 +665,9 @@ class TestResonanceCaravan(unittest.TestCase):
         caravan._plan_leg_for_mode = Mock(return_value=self._wilderness_plan())
         caravan._garbage_cleaned_today = Mock(return_value=False)
         caravan.recycle_wilderness_garbage = Mock(return_value=True)
+        caravan._clean_island_friends_at_wilderness = Mock(return_value=2)
         caravan._mark_garbage_cleaned = Mock()
-        caravan.get_current_city = Mock(side_effect=['荒原站', '岚心城'])
+        caravan.get_current_city = Mock(side_effect=['荒原站', '荒原站', '岚心城'])
         caravan.travel_to = Mock(return_value=True)
         caravan.ui_goto_main = Mock()
         state = {}
@@ -637,7 +683,8 @@ class TestResonanceCaravan(unittest.TestCase):
         ])
         caravan.sell_all.assert_called_once_with(raise_target=0)  # only the initial dock sale
         caravan.buy_plan.assert_called_once()
-        caravan.recycle_wilderness_garbage.assert_called_once_with()
+        self.assertEqual(caravan.recycle_wilderness_garbage.call_count, 2)
+        caravan._clean_island_friends_at_wilderness.assert_called_once_with()
         caravan._mark_garbage_cleaned.assert_called_once_with('TEST')
         split_drive = (_calc_fatigue('阿妮塔发射中心', '荒原站', {}, data)
                        + _calc_fatigue('荒原站', '岚心城', {}, data))
@@ -727,6 +774,7 @@ class TestResonanceCaravan(unittest.TestCase):
         caravan._plan_leg_for_mode = Mock(return_value=self._wilderness_plan('荒原站', '岚心城', combinations=[]))
         caravan._garbage_cleaned_today = Mock(return_value=False)
         caravan.recycle_wilderness_garbage = Mock(side_effect=lambda: events.append('clean') or True)
+        caravan._clean_island_friends_at_wilderness = Mock(side_effect=lambda: events.append('island_clean') or 1)
         caravan._mark_garbage_cleaned = Mock()
         caravan.get_current_city = Mock(return_value='荒原站')
         caravan.travel_to = Mock(side_effect=lambda city, **kw: events.append(city) or True)
@@ -737,7 +785,7 @@ class TestResonanceCaravan(unittest.TestCase):
                                                     self._wilderness_leg_opts(data))
 
         self.assertEqual(next_city, '岚心城')
-        self.assertEqual(events, ['clean', '岚心城'])
+        self.assertEqual(events, ['clean', 'island_clean', 'clean', '岚心城'])
         self.assertEqual(state, {})
         self.assertEqual(save_state.call_count, 0)
         caravan._mark_garbage_cleaned.assert_called_once_with('TEST')
@@ -937,6 +985,7 @@ class TestResonanceCaravan(unittest.TestCase):
                                          ResonanceTrade_RaisePercent=20, task_delay=Mock())
         caravan._garbage_cleaned_today = Mock(return_value=False)
         caravan.recycle_wilderness_garbage = Mock(side_effect=lambda: events.append('clean') or True)
+        caravan._clean_island_friends_at_wilderness = Mock(side_effect=lambda: events.append('island_clean') or 2)
         caravan._mark_garbage_cleaned = Mock()
         caravan.get_current_city = Mock(return_value='荒原站')
         caravan.sell_all = Mock(side_effect=lambda **kw: events.append('sell') or True)
@@ -954,7 +1003,7 @@ class TestResonanceCaravan(unittest.TestCase):
                                               self._wilderness_leg_opts(data))
 
         self.assertEqual(result, (None, False))
-        self.assertEqual(events, ['clean', 'sell'])
+        self.assertEqual(events, ['clean', 'island_clean', 'clean', 'sell'])
         caravan.sell_all.assert_called_once_with(raise_target=20)
         caravan.buy_plan.assert_not_called()
         caravan.travel_to.assert_not_called()
@@ -984,8 +1033,9 @@ class TestResonanceCaravan(unittest.TestCase):
         caravan._plan_leg_for_mode = Mock(return_value=initial)
         caravan._garbage_cleaned_today = Mock(return_value=False)
         caravan.recycle_wilderness_garbage = Mock(return_value=True)
+        caravan._clean_island_friends_at_wilderness = Mock(return_value=1)
         caravan._mark_garbage_cleaned = Mock()
-        caravan.get_current_city = Mock(side_effect=['荒原站', '岚心城'])
+        caravan.get_current_city = Mock(side_effect=['荒原站', '荒原站', '岚心城'])
         caravan.travel_to = Mock(return_value=True)
         caravan._has_or_recover_fatigue = Mock(side_effect=[False, True, True])
         state = {}
@@ -1017,8 +1067,9 @@ class TestResonanceCaravan(unittest.TestCase):
         caravan._plan_leg_for_mode = Mock(return_value=self._wilderness_plan())
         caravan._garbage_cleaned_today = Mock(return_value=False)
         caravan.recycle_wilderness_garbage = Mock(return_value=True)
+        caravan._clean_island_friends_at_wilderness = Mock(return_value=1)
         caravan._mark_garbage_cleaned = Mock()
-        caravan.get_current_city = Mock(side_effect=['荒原站', '岚心城'])
+        caravan.get_current_city = Mock(side_effect=['荒原站', '荒原站', '岚心城'])
         caravan.travel_to = Mock(return_value=True)
         caravan.ui_goto_main = Mock()
         return caravan
@@ -1050,6 +1101,7 @@ class TestResonanceCaravan(unittest.TestCase):
                 caravan.get_current_city = Mock(return_value='荒原站')
                 caravan._garbage_cleaned_today = Mock(return_value=False)
                 caravan.recycle_wilderness_garbage = Mock(side_effect=lambda: events.append('clean') or cleanup_ok)
+                caravan._clean_island_friends_at_wilderness = Mock(side_effect=lambda: events.append('island_clean') or 1)
                 caravan._mark_garbage_cleaned = Mock()
                 caravan._read_current_fatigue = Mock(side_effect=[(350, 912), (350, 912)])
                 caravan.sell_all = Mock(return_value=False)
@@ -1065,13 +1117,14 @@ class TestResonanceCaravan(unittest.TestCase):
                         patch('module.resonance.caravan.mark_rest_area_done'):
                     if cleanup_ok:
                         caravan.run()
-                        self.assertEqual(events, ['clean', rest_city])
+                        self.assertEqual(events, ['clean', 'island_clean', 'clean', rest_city])
                         caravan._mark_garbage_cleaned.assert_called_once_with('TEST')
                         caravan.drink_rest_area_soda.assert_called_once_with(max_drinks=6)
                     else:
                         with self.assertRaises(TaskFailed):
                             caravan.run()
                         self.assertEqual(events, ['clean', 'clean'])
+                        caravan._clean_island_friends_at_wilderness.assert_not_called()
                         caravan._mark_garbage_cleaned.assert_not_called()
                         caravan.travel_to.assert_not_called()
                         caravan.drink_rest_area_soda.assert_not_called()
@@ -1140,7 +1193,7 @@ class TestResonanceCaravan(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             state_path = os.path.join(tmp, 'trade_state.json')
             caravan = self._wilderness_caravan()
-            caravan.get_current_city = Mock(side_effect=['荒原站', '曼德矿场'])
+            caravan.get_current_city = Mock(side_effect=['荒原站', '荒原站', '曼德矿场'])
 
             with patch('module.resonance.caravan.clear_trade_state') as clear_state, \
                     patch('module.resonance.caravan.save_trade_state',
@@ -1150,7 +1203,7 @@ class TestResonanceCaravan(unittest.TestCase):
                                          self._wilderness_leg_opts(data))
 
             self.assertEqual([c[0][0] for c in caravan.travel_to.call_args_list], ['荒原站', '岚心城'])
-            self.assertEqual(caravan.get_current_city.call_args_list, [call(), call()])
+            self.assertEqual(caravan.get_current_city.call_args_list, [call(), call(), call()])
             caravan.sell_all.assert_called_once_with(raise_target=0)
             caravan.buy_plan.assert_called_once()
             clear_state.assert_called_once_with()
@@ -1224,3 +1277,154 @@ class TestResonanceCaravan(unittest.TestCase):
         self.assertEqual(save_state.call_args_list[0][1]['expected_profit'], 0)
         self.assertEqual(state, {'bought_city': '阿妮塔发射中心', 'target_city': '岚心城',
                                  'expected_profit': 0, 'via_wilderness': True, 'wilderness_done': True})
+
+    def test_wilderness_runs_every_crossing_same_day_and_skips_second_dump_when_no_friends(self):
+        from module.resonance.columba import load_columba_data
+
+        data = load_columba_data()
+        events = []
+        caravan = self._wilderness_caravan()
+        caravan._garbage_cleaned_today = Mock(return_value=True)
+        caravan.recycle_wilderness_garbage = Mock(side_effect=lambda: events.append('dump') or True)
+        friend_results = iter([2, 0])
+        caravan._clean_island_friends_at_wilderness = Mock(
+            side_effect=lambda: events.append('island_clean') or next(friend_results))
+        caravan.get_current_city = Mock(side_effect=['荒原站', '荒原站', '岚心城', '荒原站', '阿妮塔发射中心'])
+        caravan.travel_to = Mock(side_effect=lambda city, **kw: events.append(city) or True)
+
+        state1 = {}
+        with patch('module.resonance.caravan.save_trade_state'):
+            caravan._execute_one_leg('阿妮塔发射中心', {}, {'roles': {}}, state1,
+                                     self._wilderness_leg_opts(data))
+        caravan._plan_leg_for_mode = Mock(return_value=self._wilderness_plan('岚心城', '阿妮塔发射中心'))
+        caravan._wilderness_dock_cleaned = False
+        state2 = {}
+        with patch('module.resonance.caravan.save_trade_state'):
+            caravan._execute_one_leg('岚心城', {}, {'roles': {}}, state2,
+                                     self._wilderness_leg_opts(data))
+
+        self.assertEqual(events, [
+            '荒原站', 'dump', 'island_clean', 'dump', '岚心城',
+            '荒原站', 'dump', 'island_clean', '阿妮塔发射中心',
+        ])
+
+    def test_wilderness_second_dump_failure_raises_task_failed_and_keeps_pending_state(self):
+        from module.exception import TaskFailed
+        from module.resonance.caravan import ResonanceCaravan, load_trade_state, save_trade_state
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = os.path.join(tmp, 'trade_state.json')
+            save_trade_state('阿妮塔发射中心', '岚心城', negotiate_sell=True, expected_profit=120,
+                             sell_raise_target=20, restock_used=2, path=state_path, via_wilderness=True)
+            pending = load_trade_state(state_path)
+            caravan = ResonanceCaravan.__new__(ResonanceCaravan)
+            caravan.config = SimpleNamespace(config_name='TEST', ResonanceTrade_RecycleAtWilderness=True, task_delay=Mock())
+            caravan.recycle_wilderness_garbage = Mock(side_effect=[True, False, False])
+            caravan._clean_island_friends_at_wilderness = Mock(return_value=1)
+            caravan._mark_garbage_cleaned = Mock()
+            caravan.get_current_city = Mock(return_value='荒原站')
+            caravan.ui_goto_main = Mock()
+
+            with patch('module.resonance.caravan.save_trade_state',
+                       side_effect=lambda *a, **kw: save_trade_state(*a, path=state_path, **kw)), \
+                    self.assertRaises(TaskFailed):
+                caravan._finish_wilderness_stop(pending, 'TEST', city_verified=True)
+
+            self.assertEqual(caravan.recycle_wilderness_garbage.call_count, 3)
+            caravan._clean_island_friends_at_wilderness.assert_called_once_with()
+            caravan.config.task_delay.assert_called_once_with(minute=10)
+            reloaded = load_trade_state(state_path)
+            self.assertTrue(reloaded['via_wilderness'])
+            self.assertFalse(reloaded['wilderness_done'])
+
+    def test_wilderness_initial_dock_dedup_and_resume_when_done(self):
+        from module.resonance.caravan import ResonanceCaravan
+        from module.resonance.columba import PRESTIGE_CITIES
+
+        profile = {'maxLot': 994, 'prestige': {c: 20 for c in PRESTIGE_CITIES}, 'roles': {}}
+
+        # Case 1: Fresh start docked at 荒原站 -> cleans once in run(), _execute_one_leg skips duplicate clean
+        events = []
+        c_fresh = ResonanceCaravan.__new__(ResonanceCaravan)
+        c_fresh.config = SimpleNamespace(
+            config_name='TEST', ResonanceTrade_RecycleAtWilderness=True, ResonanceTrade_UseRestArea=False,
+            ResonanceTrade_UseFatigueItem='none', ResonanceTrade_UseBento=False, ResonanceTrade_RefreshProfile=False,
+            ResonanceTrade_MarketFilter='all', ResonanceTrade_MarketOverflowProtect=False,
+            ResonanceTrade_MarketWaitMinutes=30, ResonanceTrade_RaisePercent=20, task_delay=Mock(),
+        )
+        c_fresh.ui_ensure = Mock()
+        c_fresh.wait_until_docked = Mock()
+        c_fresh.ensure_profile = Mock(return_value=profile)
+        c_fresh.get_current_city = Mock(return_value='荒原站')
+        c_fresh.recycle_wilderness_garbage = Mock(side_effect=lambda: events.append('dump') or True)
+        c_fresh._clean_island_friends_at_wilderness = Mock(side_effect=lambda: events.append('island_clean') or 1)
+        c_fresh._mark_garbage_cleaned = Mock()
+        c_fresh._read_current_fatigue = Mock(return_value=(0, 912))
+        c_fresh.sell_all = Mock(return_value=False)
+        c_fresh._check_market_gate = Mock(return_value=False)
+        with patch('module.resonance.caravan.load_trade_state', return_value={}), \
+                patch('module.resonance.caravan.clear_trade_state'), \
+                patch('module.resonance.caravan.fetch_prices', return_value=_sample_prices()):
+            c_fresh.run()
+        self.assertEqual(events, ['dump', 'island_clean', 'dump'])
+
+        # Case 2: Resuming at 荒原站 with wilderness_done=True skips cleaning and departs straight to target
+        c_done = ResonanceCaravan.__new__(ResonanceCaravan)
+        c_done.config = SimpleNamespace(**vars(c_fresh.config))
+        c_done.ui_ensure = Mock()
+        c_done.wait_until_docked = Mock()
+        c_done.ensure_profile = Mock(return_value=profile)
+        c_done.get_current_city = Mock(side_effect=['荒原站', '岚心城'])
+        c_done.recycle_wilderness_garbage = Mock()
+        c_done._clean_island_friends_at_wilderness = Mock()
+        c_done._read_current_fatigue = Mock(return_value=(0, 912))
+        c_done.travel_to = Mock(return_value=True)
+        c_done.sell_all = Mock(return_value=False)
+        c_done._check_market_gate = Mock(return_value=False)
+        done_state = {'bought_city': '阿妮塔发射中心', 'target_city': '岚心城',
+                      'via_wilderness': True, 'wilderness_done': True}
+        with patch('module.resonance.caravan.load_trade_state', return_value=done_state), \
+                patch('module.resonance.caravan.clear_trade_state'), \
+                patch('module.resonance.caravan.fetch_prices', return_value=_sample_prices()):
+            c_done.run()
+        c_done.recycle_wilderness_garbage.assert_not_called()
+        c_done._clean_island_friends_at_wilderness.assert_not_called()
+        c_done.travel_to.assert_called_once_with('岚心城', use_ramming=False, configure_assist=True)
+
+    def test_full_cargo_skip_buy_preserves_sell_raise_target(self):
+        """Skipping buy_plan because cargo is already full must still preserve sell_raise_target."""
+        from module.resonance.columba import load_columba_data
+
+        data = load_columba_data()
+        for via_wilderness, get_cities in ((False, ['岚心城']), (True, ['荒原站', '岚心城'])):
+            caravan = self._wilderness_caravan()
+            caravan.config.ResonanceTrade_RecycleAtWilderness = via_wilderness
+            caravan._garbage_cleaned_today = Mock(return_value=True)
+            caravan.recycle_wilderness_garbage = Mock(return_value=True)
+            caravan._clean_island_friends_at_wilderness = Mock(return_value=0)
+            caravan._plan_leg_for_mode = Mock(return_value=self._wilderness_plan())
+            caravan.get_current_city = Mock(side_effect=get_cities)
+            caravan.buy_plan = Mock(
+                side_effect=lambda *a, **kw: setattr(caravan, '_last_buy_cargo_full', True) or False
+            )
+            state = {}
+
+            with patch('module.resonance.caravan.clear_trade_state'), \
+                    patch('module.resonance.caravan.save_trade_state') as save_state:
+                next_city, ok = caravan._execute_one_leg(
+                    '阿妮塔发射中心', {}, {'roles': {}}, state, self._wilderness_leg_opts(data),
+                )
+
+            self.assertEqual((next_city, ok), ('岚心城', True), via_wilderness)
+            self.assertTrue(state.get('negotiate_sell'), via_wilderness)
+            self.assertEqual(state.get('sell_raise_target'), 20, via_wilderness)
+            self.assertEqual(state.get('via_wilderness'), via_wilderness)
+            self.assertTrue(any(c[1].get('sell_raise_target') == 20 and c[1].get('negotiate_sell')
+                                for c in save_state.call_args_list), via_wilderness)
+
+            # Next leg arriving at 岚心城 sells existing full cargo with raise_target=20
+            caravan._check_market_gate = Mock(return_value=False)
+            with patch('module.resonance.caravan.clear_trade_state'), \
+                    patch('module.resonance.caravan.save_trade_state'):
+                caravan._execute_one_leg('岚心城', {}, {'roles': {}}, state, self._wilderness_leg_opts(data))
+            caravan.sell_all.assert_called_with(raise_target=20)

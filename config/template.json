@@ -418,6 +418,19 @@
       "Storage": {}
     }
   },
+  "LostswordWorldBoss": {
+    "Scheduler": {
+      "Enable": false,
+      "NextRun": "2020-01-01 00:00:00",
+      "Command": "LostswordWorldBoss",
+      "SuccessInterval": 0,
+      "FailureInterval": 120,
+      "ServerUpdate": "23:00"
+    },
+    "Storage": {
+      "Storage": {}
+    }
+  },
   "LostswordArena": {
     "Scheduler": {
       "Enable": false,
@@ -502,6 +515,32 @@
     },
     "LostswordTask": {
       "Claim": true
+    },
+    "Storage": {
+      "Storage": {}
+    }
+  },
+  "LostswordRoulette": {
+    "Scheduler": {
+      "Enable": false,
+      "NextRun": "2020-01-01 00:00:00",
+      "Command": "LostswordRoulette",
+      "SuccessInterval": 0,
+      "FailureInterval": 120,
+      "ServerUpdate": "23:00"
+    },
+    "Storage": {
+      "Storage": {}
+    }
+  },
+  "LostswordSlime": {
+    "Scheduler": {
+      "Enable": false,
+      "NextRun": "2020-01-01 00:00:00",
+      "Command": "LostswordSlime",
+      "SuccessInterval": 0,
+      "FailureInterval": 120,
+      "ServerUpdate": "23:00"
     },
     "Storage": {
       "Storage": {}
@@ -1290,6 +1329,19 @@
       "Storage": {}
     }
   },
+  "ResonanceBookMaze": {
+    "Scheduler": {
+      "Enable": false,
+      "NextRun": "2020-01-01 00:00:00",
+      "Command": "ResonanceBookMaze",
+      "SuccessInterval": 0,
+      "FailureInterval": 120,
+      "ServerUpdate": "05:00, 18:00"
+    },
+    "Storage": {
+      "Storage": {}
+    }
+  },
   "ResonancePass": {
     "Scheduler": {
       "Enable": false,
@@ -1382,6 +1434,19 @@
       "ExcludedCities": "武林源",
       "RefreshProfile": false,
       "RecycleAtWilderness": false
+    },
+    "Storage": {
+      "Storage": {}
+    }
+  },
+  "PromiliaActivity": {
+    "Scheduler": {
+      "Enable": false,
+      "NextRun": "2020-01-01 00:00:00",
+      "Command": "PromiliaActivity",
+      "SuccessInterval": 0,
+      "FailureInterval": 120,
+      "ServerUpdate": "05:00"
     },
     "Storage": {
       "Storage": {}

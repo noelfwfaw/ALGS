@@ -20,7 +20,7 @@ UPDATE_DOWNLOAD_STALL = 5 * 60
 # The percentage above the bar and the speed/size text below it change every
 # frame. This band contains only the progress bar, so pixel movement is enough
 # to detect progress without OCR or putting dynamic numbers in a template.
-UPDATE_DOWNLOAD_PROGRESS_AREA = (350, 557, 1000, 589)
+UPDATE_DOWNLOAD_PROGRESS_AREA = (350, 635, 1000, 647)
 UPDATE_DOWNLOAD_PROGRESS_DIFF = 0.10
 
 

@@ -10,6 +10,8 @@ Usage:
 import json
 import os
 
+from deploy.atomic import atomic_write
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT = {
     'zh-CN': {
@@ -44,8 +46,7 @@ def main():
         with open(path, encoding='utf-8') as f:
             data = json.load(f)
         data.setdefault('Optimization', {}).setdefault('WhenTaskQueueEmpty', {}).update(text)
-        with open(path, 'w', encoding='utf-8', newline='\n') as f:
-            f.write(json.dumps(data, ensure_ascii=False, indent=2))
+        atomic_write(path, json.dumps(data, ensure_ascii=False, indent=2))
         print(f'{lang}: Optimization.WhenTaskQueueEmpty')
 
 

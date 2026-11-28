@@ -372,19 +372,21 @@ def _clean_current_friend(ui):
             continue
         if ui.appear(assets.ISLAND_FRIEND_CHECK, offset=OFFSET):
             remaining = read_friend_clean_remaining(ui.device.image) if clicked else None
-            if has_friend_clean_cooldown(ui.device.image):
-                return 'cooldown'
             if clicked and (
                 reward_seen
                 or (before_remaining is not None and remaining is not None and remaining < before_remaining)
             ):
                 return 'cleaned'
+            if has_friend_clean_cooldown(ui.device.image):
+                return 'cooldown'
             if not clicked and ui.appear_then_click(assets.ISLAND_FRIEND_CLEAN, offset=OFFSET, interval=2):
                 clicked = True
                 settle.reset()
                 continue
             if settle.reached():
                 break
+    if clicked and reward_seen:
+        return 'cleaned'
     if has_friend_clean_cooldown(ui.device.image):
         return 'cooldown'
     return 'unknown' if clicked else 'none'
@@ -472,6 +474,7 @@ def _run_friend_fight_phase(ui, allow_clean, arrest=False):
 def _run_friend_clean_phase(ui):
     """Visit each broom-marked friend once until a clean is positively confirmed."""
     attempted_rows = set()
+    cleaned_count = 0
     for _ in range(30):
         row = _open_friend_and_visit_first(
             ui, assets.ISLAND_FRIEND_SORT_CLEAN, require_clean=True,
@@ -480,34 +483,55 @@ def _run_friend_clean_phase(ui):
         if row is False or row is None:
             logger.info('好友列表无更多可清扫候选，结束好友清扫')
             break
-        attempted_rows.add(row)
         res = _clean_current_friend(ui)
         if res == 'garbage_full':
+            cleaned_count = max(cleaned_count, 1)
             break
-        if res == 'cleaned' and has_friend_clean_coin(ui.device.image) and not has_friend_clean_cooldown(ui.device.image):
-            attempted_rows.discard(row)
+        if res in ('cleaned', 'unknown'):
+            cleaned_count += 1
+        if res == 'cleaned':
+            if has_friend_clean_coin(ui.device.image) and not has_friend_clean_cooldown(ui.device.image):
+                # The same friend still has garbage; the 清扫 sort keeps it on top.
+                attempted_rows.discard(row)
+            elif has_friend_clean_cooldown(ui.device.image):
+                # The friend stays in the list on cooldown, so its row is still valid.
+                attempted_rows.add(row)
+            else:
+                # A cleaned friend drops out of the 清扫 sort and every row below
+                # moves up; stale row ids would skip a shifted friend, so rescan.
+                attempted_rows.clear()
+        else:
+            attempted_rows.add(row)
+    return cleaned_count
 
 
 def _exit_friend_island(ui):
-    """Return from friend island back to own beach (`ISLAND_BEACH_CHECK`)."""
+    """Return from friend island back to own beach (`ISLAND_BEACH_CHECK`), stopping cleanly if exited further."""
     for _ in ui.loop(timeout=20):
         if _dismiss_clean_popup(ui):
             continue
         if ui.appear(assets.ISLAND_FRIEND_LIST, offset=OFFSET):
             ui.device.click(_box_button((860, 360, 940, 420), 'FRIEND_DRAWER_CLOSE'))
             continue
-        if ui.appear(assets.ISLAND_BEACH_CHECK, offset=OFFSET):
+        if any(
+            ui.appear(btn, offset=OFFSET)
+            for btn in (assets.ISLAND_BEACH_CHECK, assets.ISLAND_HUB_CHECK, assets.TERMINAL_CHECK, assets.MAIN_CHECK)
+        ):
             return
-        if ui.appear_then_click(assets.OP_BACK, offset=OFFSET, interval=2):
-            continue
+        if ui.appear(assets.ISLAND_FRIEND_CHECK, offset=OFFSET):
+            ui.appear_then_click(assets.OP_BACK, offset=OFFSET, interval=2)
     raise GameStuckError('Did not return from friend island to own beach')
 
 
 def run_island_friends(ui, fight=True, clean=True, arrest=False):
     """Perform friend island monster combat and garbage cleaning."""
     garbage_full = False
+    cleaned_count = 0
     if fight:
         garbage_full = _run_friend_fight_phase(ui, allow_clean=clean, arrest=arrest)
+        if clean and garbage_full:
+            cleaned_count = 1
     if clean and not garbage_full:
-        _run_friend_clean_phase(ui)
+        cleaned_count = _run_friend_clean_phase(ui)
     _exit_friend_island(ui)
+    return cleaned_count

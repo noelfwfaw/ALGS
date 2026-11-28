@@ -32,7 +32,7 @@ finally:
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SHOTS = ROOT / 'screenshots' / 'promilia'
+SHOTS = ROOT / 'dev_tools' / 'fixtures' / 'promilia'
 ASSETS = (UPDATE_NOTICE_TITLE, UPDATE_NOTICE_EXIT, UPDATE_NOTICE_CONFIRM,
           UPDATE_RESOURCE_CHECK, UPDATE_DOWNLOADING, UPDATE_BACKGROUND_DOWNLOAD,
           ACTIVITY_ENTRY, ACTIVITY_CLOSE, ACTIVITY_DAILY_ACTIVE,

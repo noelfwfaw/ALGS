@@ -96,11 +96,40 @@ def record_trade_profit(config_name, profit, from_city='', to_city='', estimated
         'total': int(day_entry.get('total', 0)) + val,
         'count': int(day_entry.get('count', 0)) + 1,
         'trades': trades,
+        'restock_events': list(day_entry.get('restock_events') or []),
     }
     days[day_key] = updated
     store[key] = {'days': days}
     _write_profit_store(store, path)
     return updated
+
+
+def record_restock_usage(config_name, used, from_city='', to_city='', path=PROFIT_LOG_PATH, now=None):
+    """Record confirmed book consumption when no sell trade will carry it."""
+    used = int(used)
+    if used <= 0:
+        return None
+    cur = now or datetime.now()
+    key = str(config_name or 'default')
+    day_key = profit_day_key(cur)
+    store = _read_profit_store(path)
+    inst = store.get(key)
+    days = _prune_old_days(inst.get('days') if isinstance(inst, dict) else {}, now=cur)
+    day_entry = days.get(day_key)
+    if not isinstance(day_entry, dict):
+        day_entry = {'total': 0, 'count': 0, 'trades': []}
+    events = list(day_entry.get('restock_events') or [])
+    events.append({
+        'time': cur.strftime('%H:%M:%S'),
+        'from': str(from_city or ''),
+        'to': str(to_city or ''),
+        'used': used,
+    })
+    day_entry['restock_events'] = events
+    days[day_key] = day_entry
+    store[key] = {'days': days}
+    _write_profit_store(store, path)
+    return day_entry
 
 
 def load_profit_days(config_name, path=PROFIT_LOG_PATH):
@@ -129,7 +158,7 @@ def format_delta_html(text, color):
     return f'<span style="color: {color}; font-weight: 600;">{html.escape(text)}</span>'
 
 
-def summarize_restock_usage(trades):
+def summarize_restock_usage(trades, restock_events=()):
     """Summarize known actual restock-book usage without treating missing values as zero."""
     total = 0
     known = 0
@@ -143,6 +172,11 @@ def summarize_restock_usage(trades):
         else:
             total += int(used)
             known += 1
+    for event in restock_events:
+        if not isinstance(event, dict):
+            continue
+        total += int(event.get('used', 0))
+        known += 1
     text = '—' if missing and not known else f'{total:,}'
     if missing and known:
         text += f'（仅已记录，缺 {missing} 笔）'
@@ -203,6 +237,11 @@ def summarize_profit_history(config_name, path=PROFIT_LOG_PATH, now=None, days_l
     avg_day_30d = round(total_30d / active_days) if active_days > 0 else 0
     best_row = max(daily_rows, key=lambda r: r['total'], default=None)
     trades_30d = [trade for day in days.values() if isinstance(day, dict) for trade in (day.get('trades') or [])]
+    today_restock_events = list(today_entry.get('restock_events') or []) if isinstance(today_entry, dict) else []
+    restock_events_30d = [
+        event for day in days.values() if isinstance(day, dict)
+        for event in (day.get('restock_events') or [])
+    ]
 
     overview_line = ''
     if today_count > 0:
@@ -224,8 +263,8 @@ def summarize_profit_history(config_name, path=PROFIT_LOG_PATH, now=None, days_l
         'active_days': active_days,
         'avg_day_30d': avg_day_30d,
         'best_day': (best_row['date'], best_row['total']) if best_row else None,
-        'today_restock': summarize_restock_usage(today_trades),
-        'restock_30d': summarize_restock_usage(trades_30d),
+        'today_restock': summarize_restock_usage(today_trades, today_restock_events),
+        'restock_30d': summarize_restock_usage(trades_30d, restock_events_30d),
         'daily_rows': daily_rows,
         'overview_line': overview_line,
     }

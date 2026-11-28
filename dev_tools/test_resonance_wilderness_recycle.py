@@ -217,10 +217,9 @@ class TestWildernessRecycleFlow(unittest.TestCase):
             self.assertFalse(task.recycle_wilderness_garbage())
         self.assertEqual(task.device.click.call_args_list.count(call(wilderness_recycle.RECYCLE_ALL)), 1)
 
-    def test_unrecognized_screen_raises_instead_of_blindly_navigating(self):
+    def test_unrecognized_screen_returns_false_instead_of_killing_the_scheduler(self):
         task = self.make_task(initial='unknown', loop_count=1)
-        with self.assertRaises(wilderness_recycle.GamePageUnknownError):
-            task.recycle_wilderness_garbage()
+        self.assertFalse(task.recycle_wilderness_garbage())
         task.device.click.assert_not_called()
         task.appear_then_click.assert_not_called()
 

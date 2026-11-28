@@ -357,9 +357,16 @@ def precheck_resonance_market(config, profile_path=PROFILE_CACHE_PATH, status_pa
     The cached profile is an estimate, not a permit: a missing or partial
     profile still runs the real market check, with the same defaults the WebUI
     estimates with. Only an unreadable price list or an undecidable index
-    defers the trade.
+    defers the trade. When the overflow protection is enabled, fatigue (which
+    is only readable in game) may still authorize the leg, so the offline
+    precheck never defers it.
     """
     if not resonance_market_wait_required(config):
+        return None
+    if bool(getattr(config, 'ResonanceTrade_MarketOverflowProtect', True)):
+        # Fatigue is only readable with the game running, so the in-game gate may
+        # still let a low market through to avoid an overflow. Never defer offline.
+        logger.info('防疲劳溢出保护已开启，跳过离线行情预检，交给实时疲劳门控')
         return None
     wait_minutes = max(5, int(getattr(config, 'ResonanceTrade_MarketWaitMinutes', 30) or 30))
     next_check = (datetime.now() + timedelta(minutes=wait_minutes)).replace(microsecond=0)

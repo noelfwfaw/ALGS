@@ -120,6 +120,9 @@ class Device(Screenshot, Control, AppControl):
         """
         if not IS_WINDOWS or self.is_over_http or not self.is_emulator:
             return False
+        if not self.emulator_instance_matches_config():
+            logger.warning('Emulator instance does not match the configured target')
+            return False
 
         from module.device.platform.emulator_windows import Emulator
         instance = self.emulator_instance

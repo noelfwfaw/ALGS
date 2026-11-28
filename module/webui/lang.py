@@ -108,6 +108,12 @@ def reload():
     """
     global dic_lang
     with _reload_lock:
+        # Snapshot before reading: a rewrite during _load() must stay visible to
+        # the next stale check instead of being marked as already loaded.
+        loaded_at = {
+            lang: max(_mtime(path) for path in _i18n_files(lang))
+            for lang in LANGUAGES
+        }
         loaded = {}
         for lang in LANGUAGES:
             loaded[lang] = _load(lang)
@@ -119,8 +125,7 @@ def reload():
         # Rebind instead of clearing in place: a thread reading `dic_lang` sees
         # either the old or the new table, never a half-filled one.
         dic_lang = loaded
-        for lang in LANGUAGES:
-            _loaded_at[lang] = max(_mtime(path) for path in _i18n_files(lang))
+        _loaded_at.update(loaded_at)
 
 
 def _reload_if_stale(lang):

@@ -243,6 +243,9 @@ class ResonanceTrade(ResonanceMapNav):
                     self.appear_then_click(assets.TRADE_RESTOCK_MINUS, offset=OFFSET, interval=0.8)
         raise GameStuckError('Resonance restock quantity adjustment timed out')
 
+    def _on_restock_used(self):
+        """Hook called after each confirmed restock batch."""
+
     def use_restock_books(self, count):
         """Use up to `count` restock books in batches of at most 10."""
         remaining = max(0, int(count))
@@ -255,6 +258,8 @@ class ResonanceTrade(ResonanceMapNav):
             if used <= 0:
                 return used_total
             used_total += used
+            self._last_restock_used = getattr(self, '_last_restock_used', 0) + used
+            self._on_restock_used()
             remaining -= used
         return used_total
 
@@ -460,9 +465,15 @@ class ResonanceTrade(ResonanceMapNav):
             restock_books = plan_or_items.get('restock', 0)
         restock_books = restock_books or 0
         self._last_restock_used = 0
+        self._last_restock_owned = None
+        self._last_buy_cargo_full = False
 
         self.enter_exchange(page_resonance_trade_buy)
         self.ensure_max_mode(page_resonance_trade_buy)
+        if self.cargo_remaining() == 0:
+            self._last_buy_cargo_full = True
+            logger.warning('货舱已满，跳过使用进货书与买货')
+            return False
         if restock_books > 0:
             self._last_restock_used = self.use_restock_books(restock_books)
         self._select_buy_targets(set(full_names))

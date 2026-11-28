@@ -67,10 +67,14 @@ OCR_CRAFT_COUNT = (1015, 195, 1115, 280)
 OCR_BLACKBOX_OWN = (128, 380, 158, 410)
 # Numerator only: the old windows were shifted and included `/40`, turning
 # the real 460/40 and 38/40 HUD values into 0 or impossible stock jumps.
+# Measured on the 制作素材 list page (screenshots/crosscore/MuMu-20261128-194236-238.png):
+# 压电 344/40 reads 344 from x=530-585, y=630-660.
 OCR_PIEZO_HELD = (530, 630, 585, 660)
-# Three-digit numerator ends at x=730; `/40` starts at x=734.
-# shortcut: no archived true three-digit fused stock; verify if the UI scale changes.
-OCR_FUSED_HELD = (692, 630, 732, 660)
+# The old (692, 630, 732, 660) was measured on the craft dialog, but
+# craft_missing() reads the 制作素材 list page, where the same cell sits at
+# y=640-670 and the numerator ends at x~671; the old window read 0 while the
+# real frame shows 21/40. Left edge leaves room for a three-digit numerator.
+OCR_FUSED_HELD = (630, 640, 680, 670)
 
 # Order-card geometry, relative to the top-left of `ORDER_BUILD`'s template
 # (which is the order card's reward icon, padded by 6 px). Measured on
@@ -696,6 +700,7 @@ class CrosscoreBase(CrosscoreUI):
         if not self.wait_until_appear(ORDER_NEXT, offset=(20, 20), timeout=10, settle=2):
             logger.warning('The friend order library did not open')
             return
+        self.wait_until_still(area=ORDER_GRID, timeout=3)
 
         unchanged = 0
         for _ in self.loop(timeout=300):
@@ -727,6 +732,7 @@ class CrosscoreBase(CrosscoreUI):
                 # alone returned during a pause in the slide, and the arrow was
                 # then read as absent while the page was still being replaced.
                 self.wait_until_appear(ORDER_NEXT, offset=(20, 20), timeout=5, settle=2)
+                self.wait_until_still(area=ORDER_GRID, timeout=3)
                 after = crop(self.device.image, ORDER_GRID)
                 if before.shape == after.shape and image_diff(before, after) < 1:
                     unchanged += 1
@@ -775,6 +781,9 @@ class CrosscoreBase(CrosscoreUI):
                 self.device.click(ORDER_VISIT)
                 continue
             if self.appear(ORDER_NEXT, offset=(20, 20)) or self.appear(ORDER_FRIEND, offset=(20, 20)):
+                # The navigation buttons can appear before the cards have slid
+                # into place; scanning the fade reports an empty library.
+                self.wait_until_still(area=ORDER_GRID, timeout=3)
                 return True
 
         logger.warning('Cannot get back to the order library')
@@ -790,8 +799,9 @@ class CrosscoreBase(CrosscoreUI):
 
         Returns:
             str: `'ok'` when the library returned with enough stock, `'short'`
-                when raw materials or output fell short so later lacked orders
-                should skip crafting, or `'abort'` if the craft UI got stuck.
+                when raw materials failed so later lacked orders should skip
+                crafting, `'retry'` when only the black-box output fell short,
+                or `'abort'` if the craft UI got stuck.
         """
         need = getattr(self, 'pending_need', 0) or BLACKBOX_PER_ORDER
         # The craft page's cube carries the recipe output, so stock is read on
@@ -841,7 +851,12 @@ class CrosscoreBase(CrosscoreUI):
                 stock=(OCR_FUSED_HELD, 'FUSED', fused_need, fused))
         # The black box stock is on the order library, not on the craft page,
         # so this one still batches on the dialog amount (usually one batch).
-        blackbox_ok = self.craft_item(CRAFT_BLACKBOX, missing)
+        # Raw material failure means the black box batch cannot finish; crafting
+        # it anyway spent the remaining stock for nothing (2026-11-28 真机).
+        if piezo_ok and fused_ok:
+            blackbox_ok = self.craft_item(CRAFT_BLACKBOX, missing)
+        else:
+            blackbox_ok = False
 
         if not self.craft_back():
             return 'abort'
@@ -849,11 +864,13 @@ class CrosscoreBase(CrosscoreUI):
             return 'short'
         held_after = self.read_number(OCR_BLACKBOX_OWN, (240, 240, 240), 150, 'BLACKBOX')
         if held_after < need:
-            logger.warning(f'Black boxes still short after crafting: {held_after}/{need}')
-            return 'short'
+            logger.warning(f'Black boxes still short after crafting: {held_after}/{need}, '
+                           'retry within the remaining craft budget')
+            return 'retry'
         return 'ok'
 
-    def read_craft_stock(self, area, name, baseline=None, max_gain=CRAFT_MAX_PER_BATCH):
+    def read_craft_stock(self, area, name, baseline=None, max_gain=CRAFT_MAX_PER_BATCH,
+                         min_gain=0):
         """
         Read a craft stock value, rejecting single-frame OCR jumps.
 
@@ -864,6 +881,10 @@ class CrosscoreBase(CrosscoreUI):
             max_gain (int): Largest credible increase since `baseline`. A
                 successful batch is at most 99, so a 99 -> 1984 jump is not
                 evidence that the order is complete.
+            min_gain (int): Smallest credible increase since `baseline`. After
+                a successful batch the page can still show the old amount for
+                a frame or two; an unchanged / zero read is stale, not
+                evidence that the batch made nothing.
 
         Returns:
             int | None: A repeated or bounded reading, None when the frames
@@ -879,8 +900,24 @@ class CrosscoreBase(CrosscoreUI):
                 if values.count(value) >= 2:
                     return value
         else:
-            plausible = [value for value in values
-                         if baseline <= value <= baseline + max_gain]
+            low = baseline + min_gain
+            high = baseline + max_gain
+            corrected_values = []
+            for value in values:
+                corrected = value
+                if value > high:
+                    # Real frames can gain one hundreds digit (471 + 99 read as
+                    # 670). Correct only when subtracting 100 fits the confirmed
+                    # batch bound. Low readings are retried as a bad baseline,
+                    # never inflated: real 620 must not become a fake 720.
+                    candidate = value - 100
+                    if low <= candidate <= high:
+                        corrected = candidate
+                corrected_values.append(corrected)
+            if corrected_values != values:
+                logger.info(f'{name} corrected hundreds OCR slip {values} -> '
+                            f'{corrected_values}')
+            plausible = [value for value in corrected_values if low <= value <= high]
             if len(plausible) >= 2:
                 for value in set(plausible):
                     if plausible.count(value) >= 2:
@@ -888,10 +925,10 @@ class CrosscoreBase(CrosscoreUI):
                 # One stale frame and one fresh frame can differ while both
                 # remain inside the batch bound. Trust the larger value only
                 # when it is also the latest frame, never a lone high outlier.
-                if values[-1] in plausible and values[-1] == max(plausible):
-                    return values[-1]
+                if corrected_values[-1] in plausible and corrected_values[-1] == max(plausible):
+                    return corrected_values[-1]
         logger.warning(f'{name} stock readings {values}, baseline {baseline}, '
-                       f'max gain {max_gain}, OCR unreliable')
+                       f'gain {min_gain}..{max_gain}, OCR unreliable')
         return None
 
     def craft_item(self, entry, count, stock=None):
@@ -912,7 +949,8 @@ class CrosscoreBase(CrosscoreUI):
           99。拆批后每批走完整的「设数量 → 确认 → 结算 → 关框」。
         ❗对话框里的份数读回值**不能拿来驱动材料拆批**（hard rule 165）：有
           `stock` 时每批回到制作素材页复读持有量，达标即停；读回值只用于确认
-          本次提交的份数合理，不把中间材料产量记在数量框 OCR 上。
+          本次提交的份数合理，不把中间材料产量记在数量框 OCR 上。增量窗口
+           持续失败时有界重读，稳定真实库存可替换错误基线，旧 0 不信任。
         ❗库存跳变或回读 0 只安全停止，绝不把缺口放大（R11）。
         """
         if count <= 0:
@@ -922,6 +960,7 @@ class CrosscoreBase(CrosscoreUI):
         batch_index = 0
         last_held = None
         last_batch = 0
+        crafted_once = False
         while left > 0:
             batch_index += 1
             # 材料见底时游戏每批只肯做一点，别无限循环点空按钮。
@@ -936,15 +975,43 @@ class CrosscoreBase(CrosscoreUI):
                 if not self.wait_until_appear(entry, offset=(20, 20), timeout=5):
                     logger.warning(f'{entry.name} is not on the craft page, stop')
                     return False
-                held = self.read_craft_stock(
-                    area, name, baseline=baseline if last_held is None else last_held,
-                    max_gain=0 if last_held is None else last_batch)
+                held = None
+                for _ in range(3):
+                    held = self.read_craft_stock(
+                        area, name,
+                        baseline=baseline if last_held is None else last_held,
+                        # Before the first batch the stock must still equal the
+                        # baseline; afterwards it must have grown. A stale old
+                        # value (often the trusted 0 of an empty stock) is not
+                        # evidence that the batch made nothing.
+                        max_gain=last_batch if (last_held is not None or crafted_once) else 0,
+                        min_gain=1 if crafted_once else 0)
+                    if held is not None:
+                        break
+                recovered_baseline = False
                 if held is None:
-                    return False
+                    # The baseline itself can be the bad read (49 -> 68 while
+                    # the page really held 677). Re-read without the gain window
+                    # and replace it only with a stable, non-zero value inside
+                    # baseline + remaining gap + 100; 1984-style jumps fail.
+                    stable_stock = self.read_craft_stock(area, name, baseline=None)
+                    trusted_baseline = last_held if last_held is not None else baseline
+                    max_recovered_stock = trusted_baseline + left + 100
+                    if (stable_stock is not None and stable_stock > 0
+                            and stable_stock != trusted_baseline
+                            and stable_stock <= max_recovered_stock):
+                        logger.warning(f'{name} baseline {trusted_baseline} unreliable, '
+                                       f'use stable stock {stable_stock}')
+                        held = stable_stock
+                        recovered_baseline = True
+                    else:
+                        logger.warning(f'{name} stock stayed outside the batch window '
+                                       'after 3 OCR retries, stop')
+                        return False
                 if held >= need:
                     logger.info(f'{name} stock {held}/{need}, stop crafting')
                     return True
-                if last_held is not None and held <= last_held:
+                if not recovered_baseline and last_held is not None and held <= last_held:
                     logger.warning(f'{name} stock did not grow ({last_held} -> {held}), stop')
                     return False
                 last_held = held
@@ -956,6 +1023,7 @@ class CrosscoreBase(CrosscoreUI):
             if crafted <= 0:
                 logger.warning(f'Craft batch {batch_index} made nothing, stop ({left} left)')
                 return False
+            crafted_once = True
             last_batch = target
             if stock is None:
                 left -= min(crafted, target)

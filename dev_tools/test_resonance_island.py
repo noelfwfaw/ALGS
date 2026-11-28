@@ -790,7 +790,29 @@ class TestResonanceIsland(unittest.TestCase):
              patch('module.resonance.island_friends._clean_current_friend',
                    side_effect=['unknown', 'cleaned']):
             _run_friend_clean_phase(task)
-        self.assertEqual(seen_rows, [set(), {1}, {1, 3}])
+        # `unknown` keeps the row skipped, a confirmed clean re-sorts the list and
+        # clears every remembered row before the next scan.
+        self.assertEqual(seen_rows, [set(), {1}, set()])
+
+    def test_friend_clean_rescans_after_confirmed_clean_reorders_the_list(self):
+        """A confirmed clean drops the row out of the 清扫 sort, so stale row ids must be forgotten."""
+        from module.resonance.island_friends import _run_friend_clean_phase
+
+        task = _new_island_task()
+        task.device.image = _make_friend_island()
+        seen_rows = []
+
+        def open_friend(*args, **kwargs):
+            seen_rows.append(set(kwargs['skip_rows']))
+            return [1, 2, False][len(seen_rows) - 1]
+
+        with patch('module.resonance.island_friends._open_friend_and_visit_first',
+                   side_effect=open_friend), \
+             patch('module.resonance.island_friends._clean_current_friend',
+                   side_effect=['cleaned', 'cleaned']):
+            self.assertEqual(_run_friend_clean_phase(task), 2)
+
+        self.assertEqual(seen_rows, [set(), set(), set()])
 
     def test_friend_fight_arrest_flow_and_fallbacks(self):
         from module.resonance import assets
@@ -1010,21 +1032,93 @@ class TestResonanceIsland(unittest.TestCase):
         task.run_promotion = Mock()
         task.collect_daily_income = Mock()
 
-        with patch('module.resonance.island.load_garbage_clean_record') as load_record, \
+        is_cleaned_today = Mock(return_value=True)
+        with patch('module.resonance.island.load_garbage_clean_record',
+                   return_value=(is_cleaned_today, Mock())) as load_record, \
              patch('module.resonance.island.run_beach_volleyball') as m_vb, \
              patch('module.resonance.island.run_island_friends') as m_fr:
             task.run()
 
         task.clean_train_garbage.assert_not_called()
-        load_record.assert_not_called()
+        load_record.assert_called_once_with()
+        is_cleaned_today.assert_called_once_with('island_test')
         # The rest of the island routine still runs.
         task.goto_island_hub.assert_called_once()
         task.run_promotion.assert_called_once()
         m_vb.assert_called_once_with(task)
         task.collect_daily_income.assert_called_once()
-        m_fr.assert_called_once_with(task, fight=True, clean=True, arrest=False)
+        m_fr.assert_called_once_with(task, fight=True, clean=False, arrest=False)
         task.ui_goto_main.assert_called_once()
         task.config.task_delay.assert_called_once_with(server_update=True)
+
+        # When only friend_clean is enabled while the free pass already ran, island hub is not entered
+        task_only_clean = _new_island_task(
+            recycle_at_wilderness=True,
+            promo_type='none',
+            play_vb=False,
+            collect_income=False,
+            friend_fight=False,
+            friend_clean=True,
+        )
+        task_only_clean.goto_island_hub = Mock()
+        with patch('module.resonance.island.load_garbage_clean_record',
+                   return_value=(Mock(return_value=True), Mock())), \
+             patch('module.resonance.island.run_island_friends') as m_fr_skip:
+            task_only_clean.run()
+        task_only_clean.goto_island_hub.assert_not_called()
+        m_fr_skip.assert_not_called()
+
+    def test_island_paid_clean_runs_when_wilderness_on_but_free_pass_did_not_run(self):
+        task = _new_island_task(
+            recycle_at_wilderness=True,
+            promo_type='none',
+            play_vb=False,
+            collect_income=False,
+            friend_fight=False,
+            friend_clean=True,
+        )
+        task.clean_train_garbage = Mock()
+        task.goto_island_hub = Mock()
+        is_cleaned_today = Mock(return_value=False)
+        mark_cleaned = Mock()
+
+        with patch('module.resonance.island.load_garbage_clean_record',
+                   return_value=(is_cleaned_today, mark_cleaned)), \
+             patch('module.resonance.island.run_island_friends') as m_fr:
+            task.run()
+
+        task.clean_train_garbage.assert_called_once()
+        mark_cleaned.assert_called_once_with('island_test')
+        self.assertGreaterEqual(is_cleaned_today.call_count, 2)
+        task.goto_island_hub.assert_called_once()
+        m_fr.assert_called_once_with(task, fight=False, clean=True, arrest=False)
+        task.ui_goto_main.assert_called_once()
+        task.config.task_delay.assert_called_once_with(server_update=True)
+
+    def test_clean_friend_islands_only_and_return_counts(self):
+        from module.resonance.island_friends import _run_friend_clean_phase
+        from module.resonance.page import page_resonance_island_beach
+
+        task = _new_island_task(recycle_at_wilderness=True)
+        task.goto_island_hub = Mock()
+        with patch('module.resonance.island.run_island_friends', return_value=2) as m_fr:
+            self.assertEqual(task.clean_friend_islands_only(), 2)
+        task.goto_island_hub.assert_called_once_with()
+        task.ui_ensure.assert_called_once_with(page_resonance_island_beach, skip_first_screenshot=False)
+        m_fr.assert_called_once_with(task, fight=False, clean=True, arrest=False)
+        task.ui_goto_main.assert_called_once_with()
+
+        cd_task = _new_island_task()
+        cd_task.device.image = _make_friend_island()
+        with patch('module.resonance.island_friends._open_friend_and_visit_first', side_effect=[0, False]), \
+             patch('module.resonance.island_friends._clean_current_friend', return_value='cooldown'):
+            self.assertEqual(_run_friend_clean_phase(cd_task), 0)
+
+        full_task = _new_island_task()
+        full_task.device.image = _make_friend_island()
+        with patch('module.resonance.island_friends._open_friend_and_visit_first', return_value=0), \
+             patch('module.resonance.island_friends._clean_current_friend', return_value='garbage_full'):
+            self.assertEqual(_run_friend_clean_phase(full_task), 1)
 
     def test_island_paid_clean_skipped_when_already_cleaned_today(self):
         task = _new_island_task(
@@ -1094,3 +1188,79 @@ class TestResonanceIsland(unittest.TestCase):
         task.device.click.assert_not_called()
         mark_cleaned.assert_called_once_with('island_test')
         task.config.task_delay.assert_called_once_with(server_update=True)
+
+    def test_exit_friend_island_guards_and_button_failed_match_preserves_offset(self):
+        from module.resonance import assets
+        from module.resonance.island_friends import _exit_friend_island
+
+        # 1) Exits immediately if already on main / hub / beach without clicking OP_BACK
+        for landed in (assets.MAIN_CHECK, assets.ISLAND_HUB_CHECK, assets.ISLAND_BEACH_CHECK):
+            task = _new_island_task()
+            task.device.image = _blank_with(landed)
+            _exit_friend_island(task)
+            task.device.click.assert_not_called()
+
+        # 2) Transition frames lacking ISLAND_FRIEND_CHECK must not blindly click OP_BACK
+        transition = _blank_with(assets.OP_BACK)
+        beach = _blank_with(assets.ISLAND_BEACH_CHECK)
+        t_trans = _new_island_task()
+        t_trans.device.image = transition
+        frames = iter([transition, beach])
+        t_trans.device.screenshot.side_effect = lambda: setattr(t_trans.device, 'image', next(frames))
+        with patch('module.base.timer.time', side_effect=count(100, 2.5)):
+            _exit_friend_island(t_trans)
+        t_trans.device.click.assert_not_called()
+
+        # 3) Failed Button.match / match_luma must not mutate button.button offset
+        orig_btn = assets.MAIN_TERMINAL.button
+        noise = np.zeros((720, 1280, 3), dtype=np.uint8)
+        noise[350:470, 1115:1275] = np.random.RandomState(42).randint(0, 255, (120, 160, 3), dtype=np.uint8)
+        self.assertFalse(assets.MAIN_TERMINAL.match(noise, offset=(30, 30)))
+        self.assertEqual(assets.MAIN_TERMINAL.button, orig_btn)
+        self.assertFalse(assets.MAIN_TERMINAL.match_luma(noise, offset=(30, 30)))
+        self.assertEqual(assets.MAIN_TERMINAL.button, orig_btn)
+
+    def test_friend_clean_returns_cleaned_when_cooldown_appears_after_clean(self):
+        from module.resonance import assets
+        from module.resonance.island_friends import (
+            _clean_current_friend, _run_friend_clean_phase, has_friend_clean_cooldown,
+        )
+
+        # Case 1: Reward popup + pink cooldown badge + remaining drop (2 -> 1) -> 'cleaned'
+        ready = _make_friend_island(with_coin=True)
+        reward_popup = _blank_with(assets.ISLAND_FRIEND_CLEAN_RESULT)
+        cooled = _make_friend_island(with_coin=False)
+        cooled[65:88, 1030:1085] = (230, 120, 140)
+        self.assertTrue(has_friend_clean_cooldown(cooled))
+
+        task = _new_island_task()
+        task.device.image = ready
+        frames = iter([reward_popup, cooled])
+        task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
+        with patch('module.resonance.island_friends.read_friend_clean_remaining', side_effect=[2, 1]), \
+             patch('module.base.timer.time', side_effect=count(100, 0.5)):
+            self.assertEqual(_clean_current_friend(task), 'cleaned')
+
+        # Case 2: Popup dismissed fast (reward_seen=False) while cooldown badge + drop (2 -> 1) -> 'cleaned'
+        task_fast = _new_island_task()
+        task_fast.device.image = ready
+        fast_frames = iter([cooled])
+        task_fast.device.screenshot.side_effect = lambda: setattr(task_fast.device, 'image', next(fast_frames))
+        with patch('module.resonance.island_friends.read_friend_clean_remaining', side_effect=[2, 1]), \
+             patch('module.base.timer.time', side_effect=count(100, 0.5)):
+            self.assertEqual(_clean_current_friend(task_fast), 'cleaned')
+
+        # Case 3: _run_friend_clean_phase returns 1 and adds cooled row to skip_rows so it isn't clicked twice
+        phase_task = _new_island_task()
+        phase_task.device.image = cooled
+        seen_rows = []
+
+        def open_friend(*args, **kwargs):
+            seen_rows.append(set(kwargs['skip_rows']))
+            return 3 if len(seen_rows) == 1 else False
+
+        with patch('module.resonance.island_friends._open_friend_and_visit_first', side_effect=open_friend), \
+             patch('module.resonance.island_friends._clean_current_friend', return_value='cleaned'):
+            cleaned_count = _run_friend_clean_phase(phase_task)
+        self.assertEqual(cleaned_count, 1)
+        self.assertEqual(seen_rows, [set(), {3}])

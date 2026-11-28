@@ -727,6 +727,26 @@ class TestResonancePreparation(unittest.TestCase):
         )
         self.assertLessEqual(len(feed.clicks), 10, 'the claim loop must stay bounded')
 
+    def test_weekly_reward_loop_exhaustion_reports_unfinished(self):
+        """A loop that runs out of frames while a node is still claimable must fail."""
+        from module.exception import GameStuckError
+
+        task = _new_task(purple=False, rainbow=False, white=False, red=False)
+        task.device.image = _make_prep_screen(with_badge=True)
+        task._open_weekly_reward_modal = Mock(return_value=True)
+        task._close_weekly_reward_modal = Mock()
+        task.handle_reward_popup = Mock(return_value=False)
+        task.appear = Mock(return_value=True)
+        task._click_milestone_and_wait = Mock(return_value=True)
+        task.loop = Mock(return_value=iter([None, None]))
+        button = Mock(button=(539, 226, 648, 334))
+
+        with patch('module.resonance.preparation.find_weekly_milestone_buttons', return_value=[button]):
+            with self.assertRaises(GameStuckError):
+                task.claim_weekly_rewards()
+
+        task._close_weekly_reward_modal.assert_called_once_with()
+
     def test_weekly_reward_without_claimable_node_stays_bounded(self):
         """Only claimed and locked nodes: nothing may be claimed and the loop must terminate."""
         from module.resonance import assets

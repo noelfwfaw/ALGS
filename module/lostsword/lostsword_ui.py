@@ -37,6 +37,7 @@ class LostswordUI(BattleNav, LobbyHide, EventPassPopup, OfferPopup, SignIn, UI):
     pages = (page_treasure_quick, page_boss_dialog, page_boss_ticket,
              page_mail, page_treasure, page_task, page_shop_dialog, page_shop,
              page_dungeon_dialog, page_dungeon,
+             page_lostsword_world_boss_sortie, page_lostsword_world_boss,
              page_avalon_sortie, page_avalon_status, page_avalon,
              page_star, page_copy_stage,
              page_boss,
@@ -45,10 +46,14 @@ class LostswordUI(BattleNav, LobbyHide, EventPassPopup, OfferPopup, SignIn, UI):
              page_event_start, page_event_stage, page_event,
              page_maze, page_talk, page_affection, page_character_detail,
              page_character,
-             page_battle, page_guild_donate, page_guild, page_menu,
+             page_battle, page_guild_donate, page_guild,
+             page_slime_bet_confirm, page_slime_bet, page_slime_result,
+             page_slime_exit_confirm, page_slime_race,
+             page_lostsword_roulette, page_lostsword_activity,
+             page_village_menu, page_menu,
              page_pass, page_round,
              page_summon_confirm, page_summon_result, page_summon,
-             page_main)
+             page_village, page_main)
 
     # 连续多少帧看不到才算"真的消失"：淡出动画期间元素已经不再匹配，但还在吃点击。
     SETTLE_FRAMES = 3

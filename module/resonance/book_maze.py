@@ -1,0 +1,345 @@
+"""Limited-time roguelike event 书林迷津 for 雷索纳斯."""
+
+import cv2
+import numpy as np
+
+from module.base.button import Button
+from module.base.timer import Timer
+from module.base.utils import load_image
+from module.exception import GameStuckError
+from module.logger import logger
+from module.resonance import assets
+from module.resonance.page import page_resonance_activity
+from module.resonance.resonance_ui import ResonanceUI
+
+
+OFFSET = (5, 5)
+SIDEBAR_ROI = (20, 115, 210, 550)
+MAZE_NODE_ROI = (220, 110, 1040, 340)
+MAZE_MAP_BRIGHT_AREA = (42, 110, 148, 215)
+EVENT_RIBBON_ROI = (720, 420, 1160, 640)
+BLANK_TAP_BOX = (600, 660, 680, 700)
+CLEAR_RECORD_BOX = (80, 320, 160, 400)
+CARD_3_FIRST_BOX = (160, 260, 320, 460)
+CARD_10_FIRST_BOX = (90, 240, 210, 400)
+LANTERN_FIRST_BOX = (490, 300, 590, 430)
+FALLBACK_NODE_BOX = (600, 220, 680, 300)
+
+
+def _box_button(box, name):
+    return Button(area=box, color=(), button=box, name=name)
+
+
+def find_book_maze_tab(image, threshold=0.80):
+    """Locate 书林迷津 in the left activity banner list and return its center `(x, y)` or None."""
+    x1, y1, x2, y2 = SIDEBAR_ROI
+    roi = image[y1:y2, x1:x2]
+    tpl = load_image(assets.TEMPLATE_BOOK_MAZE_TAB.file)
+    if roi.shape[0] < tpl.shape[0] or roi.shape[1] < tpl.shape[1]:
+        return None
+    res = cv2.matchTemplate(roi, tpl, cv2.TM_CCOEFF_NORMED)
+    _, max_val, _, max_loc = cv2.minMaxLoc(res)
+    if max_val < threshold:
+        return None
+    return int(x1 + max_loc[0] + tpl.shape[1] // 2), int(y1 + max_loc[1] + tpl.shape[0] // 2)
+
+
+def is_maze_board_bright(image):
+    """Distinguish active 书林迷津 map board from dimmed modal overlays like `#03`."""
+    x1, y1, x2, y2 = MAZE_MAP_BRIGHT_AREA
+    return float(image[y1:y2, x1:x2, 0].mean()) >= 75.0
+
+
+def detect_maze_nodes(image):
+    """Detect glowing cyan-blue path nodes on the maze board, sorted closest to center `(640, 250)`."""
+    x1, y1, x2, y2 = MAZE_NODE_ROI
+    roi = image[y1:y2, x1:x2].astype(np.int16)
+    r, g, b = roi[:, :, 0], roi[:, :, 1], roi[:, :, 2]
+    mask = ((b > 170) & (g > 130) & ((b - r) > 45)).astype(np.uint8)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (31, 31))
+    merged = cv2.dilate(mask, kernel)
+    count, _, stats, centroids = cv2.connectedComponentsWithStats(merged)
+    nodes = []
+    for idx in range(1, count):
+        bx, by, bw, bh = stats[idx, 0], stats[idx, 1], stats[idx, 2], stats[idx, 3]
+        raw_px = int(mask[by:by + bh, bx:bx + bw].sum())
+        if raw_px < 180:
+            continue
+        cx = int(round(centroids[idx][0] + x1))
+        cy = int(round(centroids[idx][1] + y1))
+        nodes.append((cx, cy))
+    nodes.sort(key=lambda pt: (pt[0] - 640) ** 2 + (pt[1] - 250) ** 2)
+    return nodes
+
+
+def detect_event_ribbons(image):
+    """Detect horizontal red choice ribbons `(y1, y2)` inside the right event dialog."""
+    x1, y1, x2, y2 = EVENT_RIBBON_ROI
+    roi = image[y1:y2, x1:x2].astype(np.int16)
+    red = (roi[:, :, 0] > 140) & (roi[:, :, 0] - roi[:, :, 1] > 80) & (roi[:, :, 0] - roi[:, :, 2] > 80)
+    row_frac = red.mean(axis=1)
+    spans = []
+    start = None
+    for idx, frac in enumerate(row_frac):
+        if frac > 0.35 and start is None:
+            start = y1 + idx
+        elif frac <= 0.35 and start is not None:
+            if y1 + idx - start >= 15:
+                spans.append((start, y1 + idx))
+            start = None
+    if start is not None and y2 - start >= 15:
+        spans.append((start, y2))
+    return spans
+
+
+class ResonanceBookMaze(ResonanceUI):
+    """Run one daily/available expedition in the limited-time 书林迷津 roguelike."""
+
+    def run(self):
+        self.ui_ensure(page_resonance_activity, skip_first_screenshot=False)
+        if not self._open_book_maze_hub():
+            logger.info('书林迷津活动页签未出现，跳过本次任务')
+            self.ui_goto_main()
+            self.config.task_delay(server_update=True)
+            return
+        entry = self._enter_maze_run()
+        if entry == 'no_ticket':
+            logger.info('书林迷津今日许可已用完，结束任务')
+            self.ui_goto_main()
+            self.config.task_delay(server_update=True)
+            return
+        self._run_maze_loop()
+        self.ui_goto_main()
+        self.config.task_delay(server_update=True)
+
+    def _open_book_maze_hub(self):
+        """Select 书林迷津 in Activity Center; return False if the event tab is absent."""
+        if self.appear(assets.BOOK_MAZE_HUB_CHECK, offset=OFFSET):
+            return True
+        retry = Timer(2)
+        for _ in self.loop(timeout=8, skip_first=True):
+            if self.appear(assets.BOOK_MAZE_HUB_CHECK, offset=OFFSET):
+                return True
+            pos = find_book_maze_tab(self.device.image)
+            if self.appear(assets.ACTIVITY_LIMITED_TAB, offset=OFFSET) and pos is not None and retry.reached():
+                cx, cy = pos
+                self.device.click(_box_button((cx - 40, cy - 15, cx + 40, cy + 15), 'BOOK_MAZE_TAB'))
+                retry.reset()
+        return self.appear(assets.BOOK_MAZE_HUB_CHECK, offset=OFFSET)
+
+    def _in_maze_page(self):
+        return any(
+            self.appear(btn, offset=(10, 10))
+            for btn in (
+                assets.BOOK_MAZE_START_DOORS,
+                assets.BOOK_MAZE_MAP_BTN,
+                assets.BOOK_MAZE_EVENT_HEADER,
+                assets.BOOK_MAZE_ENEMY_CHECK,
+                assets.BOOK_MAZE_BOOK_SELECT_3,
+                assets.BOOK_MAZE_BOOK_SELECT_10,
+                assets.BOOK_MAZE_LANTERN_COPY,
+                assets.BOOK_MAZE_UPGRADE_CHECK,
+                assets.BOOK_MAZE_SHOP_CHECK,
+                assets.BOOK_MAZE_COMPLETE,
+                assets.BOOK_MAZE_STORY_SKIP,
+                assets.OP_TEAM,
+                assets.OP_PAUSE,
+                assets.OP_WIN,
+            )
+        )
+
+    def _enter_maze_run(self):
+        """Tap 开启奇妙巡游 until entering the maze or seeing 请先购买许可."""
+        retry = Timer(2)
+        for _ in self.loop(timeout=20, skip_first=True):
+            if self.appear(assets.BOOK_MAZE_NO_TICKET, offset=OFFSET):
+                return 'no_ticket'
+            if self._in_maze_page():
+                return 'entered'
+            if self.appear(assets.BOOK_MAZE_HUB_CHECK, offset=OFFSET) and retry.reached():
+                self.device.click(assets.BOOK_MAZE_HUB_CHECK)
+                retry.reset()
+        raise GameStuckError('Resonance Book Maze did not enter or show ticket prompt')
+
+    def _ensure_auto_battle(self, auto_off, auto_retry):
+        if self.image_color_count(assets.OP_PAUSE, (255, 255, 255), threshold=50, count=250):
+            if (
+                self.appear(assets.OP_AUTO_OFF, offset=OFFSET, similarity=0.74)
+                and self.image_color_count(assets.OP_AUTO_OFF, (130, 130, 130), threshold=18, count=250)
+            ):
+                if auto_off.reached() and auto_retry.reached():
+                    self.device.click(assets.OP_AUTO_OFF)
+                    auto_off.reset()
+                    auto_retry.reset()
+                return True
+        auto_off.reset()
+        return False
+
+    def _click_maze_board(self, tracker):
+        if not is_maze_board_bright(self.device.image):
+            self._step_click('maze_dimmed', _box_button(BLANK_TAP_BOX, 'BOOK_MAZE_BLANK_TAP'), 1.5, tracker)
+            return True
+        nodes = detect_maze_nodes(self.device.image)
+        if nodes:
+            idx = tracker['maze_node_idx'] % len(nodes)
+            cx, cy = nodes[idx]
+            target = _box_button((cx - 28, cy - 28, cx + 28, cy + 28), 'BOOK_MAZE_NODE')
+        else:
+            target = _box_button(FALLBACK_NODE_BOX, 'BOOK_MAZE_NODE_CENTER')
+        if self._step_click('maze_board', target, 2.0, tracker):
+            tracker['maze_same_clicks'] += 1
+            if tracker['maze_same_clicks'] >= 2:
+                tracker['maze_node_idx'] += 1
+                tracker['maze_same_clicks'] = 0
+        return True
+
+    def _click_event_dialog(self, tracker):
+        ribbons = detect_event_ribbons(self.device.image)
+        idx = tracker['event_choice_idx']
+        if ribbons and idx < len(ribbons):
+            y1, y2 = ribbons[idx]
+            target = _box_button((820, y1 + 8, 1100, y2 - 8), f'BOOK_MAZE_EVENT_OPT_{idx}')
+            if self._step_click('event_dialog', target, 1.5, tracker):
+                tracker['event_same_clicks'] += 1
+                if tracker['event_same_clicks'] >= 2:
+                    tracker['event_choice_idx'] += 1
+                    tracker['event_same_clicks'] = 0
+            return True
+        if self.appear(assets.BOOK_MAZE_BACK, offset=OFFSET):
+            self._step_click('event_back', assets.BOOK_MAZE_BACK, 2.0, tracker)
+            return True
+        return False
+
+    def _step_click(self, state_key, button, interval, tracker):
+        if tracker['last_state'] != state_key:
+            tracker['last_state'] = state_key
+            tracker['event_choice_idx'] = 0
+            tracker['event_same_clicks'] = 0
+            tracker['maze_node_idx'] = 0
+            tracker['maze_same_clicks'] = 0
+            tracker['upgrade_attempts'] = 0
+            tracker['action_timer'] = Timer(interval)
+        if tracker['action_timer'].reached():
+            self.device.click(button)  # alas-lint: allow - callers verify frame via self.appear() before clicking.
+            tracker['action_timer'].reset()
+            tracker['stall'].reset()
+            tracker['unknown_tap'].reset()
+            return True
+        tracker['stall'].reset()
+        return False
+
+    def _handle_recognized_maze_screen(self, tracker):
+        """Dispatch one recognized maze screen; return `'done'` when expedition exits cleanly."""
+        if self.appear(assets.BOOK_MAZE_COMPLETE, offset=(10, 10)):
+            tracker['completed'] = True
+            self._step_click('complete', assets.BOOK_MAZE_COMPLETE, 2.0, tracker)
+            return 'handled'
+        if tracker['completed'] and (
+            self.appear(assets.BOOK_MAZE_HUB_CHECK, offset=OFFSET)
+            or self.appear(assets.ACTIVITY_LIMITED_TAB, offset=OFFSET)
+        ):
+            return 'done'
+        if self.appear(assets.BOOK_MAZE_LEAVE_CONFIRM, offset=OFFSET):
+            self._step_click('leave_confirm', assets.BOOK_MAZE_LEAVE_CONFIRM, 2.0, tracker)
+            return 'handled'
+        if self.appear(assets.BOOK_MAZE_CLEAR_RECORD, offset=OFFSET):
+            self._step_click('clear_record', _box_button(CLEAR_RECORD_BOX, 'BOOK_MAZE_RECORD_EXIT'), 1.5, tracker)
+            return 'handled'
+        if self.appear(assets.OP_TEAM, offset=OFFSET):
+            self._step_click('op_team', assets.OP_TEAM_START, 2.0, tracker)
+            return 'handled'
+        if self.appear(assets.OP_PAUSE, offset=OFFSET):
+            tracker['last_state'] = 'combat'
+            self.device.stuck_record_clear()
+            tracker['stall'].reset()
+            tracker['unknown_tap'].reset()
+            self._ensure_auto_battle(tracker['auto_off'], tracker['auto_retry'])
+            return 'handled'
+        if self.appear(assets.BOOK_MAZE_STORY_SKIP, offset=OFFSET):
+            self._step_click('story_skip', assets.BOOK_MAZE_STORY_SKIP, 1.5, tracker)
+            return 'handled'
+        if self.appear(assets.BOOK_MAZE_GATE_UNLOCK, offset=OFFSET):
+            self._step_click('gate_unlock', assets.BOOK_MAZE_GATE_UNLOCK, 2.0, tracker)
+            return 'handled'
+        if (
+            self.handle_reward_popup()
+            or self.appear(assets.BOOK_MAZE_NEW_LANTERN, offset=OFFSET)
+            or self.appear(assets.BOOK_MAZE_TAP_EXIT, offset=(15, 30))
+        ):
+            self._step_click('popup_exit', _box_button(BLANK_TAP_BOX, 'BOOK_MAZE_BLANK_TAP'), 1.5, tracker)
+            return 'handled'
+        if self.appear(assets.BOOK_MAZE_START_DOORS, offset=OFFSET):
+            self._step_click('start_doors', assets.BOOK_MAZE_START_DOORS, 2.0, tracker)
+            return 'handled'
+        if self.appear(assets.BOOK_MAZE_SELECT_CONFIRM, offset=(15, 55)):
+            self._step_click('select_confirm', assets.BOOK_MAZE_SELECT_CONFIRM, 2.0, tracker)
+            return 'handled'
+        for state_key, check_btn, box, btn_name in (
+            ('book_3', assets.BOOK_MAZE_BOOK_SELECT_3, CARD_3_FIRST_BOX, 'BOOK_MAZE_CARD_3_FIRST'),
+            ('book_10', assets.BOOK_MAZE_BOOK_SELECT_10, CARD_10_FIRST_BOX, 'BOOK_MAZE_CARD_10_FIRST'),
+            ('lantern_copy', assets.BOOK_MAZE_LANTERN_COPY, LANTERN_FIRST_BOX, 'BOOK_MAZE_LANTERN_FIRST'),
+        ):
+            if self.appear(check_btn, offset=OFFSET):
+                self._step_click(state_key, _box_button(box, btn_name), 1.5, tracker)
+                return 'handled'
+        if self.appear(assets.BOOK_MAZE_ENEMY_CHECK, offset=OFFSET):
+            self._step_click('enemy', assets.BOOK_MAZE_ENEMY_CHECK, 2.0, tracker)
+            return 'handled'
+        if self.appear(assets.BOOK_MAZE_UPGRADE_CHECK, offset=OFFSET):
+            if self.appear(assets.BOOK_MAZE_UPGRADE_BTN, offset=OFFSET) and tracker['upgrade_attempts'] < 2:
+                if self._step_click('upgrade', assets.BOOK_MAZE_UPGRADE_BTN, 2.0, tracker):
+                    tracker['upgrade_attempts'] += 1
+            elif self.appear(assets.BOOK_MAZE_BACK, offset=OFFSET):
+                self._step_click('upgrade_back', assets.BOOK_MAZE_BACK, 2.0, tracker)
+            return 'handled'
+        if self.appear(assets.BOOK_MAZE_SHOP_CHECK, offset=OFFSET):
+            if self.appear(assets.BOOK_MAZE_BACK, offset=OFFSET):
+                self._step_click('shop_back', assets.BOOK_MAZE_BACK, 2.0, tracker)
+            return 'handled'
+        if self.appear(assets.BOOK_MAZE_EVENT_HEADER, offset=OFFSET):
+            if self._click_event_dialog(tracker):
+                return 'handled'
+        if self.appear(assets.BOOK_MAZE_MAP_BTN, offset=OFFSET):
+            self._click_maze_board(tracker)
+            return 'handled'
+        return 'none'
+
+    def _run_maze_loop(self):
+        """Drive one complete 书林迷津 run from entrance doors through final completion."""
+        tracker = {
+            'completed': False,
+            'last_state': None,
+            'upgrade_attempts': 0,
+            'event_choice_idx': 0,
+            'event_same_clicks': 0,
+            'maze_node_idx': 0,
+            'maze_same_clicks': 0,
+            'stall': Timer(60).start(),
+            'unknown_tap': Timer(2.5).start(),
+            'action_timer': Timer(0),
+            'auto_off': Timer(0.5, count=2).start(),
+            'auto_retry': Timer(4),
+        }
+        for _ in self.loop(timeout=900, skip_first=True):
+            if self.handle_operation_victory():
+                tracker['last_state'] = 'victory'
+                tracker['stall'].reset()
+                tracker['unknown_tap'].reset()
+                self.device.stuck_record_clear()
+                continue
+            status = self._handle_recognized_maze_screen(tracker)
+            if status == 'done':
+                return
+            if status == 'handled':
+                self.device.stuck_record_clear()
+                continue
+            tracker['auto_off'].reset()
+            if tracker['stall'].reached():
+                raise GameStuckError('Resonance Book Maze stalled without state progress')
+            if tracker['unknown_tap'].reached():
+                if self.appear(assets.BOOK_MAZE_BACK, offset=OFFSET):
+                    self.device.click(assets.BOOK_MAZE_BACK)
+                else:
+                    self.device.click(_box_button(BLANK_TAP_BOX, 'BOOK_MAZE_BLANK_TAP'))
+                tracker['unknown_tap'].reset()
+        raise GameStuckError('Resonance Book Maze exceeded 900s loop timeout')

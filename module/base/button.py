@@ -240,15 +240,17 @@ class Button(Resource):
             for template in self.image:
                 res = cv2.matchTemplate(template, image, cv2.TM_CCOEFF_NORMED)
                 _, sim, _, point = cv2.minMaxLoc(res)
-                self._button_offset = area_offset(self._button, offset[:2] + np.array(point))
                 if sim > similarity:
+                    self._button_offset = area_offset(self._button, offset[:2] + np.array(point))
                     return True
             return False
         else:
             res = cv2.matchTemplate(self.image, image, cv2.TM_CCOEFF_NORMED)
             _, sim, _, point = cv2.minMaxLoc(res)
-            self._button_offset = area_offset(self._button, offset[:2] + np.array(point))
-            return sim > similarity
+            if sim > similarity:
+                self._button_offset = area_offset(self._button, offset[:2] + np.array(point))
+                return True
+            return False
 
     def match_binary(self, image, offset=30, similarity=0.85):
         """Detects button by template matching. To Some button, its location may not be static.
@@ -283,8 +285,8 @@ class Button(Resource):
                 # template matching
                 res = cv2.matchTemplate(template, image_binary, cv2.TM_CCOEFF_NORMED)
                 _, sim, _, point = cv2.minMaxLoc(res)
-                self._button_offset = area_offset(self._button, offset[:2] + np.array(point))
                 if sim > similarity:
+                    self._button_offset = area_offset(self._button, offset[:2] + np.array(point))
                     return True
             return False
         else:
@@ -295,8 +297,10 @@ class Button(Resource):
             # template matching
             res = cv2.matchTemplate(self.image_binary, image_binary, cv2.TM_CCOEFF_NORMED)
             _, sim, _, point = cv2.minMaxLoc(res)
-            self._button_offset = area_offset(self._button, offset[:2] + np.array(point))
-            return sim > similarity
+            if sim > similarity:
+                self._button_offset = area_offset(self._button, offset[:2] + np.array(point))
+                return True
+            return False
 
     def match_luma(self, image, offset=30, similarity=0.85):
         """
@@ -327,15 +331,18 @@ class Button(Resource):
             for template in self.image_luma:
                 res = cv2.matchTemplate(template, image_luma, cv2.TM_CCOEFF_NORMED)
                 _, sim, _, point = cv2.minMaxLoc(res)
-                self._button_offset = area_offset(self._button, offset[:2] + np.array(point))
                 if sim > similarity:
+                    self._button_offset = area_offset(self._button, offset[:2] + np.array(point))
                     return True
+            return False
         else:
             image_luma = rgb2luma(image)
             res = cv2.matchTemplate(self.image_luma, image_luma, cv2.TM_CCOEFF_NORMED)
             _, sim, _, point = cv2.minMaxLoc(res)
-            self._button_offset = area_offset(self._button, offset[:2] + np.array(point))
-            return sim > similarity
+            if sim > similarity:
+                self._button_offset = area_offset(self._button, offset[:2] + np.array(point))
+                return True
+            return False
 
     def match_template_color(self, image, offset=(20, 20), similarity=0.85, threshold=30):
         """

@@ -142,6 +142,10 @@
       "name": "Lost Sword: Star cycle",
       "help": "Challenge the three adventure areas once each"
     },
+    "LostswordWorldBoss": {
+      "name": "Lostsword World Boss",
+      "help": "Challenge the weekly World Boss stage by stage until defeat or all 5 stages are cleared, then return to lobby."
+    },
     "LostswordArena": {
       "name": "Lost Sword: Arena",
       "help": "Spend arena tickets on opponents, promotion matches first; tickets pile up and are spent once a day, then the season missions are claimed"
@@ -165,6 +169,14 @@
     "LostswordTask": {
       "name": "Lost Sword: Task rewards",
       "help": "Claim all daily, weekly and epic task rewards"
+    },
+    "LostswordRoulette": {
+      "name": "Lostsword Roulette",
+      "help": "Claim the daily free spin, spend every roulette ticket, dismiss rewards, then return to the lobby."
+    },
+    "LostswordSlime": {
+      "name": "Lostsword Slime Race",
+      "help": "Enter the village, walk left to the slime race guide, place cheer bets, wait for race rewards, and return to lobby."
     },
     "LostswordPass": {
       "name": "Lost Sword: Battle pass",
@@ -357,6 +369,10 @@
     "ResonanceIsland": {
       "name": "Task.ResonanceIsland.name",
       "help": "Task.ResonanceIsland.help"
+    },
+    "ResonanceBookMaze": {
+      "name": "Resonance Book Maze",
+      "help": "Daily run of the limited-time Book Maze roguelike: pick the free entrance, prioritize the middle path, handle cards, events and battles until completion."
     },
     "ResonancePass": {
       "name": "Resonance: Pass Rewards",
@@ -2305,7 +2321,7 @@
     },
     "RecycleAtWilderness": {
       "name": "Recycle garbage at Wasteland Station on the way",
-      "help": "When on, a trade route that passes 荒原站 stops there and recycles the train garbage for free, and Island Diary skips the paid train-car cleanup. When off, trading makes no extra stop and Island Diary always runs the original paid train-car cleanup. The two modes are exclusive; each config cleans at most once a day (reset at 05:00)."
+      "help": "When on, every trade leg that passes 荒原站 stops there to recycle train garbage for free, cleans any ready friend islands on Island Diary (without waiting for the 5-minute cooldown), and recycles again before leaving; Island Diary skips both the paid train-car cleanup and friend cleaning. When off, trading makes no extra stop and Island Diary handles the daily paid cleanup and friend cleaning."
     }
   },
   "Storage": {

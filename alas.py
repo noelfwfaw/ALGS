@@ -680,11 +680,12 @@ class GameScheduler:
                 if task.command == 'ResonanceTrade':
                     from module.resonance.market import resonance_market_wait_required
                     market_wait_only = resonance_market_wait_required(self.config)
-                if market_wait_only and not has_cached_property(self, 'device'):
+                if market_wait_only and method != 'close_emulator' \
+                        and not has_cached_property(self, 'device'):
                     # A market check must not wake the emulator. Without a
-                    # connected device every idle action below would start
-                    # one, so wait the market out instead. With a device the
-                    # regular idle policy still applies.
+                    # connected device these idle actions would start one, so
+                    # wait the market out. close_emulator has a safe no-start
+                    # path and must still shut down an already running target.
                     self.config.start_watching()
                     if not self.wait_until(task.next_run, baseline_ready=True):
                         del_cached_property(self, 'config')
@@ -701,15 +702,16 @@ class GameScheduler:
                     self.config.start_watching()
                     has_device = has_cached_property(self, 'device')
                     if has_device:
-                        if getattr(self.device.config, 'Emulator_Serial', None) != getattr(
-                                self.config, 'Emulator_Serial', None):
-                            logger.info('Emulator target changed, discard stale device')
+                        device = self.device
+                        if device.get_emulator_target(device.config) != device.get_emulator_target(self.config) \
+                                or not device.emulator_instance_matches_config():
+                            logger.info('Emulator target changed or unconfirmed, discard stale device')
                             del_cached_property(self, 'device')
                             self.game = None
                             self.game_in_foreground = False
                             has_device = False
                         else:
-                            self.device.config = self.config
+                            device.config = self.config
                     if has_device:
                         self.session_claim()
                     # Claiming may itself take time; decide from what is left.
@@ -728,29 +730,45 @@ class GameScheduler:
                     else:
                         stop_device = self.device if has_device else None
                         if stop_device is None:
-                            from module.device.device import Device
-                            try:
-                                stop_device = Device(config=self.config, start_emulator=False)
-                            except EmulatorNotRunningError:
-                                logger.info('Emulator is not running, wait without starting it')
-                            except RequestHumanTakeover as e:
-                                logger.warning(f'No device available for idle shutdown: {e}')
+                            serial = getattr(self.config, 'Emulator_Serial', None)
+                            if not serial or serial == 'auto':
+                                logger.info('Emulator target is unconfirmed, wait without probing a device')
+                            else:
+                                from module.device.device import Device
+                                try:
+                                    stop_device = Device(config=self.config, start_emulator=False)
+                                except EmulatorNotRunningError:
+                                    logger.info('Emulator is not running, wait without starting it')
+                                except RequestHumanTakeover as e:
+                                    logger.warning(f'No device available for idle shutdown: {e}')
                         if (stop_device is not None and not self.config.should_reload()
                                 and (task.next_run - datetime.now()).total_seconds() >= EMULATOR_CLOSE_MIN_WAIT
                                 and (self.stop_event is None or not self.stop_event.is_set())):
                             logger.info('Close emulator during wait')
                             try:
-                                stop_device.app_stop()
+                                if not stop_device.emulator_instance_matches_config():
+                                    logger.warning('Emulator target is unconfirmed, skip app and emulator stop')
+                                else:
+                                    try:
+                                        stop_device.app_stop()
+                                    except Exception as e:
+                                        logger.warning(f'App stop failed, still try stopping emulator: {e}')
+                                    try:
+                                        release_resources()
+                                    except Exception as e:
+                                        logger.warning(f'Resource release failed, still try stopping emulator: {e}')
+                                    try:
+                                        stop_device.release_during_wait()
+                                    except Exception as e:
+                                        logger.warning(f'Wait release failed, still try stopping emulator: {e}')
+                                    try:
+                                        stopped = stop_device.emulator_stop_and_wait(deadline=task.next_run)
+                                        if not stopped:
+                                            logger.warning('Failed to stop emulator, fallback to closed-game wait')
+                                    except Exception as e:
+                                        logger.warning(f'Failed to stop emulator, fallback to closed-game wait: {e}')
                             except Exception as e:
-                                logger.warning(f'App stop failed, still try stopping emulator: {e}')
-                            release_resources()
-                            stop_device.release_during_wait()
-                            try:
-                                stopped = stop_device.emulator_stop_and_wait(deadline=task.next_run)
-                                if not stopped:
-                                    logger.warning('Failed to stop emulator, fallback to closed-game wait')
-                            except Exception as e:
-                                logger.warning(f'Failed to stop emulator, fallback to closed-game wait: {e}')
+                                logger.warning(f'Failed to confirm emulator target, fallback to wait: {e}')
                             finally:
                                 # The stop request makes this handle stale even if
                                 # shutdown was not confirmed. _loop lazily reconnects.

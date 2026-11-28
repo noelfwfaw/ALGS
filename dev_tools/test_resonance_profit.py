@@ -119,6 +119,26 @@ class TestResonanceProfit(unittest.TestCase):
                 'total': None, 'text': '—', 'known_count': 0, 'unknown_count': 2,
             })
 
+    def test_failed_buy_restock_event_is_counted_without_profit_trade(self):
+        from module.resonance.profit_log import (
+            load_profit_days, record_restock_usage, record_trade_profit, summarize_profit_history,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'profit_log.json')
+            now = datetime(2026, 11, 26, 10, 0)
+            record_restock_usage('TEST', 4, '阿妮塔发射中心', '岚心城', path=path, now=now)
+            record_trade_profit('TEST', 100, path=path, now=now, restock_used=3)
+
+            summary = summarize_profit_history('TEST', path=path, now=now)
+            self.assertEqual(summary['today_count'], 1)
+            self.assertEqual(summary['today_total'], 100)
+            self.assertEqual(summary['today_restock'], {
+                'total': 7, 'text': '7', 'known_count': 2, 'unknown_count': 0,
+            })
+            day = load_profit_days('TEST', path=path)['2026-11-26']
+            self.assertEqual(day['restock_events'][0]['used'], 4)
+
     def test_profit_panel_renders_book_column_zero_unknown_and_totals(self):
         from module.resonance.profit_log import record_trade_profit, summarize_profit_history
 
@@ -129,7 +149,13 @@ class TestResonanceProfit(unittest.TestCase):
             record_trade_profit('TEST', 200, path=path, now=now)
             summary = summarize_profit_history('TEST', path=path, now=now)
 
+            import sys
+            import PIL.Image
+            real_pil = sys.modules['PIL']
+            real_image = sys.modules['PIL.Image']
             from module.webui import app as webui_app
+            self.addCleanup(sys.modules.__setitem__, 'PIL', real_pil)
+            self.addCleanup(sys.modules.__setitem__, 'PIL.Image', real_image)
             gui = webui_app.AlasGUI.__new__(webui_app.AlasGUI)
             with patch.object(webui_app, 'clear'), \
                     patch.object(webui_app, 'use_scope'), \

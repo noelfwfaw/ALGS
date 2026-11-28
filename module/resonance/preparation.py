@@ -432,6 +432,10 @@ class ResonancePreparation(ResonanceUI):
             missing += 1
             if missing >= 6:
                 break
+        else:
+            # The loop ran out of its screenshot budget while the reward modal was
+            # still unresolved, so the claim is partial and must not report success.
+            unfinished = True
         self._close_weekly_reward_modal()
         if unfinished:
             raise GameStuckError(

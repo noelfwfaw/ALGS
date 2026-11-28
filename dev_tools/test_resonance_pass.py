@@ -1,3 +1,4 @@
+import numpy as np
 import unittest
 from itertools import count
 from unittest.mock import Mock, call, patch
@@ -151,3 +152,54 @@ class TestResonancePass(unittest.TestCase):
         task.config.task_delay.assert_called_once_with(success=False)
         task.claim_book.assert_called_once_with()
         task.ui_goto_main.assert_not_called()
+
+    def test_first_book_selected_on_pink_background_screenshot(self):
+        from module.resonance.battle_pass import ResonancePass
+
+        task = ResonancePass.__new__(ResonancePass)
+        task.device = Mock(image=load_image('screenshots/resonance/pass_first_selected_20261128.png'))
+        self.assertEqual([task.book_available(0), task.book_available(1)], [True, True])
+        self.assertEqual(task.selected_book(), 0)
+
+    def test_book_detection_rejects_flat_frames_and_empty_second_slot(self):
+        from module.resonance.battle_pass import ResonancePass
+
+        task = ResonancePass.__new__(ResonancePass)
+        for fill in (0, 255):
+            task.device = Mock(image=np.full((720, 1280, 3), fill, dtype=np.uint8))
+            self.assertEqual([task.book_available(0), task.book_available(1)], [False, False])
+            self.assertIsNone(task.selected_book())
+
+        # Pink background with only Book 0 card and white selection border
+        img = np.full((720, 1280, 3), (248, 193, 207), dtype=np.uint8)
+        img[120:190, 22:198] = (70, 90, 120)
+        img[120:188, 22:25] = (255, 255, 255)
+        img[119:122, 24:180] = (255, 255, 255)
+        task.device = Mock(image=img)
+        self.assertEqual([task.book_available(0), task.book_available(1)], [True, False])
+        self.assertEqual(task.selected_book(), 0)
+
+    def test_detect_books_switches_from_tasks_and_waits_for_cards(self):
+        from module.exception import GameStuckError
+        from module.resonance import assets
+        from module.resonance.battle_pass import ResonancePass
+
+        task = ResonancePass.__new__(ResonancePass)
+        task.device = Mock(image=np.zeros((720, 1280, 3), dtype=np.uint8))
+        task.device.screenshot.side_effect = lambda: None
+        task.appear = Mock(return_value=True)
+        task.select_view = Mock()
+        task.book_available = Mock(side_effect=[False, False, False, False, True, False])
+        with patch('module.base.timer.time', side_effect=count(100, 0.5)):
+            available = task._detect_books()
+        self.assertEqual(available, [0])
+        task.select_view.assert_called_once_with(assets.PASS_REWARDS_TAB, assets.PASS_REWARDS_SELECTED)
+
+        task = self.make_task()
+        task.device = Mock(image=np.zeros((720, 1280, 3), dtype=np.uint8))
+        task.device.screenshot.side_effect = lambda: None
+        task.appear = Mock(return_value=False)
+        task.book_available = Mock(return_value=False)
+        with patch('module.base.timer.time', side_effect=count(200, 1)):
+            with self.assertRaises(GameStuckError):
+                task.run()

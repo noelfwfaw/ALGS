@@ -313,6 +313,14 @@ class ResonanceIsland(ResonanceUI):
                 break
         self.ui_ensure(page_resonance_island_beach, skip_first_screenshot=False)
 
+    def clean_friend_islands_only(self):
+        """Enter 海岛物语 beach, clean ready friend islands once (no cooldown wait), and return to main."""
+        self.goto_island_hub()
+        self.ui_ensure(page_resonance_island_beach, skip_first_screenshot=False)
+        cleaned = run_island_friends(self, fight=False, clean=True, arrest=False)
+        self.ui_goto_main()
+        return cleaned
+
     def run(self):
         promo_type = getattr(self.config, 'ResonanceIsland_PromotionType', 'promotion')
         play_vb = getattr(self.config, 'ResonanceIsland_PlayVolleyball', True)
@@ -321,8 +329,16 @@ class ResonanceIsland(ResonanceUI):
         friend_arrest = getattr(self.config, 'ResonanceIsland_FriendArrest', False)
         friend_clean = getattr(self.config, 'ResonanceIsland_FriendClean', True)
 
+        config_name = getattr(self.config, 'config_name', '') or 'default'
+        free_recycle_done = False
         if self.is_recycle_at_wilderness():
-            logger.info('跑商顺路荒原站免费回收已接管垃圾清理，海岛跳过车厢付费清理')
+            # The switch only delegates the work; it is the shared 05:00 day record
+            # that proves the free 荒原站 pass really ran today.
+            is_cleaned_today, _ = load_garbage_clean_record()
+            free_recycle_done = bool(is_cleaned_today(config_name))
+        if free_recycle_done:
+            logger.info('跑商顺路荒原站免费回收今日已完成，海岛跳过车厢付费清理与好友清扫')
+            friend_clean = False
         else:
             self.clean_train_garbage_once()
 

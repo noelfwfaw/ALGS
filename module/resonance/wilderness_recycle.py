@@ -5,7 +5,7 @@ import re
 from filelock import FileLock
 
 from module.base.button import Button
-from module.exception import GamePageUnknownError
+from module.logger import logger
 from module.ocr.ocr import Ocr
 from module.resonance import assets
 from module.resonance.page import page_main, page_resonance_city
@@ -120,7 +120,8 @@ class ResonanceWildernessRecycle(ResonanceUI):
             if self.ui_page_appear(page_resonance_city, offset=OFFSET):
                 self.appear_then_click(assets.DAILY_HOME, offset=OFFSET, interval=2)
                 continue
-        raise GamePageUnknownError('Wilderness recycle could not return to the train main page')
+        logger.warning('荒原站垃圾回收未能确认回到列车主界面，保留状态等待重试')
+        return False
 
     def recycle_wilderness_garbage(self):
         self.ui_ensure(page_main, skip_first_screenshot=False)

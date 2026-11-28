@@ -400,6 +400,7 @@ class TestResonanceRoute(unittest.TestCase):
         config = SimpleNamespace(
             config_name='TEST', ResonanceTrade_MarketFilter='good',
             ResonanceTrade_MarketWaitMinutes=30, ResonanceTrade_RefreshProfile=False,
+            ResonanceTrade_MarketOverflowProtect=False,
         )
         with tempfile.TemporaryDirectory() as tmp:
             profile_path = os.path.join(tmp, 'missing-profile.json')
@@ -422,6 +423,24 @@ class TestResonanceRoute(unittest.TestCase):
         fetch.assert_called_with(ttl=180, data=data)
         self.assertEqual('wait', waited['status'])
         self.assertEqual('2026-11-28 12:30:00', waited['next_check'])
+
+    def test_scheduler_precheck_skips_offline_gate_when_overflow_protect_on(self):
+        """Fatigue is only readable in game, so the offline gate must never defer protected runs."""
+        from types import SimpleNamespace
+        from module.resonance.market import precheck_resonance_market
+
+        for protect in (True, None):
+            attrs = {
+                'config_name': 'TEST', 'ResonanceTrade_MarketFilter': 'good',
+                'ResonanceTrade_MarketWaitMinutes': 30, 'ResonanceTrade_RefreshProfile': False,
+            }
+            if protect is not None:
+                attrs['ResonanceTrade_MarketOverflowProtect'] = True
+            config = SimpleNamespace(**attrs)
+            with self.subTest(protect=protect), \
+                    patch('module.resonance.market.fetch_prices') as fetch:
+                self.assertIsNone(precheck_resonance_market(config))
+            fetch.assert_not_called()
 
     def test_market_status_persistence_webui_refresh_and_formatting(self):
         self.addCleanup(server.set_server, server.server)

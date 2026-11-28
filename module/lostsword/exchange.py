@@ -584,7 +584,7 @@ class LostswordExchange:
                 else:
                     prev_view = view
                     break
-            if reached_end or bought > 0:
+            if reached_end:
                 break
             if not self.exchange_drag_shelf(EXCHANGE_STEP_PX):
                 reached_end = True

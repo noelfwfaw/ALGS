@@ -501,3 +501,25 @@ class TestResonanceTrade(unittest.TestCase):
             call(assets.TRADE_SELL_CONFIRM),
             call(assets.TRADE_SELL_REPORT),
         ])
+
+    def test_buy_plan_skips_restock_books_when_cargo_full(self):
+        from module.resonance.trade import ResonanceTrade
+
+        task = ResonanceTrade.__new__(ResonanceTrade)
+        task.device = Mock()
+        task.interval_timer = {}
+        task.enter_exchange = Mock()
+        task.ensure_max_mode = Mock()
+        task.cargo_remaining = Mock(return_value=0)
+        task.use_restock_books = Mock(return_value=3)
+        task._select_buy_targets = Mock()
+
+        res = task.buy_plan(
+            {'restock': 3, 'combinations': [{'name': '明前龙井', 'buy_lot': 9, 'available_lot': 9}]},
+            bargain_target=20,
+        )
+        self.assertFalse(res)
+        self.assertTrue(task._last_buy_cargo_full)
+        self.assertEqual(task._last_restock_used, 0)
+        task.use_restock_books.assert_not_called()
+        task._select_buy_targets.assert_not_called()

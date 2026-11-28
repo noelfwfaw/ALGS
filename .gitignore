@@ -273,9 +273,11 @@ pyrightconfig.json
 .codebuddy/settings.json
 .trae/
 .opencode/skills/
-# 真机整屏样本与测试截图，只给 dev_tools 离线开发与测试用（不进库）
+# 真机整屏样本默认不进库；fixtures 仅放行 Promilia 离线测试必需截图
 dev_tools/samples/
-dev_tools/fixtures/
+dev_tools/fixtures/*
+!dev_tools/fixtures/promilia/
+!dev_tools/fixtures/promilia/*.png
 # 本机目录联接脚本：把 .codebuddy / .trae 的 skills 指到 .workbuddy，只在开发机用
 dev_tools/link_*_skills.bat
 # IDE / agent screenshot scratch, never part of the project

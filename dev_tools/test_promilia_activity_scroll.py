@@ -24,7 +24,7 @@ finally:
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SHOTS = ROOT / 'screenshots' / 'promilia'
+SHOTS = ROOT / 'dev_tools' / 'fixtures' / 'promilia'
 
 
 def _center_point(area, n=1):
@@ -249,6 +249,27 @@ class PromiliaActivityScrollTest(unittest.TestCase):
         self.assertGreater(p1[1], p2[1])
         self.assertTrue(scroll.at_top())
         main.device.click.assert_not_called()
+
+    def test_set_top_retries_after_a_short_swipe(self):
+        bottom = self._synthetic_position(self.daily_points, 1.0)
+        partial = self._synthetic_position(self.daily_points, 0.2)
+        main = self._make_main([bottom, partial, partial, partial, partial, partial,
+                                self.daily_points, self.daily_points])
+        scroll = PromiliaActivityScroll(main)
+
+        self.assertTrue(self._run_with_clock(main, lambda: scroll.set_top(timeout=1)))
+        self.assertEqual(main.device.swipe.call_count, 2)
+        self.assertTrue(scroll.at_top())
+
+    def test_set_top_fails_when_a_short_swipe_stops_before_top(self):
+        bottom = self._synthetic_position(self.daily_points, 1.0)
+        partial = self._synthetic_position(self.daily_points, 0.2)
+        main = self._make_main([bottom, partial])
+        scroll = PromiliaActivityScroll(main)
+
+        self.assertFalse(self._run_with_clock(main, lambda: scroll.set_top(timeout=0.25)))
+        self.assertGreaterEqual(main.device.swipe.call_count, 1)
+        self.assertFalse(scroll.at_top())
 
     def test_next_page_at_bottom_is_idempotent(self):
         bottom = self._synthetic_position(self.daily_points, 1.0)

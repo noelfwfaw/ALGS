@@ -40,6 +40,9 @@ LostswordEvent:
 LostswordStar:
   Scheduler:
     ServerUpdate: '23:00'
+LostswordWorldBoss:
+  Scheduler:
+    ServerUpdate: '23:00'
 LostswordAvalon:
   Scheduler:
     ServerUpdate: '23:00'
@@ -71,6 +74,12 @@ LostswordTreasure:
   Scheduler:
     ServerUpdate: '23:00'
 LostswordTask:
+  Scheduler:
+    ServerUpdate: '23:00'
+LostswordRoulette:
+  Scheduler:
+    ServerUpdate: '23:00'
+LostswordSlime:
   Scheduler:
     ServerUpdate: '23:00'
 LostswordSummon:
@@ -159,6 +168,10 @@ ResonancePreparation:
     ServerUpdate: '05:00, 18:00'
 
 ResonanceIsland:
+  Scheduler:
+    ServerUpdate: '05:00, 18:00'
+
+ResonanceBookMaze:
   Scheduler:
     ServerUpdate: '05:00, 18:00'
 

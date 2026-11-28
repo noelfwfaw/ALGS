@@ -84,7 +84,7 @@ class PromiliaActivityScroll:
         return self._navigate(timeout, to_top=False)
 
     def _navigate(self, timeout, to_top):
-        """Wait for a valid thumb, move once, and verify within one timeout budget."""
+        """Wait for a valid thumb, move and verify within one timeout budget."""
         if timeout <= 0:
             return False
         current = None
@@ -138,6 +138,13 @@ class PromiliaActivityScroll:
             if target > current:
                 if current + required <= position <= target + ACTIVITY_SCROLL_EDGE:
                     return True
-            elif target - ACTIVITY_SCROLL_EDGE <= position <= current - required:
-                return True
+            else:
+                if position <= ACTIVITY_SCROLL_EDGE:
+                    return True
+                # A short swipe is progress, not arrival. Start another bounded
+                # swipe from the new position; no movement keeps waiting.
+                if position < current - required:
+                    current = None
+                    previous = None
+                    stable = 0
         return False

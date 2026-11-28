@@ -609,6 +609,24 @@ class TestLostswordExchange(unittest.TestCase):
             [592, 592],
         )
 
+    def test_zero_balance_buys_tickets_across_multiple_pages(self):
+        includes, excludes = exchange_parse_filter('!排除项 > 全部')
+        ex = _make_exchange()
+        ex.exchange_read_event_balance = MagicMock(return_value=0)
+        ex.exchange_scroll_home = MagicMock()
+        ex.exchange_drag_shelf = MagicMock(side_effect=[True, False])
+        ex.exchange_buy_card = MagicMock(return_value='bought')
+        page0 = [dict(_card('驯鹿票券', 0), price=50000, gold=True)]
+        page1 = [dict(_card('南瓜票券', 0), price=50000, gold=True)]
+        ex.exchange_scan_screen = MagicMock(side_effect=[page0, page0, page1, page1])
+
+        self.assertEqual(ex.exchange_sweep('活动·驯鹿币', includes, excludes, single_currency=True), 2)
+        self.assertEqual(
+            [c[0][0]['title'] for c in ex.exchange_buy_card.call_args_list],
+            ['驯鹿票券', '南瓜票券'],
+        )
+        self.assertEqual(ex.exchange_drag_shelf.call_count, 2)
+
     def test_event_sweep_buys_gold_ticket_before_event_coin_items(self):
         """Single-pass event sweep buys gold ticket first, then event-coin items; `!票券` excludes it."""
         includes, excludes = exchange_parse_filter('!初级经验书10个 > 全部')

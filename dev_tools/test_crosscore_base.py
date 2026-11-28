@@ -24,9 +24,11 @@ from module.crosscore.base import (  # noqa: E402
     CRAFT_FUSED,
     CRAFT_MAX_PER_BATCH,
     CRAFT_MIN,
+    CRAFT_PIEZO,
     CRAFT_PLUS,
     CRAFT_RESULT,
     OCR_FUSED_HELD,
+    OCR_PIEZO_HELD,
     ORDER_BUILD_CORE,
     ORDER_GRID,
     CrosscoreBase,
@@ -37,6 +39,10 @@ from module.crosscore.utils import find_all, template_of  # noqa: E402
 # 38/40 red, 合成份数 1, the 确定 button greyed out. Only the optional real-image
 # test below uses it; every other test works on synthetic frames.
 REAL_INSUFFICIENT_SHOT = './screenshots/crosscore/craft_insufficient_20261128.png'
+REAL_ORDER_LIBRARY_SHOT = './screenshots/crosscore/MuMu-20261128-190049-117.png'
+REAL_MATERIAL_LIST_SHOT = './screenshots/crosscore/MuMu-20261128-194236-238.png'
+REAL_FUSED_180_SHOT = './screenshots/crosscore/MuMu-20261128-223228-336.png'
+REAL_INVENTORY_SHOT = './screenshots/crosscore/MuMu-20261128-231129-183.png'
 
 
 def _make_base():
@@ -124,6 +130,22 @@ class TestCrosscoreBaseOrders(unittest.TestCase):
         base.device.image = load_image('./assets/crosscore/crosscore/ORDER_SOLD.png')
         self.assertLessEqual(len(base.order_build_points()), 1)
 
+    def test_order_build_points_matches_real_library(self):
+        if not os.path.exists(REAL_ORDER_LIBRARY_SHOT):
+            self.skipTest(f'{REAL_ORDER_LIBRARY_SHOT} not archived')
+
+        base = _make_base()
+        base.device.image = load_image(REAL_ORDER_LIBRARY_SHOT)
+        self.assertEqual(base.order_build_points(), [(865, 140)])
+
+    def test_order_library_wait_waits_for_cards_to_stop_moving(self):
+        base = _make_base()
+        base.loop = MagicMock(side_effect=lambda timeout=12: iter([None]))
+        base.appear = MagicMock(side_effect=[False, True])
+
+        self.assertTrue(CrosscoreBase.order_library_wait(base))
+        base.wait_until_still.assert_called_once_with(area=ORDER_GRID, timeout=3)
+
     def test_order_friends_crafts_more_than_two_lacked_orders(self):
         base = _make_base()
         base.friend_list_enter = MagicMock(return_value=True)
@@ -186,7 +208,26 @@ class TestCrosscoreBaseOrders(unittest.TestCase):
         self.assertEqual(seen_can_craft, [True, False, False, False])
         self.assertEqual(base.craft_missing.call_count, 1)
 
-    def test_craft_missing_returns_short_when_stock_stays_low(self):
+    def test_order_friends_retries_when_only_blackbox_output_is_short(self):
+        base = _make_base()
+        base.friend_list_enter = MagicMock(return_value=True)
+        seen_can_craft = []
+
+        def fake_scan(can_craft=True):
+            seen_can_craft.append(can_craft)
+            return 'lacked' if len(seen_can_craft) == 1 else 'empty'
+
+        base.order_scan = MagicMock(side_effect=fake_scan)
+        base.craft_missing = MagicMock(return_value='retry')
+        base.appear = MagicMock(return_value=False)
+
+        base.order_friends(crafts=16, can_craft=True)
+
+        self.assertEqual(seen_can_craft, [True, True],
+                         'an output shortfall must not disable the next craft attempt')
+        self.assertEqual(base.craft_missing.call_count, 1)
+
+    def test_craft_missing_returns_retry_when_blackbox_output_stays_low(self):
         base = _make_base()
         base.pending_need = 6
         base.read_number = MagicMock(side_effect=[0, 2])
@@ -195,7 +236,7 @@ class TestCrosscoreBaseOrders(unittest.TestCase):
         base.craft_item = MagicMock(return_value=True)
         base.craft_back = MagicMock(return_value=True)
 
-        self.assertEqual(base.craft_missing(), 'short')
+        self.assertEqual(base.craft_missing(), 'retry')
 
         # craft_back failure must escalate to 'abort'.
         base.read_number = MagicMock(side_effect=[0])
@@ -351,6 +392,158 @@ class TestCrosscoreCraftStock(unittest.TestCase):
         self.assertEqual(count, 10, f'{count} would overshoot the stable gap')
         self.assertEqual(stock, (OCR_FUSED_HELD, 'FUSED', 40, 30))
 
+    def test_stale_zero_after_successful_batch_is_not_trusted(self):
+        base = _make_base()
+        batches = []
+        # Stock read as 0 before the first batch (really empty) and still 0
+        # afterwards because the 制作素材 page has not refreshed yet.
+        base.read_short_number = MagicMock(return_value=0)
+        base._craft_item_once = MagicMock(
+            side_effect=lambda entry, count: batches.append(count) or count)
+
+        ok = base.craft_item(CRAFT_FUSED, 400,
+                             stock=(OCR_FUSED_HELD, 'FUSED', 400, 0))
+
+        self.assertFalse(ok, 'a stale 0 readback must not be trusted as progress')
+        self.assertEqual(batches, [99],
+                         f'the stale 0 must not drive another batch, got {batches}')
+
+    def test_hundreds_digit_overread_is_corrected_against_batch_bound(self):
+        base = _make_base()
+        base.read_short_number = MagicMock(return_value=670)
+
+        held = base.read_craft_stock(OCR_FUSED_HELD, 'FUSED', baseline=471,
+                                     min_gain=1, max_gain=99)
+
+        self.assertEqual(held, 570, '471 + 99 read as 670 must be corrected, not rejected')
+
+    def test_intermediate_hundreds_overread_does_not_stop_crafting(self):
+        base = _make_base()
+        stock = {'value': 75, 'slip': False}
+        batches = []
+
+        def craft_once(entry, count):
+            batches.append(count)
+            stock['value'] += count
+            stock['slip'] = True
+            return count
+
+        def read_stock(area, name):
+            return stock['value'] + (100 if stock['slip'] else 0)
+
+        base.read_short_number = MagicMock(side_effect=read_stock)
+        base._craft_item_once = MagicMock(side_effect=craft_once)
+
+        ok = base.craft_item(CRAFT_FUSED, 720,
+                             stock=(OCR_FUSED_HELD, 'FUSED', 720, 75))
+
+        self.assertTrue(ok, 'a stable +100 OCR slip must not abort an intermediate batch')
+        self.assertEqual(batches, [99, 99, 99, 99, 99, 99, 51])
+
+    def test_stock_window_failure_retries_ocr_before_stopping(self):
+        base = _make_base()
+        batches = []
+        # Initial 68, first post-batch round misreads 677, second round recovers
+        # the real 167 after a 99-piece batch.
+        base.read_short_number = MagicMock(
+            side_effect=[68] * 3 + [677] * 3 + [167] * 3 + [200] * 3)
+        base._craft_item_once = MagicMock(
+            side_effect=lambda entry, count: batches.append(count) or count)
+
+        ok = base.craft_item(CRAFT_PIEZO, 200,
+                             stock=(OCR_PIEZO_HELD, 'PIEZO', 200, 68))
+
+        self.assertTrue(ok, 'a failed gain window must be retried before giving up')
+        self.assertEqual(batches, [99, 33])
+        self.assertEqual(base.read_short_number.call_count, 12)
+
+    def test_stock_window_failure_stops_after_bounded_retries(self):
+        base = _make_base()
+        base.read_short_number = MagicMock(return_value=677)
+        base._craft_item_once = MagicMock(return_value=99)
+
+        ok = base.craft_item(CRAFT_PIEZO, 720,
+                             stock=(OCR_PIEZO_HELD, 'PIEZO', 720, 677))
+
+        self.assertFalse(ok, 'persistent OCR failure must remain bounded')
+        self.assertEqual(base.read_short_number.call_count, 15,
+                         'baseline + three retries + one unconstrained recovery read')
+
+    def test_stable_stock_outside_window_replaces_bad_baseline(self):
+        base = _make_base()
+        batches = []
+        # Live 23:07: the baseline read 49/68 was wrong; stable stock was 677.
+        base.read_short_number = MagicMock(
+            side_effect=[49] * 3 + [677] * 9 + [677] * 3 + [720] * 3)
+        base._craft_item_once = MagicMock(
+            side_effect=lambda entry, count: batches.append(count) or count)
+
+        ok = base.craft_item(CRAFT_PIEZO, 720,
+                             stock=(OCR_PIEZO_HELD, 'PIEZO', 720, 49))
+
+        self.assertTrue(ok, 'stable real stock must replace the wrong 49 baseline')
+        self.assertEqual(batches, [99, 43])
+        self.assertEqual(base.read_short_number.call_count, 18)
+
+    def test_low_stock_is_not_inflated_into_a_false_finish(self):
+        base = _make_base()
+        batches = []
+        # Live inventory screenshot: baseline 670 was wrong, real stock was 620.
+        base.read_short_number = MagicMock(
+            side_effect=[670] * 3 + [620] * 9 + [620] * 3
+            + [670] * 3 + [720] * 3)
+        base._craft_item_once = MagicMock(
+            side_effect=lambda entry, count: batches.append(count) or count)
+
+        ok = base.craft_item(CRAFT_FUSED, 720,
+                             stock=(OCR_FUSED_HELD, 'FUSED', 720, 670))
+
+        self.assertTrue(ok, '620 must remain 620 instead of being inflated to 720')
+        self.assertEqual(batches, [50, 50, 50])
+
+    def test_final_batch_uses_unbounded_stock_when_gain_readback_is_unreliable(self):
+        base = _make_base()
+        batches = []
+        # 61 before, 19 crafted, then an unclassifiable 130 overread. The final
+        # real stock is enough, so a fresh unconstrained read may finish safely.
+        base.read_short_number = MagicMock(side_effect=[61] * 3 + [130] * 9 + [130] * 3)
+        base._craft_item_once = MagicMock(
+            side_effect=lambda entry, count: batches.append(count) or count)
+
+        ok = base.craft_item(CRAFT_FUSED, 80,
+                             stock=(OCR_FUSED_HELD, 'FUSED', 80, 61))
+
+        self.assertTrue(ok, 'a confirmed final batch must not be vetoed by the gain window')
+        self.assertEqual(batches, [19])
+        self.assertEqual(base.read_short_number.call_count, 15,
+                         'retries plus a fresh unconstrained recovery read')
+
+    def test_unreliable_readback_after_partial_batch_is_not_success(self):
+        base = _make_base()
+        batches = []
+        base.read_short_number = MagicMock(side_effect=[0] * 3 + [180] * 9 + [180] * 3)
+        base._craft_item_once = MagicMock(
+            side_effect=lambda entry, count: batches.append(count) or 4)
+
+        ok = base.craft_item(CRAFT_FUSED, 18,
+                             stock=(OCR_FUSED_HELD, 'FUSED', 18, 0))
+
+        self.assertFalse(ok, 'a partial batch cannot use the final-batch fallback')
+        self.assertEqual(batches, [18])
+        self.assertEqual(base.read_short_number.call_count, 15,
+                         'retries and recovery must still reject a partial batch')
+
+    def test_unbounded_jump_after_final_batch_is_not_success(self):
+        base = _make_base()
+        base.read_short_number = MagicMock(side_effect=[0] * 3 + [1984] * 12)
+        base._craft_item_once = MagicMock(return_value=99)
+
+        ok = base.craft_item(CRAFT_FUSED, 99,
+                             stock=(OCR_FUSED_HELD, 'FUSED', 99, 0))
+
+        self.assertFalse(ok, 'the recovery read must still reject a 1984 jump')
+        self.assertEqual(base.read_short_number.call_count, 15)
+
     def test_partial_batch_is_not_counted_as_full_success(self):
         base = _make_base()
         stock = {'value': 0}
@@ -373,6 +566,76 @@ class TestCrosscoreCraftStock(unittest.TestCase):
         self.assertTrue(batches[1:] == [] or batches[1] == 14,
                         f'the remaining gap should be 14, batches {batches}')
         self.assertTrue(all(c <= CRAFT_MAX_PER_BATCH for c in batches), batches)
+
+
+class TestCrosscoreCraftMissingOrder(unittest.TestCase):
+    """Black boxes may only be crafted after both raw materials succeeded."""
+
+    def _run(self, failing=()):
+        base = _make_base()
+        base.pending_need = 1
+        # 0 black boxes held, 1 after a successful craft.
+        base.read_number = MagicMock(side_effect=[0, 1])
+        # Both raw stocks read 0 of the 40 needed, so both are crafted first.
+        base.read_short_number = MagicMock(return_value=0)
+        calls = []
+
+        def fake_craft_item(entry, count, stock=None, **kwargs):
+            calls.append(entry)
+            return entry not in failing
+
+        base.craft_item = MagicMock(side_effect=fake_craft_item)
+        base.craft_back = MagicMock(return_value=True)
+        return base, calls
+
+    def test_crafts_piezo_then_fused_then_blackbox(self):
+        base, calls = self._run()
+
+        self.assertEqual(base.craft_missing(), 'ok')
+        self.assertEqual(calls, [CRAFT_PIEZO, CRAFT_FUSED, CRAFT_BLACKBOX])
+        base.craft_back.assert_called_once()
+
+    def test_piezo_short_skips_blackbox_and_returns_short(self):
+        base, calls = self._run(failing={CRAFT_PIEZO})
+
+        self.assertEqual(base.craft_missing(), 'short')
+        self.assertEqual(calls, [CRAFT_PIEZO, CRAFT_FUSED],
+                         'a failed raw material must not spend black box stock')
+        base.craft_back.assert_called_once()
+
+    def test_fused_short_skips_blackbox_and_returns_short(self):
+        base, calls = self._run(failing={CRAFT_FUSED})
+
+        self.assertEqual(base.craft_missing(), 'short')
+        self.assertEqual(calls, [CRAFT_PIEZO, CRAFT_FUSED],
+                         'a failed raw material must not spend black box stock')
+        base.craft_back.assert_called_once()
+
+    def test_fused_hundreds_digit_readback_still_crafts_blackbox(self):
+        base = _make_base()
+        base.pending_need = 18
+        base.read_number = MagicMock(side_effect=[16, 18])
+        # Piezo is already enough. Fused reads 61, crafts 19, then reads 180.
+        base.read_short_number = MagicMock(
+            side_effect=[484] * 3 + [61] * 3 + [61] * 3 + [180] * 3 + [180] * 3)
+        batches = []
+        base._craft_item_once = MagicMock(
+            side_effect=lambda entry, count: batches.append(count) or count)
+        real_craft_item = base.craft_item
+        calls = []
+
+        def craft(entry, count, stock=None, **kwargs):
+            calls.append(entry)
+            if entry is CRAFT_FUSED:
+                return real_craft_item(entry, count, stock=stock)
+            return True
+
+        base.craft_item = MagicMock(side_effect=craft)
+        base.craft_back = MagicMock(return_value=True)
+
+        self.assertEqual(base.craft_missing(), 'ok')
+        self.assertEqual(calls, [CRAFT_FUSED, CRAFT_BLACKBOX])
+        self.assertEqual(batches, [19])
 
 
 class TestCrosscoreCraftConfirm(unittest.TestCase):
@@ -408,6 +671,53 @@ class TestCrosscoreCraftConfirm(unittest.TestCase):
                         'the lit 确定 button must be pressed')
         self.assertTrue(_pressed_in(base, CRAFT_BACK),
                         'the dialog must be backed out when nothing settled')
+
+
+class TestCrosscoreRealMaterialListShot(unittest.TestCase):
+    """The 制作素材 list page, not the craft dialog, is where stock is read."""
+
+    def test_read_craft_stock_matches_real_list_page(self):
+        if not os.path.exists(REAL_MATERIAL_LIST_SHOT):
+            self.skipTest(f'{REAL_MATERIAL_LIST_SHOT} not archived')
+
+        base = _make_base()
+        base.device.image = load_image(REAL_MATERIAL_LIST_SHOT)
+
+        # 稀有黑匣 recipe row: 344/40 压电 (white) and 21/40 熔融 (red).
+        self.assertEqual(
+            base.read_craft_stock(OCR_PIEZO_HELD, 'PIEZO', baseline=None), 344)
+        self.assertEqual(
+            base.read_craft_stock(OCR_FUSED_HELD, 'FUSED', baseline=None), 21)
+
+    def test_read_craft_stock_matches_real_180_after_final_batch(self):
+        if not os.path.exists(REAL_FUSED_180_SHOT):
+            self.skipTest(f'{REAL_FUSED_180_SHOT} not archived')
+
+        base = _make_base()
+        base.device.image = load_image(REAL_FUSED_180_SHOT)
+
+        self.assertEqual(
+            base.read_craft_stock(OCR_FUSED_HELD, 'FUSED', baseline=None), 180)
+        self.assertEqual(
+            base.read_craft_stock(OCR_FUSED_HELD, 'FUSED', baseline=61,
+                                  min_gain=1, max_gain=19),
+            80, 'the live 61 -> 180 frame must correct the extra hundreds digit')
+
+    def test_read_craft_stock_matches_real_677_and_620_inventory(self):
+        if not os.path.exists(REAL_INVENTORY_SHOT):
+            self.skipTest(f'{REAL_INVENTORY_SHOT} not archived')
+
+        base = _make_base()
+        base.device.image = load_image(REAL_INVENTORY_SHOT)
+
+        self.assertEqual(
+            base.read_craft_stock(OCR_PIEZO_HELD, 'PIEZO', baseline=None), 677)
+        self.assertEqual(
+            base.read_craft_stock(OCR_FUSED_HELD, 'FUSED', baseline=None), 620)
+        self.assertIsNone(
+            base.read_craft_stock(OCR_FUSED_HELD, 'FUSED', baseline=670,
+                                  min_gain=1, max_gain=50),
+            'real 620 must fail the bad 670 baseline window, not become 720')
 
 
 class TestCrosscoreRealInsufficientShot(unittest.TestCase):

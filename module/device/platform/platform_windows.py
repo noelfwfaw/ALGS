@@ -230,9 +230,7 @@ class PlatformWindows(PlatformBase, EmulatorManager):
             # C:\Program Files\BlueStacks_nxt_cn\HD-Player.exe --instance Pie64
             # C:\Program Files\BlueStacks_nxt_cn\BstkSVC.exe -Embedding
             self.kill_process_by_regex(
-                rf'('
-                rf'HD-Player.exe.*"--instance" "{instance.name}"'
-                rf')'
+                rf'HD-Player\.exe\s+--instance\s+{re.escape(instance.name)}(?:\s|$)'
             )
         elif instance == Emulator.BlueStacks4:
             # E:\Program Files (x86)\BluestacksCN\bsconsole.exe quit --name Android
@@ -331,9 +329,10 @@ class PlatformWindows(PlatformBase, EmulatorManager):
 
             # Check device connection
             devices = self.list_device().select(serial=serial)
-            if mumu12 and not devices.select(status='device') and serial_timer.reached():
-                serial_timer.reset()
+            if mumu12 and serial_timer.reached():
                 # MuMu can change the forwarded port while starting this VM.
+                # Re-check even when the old endpoint still belongs to another VM.
+                serial_timer.reset()
                 candidate = next((item for item in instance.emulator.iter_instances()
                                   if item.name == instance.name and item.serial), None)
                 if candidate is not None and candidate.serial != serial:

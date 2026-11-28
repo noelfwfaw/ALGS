@@ -14,7 +14,7 @@ from module.resonance.assets import (
     TRADE_ITEMS_MODAL, TRADE_RESTOCK_CANCEL, TRADE_RESTOCK_MODAL, TRADE_SELL_REPORT,
 )
 from module.resonance.page import (
-    page_daily, page_main, page_resonance_bento, page_resonance_city, page_resonance_crew,
+    page_daily, page_main, page_resonance_activity, page_resonance_bento, page_resonance_city, page_resonance_crew,
     page_resonance_dispatch, page_resonance_exchange, page_resonance_fatigue, page_resonance_garbage,
     page_resonance_island_beach, page_resonance_island_friend, page_resonance_island_hub,
     page_resonance_island_promo, page_resonance_island_revenue, page_resonance_local_shop, page_resonance_mail,
@@ -207,7 +207,7 @@ class ResonanceUI(UI):
         page_resonance_trade_hub, page_resonance_trade_invest, page_resonance_trade_buy, page_resonance_trade_sell,
         page_resonance_train_maint, page_resonance_garbage, page_resonance_island_hub,
         page_resonance_island_promo, page_resonance_island_beach, page_resonance_island_revenue,
-        page_resonance_island_friend,
+        page_resonance_island_friend, page_resonance_activity,
         # City shares MAIN_CHECK's top-right icon, so page_resonance_city must precede page_main.
         page_resonance_city, page_main,
     )

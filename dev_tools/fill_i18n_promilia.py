@@ -9,6 +9,8 @@ Usage:
 import json
 import os
 
+from deploy.atomic import atomic_write
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PACKAGE = 'com.manjuu.promilia.bilibili'
 TEXT = {
@@ -63,8 +65,7 @@ def main():
         data.setdefault('Emulator', {}).setdefault('PackageName', {})[PACKAGE] = text
         data.setdefault('Menu', {})['Promilia'] = MENU[language]
         data.setdefault('Task', {})['PromiliaActivity'] = TASK[language]
-        with open(path, 'w', encoding='utf-8', newline='\n') as file:
-            json.dump(data, file, ensure_ascii=False, indent=2)
+        atomic_write(path, json.dumps(data, ensure_ascii=False, indent=2))
         print('Updated {}'.format(path))
 
 

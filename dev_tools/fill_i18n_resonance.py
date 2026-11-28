@@ -17,16 +17,44 @@ Usage:
 import json
 import os
 
+from deploy.atomic import atomic_write
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LANGS = ('zh-CN', 'zh-TW', 'en-US', 'ja-JP')
 
 GROUPS = {
+    'Task': {
+        'zh-CN': {
+            'ResonanceBookMaze': {
+                'name': '琐呐书林迷津',
+                'help': '每日进入限时肉鸽活动「书林迷津」，选择免费入场门并优先沿中间路线自动选卡、处理事件与战斗直至巡游通关。',
+            },
+        },
+        'zh-TW': {
+            'ResonanceBookMaze': {
+                'name': '瑣吶書林迷津',
+                'help': '每日進入限時肉鴿活動「書林迷津」，選擇免費入場門並優先沿中間路線自動選卡、處理事件與戰鬥直至巡遊通關。',
+            },
+        },
+        'en-US': {
+            'ResonanceBookMaze': {
+                'name': 'Resonance Book Maze',
+                'help': 'Daily run of the limited-time Book Maze roguelike: pick the free entrance, prioritize the middle path, handle cards, events and battles until completion.',
+            },
+        },
+        'ja-JP': {
+            'ResonanceBookMaze': {
+                'name': 'レゾナンス書林迷津',
+                'help': '期間限定ローグライク「書林迷津」に毎日挑戦し、無料ゲートから中央ルート優先でカード・イベント・戦闘を処理してクリアします。',
+            },
+        },
+    },
     'ResonanceIsland': {
         'zh-CN': {
             '_info': {
-                'help': '设置海岛日常执行项目及宣传偏好。列车垃圾的车厢付费清理固定在本任务执行，'
-                        '每个配置每天最多一次；若开启跑商设置中的「荒原站顺路免费回收垃圾」，'
-                        '则改由跑商顺路免费处理，这里跳过付费清理。',
+                'help': '设置海岛日常执行项目及宣传偏好。列车垃圾的车厢付费清理与好友垃圾清扫默认在本任务执行；'
+                        '若开启跑商设置中的「荒原站顺路免费回收垃圾」，'
+                        '则改由跑商每次顺路荒原站时免费回收并顺带清扫海岛好友垃圾，这里跳过车厢付费清理和好友清扫。',
             },
         },
     },
@@ -34,38 +62,38 @@ GROUPS = {
         'zh-CN': {
             'RecycleAtWilderness': {
                 'name': '荒原站顺路免费回收垃圾',
-                'help': '开启后，跑商路线确认途经荒原站时顺路停靠，免费回收列车垃圾，'
-                        '海岛物语跳过车厢内的付费清理；关闭后跑商不为清理额外停靠，'
-                        '固定由海岛物语执行原来的车厢付费清理。'
-                        '两种方式互斥，同一配置每天最多清理一次（05:00 重置）。',
+                'help': '开启后，跑商路线每次途经荒原站都会顺路停靠，先免费回收列车垃圾，'
+                        '再前往海岛清扫可清扫好友的垃圾（不等待 5 分钟冷却），最后再次免费回收；'
+                        '海岛物语自动跳过车厢付费清理与好友清扫。'
+                        '关闭后跑商不为清理额外停靠，由海岛物语执行每天最多一次的车厢付费清理与好友清扫。',
             },
         },
         'zh-TW': {
             'RecycleAtWilderness': {
                 'name': '荒原站順路免費回收垃圾',
-                'help': '開啟後，跑商路線確認途經荒原站時順路停靠，免費回收列車垃圾，'
-                        '海島物語跳過車廂內的付費清理；關閉後跑商不為清理額外停靠，'
-                        '固定由海島物語執行原本的車廂付費清理。'
-                        '兩種方式互斥，同一設定每天最多清理一次（05:00 重置）。',
+                'help': '開啟後，跑商路線每次途經荒原站都會順路停靠，先免費回收列車垃圾，'
+                        '再前往海島清掃可清掃好友的垃圾（不等待 5 分鐘冷卻），最後再次免費回收；'
+                        '海島物語自動跳過車廂付費清理與好友清掃。'
+                        '關閉後跑商不為清理額外停靠，由海島物語執行每天最多一次的車廂付費清理與好友清掃。',
             },
         },
         'en-US': {
             'RecycleAtWilderness': {
                 'name': 'Recycle garbage at Wasteland Station on the way',
-                'help': 'When on, a trade route that passes 荒原站 stops there and recycles the '
-                        'train garbage for free, and Island Diary skips the paid train-car cleanup. '
-                        'When off, trading makes no extra stop and Island Diary always runs the '
-                        'original paid train-car cleanup. The two modes are exclusive; each config '
-                        'cleans at most once a day (reset at 05:00).',
+                'help': 'When on, every trade leg that passes 荒原站 stops there to recycle train garbage for '
+                        'free, cleans any ready friend islands on Island Diary (without waiting for the '
+                        '5-minute cooldown), and recycles again before leaving; Island Diary skips both the '
+                        'paid train-car cleanup and friend cleaning. When off, trading makes no extra stop '
+                        'and Island Diary handles the daily paid cleanup and friend cleaning.',
             },
         },
         'ja-JP': {
             'RecycleAtWilderness': {
                 'name': '荒野駅でついでに無料ゴミ回収',
-                'help': 'オンにすると、交易ルートが荒野駅を通過する場合に立ち寄って列車ゴミを無料回収し、'
-                        '島物語は車両の有料清掃をスキップします。オフにすると交易は清掃のため立ち寄らず、'
-                        '島物語が従来どおり車両の有料清掃を実行します。'
-                        '両方式は排他で、同一設定につき1日1回まで（05:00 リセット）。',
+                'help': 'オンにすると、交易ルートが荒野駅を通過するたびに立ち寄り、列車ゴミの無料回収 → '
+                        '島で清掃可能なフレンドのゴミ清掃（5分クールダウンは待機しない）→ 再度の無料回収を実行し、'
+                        '島物語は車両の有料清掃とフレンド清掃をスキップします。'
+                        'オフにすると交易は追加停車せず、島物語が従来の1日1回の有料清掃とフレンド清掃を行います。',
             },
         },
     },
@@ -89,8 +117,7 @@ def main():
                     group_data[key] = value
                 written.append(f'{group}.{key}')
 
-        with open(path, 'w', encoding='utf-8', newline='\n') as f:
-            f.write(json.dumps(data, ensure_ascii=False, indent=2))
+        atomic_write(path, json.dumps(data, ensure_ascii=False, indent=2))
         print(f'{lang}: {", ".join(written)}')
 
 

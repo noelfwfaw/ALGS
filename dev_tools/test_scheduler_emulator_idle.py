@@ -2,10 +2,11 @@ import threading
 import unittest
 from collections import namedtuple
 from datetime import datetime, timedelta
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import alas
 from module.config.watcher import ConfigWatcher
+from module.device.platform.platform_base import PlatformBase
 from module.exception import EmulatorNotRunningError
 
 
@@ -24,6 +25,12 @@ class FakeConfig:
         self.connection_dirty = False
         self.config_name = 'idle-test'
         self.task_delays = []
+        self.Emulator_Serial = '127.0.0.1:16384'
+        self.EmulatorInfo_Emulator = 'MuMuPlayer12'
+        self.EmulatorInfo_name = 'MuMuPlayer-12.0-0'
+        self.EmulatorInfo_path = 'C:/MuMu/MuMuPlayer.exe'
+        self.ResonanceTrade_MarketFilter = 'all'
+        self.ResonanceTrade_RefreshProfile = False
 
     def get_next(self, prefer=None):
         return self.tasks.pop(0)
@@ -55,6 +62,14 @@ class FakeDevice:
         self.stop_result = stop_result
         self.app_stop_error = None
         self.emulator_stop_error = None
+        self.release_wait_error = None
+        self.identity_confirmed = True
+
+    _parse_emulator_info = staticmethod(PlatformBase._parse_emulator_info)
+    get_emulator_target = PlatformBase.get_emulator_target
+
+    def emulator_instance_matches_config(self):
+        return self.identity_confirmed
 
     def app_stop(self):
         self.events.append('app_stop')
@@ -63,6 +78,8 @@ class FakeDevice:
 
     def release_during_wait(self):
         self.events.append('release_wait')
+        if self.release_wait_error is not None:
+            raise self.release_wait_error
 
     def emulator_stop_and_wait(self, deadline):
         self.events.append('emulator_stop')
@@ -76,6 +93,8 @@ class SchedulerEmulatorIdleTest(unittest.TestCase):
         scheduler = alas.GameScheduler('idle-test')
         scheduler.__dict__['config'] = config
         if device is not None:
+            if device.config is None:
+                device.config = config
             scheduler.__dict__['device'] = device
         scheduler.game = None
         scheduler.game_in_foreground = False
@@ -134,6 +153,25 @@ class SchedulerEmulatorIdleTest(unittest.TestCase):
         self.assertNotIn('device', scheduler.__dict__)
         release.assert_any_call()
 
+    def test_auto_without_device_waits_without_probing_another_device(self):
+        self.events = []
+        task = Task('HazeworldMain', datetime.now() + timedelta(seconds=600))
+        config = FakeConfig([task], events=self.events)
+        config.Emulator_Serial = 'auto'
+        scheduler = self.make_scheduler(config)
+        scheduler.session_claim = Mock()
+        scheduler.wait_until = Mock(side_effect=lambda *args, **kwargs: self.events.append('wait') or True)
+
+        with patch('module.device.device.Device') as device_class, \
+                patch('module.base.resource.release_resources', side_effect=self.release_resources):
+            self.assertEqual('HazeworldMain', scheduler.get_next_task())
+
+        device_class.assert_not_called()
+        scheduler.session_claim.assert_not_called()
+        scheduler.wait_until.assert_called_once_with(task.next_run, baseline_ready=True)
+        self.assertEqual(['release_next', 'watch', 'wait'], self.events)
+        self.assertNotIn('device', scheduler.__dict__)
+
     def test_long_idle_existing_device_claims_then_stops_in_order(self):
         self.events = []
         task = Task('HazeworldMain', datetime.now() + timedelta(seconds=600))
@@ -159,6 +197,38 @@ class SchedulerEmulatorIdleTest(unittest.TestCase):
         self.assertIsNone(scheduler.game)
         self.assertFalse(scheduler.game_in_foreground)
 
+    def test_same_serial_changed_instance_discards_stale_device(self):
+        task = Task('HazeworldMain', datetime.now() + timedelta(seconds=600))
+        config = FakeConfig([task])
+        old_config = FakeConfig([])
+        old_config.EmulatorInfo_Emulator = 'BlueStacks5'
+        old_config.EmulatorInfo_name = 'Pie64'
+        old_config.EmulatorInfo_path = 'C:/BlueStacks/HD-Player.exe'
+        old_device = FakeDevice()
+        old_device.config = old_config
+        new_device = FakeDevice()
+        scheduler = self.make_scheduler(config, old_device)
+        scheduler.game = 'hazeworld'
+        scheduler.game_in_foreground = True
+        scheduler.session_claim = Mock()
+        scheduler.wait_until = Mock(return_value=True)
+
+        def connect(**kwargs):
+            new_device.config = config
+            return new_device
+
+        with patch('module.device.device.Device', side_effect=connect) as device_class, \
+                patch('module.base.resource.release_resources'):
+            self.assertEqual('HazeworldMain', scheduler.get_next_task())
+
+        device_class.assert_called_once_with(config=config, start_emulator=False)
+        scheduler.session_claim.assert_not_called()
+        self.assertEqual([], old_device.events)
+        self.assertEqual(['app_stop', 'release_wait', 'emulator_stop'], new_device.events)
+        self.assertNotIn('device', scheduler.__dict__)
+        self.assertIsNone(scheduler.game)
+        self.assertFalse(scheduler.game_in_foreground)
+
     def test_app_stop_failure_still_attempts_emulator_stop(self):
         task = Task('HazeworldMain', datetime.now() + timedelta(seconds=600))
         config = FakeConfig([task])
@@ -173,6 +243,24 @@ class SchedulerEmulatorIdleTest(unittest.TestCase):
 
         self.assertEqual(['app_stop', 'release_wait', 'emulator_stop'], device.events)
         self.assertNotIn('device', scheduler.__dict__)
+
+    def test_release_failure_still_attempts_stop_and_cleans_up(self):
+        task = Task('HazeworldMain', datetime.now() + timedelta(seconds=600))
+        config = FakeConfig([task])
+        device = FakeDevice()
+        device.release_wait_error = RuntimeError('release failed')
+        scheduler = self.make_scheduler(config, device)
+        scheduler.session_claim = Mock()
+        scheduler.wait_until = Mock(return_value=True)
+
+        with patch('module.base.resource.release_resources'):
+            self.assertEqual('HazeworldMain', scheduler.get_next_task())
+
+        self.assertEqual(['app_stop', 'release_wait', 'emulator_stop'], device.events)
+        scheduler.wait_until.assert_called_once_with(task.next_run, baseline_ready=True)
+        self.assertNotIn('device', scheduler.__dict__)
+        self.assertIsNone(scheduler.game)
+        self.assertFalse(scheduler.game_in_foreground)
 
     def test_unconfirmed_or_failed_stop_falls_back_to_wait_and_drops_device(self):
         for stop_result, stop_error in ((False, None), (True, RuntimeError('stop failed'))):
@@ -205,6 +293,7 @@ class SchedulerEmulatorIdleTest(unittest.TestCase):
 
         def connect(**kwargs):
             self.events.append('connect')
+            device.config = config
             return device
 
         def wait(target, baseline_ready):
@@ -227,6 +316,29 @@ class SchedulerEmulatorIdleTest(unittest.TestCase):
         )
         self.assertNotIn('device', scheduler.__dict__)
 
+    def test_unconfirmed_temporary_device_skips_app_and_emulator_stop(self):
+        task = Task('HazeworldMain', datetime.now() + timedelta(seconds=600))
+        config = FakeConfig([task])
+        device = FakeDevice()
+        device.identity_confirmed = False
+        scheduler = self.make_scheduler(config)
+        scheduler.session_claim = Mock()
+        scheduler.wait_until = Mock(return_value=True)
+
+        def connect(**kwargs):
+            device.config = config
+            return device
+
+        with patch('module.device.device.Device', side_effect=connect) as device_class, \
+                patch('module.base.resource.release_resources'):
+            self.assertEqual('HazeworldMain', scheduler.get_next_task())
+
+        device_class.assert_called_once_with(config=config, start_emulator=False)
+        scheduler.session_claim.assert_not_called()
+        self.assertEqual([], device.events)
+        scheduler.wait_until.assert_called_once_with(task.next_run, baseline_ready=True)
+        self.assertNotIn('device', scheduler.__dict__)
+
     def test_config_update_during_temporary_connection_skips_shutdown(self):
         future = Task('HazeworldMain', datetime.now() + timedelta(seconds=600))
         due = Task('HazeworldShop', datetime.now() - timedelta(seconds=1))
@@ -236,6 +348,7 @@ class SchedulerEmulatorIdleTest(unittest.TestCase):
 
         def connect(**kwargs):
             config.connection_dirty = True
+            device.config = config
             return device
 
         with patch('module.device.device.Device', side_effect=connect), \
@@ -310,6 +423,7 @@ class SchedulerEmulatorIdleTest(unittest.TestCase):
 
         def connect(**kwargs):
             self.events.append('device')
+            device.config = config
             return device
 
         scheduler.wait_until = Mock(side_effect=lambda *args, **kwargs: self.events.append('wait') or True)
@@ -330,12 +444,15 @@ class SchedulerEmulatorIdleTest(unittest.TestCase):
         self.assertEqual(2, market.call_count)
         self.assertEqual([next_check], config.task_delays)
         scheduler.wait_until.assert_called_once_with(next_check, baseline_ready=True)
-        device_class.assert_called_once_with(config=config)
+        self.assertEqual([
+            call(config=config, start_emulator=False),
+            call(config=config),
+        ], device_class.call_args_list)
         scheduler.switch_game.assert_called_once_with('resonance')
         scheduler.run.assert_called_once_with('resonance_trade')
         self.assertEqual([], config.task_calls)
         self.assertEqual(
-            ['precheck', 'delay', 'watch', 'wait', 'precheck', 'device', 'switch', 'run'],
+            ['precheck', 'delay', 'watch', 'device', 'wait', 'precheck', 'device', 'switch', 'run'],
             self.events,
         )
 
@@ -366,6 +483,29 @@ class SchedulerEmulatorIdleTest(unittest.TestCase):
         scheduler.run.assert_called_once_with('resonance_trade')
         self.assertEqual([], config.task_delays)
         self.assertEqual([], config.task_calls)
+
+    def test_future_resonance_market_wait_without_device_uses_safe_close_path(self):
+        task = Task('ResonanceTrade', datetime.now() + timedelta(seconds=600))
+        config = FakeConfig([task])
+        config.ResonanceTrade_MarketFilter = 'good'
+        device = FakeDevice()
+        scheduler = self.make_scheduler(config)
+        scheduler.session_claim = Mock()
+        scheduler.wait_until = Mock(return_value=True)
+
+        def connect(**kwargs):
+            device.config = config
+            return device
+
+        with patch('module.device.device.Device', side_effect=connect) as device_class, \
+                patch('module.base.resource.release_resources'):
+            self.assertEqual('ResonanceTrade', scheduler.get_next_task())
+
+        device_class.assert_called_once_with(config=config, start_emulator=False)
+        scheduler.session_claim.assert_not_called()
+        self.assertEqual(['app_stop', 'release_wait', 'emulator_stop'], device.events)
+        scheduler.wait_until.assert_called_once_with(task.next_run, baseline_ready=True)
+        self.assertNotIn('device', scheduler.__dict__)
 
     def test_future_resonance_market_wait_still_closes_existing_device(self):
         task = Task('ResonanceTrade', datetime.now() + timedelta(seconds=600))

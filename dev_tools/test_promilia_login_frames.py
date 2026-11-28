@@ -25,7 +25,7 @@ finally:
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SHOTS = ROOT / 'screenshots' / 'promilia'
+SHOTS = ROOT / 'dev_tools' / 'fixtures' / 'promilia'
 
 
 class PromiliaLoginFramesTest(unittest.TestCase):

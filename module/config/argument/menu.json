@@ -40,12 +40,15 @@
       "LostswordCopy",
       "LostswordEvent",
       "LostswordStar",
+      "LostswordWorldBoss",
       "LostswordArena",
       "LostswordMaze",
       "LostswordMain",
       "LostswordRound",
       "LostswordAffection",
       "LostswordTask",
+      "LostswordRoulette",
+      "LostswordSlime",
       "LostswordPass",
       "LostswordRedeem"
     ]
@@ -130,6 +133,7 @@
       "ResonanceOperations",
       "ResonancePreparation",
       "ResonanceIsland",
+      "ResonanceBookMaze",
       "ResonancePass",
       "ResonanceShop",
       "ResonanceExchange",

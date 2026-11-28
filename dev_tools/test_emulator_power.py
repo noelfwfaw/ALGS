@@ -1,15 +1,50 @@
+import re
 import subprocess
 import unittest
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock, PropertyMock, call, patch
 
+from deploy.Windows.utils import DataProcessInfo
 from module.base.grids import SelectedGrids
 from module.device.device import Device
 from module.device.platform.emulator_windows import Emulator
+from module.device.platform.platform_base import PlatformBase
 from module.device.platform.platform_windows import PlatformWindows
 from module.device.screenshot import Screenshot
 from module.exception import EmulatorNotRunningError
+
+
+class EmulatorIdentityTest(unittest.TestCase):
+    def test_serial_match_does_not_override_explicit_instance_identity(self):
+        serial = '127.0.0.1:16384'
+        instance = SimpleNamespace(
+            serial=serial,
+            type='MuMuPlayer12',
+            name='MuMuPlayer-12.0-0',
+            path='C:/MuMu/MuMuPlayer.exe',
+        )
+        changes = (
+            ('EmulatorInfo_Emulator', 'BlueStacks5'),
+            ('EmulatorInfo_name', 'Pie64'),
+            ('EmulatorInfo_path', 'C:/BlueStacks/HD-Player.exe'),
+        )
+        for field, value in changes:
+            with self.subTest(field=field):
+                config = SimpleNamespace(
+                    Emulator_Serial=serial,
+                    EmulatorInfo_Emulator=instance.type,
+                    EmulatorInfo_name=instance.name,
+                    EmulatorInfo_path=instance.path,
+                )
+                setattr(config, field, value)
+                platform = PlatformBase.__new__(PlatformBase)
+                platform.serial = serial
+                platform.config = config
+                platform.__dict__['all_emulator_instances'] = SelectedGrids([instance])
+
+                self.assertIsNone(platform.emulator_instance)
+                self.assertEqual(value, getattr(config, field))
 
 
 class DeviceInitTest(unittest.TestCase):
@@ -54,7 +89,18 @@ class DeviceEmulatorStopTest(unittest.TestCase):
         self.serial = '127.0.0.1:16384'
         self.device = Device.__new__(Device)
         self.device.serial = self.serial
-        self.instance = SimpleNamespace(serial=self.serial)
+        self.instance = SimpleNamespace(
+            serial=self.serial,
+            type='MuMuPlayer12',
+            name='MuMuPlayer-12.0-0',
+            path='C:/MuMu/MuMuPlayer.exe',
+        )
+        self.device.config = SimpleNamespace(
+            Emulator_Serial=self.serial,
+            EmulatorInfo_Emulator=self.instance.type,
+            EmulatorInfo_name=self.instance.name,
+            EmulatorInfo_path=self.instance.path,
+        )
         self.device._emulator_stop = Mock()
         self.device.emulator_stop = Mock(side_effect=AssertionError('unsafe stop called'))
         self.wrapper = Mock(return_value=True)
@@ -106,6 +152,7 @@ class DeviceEmulatorStopTest(unittest.TestCase):
 
     def test_paired_adb_serial_must_also_go_offline(self):
         self.device.serial = 'emulator-5554'
+        self.device.config.Emulator_Serial = 'emulator-5554'
         self.instance.serial = '127.0.0.1:5555'
         paired = SimpleNamespace(serial=self.instance.serial, status='device')
         self.device.list_device.side_effect = [SelectedGrids([paired]), SelectedGrids([])]
@@ -124,8 +171,34 @@ class DeviceEmulatorStopTest(unittest.TestCase):
         self.wrapper.assert_not_called()
 
     def test_mismatched_instance_is_rejected(self):
-        self.emulator_instance.return_value = SimpleNamespace(serial='127.0.0.1:16416')
+        mismatch = SimpleNamespace(**vars(self.instance))
+        mismatch.serial = '127.0.0.1:16416'
+        self.emulator_instance.return_value = mismatch
         self.assertFalse(self.device.emulator_stop_and_wait())
+        self.wrapper.assert_not_called()
+
+    def test_same_serial_changed_instance_info_is_rejected(self):
+        changes = (
+            ('EmulatorInfo_Emulator', 'BlueStacks5'),
+            ('EmulatorInfo_name', 'Pie64'),
+            ('EmulatorInfo_path', 'C:/BlueStacks/HD-Player.exe'),
+        )
+        for field, value in changes:
+            with self.subTest(field=field):
+                config = SimpleNamespace(**vars(self.device.config))
+                setattr(config, field, value)
+                self.device.config = config
+                self.wrapper.reset_mock()
+                self.assertFalse(self.device.emulator_stop_and_wait())
+                self.wrapper.assert_not_called()
+                self.device.list_device.assert_not_called()
+
+    def test_auto_serial_is_rejected_without_instance_lookup(self):
+        config = SimpleNamespace(**vars(self.device.config))
+        config.Emulator_Serial = 'auto'
+        self.device.config = config
+        self.assertFalse(self.device.emulator_stop_and_wait())
+        self.emulator_instance.assert_not_called()
         self.wrapper.assert_not_called()
 
     def test_missing_instance_is_rejected(self):
@@ -313,6 +386,38 @@ class MuMuControlTest(unittest.TestCase):
         self.assertEqual(4, self.platform.adb_shell.call_count)
         self.platform.list_known_packages.assert_called_once_with(show_log=False)
 
+    def test_start_follows_same_instance_even_when_old_serial_is_online(self):
+        updated = SimpleNamespace(name=self.instance.name, serial='127.0.0.1:16642')
+        other = SimpleNamespace(name='MuMuPlayer-12.0-8', serial='127.0.0.1:16608')
+        self.instance.emulator.iter_instances = Mock(return_value=[other, updated])
+        self.platform.serial = self.instance.serial
+        self.platform.config = SimpleNamespace(Emulator_Serial=self.instance.serial)
+        self.platform.adb_client = Mock()
+        self.platform.adb_client.connect.return_value = 'connected'
+        old_online = SelectedGrids([
+            SimpleNamespace(serial=self.instance.serial, status='device'),
+        ])
+        online = SelectedGrids([SimpleNamespace(serial=updated.serial, status='device')])
+        self.platform.list_device = Mock(side_effect=[old_online, online, online])
+        self.platform.adb_shell = Mock(side_effect=['pong', '1'])
+        self.platform.list_known_packages = Mock(return_value=['com.example.game'])
+
+        def make_timer(limit):
+            timer = Mock()
+            timer.start.return_value = timer
+            timer.reached.return_value = limit == 5
+            return timer
+
+        with patch('module.device.platform.platform_windows.Timer', side_effect=make_timer), \
+                patch('module.device.platform.platform_windows.get_focused_window', return_value=0):
+            self.assertTrue(self.platform.emulator_start_watch())
+
+        self.platform.adb_client.connect.assert_called_once_with(updated.serial)
+        self.assertEqual(updated.serial, self.platform.serial)
+        self.assertEqual(updated.serial, self.platform.config.Emulator_Serial)
+        self.assertEqual(2, self.platform.adb_shell.call_count)
+        self.platform.list_known_packages.assert_called_once_with(show_log=False)
+
     def test_wrapper_preserves_none_and_false_semantics(self):
         for result, expected in ((None, True), (True, True), (False, False)):
             with self.subTest(result=result):
@@ -325,6 +430,31 @@ class MuMuControlTest(unittest.TestCase):
         func = Mock(side_effect=OSError('spawn failed'))
         func.__name__ = 'emulator_operation'
         self.assertFalse(self.platform._emulator_function_wrapper(func))
+
+
+class BlueStacksControlTest(unittest.TestCase):
+    def test_stop_matches_unquoted_argv_and_escapes_instance_name(self):
+        instance = SimpleNamespace(
+            name='Pie.64+[x]',
+            emulator=SimpleNamespace(path='C:/BlueStacks/HD-Player.exe'),
+        )
+        platform = PlatformWindows.__new__(PlatformWindows)
+        process = Mock()
+        process.cmdline.return_value = [
+            r'C:\Program Files\BlueStacks_nxt\HD-Player.exe',
+            '--instance',
+            instance.name,
+            '--flag',
+        ]
+        cmdline = DataProcessInfo(proc=process, pid=123).cmdline
+
+        with patch.object(Emulator, 'BlueStacks5', instance), \
+                patch.object(platform, 'kill_process_by_regex') as kill:
+            self.assertIsNone(platform._emulator_stop(instance))
+
+        pattern = kill.call_args[0][0]
+        self.assertIsNotNone(re.search(pattern, cmdline))
+        self.assertIsNone(re.search(pattern, cmdline.replace(instance.name, 'PieX64x')))
 
 
 if __name__ == '__main__':

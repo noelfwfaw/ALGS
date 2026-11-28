@@ -92,6 +92,8 @@ Lostsword:
       - Scheduler
     LostswordStar:
       - Scheduler
+    LostswordWorldBoss:
+      - Scheduler
     LostswordArena:
       - Scheduler
     LostswordMaze:
@@ -106,6 +108,10 @@ Lostsword:
     LostswordTask:
       - Scheduler
       - LostswordTask
+    LostswordRoulette:
+      - Scheduler
+    LostswordSlime:
+      - Scheduler
     LostswordPass:
       - Scheduler
     LostswordRedeem:
@@ -275,6 +281,8 @@ Resonance:
     ResonanceIsland:
       - Scheduler
       - ResonanceIsland
+    ResonanceBookMaze:
+      - Scheduler
     ResonancePass:
       - Scheduler
     ResonanceShop:

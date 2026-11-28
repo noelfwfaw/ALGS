@@ -1,5 +1,6 @@
 from module.base.button import Button
-from module.lostsword.assets import (AFFECTION_BTN_DONE,
+from module.lostsword.assets import (ACTIVITY_TITLE,
+                                     AFFECTION_BTN_DONE,
                                      AFFECTION_BTN_TALK,
                                      AFFECTION_TAP,
                                      ARENA_BTN_CHALLENGE_1,
@@ -53,27 +54,45 @@ from module.lostsword.assets import (AFFECTION_BTN_DONE,
                                      MAIN_BTN_SHOP,
                                      MAIN_BTN_SUMMON,
                                      MAIN_BTN_TREASURE,
+                                     MAIN_BTN_VILLAGE,
+                                     MENU_BTN_ACTIVITY,
                                      MENU_BTN_CLOSE,
                                      MENU_BTN_GUILD,
+                                     MENU_BTN_LOBBY,
                                      MENU_BTN_MAIL,
                                      MAZE_BTN_AUTO,
                                      MAZE_DONE,
                                      MENU_BTN_TASK,
                                      PASS_BTN,
                                      PASS_TITLE,
+                                     ROULETTE_TAB,
+                                     ROULETTE_TITLE,
                                      ROUND_BTN,
                                      ROUND_BTN_UPGRADE,
                                      SHOP_BTN_CLOSE,
                                      SHOP_DIALOG_CLOSE,
                                      SHOP_DIALOG_TITLE,
                                      SHOP_TITLE,
+                                     SLIME_BET_CLOSE,
+                                     SLIME_BET_CONFIRM_CANCEL,
+                                     SLIME_BET_CONFIRM_TITLE,
+                                     SLIME_BET_TITLE,
+                                     SLIME_EXIT_BTN,
+                                     SLIME_EXIT_CONFIRM,
+                                     SLIME_EXIT_TITLE,
+                                     SLIME_RESULT_CLOSE,
+                                     SLIME_RESULT_TITLE,
                                      TASK_BTN_CLAIM_ALL,
                                      TASK_BTN_CLOSE,
                                      TREASURE_BTN_CLOSE,
                                      TREASURE_BTN_QUICK,
                                      TREASURE_QUICK_CLOSE,
                                      TREASURE_QUICK_TITLE,
-                                     TREASURE_TITLE)
+                                     TREASURE_TITLE,
+                                     VILLAGE_ADVENTURE,
+                                     VILLAGE_BTN_MENU,
+                                     WORLD_BOSS_SORTIE_CHECK,
+                                     WORLD_BOSS_TITLE)
 from module.ui.page import Page
 
 """
@@ -191,9 +210,19 @@ page_guild = Page(GUILD_TITLE)
 # carries a red dot that disappears once the tasks are claimed, which drops the
 # match from 1.00 to 0.74, so only the text is used.
 page_menu = Page(MENU_BTN_TASK)
+# The activity center opened from the menu. Its title stays visible on every tab.
+page_lostsword_activity = Page(ACTIVITY_TITLE)
+# The daily bunny-girl roulette tab. Checked before the activity center because
+# both titles stay visible at the same time. Unique names avoid collisions with
+# other games' page_activity/page_roulette registrations.
+page_lostsword_roulette = Page([ROULETTE_TAB, ROULETTE_TITLE])
 # The battle pass panel, opened from the lobby's left column. Full screen; the
 # season it shows is picked by the game, not by the graph.
 page_pass = Page(PASS_TITLE)
+# 世界领主 (World Boss): hub page and sortie page. Prefixed to avoid colliding
+# with browndust's `page_world_boss`.
+page_lostsword_world_boss = Page(WORLD_BOSS_TITLE)
+page_lostsword_world_boss_sortie = Page(WORLD_BOSS_SORTIE_CHECK)
 # The 「返回」 button of the defeat page. The page has no page of its own - it is
 # handled as an overlay, see `ui_additional()`.
 MAIN_DEFEAT_BACK = Button(area=(896, 628, 1014, 668), color=(0, 0, 0),  # alas-lint: allow - a click point alias used by the page graph
@@ -230,12 +259,28 @@ page_summon = Page(SUMMON_TITLE)
 # the other, which is what tells them apart.
 page_summon_result = Page(SUMMON_VIEW_ALL)
 page_summon_confirm = Page(SUMMON_CONFIRM)
+# Slime race stadium & village pages.
+page_slime_bet_confirm = Page(SLIME_BET_CONFIRM_TITLE)
+page_slime_bet = Page(SLIME_BET_TITLE)
+page_slime_result = Page(SLIME_RESULT_TITLE)
+page_slime_exit_confirm = Page(SLIME_EXIT_TITLE)
+page_slime_race = Page(SLIME_EXIT_BTN)
+page_village_menu = Page(MENU_BTN_LOBBY)
+page_village = Page(VILLAGE_ADVENTURE)
 # The lobby. The battle icon is opaque art and gets covered by every modal.
 page_main = Page(MAIN_BTN_BATTLE)
 
 page_main.link(button=MAIN_BTN_TREASURE, destination=page_treasure)
 page_main.link(button=MAIN_BTN_MENU, destination=page_menu)
 page_main.link(button=MAIN_BTN_BATTLE, destination=page_battle)
+page_main.link(button=MAIN_BTN_VILLAGE, destination=page_village)
+page_village.link(button=VILLAGE_BTN_MENU, destination=page_village_menu)
+page_village_menu.link(button=MENU_BTN_LOBBY, destination=page_main)
+page_slime_bet_confirm.link(button=SLIME_BET_CONFIRM_CANCEL, destination=page_slime_bet)
+page_slime_bet.link(button=SLIME_BET_CLOSE, destination=page_slime_race)
+page_slime_result.link(button=SLIME_RESULT_CLOSE, destination=page_slime_race)
+page_slime_race.link(button=SLIME_EXIT_BTN, destination=page_slime_exit_confirm)
+page_slime_exit_confirm.link(button=SLIME_EXIT_CONFIRM, destination=page_village)
 page_main.link(button=PASS_BTN, destination=page_pass)
 page_main.link(button=CHAR_BTN, destination=page_character)
 page_main.link(button=MAIN_BTN_SUMMON, destination=page_summon)
@@ -262,6 +307,8 @@ page_event_start.link(button=ARENA_BTN_CLOSE, destination=page_event)
 # Normal-tab cards shift horizontally across updates and carousel scrolls, so
 # tasks open them dynamically via `battle_goto_card()` instead of static links.
 page_star.link(button=ARENA_BTN_CLOSE, destination=page_battle)
+page_lostsword_world_boss.link(button=ARENA_BTN_CLOSE, destination=page_battle)
+page_lostsword_world_boss_sortie.link(button=ARENA_BTN_CLOSE, destination=page_lostsword_world_boss)
 page_battle.link(button=AVALON_CARD, destination=page_avalon)
 page_avalon.link(button=AVALON_BTN_CLOSE, destination=page_battle)
 page_avalon_status.link(button=ARENA_BTN_CLOSE, destination=page_avalon)
@@ -288,9 +335,13 @@ page_boss_ticket.link(button=BOSS_TICKET_CLOSE, destination=page_boss)
 page_menu.link(button=MENU_BTN_MAIL, destination=page_mail)
 page_menu.link(button=MENU_BTN_TASK, destination=page_task)
 page_menu.link(button=MENU_BTN_GUILD, destination=page_guild)
+page_menu.link(button=MENU_BTN_ACTIVITY, destination=page_lostsword_activity)
 page_menu.link(button=MAIN_BTN_SHOP, destination=page_shop)
 page_menu.link(button=MENU_BTN_CLOSE, destination=page_main)
 page_menu.link(button=ROUND_BTN, destination=page_round)
+page_lostsword_activity.link(button=ROULETTE_TAB, destination=page_lostsword_roulette)
+page_lostsword_activity.link(button=ARENA_BTN_CLOSE, destination=page_menu)
+page_lostsword_roulette.link(button=ARENA_BTN_CLOSE, destination=page_menu)
 page_round.link(button=ARENA_BTN_CLOSE, destination=page_menu)
 # The 捐献 button of the guild raises the 公会捐献 dialog on top of the page, and
 # the dialog's own X closes it back onto the page. The guild's X in the top

@@ -24,15 +24,14 @@ try:
                                         UPDATE_NOTICE_EXIT,
                                         UPDATE_NOTICE_TITLE,
                                         UPDATE_RESOURCE_CHECK)
-    from module.promilia.update import (UPDATE_DOWNLOAD_PROGRESS_AREA,  # noqa: E402
-                                        UPDATE_DOWNLOAD_STALL)
+    from module.promilia.update import UPDATE_DOWNLOAD_STALL  # noqa: E402
     from module.promilia.promilia_ui import PromiliaUI  # noqa: E402
 finally:
     server.set_server(_IMPORT_SERVER)
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SHOTS = ROOT / 'screenshots' / 'promilia'
+SHOTS = ROOT / 'dev_tools' / 'fixtures' / 'promilia'
 ASSETS = (UPDATE_NOTICE_TITLE, UPDATE_NOTICE_EXIT, UPDATE_NOTICE_CONFIRM,
           UPDATE_RESOURCE_CHECK, UPDATE_DOWNLOADING, UPDATE_BACKGROUND_DOWNLOAD,
           LOGIN_START, LOADING_LOGO, MAIN_ICONS)
@@ -120,8 +119,9 @@ class PromiliaUpdateTest(unittest.TestCase):
 
     def test_changed_progress_bar_resets_stall_timer(self):
         changed = self.download.copy()
-        x1, y1, x2, y2 = UPDATE_DOWNLOAD_PROGRESS_AREA
-        changed[y1:y2, x1:x1 + 6] = 255
+        # Measured on the archived 1280x720 download screen, independent of
+        # UPDATE_DOWNLOAD_PROGRESS_AREA so a wrong crop cannot make this pass.
+        changed[635:647, 350:356] = 255
         ui = self._make_ui(self.download, [changed, self.blank])
         timers = []
 

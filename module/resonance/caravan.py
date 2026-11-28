@@ -22,7 +22,7 @@ from module.resonance.market import (
     save_market_status,
 )
 from module.resonance.page import page_main, page_resonance_trade_buy
-from module.resonance.profit_log import parse_sell_profit_text, record_trade_profit
+from module.resonance.profit_log import parse_sell_profit_text, record_restock_usage, record_trade_profit
 from module.resonance.route import _calc_fatigue, recommend_routes
 from module.resonance.shop import filter_names
 from module.resonance.smart_cycle import (
@@ -204,6 +204,15 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle):
         from module.resonance.wilderness_recycle import mark_garbage_cleaned
         mark_garbage_cleaned(config_name)
 
+    def _on_restock_used(self):
+        """Persist confirmed restock-book stock before the rest of the leg can fail."""
+        restock_owned = getattr(self, '_last_restock_owned', None)
+        if restock_owned is None:
+            return
+        config_name = getattr(self.config, 'config_name', '') or 'default'
+        update_smart_books(config_name, restock_owned)
+        self._last_restock_owned = None
+
     def _persist_transit_state(self, state):
         save_trade_state(
             state.get('bought_city'), state.get('target_city'),
@@ -218,13 +227,18 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle):
             sell_raise = int(getattr(self.config, 'ResonanceTrade_RaisePercent', 20) or 0)
         return int(sell_raise or 0)
 
-    def _checkpoint_empty_leg(self, current_city, plan, state, via_wilderness, restock_used=None):
+    def _checkpoint_empty_leg(self, current_city, plan, state, via_wilderness, restock_used=None,
+                              negotiate_sell=False, sell_raise_target=None):
         """Persist an active transit even when this leg buys no cargo."""
         state.clear()
         state.update({'bought_city': current_city, 'target_city': plan['to_city'], 'expected_profit': 0,
                       'via_wilderness': bool(via_wilderness), 'wilderness_done': False})
+        if negotiate_sell:
+            state['negotiate_sell'] = True
         if restock_used is not None:
             state['restock_used'] = restock_used
+        if sell_raise_target is not None:
+            state['sell_raise_target'] = sell_raise_target
         self._persist_transit_state(state)
         return state
 
@@ -236,18 +250,36 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle):
         return (_calc_fatigue(plan['from_city'], WILDERNESS_CITY, roles, data)
                 + _calc_fatigue(WILDERNESS_CITY, plan['to_city'], roles, data))
 
-    def _clean_at_wilderness(self, config_name, city_verified=False):
-        """Clean only after live station verification; return False without marking on failure."""
-        if not self._wilderness_enabled() or self._garbage_cleaned_today(config_name):
-            return True
+    def _recycle_wilderness_once(self, city_verified=False):
+        """Verify docked at 荒原站 and execute one recycle pass (up to 2 attempts)."""
         for _ in range(2):
             if not city_verified and self.get_current_city() != WILDERNESS_CITY:
                 return False
             city_verified = False
             if self.recycle_wilderness_garbage():
-                self._mark_garbage_cleaned(config_name)
                 return True
         return False
+
+    def _clean_island_friends_at_wilderness(self):
+        """Run 海岛物语 friend garbage cleaning while docked at 荒原站."""
+        from module.resonance.island import ResonanceIsland
+        return ResonanceIsland(config=self.config, device=self.device).clean_friend_islands_only()
+
+    def _clean_at_wilderness(self, config_name, city_verified=False):
+        """Dump at 荒原站, clean ready island friends (no cooldown wait), then dump again if needed."""
+        if not self._wilderness_enabled():
+            return True
+        if not self._recycle_wilderness_once(city_verified=city_verified):
+            return False
+        self._mark_garbage_cleaned(config_name)
+        cleaned_friends = self._clean_island_friends_at_wilderness()
+        if cleaned_friends:
+            if not self._recycle_wilderness_once(city_verified=False):
+                return False
+        else:
+            logger.info('海岛好友本次无可清扫垃圾，跳过荒原站二次回收')
+        self._wilderness_dock_cleaned = True
+        return True
 
     def _fail_wilderness_stop(self):
         logger.warning('荒原站垃圾清理未确认，保留待售状态，10 分钟后重试')
@@ -297,6 +329,7 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle):
                 if not self._ensure_wilderness_exit_fatigue(
                         state, destinations[index:], data, item_mode, use_bento, roles):
                     return None
+            self._wilderness_dock_cleaned = False
             self.travel_to(destination, use_ramming=use_ramming,
                            configure_assist=index == 0 and not assist_done)
             arrived_city = self._verify_transit_arrival(destination) if via else destination
@@ -382,8 +415,7 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle):
             return current_city, False
         config_name = getattr(self.config, 'config_name', '') or 'default'
         previous_via = bool(state.get('via_wilderness'))
-        via = previous_via or (self._wilderness_enabled() and route_passes_wilderness(bought, target)
-                               and not self._garbage_cleaned_today(config_name))
+        via = previous_via or (self._wilderness_enabled() and route_passes_wilderness(bought, target))
         if current_city == bought:
             if via != previous_via:
                 state['via_wilderness'] = via
@@ -396,7 +428,7 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle):
         else:
             return current_city, False
 
-        if current_city == WILDERNESS_CITY and current_city == bought:
+        if current_city == WILDERNESS_CITY and current_city == bought and not getattr(self, '_wilderness_dock_cleaned', False):
             if not self._clean_at_wilderness(config_name):
                 self._fail_wilderness_stop()
         enhanced_transit = via or (current_city == WILDERNESS_CITY and previous_via)
@@ -437,6 +469,7 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle):
             self._sell_and_record_profit(current_city, state, raise_target=0)
             clear_trade_state()
             state.clear()
+            self._wilderness_dock_cleaned = False
             self.travel_to(rest_city, use_ramming=use_ramming, configure_assist=not assist_done)
             current_city = rest_city
             assist_done = True
@@ -481,8 +514,7 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle):
         return plan_next_leg(current_city, prices, player_cfg, sort_by, data, manual_cities=manual_cities)
 
     def _wilderness_stop_for_plan(self, plan, config_name):
-        return (self._wilderness_enabled() and route_passes_wilderness(plan['from_city'], plan['to_city'])
-                and not self._garbage_cleaned_today(config_name))
+        return self._wilderness_enabled() and route_passes_wilderness(plan['from_city'], plan['to_city'])
 
     def _plan_needed_fatigue(self, plan, player_cfg, data, via_wilderness, bargain_pct, raise_pct, return_bargain):
         drive = self._leg_drive_fatigue(plan, player_cfg, data, via_wilderness)
@@ -511,7 +543,7 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle):
             self.ui_goto_main()
             self.config.task_delay(minute=10)
             raise TaskFailed('Resonance pending trade transit stopped at an unexpected city')
-        if current_city == WILDERNESS_CITY and not self._clean_at_wilderness(config_name):
+        if current_city == WILDERNESS_CITY and not getattr(self, '_wilderness_dock_cleaned', False) and not self._clean_at_wilderness(config_name):
             self._fail_wilderness_stop()
         if state.get('bought_city') != current_city:
             sell_raise = state.get('sell_raise_target')
@@ -571,12 +603,24 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle):
         if plan['leg'].get('combinations'):
             buy_reserve = drive + safe_negotiation_budget(sell_r) + DRIVE_FATIGUE_BUFFER
             bought = self.buy_plan(plan['leg'], restock_books=plan['leg']['restock'], bargain_target=buy_bargain, reserve_fatigue=buy_reserve)
+            cargo_full = bool(getattr(self, '_last_buy_cargo_full', False))
+            self._last_buy_cargo_full = False
             if bought:
                 self._finish_bought_leg(current_city, plan, state, buy_bargain, next_negotiate_sell, sell_r,
                                         route_mode, config_name, via_wilderness=via_wilderness)
-            elif via_wilderness:
-                self._checkpoint_empty_leg(current_city, plan, state, via_wilderness,
-                                           restock_used=getattr(self, '_last_restock_used', None))
+            else:
+                restock_used = getattr(self, '_last_restock_used', None)
+                if restock_used:
+                    record_restock_usage(config_name, restock_used,
+                                         from_city=current_city, to_city=plan['to_city'])
+                if cargo_full:
+                    self._checkpoint_empty_leg(current_city, plan, state, via_wilderness,
+                                               restock_used=restock_used,
+                                               negotiate_sell=next_negotiate_sell,
+                                               sell_raise_target=sell_r)
+                elif via_wilderness:
+                    self._checkpoint_empty_leg(current_city, plan, state, via_wilderness,
+                                               restock_used=restock_used)
         elif via_wilderness:
             self._checkpoint_empty_leg(current_city, plan, state, via_wilderness)
         destinations = [WILDERNESS_CITY, plan['to_city']] if via_wilderness else [plan['to_city']]
@@ -681,7 +725,9 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle):
          use_bento, use_rest_area, auto_invest, route_mode, manual_cities, market_opts) = self._collect_run_config()
         state, invest_state = load_trade_state(), {'city': None}
         config_name = getattr(self.config, 'config_name', '') or 'default'
-        if current_city == WILDERNESS_CITY and self._wilderness_enabled():
+        self._wilderness_dock_cleaned = False
+        pending_wilderness_stop = bool(state.get('via_wilderness')) and state.get('target_city') != WILDERNESS_CITY
+        if current_city == WILDERNESS_CITY and self._wilderness_enabled() and not pending_wilderness_stop:
             if not self._clean_at_wilderness(config_name, city_verified=True):
                 self._fail_wilderness_stop()
         current_city, assist_done = self._resume_pending_transit(

@@ -584,7 +584,9 @@ class EventWorldBoss:
 
         # 加载黑屏过渡帧是完全静止的，先等战斗 UI（BATTLE 胶囊或自动环或结算页）真正画出来，
         # 再等短稳定后点自动战斗，避免黑屏加载阶段就把切换按钮点掉或误判。
-        self._wait_battle_ready(timeout=BATTLE_ENTER_TIMEOUT)
+        if not self._wait_battle_ready(timeout=BATTLE_ENTER_TIMEOUT):
+            self.device.save_screenshot(genre='world_boss_no_hud')
+            return None, 0
         self.wait_until_still(BATTLE_HUD_AREA, timeout=5)
 
         self.auto_battle_on()

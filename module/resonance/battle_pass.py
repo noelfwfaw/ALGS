@@ -1,3 +1,5 @@
+import numpy as np
+
 from module.base.button import Button
 from module.base.timer import Timer
 from module.exception import GameStuckError, TaskFailed
@@ -11,8 +13,11 @@ from module.resonance.resonance_ui import ResonanceUI
 
 OFFSET = (5, 5)
 BOOK_AREAS = ((22, 118, 200, 190), (22, 194, 200, 265))
-BOOK_MARK_AREAS = ((0, 140, 22, 164), (0, 216, 22, 240))
-BOOK_MARK_COLORS = ((205, 225, 219), (187, 154, 106))
+BOOK_SELECTED_AREAS = (
+    ((22, 120, 25, 188), (24, 119, 180, 122)),
+    ((22, 196, 25, 264), (24, 194, 180, 197)),
+)
+BOOK_EDGE_X = (26, 180)
 BOOKS = (
     Button(area=BOOK_AREAS[0], color=(), button=(46, 126, 184, 182), name='PASS_FIRST_BOOK'),
     Button(area=BOOK_AREAS[1], color=(), button=(46, 202, 184, 257), name='PASS_SECOND_BOOK'),
@@ -22,7 +27,7 @@ BOOKS = (
 class ResonancePass(ResonanceUI):
     def run(self):
         self.ui_ensure(page_resonance_pass, skip_first_screenshot=False)
-        available = [index for index in range(len(BOOKS)) if self.book_available(index)]
+        available = self._detect_books()
         if not available:
             raise GameStuckError('Resonance pass books were not found')
         current = self.selected_book()
@@ -35,14 +40,39 @@ class ResonancePass(ResonanceUI):
         self.ui_goto_main()
         self.config.task_delay(server_update=True)
 
+    def _detect_books(self):
+        available = [index for index in range(len(BOOKS)) if self.book_available(index)]
+        if available:
+            return available
+        if self.appear(PASS_TASKS_SELECTED, offset=OFFSET):
+            self.select_view(PASS_REWARDS_TAB, PASS_REWARDS_SELECTED)
+        for _ in self.loop(timeout=3, skip_first=False):
+            available = [index for index in range(len(BOOKS)) if self.book_available(index)]
+            if available:
+                return available
+        return []
+
+    def _book_edge_ratio(self, y):
+        x1, x2 = BOOK_EDGE_X
+        above = self.device.image[y - 3:y, x1:x2].astype(np.int16)
+        below = self.device.image[y - 1:y + 2, x1:x2].astype(np.int16)
+        diff = np.max(np.abs(below - above), axis=(0, 2))
+        return float(np.mean(diff > 25))
+
     def book_available(self, index):
-        # Pale blue is an unselected card rail; gold is the selected card rail.
-        return any(self.image_color_count(BOOK_MARK_AREAS[index], color, threshold=50, count=150)
-                   for color in BOOK_MARK_COLORS)
+        _, y1, _, y2 = BOOK_AREAS[index]
+        return self._book_edge_ratio(y1) >= 0.7 and self._book_edge_ratio(y2) >= 0.7
+
+    def _book_selected(self, index):
+        left_area, top_area = BOOK_SELECTED_AREAS[index]
+        return (
+            self.book_available(index)
+            and self.image_color_count(left_area, (255, 255, 255), threshold=35, count=90)
+            and self.image_color_count(top_area, (255, 255, 255), threshold=35, count=120)
+        )
 
     def selected_book(self):
-        selected = [index for index in range(len(BOOKS))
-                    if self.image_color_count(BOOK_MARK_AREAS[index], BOOK_MARK_COLORS[1], threshold=50, count=150)]
+        selected = [index for index in range(len(BOOKS)) if self._book_selected(index)]
         return selected[0] if len(selected) == 1 else None
 
     def open_book(self, index):

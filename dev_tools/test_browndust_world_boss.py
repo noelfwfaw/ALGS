@@ -144,6 +144,20 @@ class BrowndustWorldBossTest(unittest.TestCase):
         self.task.loop = step_frames
         self.assertTrue(self.task._wait_battle_ready(timeout=5))
 
+    def test_wb_battle_stops_when_battle_hud_never_appears(self):
+        self.task.wait_until_appear = Mock(return_value=True)
+        self.task.wait_until_still = Mock(return_value=True)
+        self.task.tap_asset = Mock()
+        self.task.wait_until_disappear = Mock(return_value=True)
+        self.task._wait_battle_ready = Mock(return_value=False)
+        self.task.auto_battle_on = Mock()
+        self.task.wb_wait_end = Mock()
+
+        self.assertEqual(self.task.wb_battle('test'), (None, 0))
+        self.task.device.save_screenshot.assert_called_once_with(genre='world_boss_no_hud')
+        self.task.auto_battle_on.assert_not_called()
+        self.task.wb_wait_end.assert_not_called()
+
     def test_wb_wait_end_starts_timer_and_recovers_battle_stall(self):
         state = {'frame': 0, 'stalled': True}
 
