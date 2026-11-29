@@ -101,3 +101,73 @@ class TestResonanceLogin(unittest.TestCase):
         ui3.device.screenshot.side_effect = lambda: setattr(ui3.device, 'image', next(frames3))
         self.assertTrue(ui3.ui_additional())
         self.assertEqual(ui3.device.click.call_args_list, [call(LOGIN_UPDATE_CONFIRM)])
+
+    def test_app_start_survives_interrupted_transit_battle_and_catches_frozen_battle(self):
+        self.addCleanup(server.set_server, server.server)
+        server.set_server('resonance')
+        from module.exception import GameStuckError
+        from module.resonance.assets import (
+            LOGIN_ENTER, LOGIN_START, MAIN_CHECK, OP_NEXT, OP_PAUSE, OP_WIN,
+        )
+        from module.resonance.resonance_ui import ResonanceUI
+
+        err_shot = os.path.join(
+            ROOT, 'log', 'error', '1795930579975', '2026-11-29_13-36-19-818900.png',
+        )
+        if os.path.exists(err_shot):
+            probe = ResonanceUI.__new__(ResonanceUI)
+            probe.device = Mock()
+            probe.device.image = load_image(err_shot)
+            self.assertTrue(probe.appear(OP_PAUSE, offset=(5, 5)))
+
+        start_img = load_image(LOGIN_START.file)
+        enter_img = load_image(LOGIN_ENTER.file)
+        loading_img = np.zeros_like(start_img)
+        pause_tpl = load_image(OP_PAUSE.file)
+        x1, y1, x2, y2 = OP_PAUSE.area
+
+        def _battle_frame(val):
+            img = np.full_like(start_img, val)
+            img[y1:y2, x1:x2] = pause_tpl[y1:y2, x1:x2]
+            return img
+
+        win_img = np.maximum(load_image(OP_WIN.file), load_image(OP_NEXT.file))
+        main_img = load_image(MAIN_CHECK.file)
+
+        # 1) Login -> interrupted encounter -> >90s of active changing combat -> victory -> main
+        clock = [100.0]
+        ui = ResonanceUI.__new__(ResonanceUI)
+        ui.device = Mock()
+        ui.interval_timer = {}
+        ui.handle_transit_recovery = Mock(side_effect=[False, False, True] + [False] * 30)
+        battle_frames = [_battle_frame((i * 15) % 200) for i in range(12)]
+        frames = iter([start_img, enter_img, loading_img] + battle_frames + [win_img, main_img])
+
+        def _ss():
+            clock[0] += 10.0
+            ui.device.image = next(frames)
+
+        ui.device.screenshot.side_effect = _ss
+        with patch('module.base.timer.time', side_effect=lambda: clock[0]):
+            ui.app_start()
+        self.assertIs(ui.ui_current, ui.page_main)
+        self.assertTrue(any(c == call(OP_NEXT) for c in ui.device.click.call_args_list))
+
+        # 2) Frozen combat screen after login triggers GameStuckError via battle freeze guard
+        frozen_clock = [100.0]
+        ui_frozen = ResonanceUI.__new__(ResonanceUI)
+        ui_frozen.device = Mock()
+        ui_frozen.interval_timer = {}
+        ui_frozen.handle_transit_recovery = Mock(return_value=False)
+        frozen_battle = _battle_frame(60)
+        frozen_frames = iter([start_img] + [frozen_battle] * 30)
+
+        def _ss_frozen():
+            frozen_clock[0] += 4.0
+            ui_frozen.device.image = next(frozen_frames)
+
+        ui_frozen.device.screenshot.side_effect = _ss_frozen
+        with patch('module.base.timer.time', side_effect=lambda: frozen_clock[0]):
+            with self.assertRaises(GameStuckError) as ctx:
+                ui_frozen.app_start()
+        self.assertIn('frozen', str(ctx.exception))

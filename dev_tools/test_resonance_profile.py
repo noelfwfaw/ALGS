@@ -365,3 +365,33 @@ class TestResonanceProfile(unittest.TestCase):
         with patch('module.base.timer.time', side_effect=count(100, 0.6)):
             prof2.wait_until_docked(timeout=30)
         self.assertTrue(prof2.device.stuck_record_clear.called)
+
+    def test_drink_rest_area_soda_last_cup_exits_to_lobby(self):
+        """6th soda auto-exiting back to page_resonance_rest_area must count immediately without timeout."""
+        from module.resonance import assets
+        from module.resonance.fatigue import ResonanceFatigue
+        from module.resonance.page import page_resonance_rest_area
+
+        drink_page = load_image(assets.REST_AREA_DRINK_BUY.file)
+        again_modal = load_image(assets.REST_AREA_DRINK_AGAIN.file)
+        skip_page = load_image(assets.REST_AREA_SKIP.file)
+        lobby_page = load_image(assets.REST_AREA_DRINK_ENTRY.file)
+
+        rest = ResonanceFatigue.__new__(ResonanceFatigue)
+        rest.device = Mock()
+        rest.interval_timer = {}
+        rest.ui_ensure = Mock()
+        rest.ui_goto_main = Mock()
+        rest.device.image = drink_page
+        rest.read_rest_drink_fatigue = Mock(return_value=(438, 912))
+        frames = iter([drink_page, again_modal, skip_page, lobby_page])
+        rest.device.screenshot.side_effect = lambda: setattr(rest.device, 'image', next(frames))
+
+        with patch('module.base.timer.time', side_effect=count(100, 1.0)):
+            drinks, exhausted, latest = rest.drink_rest_area_soda(max_drinks=6)
+
+        self.assertEqual(drinks, 1)
+        self.assertTrue(exhausted)
+        self.assertEqual(latest, (438, 912))
+        self.assertIs(rest.ui_current, page_resonance_rest_area)
+        rest.ui_goto_main.assert_called_once()

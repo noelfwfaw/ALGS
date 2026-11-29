@@ -463,19 +463,46 @@ class ChaoszeroArk(ChaoszeroUI):
             self.device.click_record_clear()
             self.tap_point(*ARK_WAR_OK_POINT)
 
-        if not self.wait_until_appear(ARK_WAR_AUTO, offset=(20, 20), timeout=25, settle=2):
+            timeout = Timer(25, count=2).start()
+            press = Timer(3, count=2).start()
+            settled = 0
+            for _ in self.loop(timeout=timeout):
+                if self.war_team_appear():
+                    settled += 1
+                    if settled >= 2:
+                        break
+                else:
+                    settled = 0
+                    if press.reached() and self.war_target_appear():
+                        press.reset()
+                        self.device.click_record_clear()
+                        if self.ui_war_ok_ready():
+                            logger.info('Retry 目標設定完成')
+                            self.tap_point(*ARK_WAR_OK_POINT)
+                        else:
+                            self.tap_point(*ARK_WAR_CARDS[0])
+            else:
+                logger.warning('The 作戰副官 page did not open')
+                return False
+        elif not self.wait_until_appear(ARK_WAR_AUTO, offset=(20, 20), timeout=5, settle=2):
             logger.warning('The 作戰副官 page did not open')
             return False
 
         logger.info('Press 自動配置')
-        if self.appear(ARK_WAR_AUTO, offset=(20, 20)):
-            self.device.click_record_clear()
-            self.device.click(ARK_WAR_AUTO)
+        timeout = Timer(15, count=3).start()
+        press = Timer(3, count=2)
+        first_click = True
+        for _ in self.loop(timeout=timeout):
+            if self.ui_war_ok_ready():
+                break
+            if self.appear(ARK_WAR_AUTO, offset=(20, 20)) and press.reached():
+                press.reset()
+                self.device.click_record_clear()
+                if not first_click:
+                    logger.info('Retry 自動配置')
+                first_click = False
+                self.device.click(ARK_WAR_AUTO)
         else:
-            logger.warning('The 自動配置 button is not on screen')
-            return False
-
-        if not self.war_ok_wait():
             logger.warning('完成 did not turn active')
             return False
 
@@ -485,7 +512,7 @@ class ChaoszeroArk(ChaoszeroUI):
         self.tap_point(*ARK_WAR_OK_POINT)
 
         timeout = Timer(30, count=2).start()
-        press = Timer(4, count=2)
+        press = Timer(4, count=2).start()
         for _ in self.loop(timeout=timeout):
             if self.appear(POLICY_TITLE, offset=(20, 20)):
                 logger.info('Target set, back at 政策室')

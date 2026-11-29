@@ -8443,6 +8443,13 @@ class ChaoszeroRogue(ChaoszeroUI):
             # 治完继续刷就行，对产出没有影响（用户确认）。
             if self.config.ChaoszeroRogue_RogueCure and self.rogue_crash_appear():
                 self.rogue_crash_handle()
+            if not limit or runs < limit:
+                from module.webui.emulator_queue import should_yield_emulator
+                if should_yield_emulator(self.config.config_name):
+                    logger.info('Serial queue: yielding emulator after %s run(s) for waiting instance(s)' % runs)
+                    self.config._serial_yielded = True
+                    self.config.task_delay(minute=1)
+                    return
             continue
 
         logger.info('Rogue task finished after %s run(s)' % runs)

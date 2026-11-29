@@ -34,6 +34,8 @@ Status:
   Inactive:
   Warning:
   Updating:
+  Queued:
+  Paused:
 
 MenuAlas:
   Overview:
@@ -45,6 +47,7 @@ MenuDevelop:
   Update:
   Remote:
   Utils:
+  Queue:
 
 Overview:
   Scheduler:
@@ -160,3 +163,42 @@ Rogue:
   EventRecorderRefresh:
   EventRecorderClear:
   EventRecorderCleared:
+
+Queue:
+  ModeLabel:
+  ModeHelp:
+  Enabled:
+  Disabled:
+  MaxEmulatorsLabel:
+  ManualStopLabel:
+  ManualStopKeep:
+  ManualStopClose:
+  StartAll:
+  StartSelected:
+  StopAll:
+  Resume:
+  HaltBanner:
+  OrderHint:
+  SidebarHint:
+  ColIndex:
+  ColName:
+  ColSerial:
+  ColState:
+  ColTask:
+  ColAction:
+  MemberOn:
+  MemberOff:
+  StateHolding:
+  StateWaiting:
+  StateHaltedWaiting:
+  StateRunning:
+  StateError:
+  StateIdle:
+  MoveUp:
+  MoveDown:
+  BtnStart:
+  BtnStop:
+  Saved:
+  Resumed:
+  StartedAll:
+  StoppedAll:

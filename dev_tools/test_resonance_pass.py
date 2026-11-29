@@ -203,3 +203,49 @@ class TestResonancePass(unittest.TestCase):
         with patch('module.base.timer.time', side_effect=count(200, 1)):
             with self.assertRaises(GameStuckError):
                 task.run()
+
+    def test_run_recovers_when_entering_on_tasks_tab_and_single_book_unmatched_border(self):
+        from module.resonance import assets
+        from module.resonance.battle_pass import BOOKS, ResonancePass
+
+        # 1) Enter page_resonance_pass on PASS_TASKS_SELECTED with cards already visible:
+        #    must switch to PASS_REWARDS_SELECTED before checking/selecting books.
+        task = self.make_task()
+        task.device = Mock(image=np.zeros((720, 1280, 3), dtype=np.uint8))
+        rewards_active = {'on': False}
+
+        def appear(btn, offset=(5, 5)):
+            if btn is assets.PASS_REWARDS_SELECTED:
+                return rewards_active['on']
+            if btn is assets.PASS_TASKS_SELECTED:
+                return not rewards_active['on']
+            return False
+
+        def select_view(tab, selected):
+            if selected is assets.PASS_REWARDS_SELECTED:
+                rewards_active['on'] = True
+
+        task.appear = Mock(side_effect=appear)
+        task.select_view = Mock(side_effect=select_view)
+        task.selected_book = Mock(side_effect=lambda: 0 if rewards_active['on'] else None)
+        task.open_book = Mock(return_value=True)
+        task.claim_book = Mock()
+        task.run()
+        task.select_view.assert_called_once_with(assets.PASS_REWARDS_TAB, assets.PASS_REWARDS_SELECTED)
+        task.open_book.assert_called_once_with(1)
+        self.assertEqual(task.claim_book.call_count, 2)
+        task.config.task_delay.assert_called_once_with(server_update=True)
+
+        # 2) Single available book whose border fails white selection check still claims cleanly.
+        single = self.make_task()
+        single.device = Mock(image=np.zeros((720, 1280, 3), dtype=np.uint8))
+        single.book_available = Mock(side_effect=lambda index: index == 0)
+        single.selected_book = Mock(return_value=None)
+        single.appear = Mock(side_effect=lambda btn, offset=(5, 5): btn is assets.PASS_REWARDS_SELECTED)
+        single.open_book = Mock()
+        single.claim_book = Mock()
+        single.run()
+        single.device.click.assert_called_once_with(BOOKS[0])
+        single.open_book.assert_not_called()
+        single.claim_book.assert_called_once_with()
+        single.config.task_delay.assert_called_once_with(server_update=True)

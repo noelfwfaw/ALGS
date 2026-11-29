@@ -653,3 +653,72 @@ class TestResonanceMap(unittest.TestCase):
             [c for c in feed.clicks if _inside(c, B_REGION)],
             'the red 「B」 badge must never be pressed, clicks=%r' % (feed.clicks,),
         )
+
+    def test_transit_freeze_guard_and_departure_docked_detection(self):
+        """Frozen frames trigger GameStuckError after 60s/20 frames; changing frames and handler resets do not."""
+        from module.exception import GameStuckError
+        from module.resonance import assets
+        from module.resonance.map_nav import ResonanceMapNav, _TransitFreezeGuard
+        from module.resonance.page import page_main
+        from module.resonance.profile import ResonanceProfile
+
+        # 1) _TransitFreezeGuard reset on progress
+        guard = _TransitFreezeGuard(timeout=60, min_frames=20)
+        frozen_a = np.full((720, 1280, 3), 50, dtype=np.uint8)
+        frozen_b = np.full((720, 1280, 3), 80, dtype=np.uint8)
+        clock = [100.0]
+
+        def _tick_check(img):
+            clock[0] += 4.0
+            return guard.check(img)
+
+        with patch('module.base.timer.time', side_effect=lambda: clock[0]):
+            for _ in range(18):
+                self.assertFalse(_tick_check(frozen_a))
+            # A changing frame resets both pixel baseline and frame count
+            self.assertFalse(_tick_check(frozen_b))
+            for _ in range(20):
+                self.assertFalse(_tick_check(frozen_b))
+            self.assertTrue(_tick_check(frozen_b))
+            guard.reset()
+            self.assertFalse(_tick_check(frozen_b))
+
+        # 2) _depart_and_wait_arrival raises GameStuckError early on frozen frame well before 900s timeout
+        station = load_image(assets.MAP_DEPART.file)
+        nav = ResonanceMapNav.__new__(ResonanceMapNav)
+        nav.device = Mock()
+        nav.device.image = station
+        nav.interval_timer = {}
+        nav.ui_ensure = Mock()
+        frames = iter([frozen_a] * 60)
+        nav.device.screenshot.side_effect = lambda: setattr(nav.device, 'image', next(frames))
+        with patch('module.base.timer.time', side_effect=count(100, 3.0)):
+            with self.assertRaises(GameStuckError) as ctx:
+                nav._depart_and_wait_arrival('荒原站', timeout=900)
+        self.assertIn('frozen', str(ctx.exception))
+
+        # 3) Active combat/driving frames changing every frame past 60s and 20 frames still arrive cleanly
+        main = load_image(assets.MAIN_CHECK.file) + load_image(assets.MAIN_VISIT_CITY.file)
+        moving_frames = [np.full((720, 1280, 3), (i * 11) % 200, dtype=np.uint8) for i in range(45)]
+        nav2 = ResonanceMapNav.__new__(ResonanceMapNav)
+        nav2.device = Mock()
+        nav2.device.image = station
+        nav2.interval_timer = {}
+        nav2.ui_ensure = Mock()
+        f2 = iter(moving_frames + [main, main])
+        nav2.device.screenshot.side_effect = lambda: setattr(nav2.device, 'image', next(f2))
+        with patch('module.base.timer.time', side_effect=count(100, 4.0)):
+            nav2._depart_and_wait_arrival('荒原站', timeout=900)
+        self.assertIs(nav2.ui_current, page_main)
+
+        # 4) wait_until_docked also detects frozen frame well before 900s timeout
+        prof = ResonanceProfile.__new__(ResonanceProfile)
+        prof.device = Mock()
+        prof.device.image = frozen_a
+        prof.interval_timer = {}
+        f3 = iter([frozen_a] * 60)
+        prof.device.screenshot.side_effect = lambda: setattr(prof.device, 'image', next(f3))
+        with patch('module.base.timer.time', side_effect=count(100, 3.0)):
+            with self.assertRaises(GameStuckError) as ctx2:
+                prof.wait_until_docked(timeout=900)
+        self.assertIn('frozen', str(ctx2.exception))

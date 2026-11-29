@@ -62,6 +62,9 @@ class GameScheduler:
     # below into a no-op.
     games = {}
 
+    # Optional queue override for tests; defaults to `module.webui.emulator_queue.emulator_queue`.
+    _emulator_queue = None
+
     def __init__(self, config_name='alas'):
         logger.hr('Start', level=0)
         self.config_name = config_name
@@ -73,6 +76,61 @@ class GameScheduler:
         # Failure count of tasks
         # Key: str, task name, value: int, failure count
         self.failure_record = {}
+        self._yielded_last_task = False
+
+    def _serial_queue(self):
+        if self._emulator_queue is not None:
+            return self._emulator_queue
+        from module.webui.emulator_queue import emulator_queue
+        return emulator_queue
+
+    def _is_serial_enabled(self):
+        return bool(self._serial_queue().is_managed(self.config_name))
+
+    def _acquire_emulator_slot(self, task):
+        queue = self._serial_queue()
+        if not queue.is_managed(self.config_name):
+            return True
+        last_status = None
+        while 1:
+            acquired, status = queue.try_acquire(self.config_name, task=task)
+            if acquired:
+                if last_status is not None:
+                    logger.info(f'Serial queue: acquired emulator slot for `{task}`')
+                return True
+            if status != last_status:
+                if status == 'halted':
+                    st = queue.get_status()
+                    logger.warning(
+                        f'Serial queue halted by `{st.get("halt_instance")}`: '
+                        f'{st.get("halt_reason") or "waiting for manual resume"}'
+                    )
+                else:
+                    logger.info(f'Serial queue: waiting for emulator slot for task `{task}`')
+                last_status = status
+            if self.stop_event is not None and self.stop_event.is_set():
+                queue.cancel_wait(self.config_name)
+                logger.info('Update event detected')
+                logger.info(f'[{self.config_name}] exited. Reason: Update')
+                exit(0)
+            if self.config.should_reload():
+                queue.cancel_wait(self.config_name)
+                return False
+            time.sleep(2)
+
+    def _release_emulator_slot(self, yielded=False):
+        try:
+            self._serial_queue().release(self.config_name, yielded=yielded)
+        except Exception as e:
+            logger.warning(f'Serial queue release failed: {e}')
+
+    def _halt_serial_queue(self, reason):
+        try:
+            queue = self._serial_queue()
+            if queue.is_managed(self.config_name) and queue.is_holding(self.config_name):
+                queue.halt(self.config_name, kind='error', reason=reason)
+        except Exception as e:
+            logger.warning(f'Serial queue halt failed: {e}')
 
     @cached_property
     def config(self):
@@ -82,10 +140,12 @@ class GameScheduler:
         except RequestHumanTakeover as e:
             logger.critical('Request human takeover')
             self.notify(f'配置加载失败：{e or "RequestHumanTakeover"}')
+            self._halt_serial_queue(f'配置加载失败：{e or "RequestHumanTakeover"}')
             exit(1)
         except Exception as e:
             logger.exception(e)
             self.notify(f'配置加载失败：{e}')
+            self._halt_serial_queue(f'配置加载失败：{e}')
             exit(1)
 
     @cached_property
@@ -97,10 +157,12 @@ class GameScheduler:
         except RequestHumanTakeover as e:
             logger.critical('Request human takeover')
             self.notify(f'设备连接失败：{e or "RequestHumanTakeover"}')
+            self._halt_serial_queue(f'设备连接失败：{e or "RequestHumanTakeover"}')
             exit(1)
         except Exception as e:
             logger.exception(e)
             self.notify(f'设备连接失败：{e}')
+            self._halt_serial_queue(f'设备连接失败：{e}')
             exit(1)
 
     def run(self, command, skip_first_screenshot=False):
@@ -156,20 +218,24 @@ class GameScheduler:
             logger.exception(e)
             logger.critical('This is likely to be a mistake of developers, but sometimes just random issues')
             self.notify(f'ScriptError: {e}', task=self.task_label(command))
+            self._halt_serial_queue(f'ScriptError: {e}')
             exit(1)
         except RequestHumanTakeover as e:
             logger.critical('Request human takeover')
             self.notify(f'RequestHumanTakeover: {e or "需要人工处理"}', task=self.task_label(command))
+            self._halt_serial_queue(f'RequestHumanTakeover: {e or "需要人工处理"}')
             exit(1)
         except GamePageUnknownError as e:
             logger.critical('Game page unknown')
             self.save_error_log()
             self.notify(f'GamePageUnknownError: {e or "认不出当前游戏页面"}', task=self.task_label(command))
+            self._halt_serial_queue(f'GamePageUnknownError: {e or "认不出当前游戏页面"}')
             exit(1)
         except Exception as e:
             logger.exception(e)
             self.save_error_log()
             self.notify(f'{type(e).__name__}: {e}', task=self.task_label(command))
+            self._halt_serial_queue(f'{type(e).__name__}: {e}')
             exit(1)
 
     def current_task(self):
@@ -625,7 +691,7 @@ class GameScheduler:
         """
         self.game_ui().ui_goto_main()
 
-    def wait_until(self, target, baseline_ready=False):
+    def wait_until(self, target, baseline_ready=False, yield_on_waiter=False):
         """
         Wait until the given datetime.
 
@@ -633,9 +699,12 @@ class GameScheduler:
             target (datetime.datetime):
             baseline_ready (bool): Reuse a watch baseline collected before a
                 blocking operation instead of starting a new one here.
+            yield_on_waiter (bool): Wake up early when another instance is
+                waiting in the serial queue.
 
         Returns:
-            bool: True if the wait finished, False if the config was reloaded.
+            bool: True if the wait finished, False if the config was reloaded
+                or woken early for a waiting instance.
         """
         if not isinstance(target, datetime):
             target = datetime.strptime(target, '%Y-%m-%d %H:%M:%S')
@@ -649,10 +718,14 @@ class GameScheduler:
         while 1:
             if self.stop_event is not None:
                 if self.stop_event.is_set():
+                    self._release_emulator_slot()
                     logger.info('Update event detected')
                     logger.info(f'[{self.config_name}] exited. Reason: Update')
                     exit(0)
             if self.config.should_reload():
+                return False
+            if yield_on_waiter and self._serial_queue().has_waiters(exclude=self.config_name):
+                logger.info('Serial queue: another instance is waiting, wake up to release emulator')
                 return False
             if datetime.now() > target:
                 return True
@@ -675,7 +748,16 @@ class GameScheduler:
             if task.next_run > datetime.now():
                 logger.info(f'Wait until {task.next_run} for task `{task.command}`')
                 self.is_first_task = False
+                serial_enabled = self._is_serial_enabled()
+                queue = self._serial_queue() if serial_enabled else None
+                holding_slot = bool(serial_enabled and queue.is_holding(self.config_name))
+                other_waiting = bool(serial_enabled and queue.has_waiters(exclude=self.config_name))
                 method = self.config.Optimization_WhenTaskQueueEmpty
+                if serial_enabled and method != 'close_emulator':
+                    logger.info(
+                        f'Serial queue active: overriding WhenTaskQueueEmpty `{method}` -> `close_emulator`'
+                    )
+                    method = 'close_emulator'
                 market_wait_only = False
                 if task.command == 'ResonanceTrade':
                     from module.resonance.market import resonance_market_wait_required
@@ -716,7 +798,7 @@ class GameScheduler:
                         self.session_claim()
                     # Claiming may itself take time; decide from what is left.
                     wait_seconds = (task.next_run - datetime.now()).total_seconds()
-                    if wait_seconds < EMULATOR_CLOSE_MIN_WAIT:
+                    if wait_seconds < EMULATOR_CLOSE_MIN_WAIT and not other_waiting:
                         logger.info(
                             f'Wait only {int(wait_seconds)}s, skip closing emulator '
                             f'(threshold {EMULATOR_CLOSE_MIN_WAIT}s)'
@@ -724,30 +806,39 @@ class GameScheduler:
                         release_resources()
                         if has_device:
                             self.device.release_during_wait()
-                        if not self.wait_until(task.next_run, baseline_ready=True):
+                        if not self.wait_until(task.next_run, baseline_ready=True, yield_on_waiter=holding_slot):
                             del_cached_property(self, 'config')
                             continue
                     else:
                         stop_device = self.device if has_device else None
+                        emulator_not_running = False
+                        probe_failed = False
                         if stop_device is None:
                             serial = getattr(self.config, 'Emulator_Serial', None)
                             if not serial or serial == 'auto':
                                 logger.info('Emulator target is unconfirmed, wait without probing a device')
+                                probe_failed = True
                             else:
                                 from module.device.device import Device
                                 try:
                                     stop_device = Device(config=self.config, start_emulator=False)
                                 except EmulatorNotRunningError:
                                     logger.info('Emulator is not running, wait without starting it')
+                                    emulator_not_running = True
                                 except RequestHumanTakeover as e:
                                     logger.warning(f'No device available for idle shutdown: {e}')
+                                    probe_failed = True
+                        close_attempted = False
+                        close_failed = False
                         if (stop_device is not None and not self.config.should_reload()
-                                and (task.next_run - datetime.now()).total_seconds() >= EMULATOR_CLOSE_MIN_WAIT
+                                and (other_waiting or (task.next_run - datetime.now()).total_seconds() >= EMULATOR_CLOSE_MIN_WAIT)
                                 and (self.stop_event is None or not self.stop_event.is_set())):
+                            close_attempted = True
                             logger.info('Close emulator during wait')
                             try:
                                 if not stop_device.emulator_instance_matches_config():
                                     logger.warning('Emulator target is unconfirmed, skip app and emulator stop')
+                                    close_failed = True
                                 else:
                                     try:
                                         stop_device.app_stop()
@@ -765,10 +856,13 @@ class GameScheduler:
                                         stopped = stop_device.emulator_stop_and_wait(deadline=task.next_run)
                                         if not stopped:
                                             logger.warning('Failed to stop emulator, fallback to closed-game wait')
+                                            close_failed = True
                                     except Exception as e:
                                         logger.warning(f'Failed to stop emulator, fallback to closed-game wait: {e}')
+                                        close_failed = True
                             except Exception as e:
                                 logger.warning(f'Failed to confirm emulator target, fallback to wait: {e}')
+                                close_failed = True
                             finally:
                                 # The stop request makes this handle stale even if
                                 # shutdown was not confirmed. _loop lazily reconnects.
@@ -776,6 +870,15 @@ class GameScheduler:
                                     del_cached_property(self, 'device')
                                 self.game = None
                                 self.game_in_foreground = False
+                        if holding_slot:
+                            if close_attempted and not close_failed:
+                                self._release_emulator_slot(yielded=self._yielded_last_task)
+                                self._yielded_last_task = False
+                            elif emulator_not_running:
+                                self._release_emulator_slot(yielded=self._yielded_last_task)
+                                self._yielded_last_task = False
+                            elif close_failed or probe_failed:
+                                self._halt_serial_queue('空闲时关闭模拟器失败，已暂停串行调度以避免多开')
                         if not self.wait_until(task.next_run, baseline_ready=True):
                             del_cached_property(self, 'config')
                             continue
@@ -874,6 +977,7 @@ class GameScheduler:
         except Exception as e:
             logger.exception(e)
             self.notify(f'调度器异常退出：{type(e).__name__}: {e}', task=self.current_task())
+            self._halt_serial_queue(f'调度器异常退出：{type(e).__name__}: {e}')
             raise
 
     def _loop(self):
@@ -884,6 +988,7 @@ class GameScheduler:
             # Check update event from GUI
             if self.stop_event is not None:
                 if self.stop_event.is_set():
+                    self._release_emulator_slot()
                     logger.info("Update event detected")
                     logger.info(f"[{self.config_name}] exited.")
                     break
@@ -901,6 +1006,12 @@ class GameScheduler:
                     self.config.task_delay(target=next_check)
                     del_cached_property(self, 'config')
                     continue
+            if self._is_serial_enabled():
+                self.config.start_watching()
+                if not self._acquire_emulator_slot(task):
+                    del_cached_property(self, 'config')
+                    continue
+                self._serial_queue().update_holder_task(self.config_name, task)
             # Init device and change server
             _ = self.device
             self.device.config = self.config
@@ -932,7 +1043,10 @@ class GameScheduler:
             self.device.stuck_record_clear()
             self.device.click_record_clear()
             logger.hr(task, level=0)
+            self.config._serial_yielded = False
             success = self.run(inflection.underscore(task))
+            self._yielded_last_task = bool(getattr(self.config, '_serial_yielded', False))
+            self.config._serial_yielded = False
             logger.info(f'Scheduler: End task `{task}`')
             self.is_first_task = False
 
@@ -948,6 +1062,7 @@ class GameScheduler:
                                 "Please contact developers or try to fix it yourself.")
                 logger.critical('Request human takeover')
                 self.notify(f'任务 `{task}` 连续失败 {failed} 次，调度器已停止，请人工处理。', task=task)
+                self._halt_serial_queue(f'任务 `{task}` 连续失败 {failed} 次')
                 exit(1)
 
             if success:
@@ -961,6 +1076,7 @@ class GameScheduler:
                 # about to stop on its own, which is exactly what the user asked
                 # to be told about.
                 self.notify(f'任务 `{task}` 失败，且 Error.HandleError 已关闭，调度器停止。', task=task)
+                self._halt_serial_queue(f'任务 `{task}` 失败，且 Error.HandleError 已关闭')
                 return False
 
         # Reached only through the `stop_event` break: a normal, asked for stop.

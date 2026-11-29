@@ -139,11 +139,26 @@ def get_active_cooldowns(smart_state, now_ts=None):
     return out
 
 
-def compute_book_weight(owned_books=None):
-    """Map restock-book stock to `(book_fatigue_weight, max_books_per_leg)`."""
+def normalize_reserve_books(value):
+    """Normalize restock-book reserve threshold into a non-negative integer."""
+    if value is None or isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return 0
+    if isinstance(value, (int, float)):
+        return max(0, int(value))
+    text = value.strip()
+    if not text:
+        return 0
+    try:
+        return max(0, int(float(text)))
+    except (TypeError, ValueError):
+        return 0
+
+
+def compute_book_weight(owned_books=None, reserve_books=0):
+    """Map spendable restock-book stock above reserve to `(book_fatigue_weight, max_books_per_leg)`."""
     if owned_books is None:
         return DEFAULT_BOOK_WEIGHT, DEFAULT_MAX_BOOKS_PER_LEG
-    n = int(owned_books)
+    n = max(0, int(owned_books) - normalize_reserve_books(reserve_books))
     if n <= 0:
         return 120.0, 0
     if n < 20:

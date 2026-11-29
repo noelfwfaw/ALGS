@@ -2275,6 +2275,10 @@
       "name": "ResonanceTrade.RestockBooks.name",
       "help": "ResonanceTrade.RestockBooks.help"
     },
+    "RestockReserveBooks": {
+      "name": "Restock book reserve threshold",
+      "help": "Minimum restock books to keep in reserve (0 means no extra reserve floor). Restock books are skipped whenever stock is at/below this floor or spending would drop below it; even at 0, books are skipped if stock is lower than the whole planned route needs (e.g. 3 left for a 4-book route)."
+    },
     "BargainPercent": {
       "name": "ResonanceTrade.BargainPercent.name",
       "help": "ResonanceTrade.BargainPercent.help"
@@ -2367,7 +2371,9 @@
       "Running": "Running",
       "Inactive": "Inactive",
       "Warning": "Warning",
-      "Updating": "Waiting Update"
+      "Updating": "Waiting Update",
+      "Queued": "Queued",
+      "Paused": "Paused"
     },
     "MenuAlas": {
       "Overview": "Overview",
@@ -2378,7 +2384,8 @@
       "Translate": "Translate",
       "Update": "Updater",
       "Remote": "Remote access",
-      "Utils": "Utils"
+      "Utils": "Utils",
+      "Queue": "Queue"
     },
     "Overview": {
       "Scheduler": "Scheduler",
@@ -2494,6 +2501,45 @@
       "EventRecorderRefresh": "Refresh",
       "EventRecorderClear": "Clear",
       "EventRecorderCleared": "Event records cleared"
+    },
+    "Queue": {
+      "ModeLabel": "Cross-Instance Serial / Concurrency Limit",
+      "ModeHelp": "When disabled, instances run independently in parallel. When enabled, at most the configured number of emulators run at once; idle instances automatically shut down their emulator and hand off the slot.",
+      "Enabled": "Enabled (Serial Managed)",
+      "Disabled": "Disabled (Parallel)",
+      "MaxEmulatorsLabel": "Max Running Emulators",
+      "ManualStopLabel": "When manually stopping a running instance",
+      "ManualStopKeep": "Stop script only (keep emulator open & pause queue)",
+      "ManualStopClose": "Close emulator & release slot to next instance",
+      "StartAll": "Start All Instances",
+      "StartSelected": "Start Queued Instances",
+      "StopAll": "Stop All",
+      "Resume": "Resume Queue",
+      "HaltBanner": "Serial queue paused by [{0}]: {1}",
+      "OrderHint": "When multiple instances have due tasks, higher entries acquire the emulator first. Long tasks (Chaoszero Rogue / Resonance Trade) yield politely at safe checkpoints.",
+      "SidebarHint": "When serial mode is enabled, starting an \"In Queue\" instance from the left sidebar also enters the serial queue; \"Independent\" instances (e.g. test configs) bypass the limit and keep their own emulator behavior.",
+      "ColIndex": "#",
+      "ColName": "Instance",
+      "ColSerial": "Serial Mode",
+      "ColState": "Status",
+      "ColTask": "Current Task",
+      "ColAction": "Actions",
+      "MemberOn": "In Queue",
+      "MemberOff": "Independent",
+      "StateHolding": "Using Emulator",
+      "StateWaiting": "Queued",
+      "StateHaltedWaiting": "Paused (Waiting)",
+      "StateRunning": "Running",
+      "StateError": "Error",
+      "StateIdle": "Idle",
+      "MoveUp": "Up",
+      "MoveDown": "Down",
+      "BtnStart": "Start",
+      "BtnStop": "Stop",
+      "Saved": "Queue settings saved",
+      "Resumed": "Serial queue resumed",
+      "StartedAll": "Started {0} instance(s)",
+      "StoppedAll": "Stopped {0} running instance(s)"
     }
   }
 }

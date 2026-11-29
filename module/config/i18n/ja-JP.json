@@ -2275,6 +2275,10 @@
       "name": "ResonanceTrade.RestockBooks.name",
       "help": "ResonanceTrade.RestockBooks.help"
     },
+    "RestockReserveBooks": {
+      "name": "仕入書の温存下限",
+      "help": "仕入書の最低温存数（0 は追加温存なし）。在庫がこの数以下、または使用後に下回る場合は仕入書を使用しません。0 の場合でもルート全体の必要数に足りない場合は使用をスキップします（例：残り3冊でルート全体が4冊必要な場合は不使用）。"
+    },
     "BargainPercent": {
       "name": "ResonanceTrade.BargainPercent.name",
       "help": "ResonanceTrade.BargainPercent.help"
@@ -2367,7 +2371,9 @@
       "Running": "実行中",
       "Inactive": "実行中止",
       "Warning": "エラー発生",
-      "Updating": "アップデータを待っています"
+      "Updating": "アップデータを待っています",
+      "Queued": "待機中",
+      "Paused": "一時停止"
     },
     "MenuAlas": {
       "Overview": "概要",
@@ -2378,7 +2384,8 @@
       "Translate": "翻訳",
       "Update": "アップデータ",
       "Remote": "遠隔操作",
-      "Utils": "ツール"
+      "Utils": "ツール",
+      "Queue": "キュー制御"
     },
     "Overview": {
       "Scheduler": "スケジューラー",
@@ -2494,6 +2501,45 @@
       "EventRecorderRefresh": "更新",
       "EventRecorderClear": "記録をクリア",
       "EventRecorderCleared": "イベント記録をクリアしました"
+    },
+    "Queue": {
+      "ModeLabel": "インスタンス間直列 / 同時起動制限",
+      "ModeHelp": "オフの場合は従来通り各インスタンスが独立して並列実行されます。オンの場合、同時起動エミュレータ数が上限以内に制限され、待機時に自動でエミュレータを終了して次へ引き継ぎます。",
+      "Enabled": "有効（直列制御）",
+      "Disabled": "無効（並列実行）",
+      "MaxEmulatorsLabel": "同時起動エミュレータ上限",
+      "ManualStopLabel": "実行中インスタンスを手動停止した時",
+      "ManualStopKeep": "スクリプトのみ停止（エミュレータを残しキューを一時停止）",
+      "ManualStopClose": "エミュレータを終了して次のインスタンスへ引き継ぐ",
+      "StartAll": "全インスタンス起動",
+      "StartSelected": "直列対象を一括起動",
+      "StopAll": "すべて停止",
+      "Resume": "キュー再開",
+      "HaltBanner": "[{0}] により直列キューが一時停止しました: {1}",
+      "OrderHint": "同時に実行可能なタスクがある場合、上の順でエミュレータを取得します。長時間タスク（カオスゼロローグ / レゾナンス交易）は安全な区切りで譲ります。",
+      "SidebarHint": "直列制御が有効な場合、左サイドバーから「直列参加」のインスタンスを起動しても自動で順番待ちに入ります。「独立実行」のインスタンス（テスト用など）は制限対象外でいつでも並列起動できます。",
+      "ColIndex": "順番",
+      "ColName": "インスタンス",
+      "ColSerial": "直列対象",
+      "ColState": "状態",
+      "ColTask": "現在のタスク",
+      "ColAction": "操作",
+      "MemberOn": "直列参加",
+      "MemberOff": "独立実行",
+      "StateHolding": "エミュレータ使用中",
+      "StateWaiting": "順番待ち",
+      "StateHaltedWaiting": "一時停止中",
+      "StateRunning": "実行中",
+      "StateError": "エラー",
+      "StateIdle": "待機中",
+      "MoveUp": "上へ",
+      "MoveDown": "下へ",
+      "BtnStart": "起動",
+      "BtnStop": "停止",
+      "Saved": "キュー設定を保存しました",
+      "Resumed": "直列キューを再開しました",
+      "StartedAll": "{0} 個のインスタンスを起動しました",
+      "StoppedAll": "{0} 個のインスタンスを停止しました"
     }
   }
 }

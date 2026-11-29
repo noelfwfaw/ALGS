@@ -1423,6 +1423,7 @@
       "MarketWaitMinutes": 30,
       "RoundTrip": false,
       "RestockBooks": 2,
+      "RestockReserveBooks": 0,
       "BargainPercent": 20,
       "RaisePercent": 20,
       "ReturnBargain": false,

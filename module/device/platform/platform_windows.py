@@ -2,6 +2,7 @@ import ctypes
 import json
 import re
 import subprocess
+import time
 
 import psutil
 
@@ -98,6 +99,30 @@ class PlatformWindows(PlatformBase, EmulatorManager):
         return None
 
     @classmethod
+    def _mumu_instance_is_stopped(cls, console: str, instance_id: int, timeout: int = 10) -> bool:
+        """Query `MuMuManager info -v <id>` and return True when the instance is stopped."""
+        command = [console, 'info', '-v', str(instance_id)]
+        try:
+            result = subprocess.run(command, capture_output=True, timeout=timeout)
+        except (subprocess.TimeoutExpired, OSError):
+            return False
+        if result.returncode != 0:
+            return False
+        stdout = result.stdout or b''
+        output = stdout.decode('utf-8', errors='ignore').strip()
+        if not output:
+            return False
+        try:
+            data = json.loads(output)
+        except ValueError:
+            return False
+        if isinstance(data, dict) and str(instance_id) in data and isinstance(data[str(instance_id)], dict):
+            data = data[str(instance_id)]
+        if isinstance(data, dict) and 'is_process_started' in data:
+            return data.get('is_process_started') is False and data.get('is_android_started', False) is False
+        return False
+
+    @classmethod
     def _mumu_manager_api(cls, console: str, instance_id: int, action: str, timeout: int = 20) -> bool:
         """Run one MuMuManager command synchronously and validate its response."""
         command = [console, 'api', '-v', str(instance_id), action]
@@ -106,6 +131,16 @@ class PlatformWindows(PlatformBase, EmulatorManager):
             result = subprocess.run(command, capture_output=True, timeout=timeout)
         except subprocess.TimeoutExpired:
             logger.warning(f'MuMuManager {action} timeout after {timeout}s')
+            if action == 'shutdown_player':
+                for attempt in range(6):
+                    if cls._mumu_instance_is_stopped(console, instance_id):
+                        logger.info(
+                            f'MuMuManager shutdown_player timed out, '
+                            f'but info confirms instance {instance_id} is stopped'
+                        )
+                        return True
+                    if attempt < 5:
+                        time.sleep(2)
             return False
 
         stdout = result.stdout or b''
@@ -379,9 +414,6 @@ class PlatformWindows(PlatformBase, EmulatorManager):
             # All check passed
             break
 
-        if new_window != 0 and new_window != current_window:
-            logger.info(f'Minimize new window: {new_window}')
-            minimize_window(new_window)
         if current_window:
             logger.info(f'De-flash current window: {current_window}')
             flash_window(current_window, flash=False)

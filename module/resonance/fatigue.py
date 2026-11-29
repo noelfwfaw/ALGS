@@ -245,7 +245,7 @@ class ResonanceFatigue(ResonanceProfile):
         return False, skip_clicks
 
     def _drink_one_soda(self, before):
-        """Buy one rest-area drink and skip its cutscene; return (succeeded, latest_fatigue)."""
+        """Buy one rest-area drink and skip its cutscene; return (succeeded, latest_fatigue, exited_to_lobby)."""
         self.interval_clear((
             assets.REST_AREA_DRINK_BUY, assets.REST_AREA_DRINK_AGAIN,
             assets.REST_AREA_SKIP, assets.REST_AREA_SKIP_CONFIRM,
@@ -269,17 +269,20 @@ class ResonanceFatigue(ResonanceProfile):
             if self.handle_reward_popup():
                 saw_action = True
                 continue
+            if (saw_action or buy_clicks > 0) and self.ui_page_appear(page_resonance_rest_area, offset=OFFSET):
+                self.ui_current = page_resonance_rest_area
+                return True, latest, True
             if self.ui_page_appear(page_resonance_rest_drink, offset=OFFSET):
                 now = self.read_rest_drink_fatigue()
                 if now is not None:
                     latest = now
                 if before is not None and now is not None and now[0] <= before[0] - 20:
-                    return True, now
+                    return True, now, False
                 if buy_clicks >= 2 and not saw_action:
-                    return False, latest
+                    return False, latest, False
                 if self.appear_then_click(assets.REST_AREA_DRINK_BUY, offset=OFFSET, interval=2):
                     buy_clicks += 1
-        return False, latest
+        return False, latest, False
 
     def _open_rest_drink(self):
         """Navigate to rest area, wait for entrance animation, and open the drink menu."""
@@ -305,13 +308,16 @@ class ResonanceFatigue(ResonanceProfile):
         for _ in range(max_drinks):
             if latest is not None and latest[0] < 50:
                 break
-            ok, now = self._drink_one_soda(latest)
+            ok, now, exited = self._drink_one_soda(latest)
             if now is not None:
                 latest = now
             if not ok:
                 exhausted = True
                 break
             drinks += 1
+            if exited:
+                exhausted = True
+                break
         logger.info('休息区喝汽水完成: 本次 %d 杯, 疲劳 %s', drinks, latest)
         self.ui_goto_main()
         return drinks, exhausted, latest

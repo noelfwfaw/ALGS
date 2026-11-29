@@ -10,8 +10,8 @@ from module.resonance.route import (
 from module.resonance.smart_state import (
     DEFAULT_BOOK_WEIGHT, DEFAULT_MAX_BOOKS_PER_LEG, DEFAULT_NEG_FATIGUE, DRIVE_FATIGUE_BUFFER, SMART_STATE_PATH,
     ZERO_BOOK_COOLDOWN_SECONDS, compute_book_weight, get_active_cooldowns, leg_atomic_fatigue_budget, load_smart_state,
-    neg_fatigue_cost, normalize_neg_fatigue, record_negotiation_fatigue, record_zero_book_buy, safe_negotiation_budget,
-    update_smart_books,
+    neg_fatigue_cost, normalize_neg_fatigue, normalize_reserve_books, record_negotiation_fatigue, record_zero_book_buy,
+    safe_negotiation_budget, update_smart_books,
 )
 
 HOP_FATIGUE_PENALTY = 5.0
@@ -346,11 +346,14 @@ def _wrap_leg_plan(chosen, cycle, is_entry, edges, neg_fatigue=None):
 
 
 def plan_smart_cycle_leg(current_city, prices, player_config, data, smart_state=None,
-                         max_len=DEFAULT_MAX_CYCLE_LEN, hop_penalty=HOP_FATIGUE_PENALTY, now_ts=None):
+                         max_len=DEFAULT_MAX_CYCLE_LEN, hop_penalty=HOP_FATIGUE_PENALTY, now_ts=None,
+                         reserve_books=0):
     """Compute global optimal cycle and return the next leg to execute from `current_city`."""
     state = smart_state if isinstance(smart_state, dict) else {}
     owned = state.get('owned_books')
-    book_weight, max_books = compute_book_weight(owned)
+    reserve = normalize_reserve_books(reserve_books)
+    spendable = max(0, int(owned) - reserve) if owned is not None else None
+    book_weight, max_books = compute_book_weight(owned, reserve_books=reserve)
     nf = normalize_neg_fatigue(state.get('neg_fatigue'))
     cooled = get_active_cooldowns(state, now_ts=now_ts)
 
@@ -359,6 +362,14 @@ def plan_smart_cycle_leg(current_city, prices, player_config, data, smart_state=
         prices, cfg, data, max_books=max_books, neg_fatigue=nf, cooled_cities=cooled,
     )
     cycle = solve_optimal_cycle(edges, active_cities, book_weight=book_weight, max_len=max_len, hop_penalty=hop_penalty)
+    if cycle is not None and spendable is not None and cycle.get('total_restock', 0) > spendable:
+        max_books = 0
+        active_cities, edges = build_edge_options(
+            prices, cfg, data, max_books=0, neg_fatigue=nf, cooled_cities=cooled,
+        )
+        cycle = solve_optimal_cycle(
+            edges, active_cities, book_weight=book_weight, max_len=max_len, hop_penalty=hop_penalty,
+        )
     if cycle is None:
         return None
     cycle['neg_fatigue'] = nf
@@ -386,6 +397,8 @@ def plan_smart_cycle_leg(current_city, prices, player_config, data, smart_state=
     best_val = -1e18
     for v in ring_cities:
         for o in edges.get((current_city, v), ()):
+            if spendable is not None and o['restock'] > 0 and (o['restock'] + cycle['total_restock']) > spendable:
+                continue
             cost = float(o['drive_fatigue'] + o['neg_fatigue'] + hop_penalty + book_weight * o['restock'])
             val = o['eff_profit'] - lam * cost
             if val > best_val:

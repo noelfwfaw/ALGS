@@ -2275,6 +2275,10 @@
       "name": "单程进货采买书数量",
       "help": "每次最佳贸易段最多使用的进货采买书张数（接驳段固定使用 0 本）。"
     },
+    "RestockReserveBooks": {
+      "name": "进货书保底数量",
+      "help": "进货书保底阈值（0 表示不设额外保底）。库存低于该数量，或用书后会低于该数量时不再使用进货书；即使填 0，检测到库存不足本趟/整条路线所需进货书时也会自动跳过用书（例如只剩 3 本但整条路线需 4 本则不用）。"
+    },
     "BargainPercent": {
       "name": "买入砍价目标 (%)",
       "help": "买入时砍价到该百分比以上停止（0 表示不砍价）。"
@@ -2367,7 +2371,9 @@
       "Running": "运行中",
       "Inactive": "闲置",
       "Warning": "发生错误",
-      "Updating": "等待更新"
+      "Updating": "等待更新",
+      "Queued": "排队中",
+      "Paused": "已暂停"
     },
     "MenuAlas": {
       "Overview": "总览",
@@ -2378,7 +2384,8 @@
       "Translate": "翻译",
       "Update": "更新器",
       "Remote": "远程控制",
-      "Utils": "工具"
+      "Utils": "工具",
+      "Queue": "并发调度"
     },
     "Overview": {
       "Scheduler": "调度器",
@@ -2494,6 +2501,45 @@
       "EventRecorderRefresh": "刷新",
       "EventRecorderClear": "清空记录",
       "EventRecorderCleared": "已清空事件记录"
+    },
+    "Queue": {
+      "ModeLabel": "跨实例串行 / 并发限制",
+      "ModeHelp": "关闭时各实例按原方式独立并行运行；开启后同一时刻只允许不超过上限数量的模拟器运行，队列空闲时自动关闭模拟器并交棒给下一个实例。",
+      "Enabled": "已开启（串行接管）",
+      "Disabled": "已关闭（自由并行）",
+      "MaxEmulatorsLabel": "最大同时运行模拟器数",
+      "ManualStopLabel": "手动点击停止（Stop）运行中实例时",
+      "ManualStopKeep": "仅停止脚本（保留模拟器并暂停串行流转）",
+      "ManualStopClose": "关闭模拟器并释放名额给下一个实例",
+      "StartAll": "一键启动全部实例",
+      "StartSelected": "一键启动串行实例",
+      "StopAll": "全部停止",
+      "Resume": "恢复调度",
+      "HaltBanner": "串行调度已因 [{0}] 暂停：{1}",
+      "OrderHint": "有任务同时到期时按下方顺序优先获取模拟器；长任务（肉鸽 / 雷索纳斯跑商）会在安全检查点礼貌让出给等待中的日常任务。",
+      "SidebarHint": "开启串行后，从左侧边栏启动「已加入串行」的实例同样会进入串行排队；「独立运行」的实例（如测试实例）不占名额、不自动关模拟器，可随时并行启动。",
+      "ColIndex": "顺序",
+      "ColName": "实例",
+      "ColSerial": "串行参与",
+      "ColState": "状态",
+      "ColTask": "当前任务",
+      "ColAction": "操作",
+      "MemberOn": "已加入串行",
+      "MemberOff": "独立运行",
+      "StateHolding": "占用模拟器",
+      "StateWaiting": "排队等待中",
+      "StateHaltedWaiting": "暂停等待中",
+      "StateRunning": "运行中",
+      "StateError": "异常",
+      "StateIdle": "闲置",
+      "MoveUp": "上移",
+      "MoveDown": "下移",
+      "BtnStart": "启动",
+      "BtnStop": "停止",
+      "Saved": "并发调度设置已保存",
+      "Resumed": "已恢复串行调度",
+      "StartedAll": "已启动 {0} 个实例",
+      "StoppedAll": "已停止 {0} 个运行中实例"
     }
   }
 }

@@ -11,7 +11,7 @@ from module.resonance.columba import fetch_prices, load_columba_data, normalize_
 from module.resonance.route import SORT_ALIASES, js_round, recommend_routes
 from module.resonance.smart_cycle import (
     build_edge_options, compute_book_weight, format_cycle_short, format_cycle_summary,
-    load_smart_state, solve_optimal_cycle,
+    load_smart_state, normalize_reserve_books, solve_optimal_cycle,
 )
 
 MARKET_FILTER_THRESHOLDS = {
@@ -146,17 +146,22 @@ def _corridor_best_route(price_table, player_config, sort_key, data, manual_citi
     return (best[sort_key], _format_route_label(best)) if best else (0, '')
 
 
-def _smart_cycle_best_score(price_table, player_config, data, book_weight, max_books, neg_fatigue):
+def _smart_cycle_best_score(price_table, player_config, data, book_weight, max_books, neg_fatigue, spendable_books=None):
     """Solve smart cycle score without cooldown distortion for market index evaluation."""
     cities, edges = build_edge_options(
         price_table, player_config, data, max_books=max_books, neg_fatigue=neg_fatigue, cooled_cities={},
     )
     cycle = solve_optimal_cycle(edges, cities, book_weight=book_weight)
+    if cycle is not None and spendable_books is not None and cycle.get('total_restock', 0) > spendable_books:
+        cities, edges = build_edge_options(
+            price_table, player_config, data, max_books=0, neg_fatigue=neg_fatigue, cooled_cities={},
+        )
+        cycle = solve_optimal_cycle(edges, cities, book_weight=book_weight)
     return (cycle['score'], cycle) if cycle else (0, None)
 
 
 def evaluate_market_quality(
-    prices, player_config, sort_by, data, manual_cities=None, route_mode='auto', smart_state=None,
+    prices, player_config, sort_by, data, manual_cities=None, route_mode='auto', smart_state=None, reserve_books=0,
 ):
     """Evaluate config-normalized market index in 0..100+ (0=100% parity, 100=80/120 for auto/manual or 89/111 for smart_cycle)."""
     base_prices = build_scaled_prices(data, prices, MARKET_BASE_BUY_V, MARKET_BASE_SELL_V)
@@ -164,10 +169,14 @@ def evaluate_market_quality(
     if route_mode == 'smart_cycle':
         state = smart_state if isinstance(smart_state, dict) else {}
         owned = state.get('owned_books')
+        reserve = normalize_reserve_books(reserve_books)
+        spendable = max(0, int(owned) - reserve) if owned is not None else None
         neg_fatigue = state.get('neg_fatigue')
-        book_weight, max_books = compute_book_weight(owned)
+        book_weight, max_books = compute_book_weight(owned, reserve_books=reserve)
         good_prices = build_scaled_prices(data, prices, SMART_CYCLE_GOOD_BUY_V, SMART_CYCLE_GOOD_SELL_V)
-        live_score, live_cycle = _smart_cycle_best_score(prices, player_config, data, book_weight, max_books, neg_fatigue)
+        live_score, live_cycle = _smart_cycle_best_score(
+            prices, player_config, data, book_weight, max_books, neg_fatigue, spendable_books=spendable,
+        )
         base_score, _ = _smart_cycle_best_score(base_prices, player_config, data, book_weight, max_books, neg_fatigue)
         good_score, _ = _smart_cycle_best_score(good_prices, player_config, data, book_weight, max_books, neg_fatigue)
         if good_score <= base_score:
@@ -182,6 +191,7 @@ def evaluate_market_quality(
             'cycle_detail': format_cycle_summary(live_cycle),
             'book_weight': round(book_weight, 1),
             'owned_books': owned,
+            'reserve_books': reserve,
         }
 
     good_prices = build_scaled_prices(data, prices, MARKET_GOOD_BUY_V, MARKET_GOOD_SELL_V)
@@ -236,6 +246,22 @@ def save_market_status(config_name, record, path=MARKET_STATUS_PATH):
     os.replace(tmp, path)
 
 
+def update_market_planned_leg(config_name, planned_leg, cycle_detail=None, route=None, path=MARKET_STATUS_PATH):
+    """Update the existing persisted market record with the live planned leg summary."""
+    record = load_market_status(config_name, path=path)
+    if not record:
+        return None
+    updated = dict(record)
+    updated['planned_leg'] = str(planned_leg or '')
+    updated['planned_at'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    if cycle_detail:
+        updated['cycle_detail'] = str(cycle_detail)
+    if route:
+        updated['route'] = str(route)
+    save_market_status(config_name, updated, path=path)
+    return updated
+
+
 def build_market_status_record(mq, status, market_filter, fatigue=None, next_check='', source='task'):
     """Build normalized WebUI-friendly market status snapshot dictionary."""
     return {
@@ -252,6 +278,7 @@ def build_market_status_record(mq, status, market_filter, fatigue=None, next_che
         'cycle_detail': mq.get('cycle_detail', ''),
         'book_weight': mq.get('book_weight'),
         'owned_books': mq.get('owned_books'),
+        'reserve_books': mq.get('reserve_books', 0),
         'fatigue': fatigue,
         'next_check': next_check or '',
         'source': source,
@@ -314,11 +341,12 @@ def refresh_market_status_for_webui(
     if route_mode == 'manual':
         manual_cities = (cfg.get('ManualCityA', ''), cfg.get('ManualCityB', ''))
     smart_state = load_smart_state(config_name) if route_mode == 'smart_cycle' else None
+    reserve_books = normalize_reserve_books(cfg.get('RestockReserveBooks', 0))
 
     live_prices = prices if prices is not None else fetch_prices(ttl=30, force=True, data=data)
     mq = evaluate_market_quality(
         live_prices, player_cfg, sort_by, data,
-        manual_cities=manual_cities, route_mode=route_mode, smart_state=smart_state,
+        manual_cities=manual_cities, route_mode=route_mode, smart_state=smart_state, reserve_books=reserve_books,
     )
     if mq is None:
         return None
@@ -375,7 +403,7 @@ def precheck_resonance_market(config, profile_path=PROFILE_CACHE_PATH, status_pa
         logger.info('Resonance profile cache is incomplete, estimating the market with the default profile')
     defaults = {
         'ExcludedCities': '武林源', 'BargainPercent': 20, 'RaisePercent': 20,
-        'ReturnBargain': False, 'RestockBooks': 2, 'RoundTrip': False,
+        'ReturnBargain': False, 'RestockBooks': 2, 'RestockReserveBooks': 0, 'RoundTrip': False,
         'SortBy': 'profit_per_fatigue', 'MarketFilter': 'all', 'RouteMode': 'auto',
         'ManualCityA': '', 'ManualCityB': '',
     }
@@ -392,10 +420,11 @@ def precheck_resonance_market(config, profile_path=PROFILE_CACHE_PATH, status_pa
             if route_mode == 'manual' else None
         )
         smart_state = load_smart_state(config.config_name) if route_mode == 'smart_cycle' else None
+        reserve_books = normalize_reserve_books(trade_cfg.get('RestockReserveBooks', 0))
         prices = fetch_prices(ttl=180, data=data)
         mq = evaluate_market_quality(
             prices, player_cfg, trade_cfg['SortBy'], data,
-            manual_cities=manual_cities, route_mode=route_mode, smart_state=smart_state,
+            manual_cities=manual_cities, route_mode=route_mode, smart_state=smart_state, reserve_books=reserve_books,
         )
         if mq is None:
             return next_check
@@ -453,11 +482,17 @@ def format_market_summary(record):
         ),
         '当前最优路线：%s' % route,
     ]
+    if record.get('planned_leg'):
+        lines.append('当前执行行程：%s' % record['planned_leg'])
     if record.get('cycle_detail'):
         lines.append('智能环路方案：%s' % record['cycle_detail'])
     if record.get('book_weight') is not None:
         stock_txt = '%d 本' % int(record['owned_books']) if record.get('owned_books') is not None else '待扫描'
-        lines.append('进货书库存：%s ｜ 书本权重：%.1f 疲劳/本' % (stock_txt, float(record['book_weight'])))
+        book_line = '进货书库存：%s ｜ 书本权重：%.1f 疲劳/本' % (stock_txt, float(record['book_weight']))
+        reserve_num = int(record.get('reserve_books') or 0)
+        if reserve_num > 0:
+            book_line += ' ｜ 保底 %d 本' % reserve_num
+        lines.append(book_line)
     meta = '最近检测：%s' % record.get('updated_at', '')
     if record.get('fatigue') is not None:
         meta += ' ｜ 当前疲劳：%d' % int(record['fatigue'])

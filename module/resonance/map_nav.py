@@ -12,7 +12,9 @@ from module.resonance import assets
 from module.resonance.page import (
     page_main, page_resonance_map_station, page_resonance_trade_hub, page_resonance_world_map,
 )
-from module.resonance.resonance_ui import ResonanceUI
+from module.resonance.resonance_ui import (
+    ResonanceUI, TRANSIT_FREEZE_DIFF, TRANSIT_FREEZE_MIN_FRAMES, TRANSIT_FREEZE_TIMEOUT, _TransitFreezeGuard,
+)
 from module.resonance.shop import normalize_name
 
 OFFSET = (5, 5)
@@ -444,20 +446,25 @@ class ResonanceMapNav(ResonanceUI):
             raise GameStuckError('Resonance depart button did not transition into transit')
 
         settled = 0
+        freeze_guard = _TransitFreezeGuard()
         for _ in self.loop(skip_first=False, timeout=timeout):
             self.device.stuck_record_clear()
             handled, skip_clicks = self._handle_depart_confirm(skip_timer, skip_clicks)
             if (handled or self.handle_reward_popup() or self.handle_operation_victory()
                     or self.handle_transit_recovery()):
+                freeze_guard.reset()
                 settled = 0
                 continue
             if self.ui_page_appear(page_main, offset=OFFSET) and self.appear(assets.MAIN_VISIT_CITY, offset=OFFSET):
+                freeze_guard.reset()
                 settled += 1
                 if settled >= 2:
                     self.ui_current = page_main
                     return
             else:
                 settled = 0
+                if freeze_guard.check(self.device.image):
+                    raise GameStuckError('Resonance transit screen frozen while traveling to %s' % target_city)
         raise GameStuckError('Resonance train did not arrive at %s' % target_city)
 
     def travel_to(self, target_city, use_ramming=False, configure_assist=True, timeout=900):

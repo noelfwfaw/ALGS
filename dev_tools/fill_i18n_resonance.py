@@ -60,6 +60,11 @@ GROUPS = {
     },
     'ResonanceTrade': {
         'zh-CN': {
+            'RestockReserveBooks': {
+                'name': '进货书保底数量',
+                'help': '进货书保底阈值（0 表示不设额外保底）。库存低于该数量，或用书后会低于该数量时不再使用进货书；'
+                        '即使填 0，检测到库存不足本趟/整条路线所需进货书时也会自动跳过用书（例如只剩 3 本但整条路线需 4 本则不用）。',
+            },
             'RecycleAtWilderness': {
                 'name': '荒原站顺路免费回收垃圾',
                 'help': '开启后，跑商路线每次途经荒原站都会顺路停靠，先免费回收列车垃圾，'
@@ -69,6 +74,11 @@ GROUPS = {
             },
         },
         'zh-TW': {
+            'RestockReserveBooks': {
+                'name': '進貨書保底數量',
+                'help': '進貨書保底閾值（0 表示不設額外保底）。庫存低於該數量，或用書後會低於該數量時不再使用進貨書；'
+                        '即使填 0，檢測到庫存不足本趟/整條路線所需進貨書時也會自動跳過用書（例如只剩 3 本但整條路線需 4 本則不用）。',
+            },
             'RecycleAtWilderness': {
                 'name': '荒原站順路免費回收垃圾',
                 'help': '開啟後，跑商路線每次途經荒原站都會順路停靠，先免費回收列車垃圾，'
@@ -78,6 +88,12 @@ GROUPS = {
             },
         },
         'en-US': {
+            'RestockReserveBooks': {
+                'name': 'Restock book reserve threshold',
+                'help': 'Minimum restock books to keep in reserve (0 means no extra reserve floor). '
+                        'Restock books are skipped whenever stock is at/below this floor or spending would drop below it; '
+                        'even at 0, books are skipped if stock is lower than the whole planned route needs (e.g. 3 left for a 4-book route).',
+            },
             'RecycleAtWilderness': {
                 'name': 'Recycle garbage at Wasteland Station on the way',
                 'help': 'When on, every trade leg that passes 荒原站 stops there to recycle train garbage for '
@@ -88,6 +104,11 @@ GROUPS = {
             },
         },
         'ja-JP': {
+            'RestockReserveBooks': {
+                'name': '仕入書の温存下限',
+                'help': '仕入書の最低温存数（0 は追加温存なし）。在庫がこの数以下、または使用後に下回る場合は仕入書を使用しません。'
+                        '0 の場合でもルート全体の必要数に足りない場合は使用をスキップします（例：残り3冊でルート全体が4冊必要な場合は不使用）。',
+            },
             'RecycleAtWilderness': {
                 'name': '荒野駅でついでに無料ゴミ回収',
                 'help': 'オンにすると、交易ルートが荒野駅を通過するたびに立ち寄り、列車ゴミの無料回収 → '

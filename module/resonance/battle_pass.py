@@ -31,6 +31,13 @@ class ResonancePass(ResonanceUI):
         if not available:
             raise GameStuckError('Resonance pass books were not found')
         current = self.selected_book()
+        if current is None and self._ensure_rewards_view():
+            available = self._detect_books() or available
+            current = self.selected_book()
+        if len(available) == 1 and current is None and self.appear(PASS_REWARDS_SELECTED, offset=OFFSET):
+            # Only one pass book exists on screen; click once as fallback and claim it directly.
+            self.device.click(BOOKS[available[0]])
+            current = available[0]
         available.sort(key=lambda index: index != current)
         for index in available:
             if index != current and not self.open_book(index):
@@ -39,6 +46,16 @@ class ResonancePass(ResonanceUI):
             self.claim_book()
         self.ui_goto_main()
         self.config.task_delay(server_update=True)
+
+    def _ensure_rewards_view(self):
+        if self.appear(PASS_REWARDS_SELECTED, offset=OFFSET):
+            return False
+        if self.appear(PASS_TASKS_SELECTED, offset=OFFSET):
+            self.select_view(PASS_REWARDS_TAB, PASS_REWARDS_SELECTED)
+            return True
+        if self.appear(PASS_REWARDS_SELECTED, offset=(30, 30)):
+            return self.wait_until_appear(PASS_REWARDS_SELECTED, offset=OFFSET, timeout=2, skip_first_screenshot=False)
+        return False
 
     def _detect_books(self):
         available = [index for index in range(len(BOOKS)) if self.book_available(index)]
@@ -76,6 +93,9 @@ class ResonancePass(ResonanceUI):
         return selected[0] if len(selected) == 1 else None
 
     def open_book(self, index):
+        if not self.book_available(index):
+            return False
+        self._ensure_rewards_view()
         if self.book_available(index) and self.appear(PASS_REWARDS_SELECTED, offset=OFFSET):
             confirmed = False
             retry = Timer(2).start()

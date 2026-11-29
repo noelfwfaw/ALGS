@@ -827,6 +827,9 @@ ResonanceTrade:
   RestockBooks:
     value: 2
     valuetype: int
+  RestockReserveBooks:
+    value: 0
+    valuetype: int
   BargainPercent:
     value: 20
     valuetype: int

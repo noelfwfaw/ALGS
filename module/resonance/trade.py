@@ -205,8 +205,10 @@ class ResonanceTrade(ResonanceMapNav):
                 continue
         raise GameStuckError('Resonance trade buy page did not resume after restock')
 
-    def _adjust_restock_quantity(self, want):
+    def _adjust_restock_quantity(self, want, reserve_books=0, min_required=None):
         """Adjust quantity in the open restock modal and confirm, returning books used."""
+        reserve = max(0, int(reserve_books or 0))
+        needed = max(int(want), int(min_required or 0))
         self.interval_clear((assets.TRADE_RESTOCK_MAX, assets.TRADE_RESTOCK_PLUS, assets.TRADE_RESTOCK_MINUS, assets.TRADE_RESTOCK_CONFIRM))
         for _ in self.loop(timeout=15):
             if self.appear(assets.TRADE_RESTOCK_MODAL, offset=OFFSET) and self.appear(assets.TRADE_RESTOCK_CONFIRM, offset=OFFSET):
@@ -217,6 +219,21 @@ class ResonanceTrade(ResonanceMapNav):
                     logger.warning('Resonance trade has 0 restock books left')
                     self._dismiss_restock_overlays()
                     return 0
+                if owned is not None:
+                    spendable = max(0, owned - reserve)
+                    if spendable < needed:
+                        self._last_restock_owned = owned
+                        if reserve > 0 and owned <= reserve:
+                            logger.info('进货书库存 %d <= 保底阈值 %d，本次不使用进货书', owned, reserve)
+                        elif reserve > 0:
+                            logger.info(
+                                '进货书库存 %d 扣除保底 %d 后可用仅 %d < 本次需求 %d，不用进货书',
+                                owned, reserve, spendable, needed,
+                            )
+                        else:
+                            logger.info('进货书库存 %d < 路线需求 %d，本次不使用进货书', owned, needed)
+                        self._dismiss_restock_overlays()
+                        return 0
                 frac = parse_fraction_text(RESTOCK_QTY_OCR.ocr(self.device.image))
                 if frac is None:
                     continue
@@ -246,15 +263,22 @@ class ResonanceTrade(ResonanceMapNav):
     def _on_restock_used(self):
         """Hook called after each confirmed restock batch."""
 
-    def use_restock_books(self, count):
-        """Use up to `count` restock books in batches of at most 10."""
+    def use_restock_books(self, count, reserve_books=0, min_required=None):
+        """Use up to `count` restock books in batches of at most 10, respecting reserve and whole-route need."""
         remaining = max(0, int(count))
+        total_needed = max(remaining, int(min_required or 0))
         used_total = 0
         for _ in range(10):
             if remaining <= 0:
                 return used_total
             self._open_restock_modal()
-            used = self._adjust_restock_quantity(min(remaining, 10))
+            batch_want = min(remaining, 10)
+            adj_kwargs = {}
+            if reserve_books:
+                adj_kwargs['reserve_books'] = int(reserve_books)
+            if used_total == 0 and total_needed > batch_want:
+                adj_kwargs['min_required'] = total_needed
+            used = self._adjust_restock_quantity(batch_want, **adj_kwargs)
             if used <= 0:
                 return used_total
             used_total += used
@@ -458,7 +482,8 @@ class ResonanceTrade(ResonanceMapNav):
             if not self.scroll_buy_list(-1):
                 return
 
-    def buy_plan(self, plan_or_items, restock_books=None, bargain_target=0, max_fatigue_ratio=0.95, reserve_fatigue=0):
+    def buy_plan(self, plan_or_items, restock_books=None, bargain_target=0, max_fatigue_ratio=0.95,
+                 reserve_fatigue=0, reserve_books=0, route_restock_books=None):
         """Enter exchange buy tab, restock if needed, stage plan items, bargain, and buy."""
         full_names, tail_name = split_buy_targets(plan_or_items)
         if restock_books is None and isinstance(plan_or_items, dict):
@@ -475,7 +500,12 @@ class ResonanceTrade(ResonanceMapNav):
             logger.warning('货舱已满，跳过使用进货书与买货')
             return False
         if restock_books > 0:
-            self._last_restock_used = self.use_restock_books(restock_books)
+            restock_kwargs = {}
+            if reserve_books:
+                restock_kwargs['reserve_books'] = int(reserve_books)
+            if route_restock_books is not None:
+                restock_kwargs['min_required'] = int(route_restock_books)
+            self._last_restock_used = self.use_restock_books(restock_books, **restock_kwargs)
         self._select_buy_targets(set(full_names))
         if tail_name and self.cargo_remaining() != 0:
             self._select_buy_targets({tail_name})

@@ -278,6 +278,33 @@ class MuMuManagerApiTest(unittest.TestCase):
                    side_effect=subprocess.TimeoutExpired('MuMuManager', 20)):
             self.assertFalse(PlatformWindows._mumu_manager_api(self.console, 7, 'launch_player'))
 
+    def test_shutdown_timeout_succeeds_when_info_confirms_stopped(self):
+        info_stopped = SimpleNamespace(
+            stdout=b'{"index":"8","is_process_started":false,"is_android_started":false}',
+            returncode=0,
+        )
+        with patch('module.device.platform.platform_windows.subprocess.run',
+                   side_effect=[subprocess.TimeoutExpired('MuMuManager', 20), info_stopped]) as run:
+            self.assertTrue(PlatformWindows._mumu_manager_api(self.console, 8, 'shutdown_player'))
+        self.assertEqual(
+            [c[0][0] for c in run.call_args_list],
+            [
+                [self.console, 'api', '-v', '8', 'shutdown_player'],
+                [self.console, 'info', '-v', '8'],
+            ],
+        )
+
+    def test_shutdown_timeout_fails_when_info_still_running(self):
+        info_running = SimpleNamespace(
+            stdout=b'{"index":"8","is_process_started":true,"is_android_started":true}',
+            returncode=0,
+        )
+        with patch('module.device.platform.platform_windows.subprocess.run',
+                   side_effect=[subprocess.TimeoutExpired('MuMuManager', 20)] + [info_running] * 6), \
+                patch('module.device.platform.platform_windows.time.sleep') as sleep:
+            self.assertFalse(PlatformWindows._mumu_manager_api(self.console, 8, 'shutdown_player'))
+        self.assertEqual(sleep.call_count, 5)
+
 
 class MuMuControlTest(unittest.TestCase):
     def setUp(self):
@@ -377,8 +404,12 @@ class MuMuControlTest(unittest.TestCase):
             return timer
 
         with patch('module.device.platform.platform_windows.Timer', side_effect=make_timer), \
-                patch('module.device.platform.platform_windows.get_focused_window', return_value=0):
+                patch('module.device.platform.platform_windows.get_focused_window', side_effect=[100, 200]), \
+                patch('module.device.platform.platform_windows.set_focus_window'), \
+                patch('module.device.platform.platform_windows.flash_window'), \
+                patch('module.device.platform.platform_windows.minimize_window') as minimize:
             self.assertTrue(self.platform.emulator_start_watch())
+        minimize.assert_not_called()
 
         self.platform.adb_client.connect.assert_called_once_with(updated.serial)
         self.assertEqual(updated.serial, self.platform.serial)
@@ -409,8 +440,12 @@ class MuMuControlTest(unittest.TestCase):
             return timer
 
         with patch('module.device.platform.platform_windows.Timer', side_effect=make_timer), \
-                patch('module.device.platform.platform_windows.get_focused_window', return_value=0):
+                patch('module.device.platform.platform_windows.get_focused_window', side_effect=[100, 200]), \
+                patch('module.device.platform.platform_windows.set_focus_window'), \
+                patch('module.device.platform.platform_windows.flash_window'), \
+                patch('module.device.platform.platform_windows.minimize_window') as minimize:
             self.assertTrue(self.platform.emulator_start_watch())
+        minimize.assert_not_called()
 
         self.platform.adb_client.connect.assert_called_once_with(updated.serial)
         self.assertEqual(updated.serial, self.platform.serial)

@@ -19,16 +19,16 @@ from module.resonance.invest import ResonanceInvest
 from module.resonance.map_nav import MAP_COORDS_05X, WILDERNESS_CITY, canonical_city_name, route_passes_wilderness
 from module.resonance.market import (
     MARKET_FILTER_THRESHOLDS, MARKET_OVERFLOW_FATIGUE, build_market_status_record, evaluate_market_quality,
-    save_market_status,
+    save_market_status, update_market_planned_leg,
 )
 from module.resonance.page import page_main, page_resonance_trade_buy
 from module.resonance.profit_log import parse_sell_profit_text, record_restock_usage, record_trade_profit
 from module.resonance.route import _calc_fatigue, recommend_routes
 from module.resonance.shop import filter_names
 from module.resonance.smart_cycle import (
-    DRIVE_FATIGUE_BUFFER, format_cycle_summary, leg_atomic_fatigue_budget, load_smart_state, plan_smart_cycle_leg,
-    plan_smart_endgame_leg, record_negotiation_fatigue, record_zero_book_buy, safe_negotiation_budget,
-    update_smart_books,
+    DRIVE_FATIGUE_BUFFER, format_cycle_short, format_cycle_summary, leg_atomic_fatigue_budget, load_smart_state,
+    normalize_reserve_books, plan_smart_cycle_leg, plan_smart_endgame_leg, record_negotiation_fatigue,
+    record_zero_book_buy, safe_negotiation_budget, update_smart_books,
 )
 from module.resonance.wilderness_recycle import ResonanceWildernessRecycle
 
@@ -78,6 +78,26 @@ def clear_trade_state(path=TRADE_STATE_PATH):
             os.remove(path)
         except OSError:
             pass
+
+
+def _route_restock_books(plan):
+    """Return total restock books required by the full planned route from the current leg onward."""
+    leg_books = int((plan.get('leg') or {}).get('restock', 0) or 0)
+    if leg_books <= 0:
+        return 0
+    if plan.get('is_smart_cycle'):
+        cycle = plan.get('cycle') or {}
+        cycle_books = int(cycle.get('total_restock', 0) or 0)
+        ring = cycle.get('cities', ())[:-1]
+        if plan.get('from_city') in ring:
+            return max(leg_books, cycle_books)
+        return leg_books + cycle_books
+    best = plan.get('best_route') or {}
+    if best.get('go_and_return') and not plan.get('is_return') and not plan.get('is_reposition'):
+        go_books = int((best.get('go') or {}).get('restock', 0) or 0)
+        ret_books = int((best.get('ret') or {}).get('restock', 0) or 0)
+        return max(leg_books, go_books + ret_books)
+    return leg_books
 
 
 def build_player_config(profile, config, data):
@@ -490,12 +510,18 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle):
             mark_rest_area_done()
         return current_city, assist_done
 
+    def _restock_reserve_books(self):
+        return normalize_reserve_books(getattr(self.config, 'ResonanceTrade_RestockReserveBooks', 0))
+
     def _check_market_gate(self, prices, player_cfg, sort_by, manual_cities, cur_fatigue,
                            market_filter, overflow_protect, wait_min, data, route_mode='auto'):
         """Evaluate live market quality, persist WebUI status, and gate poor markets."""
         config_name = getattr(self.config, 'config_name', '') or 'default'
         smart_state = load_smart_state(config_name) if route_mode == 'smart_cycle' else None
-        mq = evaluate_market_quality(prices, player_cfg, sort_by, data, manual_cities=manual_cities, route_mode=route_mode, smart_state=smart_state)
+        mq = evaluate_market_quality(
+            prices, player_cfg, sort_by, data, manual_cities=manual_cities,
+            route_mode=route_mode, smart_state=smart_state, reserve_books=self._restock_reserve_books(),
+        )
         if mq is None:
             return True
         threshold = MARKET_FILTER_THRESHOLDS.get(market_filter)
@@ -521,7 +547,10 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle):
     def _plan_leg_for_mode(self, current_city, prices, player_cfg, sort_by, manual_cities, route_mode, config_name, data):
         """Select the next trading leg using smart multi-city cycle, manual shuttle, or auto mode."""
         if route_mode == 'smart_cycle':
-            return plan_smart_cycle_leg(current_city, prices, player_cfg, data, smart_state=load_smart_state(config_name))
+            return plan_smart_cycle_leg(
+                current_city, prices, player_cfg, data,
+                smart_state=load_smart_state(config_name), reserve_books=self._restock_reserve_books(),
+            )
         return plan_next_leg(current_city, prices, player_cfg, sort_by, data, manual_cities=manual_cities)
 
     def _wilderness_stop_for_plan(self, plan, config_name):
@@ -556,6 +585,7 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle):
             raise TaskFailed('Resonance pending trade transit stopped at an unexpected city')
         if current_city == WILDERNESS_CITY and not getattr(self, '_wilderness_dock_cleaned', False) and not self._clean_at_wilderness(config_name):
             self._fail_wilderness_stop()
+        sold = False
         if state.get('bought_city') != current_city:
             sell_raise = state.get('sell_raise_target')
             if sell_raise is None:
@@ -568,6 +598,14 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle):
             state.clear()
             if use_rest_area:
                 current_city, assist_done = self._maybe_drink_rest_area(current_city, player_cfg, state, use_ramming, assist_done, data)
+        if not state and (sold or getattr(self, '_yield_check_ready', False)):
+            from module.webui.emulator_queue import should_yield_emulator
+            if should_yield_emulator(config_name):
+                logger.info('串行调度：有其他实例等待模拟器，本腿卸货完成后礼貌让出')
+                self.config._serial_yielded = True
+                self.ui_goto_main()
+                self.config.task_delay(minute=1)
+                return None, assist_done
         if auto_invest and invest_state.get('city') != current_city and state.get('bought_city') != current_city:
             self.invest_current_city()
             invest_state['city'] = current_city
@@ -613,9 +651,15 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle):
         drive = self._leg_drive_fatigue(plan, player_cfg, data, via_wilderness)
         if plan['leg'].get('combinations'):
             buy_reserve = drive + safe_negotiation_budget(sell_r) + DRIVE_FATIGUE_BUFFER
-            bought = self.buy_plan(plan['leg'], restock_books=plan['leg']['restock'], bargain_target=buy_bargain, reserve_fatigue=buy_reserve)
+            bought = self.buy_plan(
+                plan['leg'], restock_books=plan['leg']['restock'], bargain_target=buy_bargain,
+                reserve_fatigue=buy_reserve, reserve_books=self._restock_reserve_books(),
+                route_restock_books=_route_restock_books(plan),
+            )
             cargo_full = bool(getattr(self, '_last_buy_cargo_full', False))
             self._last_buy_cargo_full = False
+            if getattr(self, '_last_restock_owned', None) is not None:
+                self._on_restock_used()
             if bought:
                 self._finish_bought_leg(current_city, plan, state, buy_bargain, next_negotiate_sell, sell_r,
                                         route_mode, config_name, via_wilderness=via_wilderness)
@@ -669,22 +713,37 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle):
             record_negotiation_fatigue(config_name, True, buy_bargain, neg_f)
             self._last_negotiate_fatigue = None
 
+    def _sync_planned_leg_status(self, leg_text, cycle_detail=None, route=None):
+        """Mirror the active planned leg into persisted market status for WebUI display."""
+        config_name = getattr(getattr(self, 'config', None), 'config_name', 'default')
+        try:
+            update_market_planned_leg(config_name, leg_text, cycle_detail=cycle_detail, route=route)
+        except OSError as e:
+            logger.warning('同步跑商规划到实时行情失败: %s', e)
+
     def _log_planned_leg(self, plan, bargain_pct, raise_pct, return_bargain):
-        """Log planned leg details and return `(buy_bargain, next_negotiate_sell, next_sell_raise)`."""
+        """Log planned leg details, sync to market status, and return `(buy_bargain, next_negotiate_sell, next_sell_raise)`."""
         if plan.get('is_smart_cycle'):
             buy_bargain, next_sell_raise = int(plan.get('bargain_target', 0)), int(plan.get('raise_target', 0))
-            logger.info(
-                '琐呐跑商[智能环路]: %s -> %s (书=%d, 砍%d/抬%d, 预计利润=%d, 疲劳=%d+%d) | %s',
+            leg_text = '%s -> %s (书=%d, 砍%d/抬%d, 预计利润=%d, 疲劳=%d+%d)' % (
                 plan['from_city'], plan['to_city'], plan['leg'].get('restock', 0), buy_bargain, next_sell_raise,
                 plan['leg'].get('profit', 0), plan['leg'].get('fatigue', 0), plan.get('expected_neg_fatigue', 0),
-                format_cycle_summary(plan.get('cycle')),
             )
+            cycle = plan.get('cycle')
+            cycle_detail = format_cycle_summary(cycle)
+            route = format_cycle_short(cycle) if cycle else ''
+            logger.info('琐呐跑商[智能环路]: %s | %s', leg_text, cycle_detail)
+            self._sync_planned_leg_status(leg_text, cycle_detail=cycle_detail, route=route)
             return buy_bargain, next_sell_raise > 0, next_sell_raise
         allow_neg = (not plan['is_reposition']) and (not plan['is_return'] or return_bargain)
         buy_bargain = bargain_pct if allow_neg else 0
         leg_kind = '接驳段(0本)' if plan['is_reposition'] else ('回程' if plan['is_return'] else '主路线')
-        logger.info('琐呐跑商[%s]: %s -> %s (进货书=%d, 预计利润=%d, 路程疲劳=%d)',
-                    leg_kind, plan['from_city'], plan['to_city'], plan['leg'].get('restock', 0), plan['leg'].get('profit', 0), plan['leg'].get('fatigue', 0))
+        leg_text = '%s -> %s (进货书=%d, 预计利润=%d, 路程疲劳=%d)' % (
+            plan['from_city'], plan['to_city'], plan['leg'].get('restock', 0),
+            plan['leg'].get('profit', 0), plan['leg'].get('fatigue', 0),
+        )
+        logger.info('琐呐跑商[%s]: %s', leg_kind, leg_text)
+        self._sync_planned_leg_status('[%s] %s' % (leg_kind, leg_text))
         return buy_bargain, allow_neg and (raise_pct > 0), None
 
     def _collect_run_config(self):
@@ -749,6 +808,7 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle):
         if use_rest_area and not pending_via_elsewhere:
             current_city, assist_done = self._maybe_drink_rest_area(current_city, player_cfg, state, use_ramming, assist_done, data)
 
+        self._yield_check_ready = False
         for _ in range(30):
             prices = fetch_prices(ttl=180, data=data)
             opts = (sort_by, bargain_pct, raise_pct, return_bargain, use_ramming, item_mode, use_bento,
@@ -756,6 +816,7 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle):
             next_city, assist_done = self._execute_one_leg(current_city, prices, player_cfg, state, opts)
             if next_city is None:
                 return
+            self._yield_check_ready = True
             current_city = next_city
         self.ui_goto_main()
         self.config.task_delay(minute=10)

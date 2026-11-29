@@ -11,7 +11,7 @@ from module.resonance.assets import (
     ARREST_RESULT, BENTO_CONFIRM_MODAL, BENTO_RESULT_MODAL, DAILY_HOME, DISPATCH_REPORT, EXCHANGE_MODAL_ARROW,
     FATIGUE_CONFIRM_CANCEL, FATIGUE_CONFIRM_MODAL, LOGIN_DAILY_CHECK_IN, LOGIN_ENTER, LOGIN_REWARD, LOGIN_START,
     LOGIN_UPDATE_CONFIRM, LOGIN_UPDATE_MODAL,
-    MAP_ASSIST_PANEL, MAP_DRIVE_ASSIST, OP_NEXT, OP_WIN, PRESTIGE_MODAL_CHECK, PRESTIGE_MODAL_CONFIRM,
+    MAP_ASSIST_PANEL, MAP_DRIVE_ASSIST, OP_NEXT, OP_PAUSE, OP_WIN, PRESTIGE_MODAL_CHECK, PRESTIGE_MODAL_CONFIRM,
     PREP_REWARD_MODAL, SHOP_CANCEL, SHOP_MAX, SHOP_MODAL_PRICE, TAP_BLANK_EXIT, TRADE_BUY_REPORT,
     TRADE_ITEMS_MODAL, TRADE_RESTOCK_CANCEL, TRADE_RESTOCK_MODAL, TRADE_SELL_REPORT,
 )
@@ -53,6 +53,43 @@ TRANSIT_FORBIDDEN_BOXES = (
 LOGIN_UPDATE_MODAL_OFFSET = (80, 20)
 LOGIN_UPDATE_CONFIRM_OFFSET = (20, 20)
 LOGIN_UPDATE_DOWNLOAD_TIMEOUT = 1800
+LOGIN_BOOT_IDLE_TIMEOUT = 90
+LOGIN_BOOT_MAX_TIMEOUT = 300
+TRANSIT_FREEZE_TIMEOUT = 60
+TRANSIT_FREEZE_DIFF = 0.5
+TRANSIT_FREEZE_MIN_FRAMES = 20
+
+
+class _TransitFreezeGuard:
+    """Detect a completely frozen game frame during active transit or battle waits."""
+
+    def __init__(self, timeout=TRANSIT_FREEZE_TIMEOUT, diff_threshold=TRANSIT_FREEZE_DIFF,
+                 min_frames=TRANSIT_FREEZE_MIN_FRAMES):
+        self.diff_threshold = float(diff_threshold)
+        self.timer = Timer(timeout, count=min_frames)
+        self.prev = None
+
+    def reset(self):
+        """Clear accumulated stillness when progress or interaction occurs."""
+        self.prev = None
+        self.timer.clear()
+
+    def check(self, image):
+        """Return True when `image` has stayed virtually identical past timeout and min_frames."""
+        if image is None or not hasattr(image, 'shape') or len(image.shape) < 2:
+            self.reset()
+            return False
+        sample = image[::4, ::4].astype(np.int16)
+        if self.prev is None or sample.shape != self.prev.shape:
+            self.prev = sample
+            self.timer.reset()
+            return False
+        diff = float(np.abs(sample - self.prev).mean())
+        if diff >= self.diff_threshold:
+            self.prev = sample
+            self.timer.reset()
+            return False
+        return self.timer.reached()
 
 
 def _inside_box(point, box):
@@ -219,20 +256,43 @@ class ResonanceUI(UI):
 
     def app_start(self):
         super().app_start()
-        boot_timer = Timer(60).start()
+        boot_timer = Timer(LOGIN_BOOT_IDLE_TIMEOUT).start()
+        total_timer = Timer(LOGIN_BOOT_MAX_TIMEOUT).start()
+        battle_freeze = _TransitFreezeGuard()
         for _ in self.loop(skip_first=False):
             self.device.stuck_record_clear()
             if self.handle_update_popup():
                 boot_timer.reset()
-            if self.ui_additional() or self.handle_transit_recovery():
+                total_timer.reset()
+                battle_freeze.reset()
+            if self.handle_operation_victory() or self.handle_reward_popup() or self.handle_transit_recovery():
+                boot_timer.reset()
+                battle_freeze.reset()
+                if total_timer.reached():
+                    break
                 continue
+            if self.ui_additional():
+                battle_freeze.reset()
+                if total_timer.reached():
+                    break
+                continue
+            if self.appear(OP_PAUSE, offset=(5, 5)):
+                if battle_freeze.check(self.device.image):
+                    raise GameStuckError('Resonance battle screen frozen after login')
+                boot_timer.reset()
+                if total_timer.reached():
+                    break
+                continue
+            battle_freeze.reset()
             if any(self.ui_page_appear(page) for page in self.pages if page is not self.page_main):
                 self.appear_then_click(DAILY_HOME, offset=(5, 5), interval=2)
+                if boot_timer.reached() or total_timer.reached():
+                    break
                 continue
             if self.is_in_main():
                 self.ui_current = self.page_main
                 return
-            if boot_timer.reached():
+            if boot_timer.reached() or total_timer.reached():
                 break
         raise GameStuckError('Resonance did not reach the main page after login')
 

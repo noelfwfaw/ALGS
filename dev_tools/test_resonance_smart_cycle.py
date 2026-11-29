@@ -335,3 +335,94 @@ class TestResonanceSmartCycle(unittest.TestCase):
         self.assertIsNotNone(endgame)
         self.assertEqual((endgame['bargain_target'], endgame['raise_target']), (0, 0))
         self.assertLessEqual(endgame['atomic_fatigue'], 30)
+
+    def test_update_market_planned_leg_and_summary(self):
+        from module.resonance.market import (
+            format_market_summary, load_market_status, save_market_status, update_market_planned_leg,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            status_path = os.path.join(tmpdir, 'resonance_market_status.json')
+            # No existing market status -> returns None and does not create file
+            self.assertIsNone(update_market_planned_leg('雷索纳斯', '汇流塔 -> 阿妮塔发射中心', path=status_path))
+            self.assertFalse(os.path.exists(status_path))
+
+            base_record = {
+                'updated_at': '2026-11-29 12:00:00',
+                'status': 'pass',
+                'market_filter': 'good',
+                'threshold': 25,
+                'index': 42.0,
+                'live': 18000,
+                'base': 12000,
+                'good': 24000,
+                'sort_by': 'smart_cycle',
+                'route': '旧路线',
+                'cycle_detail': '旧环路',
+                'fatigue': 300,
+                'next_check': '',
+                'source': 'task',
+            }
+            save_market_status('雷索纳斯', base_record, path=status_path)
+
+            leg_text = '汇流塔 -> 阿妮塔发射中心 (书=0, 砍0/抬0, 预计利润=103132, 疲劳=35+0)'
+            cycle_text = '阿妮塔发射中心(5书·20/20) → 岚心城(2书·20/20) → 阿妮塔发射中心'
+            route_text = '2城环: 阿妮塔发射中心→岚心城'
+            updated = update_market_planned_leg(
+                '雷索纳斯', leg_text, cycle_detail=cycle_text, route=route_text, path=status_path,
+            )
+            self.assertIsNotNone(updated)
+            persisted = load_market_status('雷索纳斯', path=status_path)
+            self.assertEqual(persisted['planned_leg'], leg_text)
+            self.assertEqual(persisted['cycle_detail'], cycle_text)
+            self.assertEqual(persisted['route'], route_text)
+            self.assertTrue(persisted['planned_at'])
+            self.assertEqual(persisted['index'], 42.0)
+            self.assertEqual(persisted['status'], 'pass')
+
+            summary = format_market_summary(persisted)
+            self.assertIn('当前执行行程：%s' % leg_text, summary['detail_lines'])
+            self.assertIn('智能环路方案：%s' % cycle_text, summary['detail_lines'])
+
+    def test_reserve_books_weight_and_whole_route_fallback(self):
+        from module.resonance.smart_cycle import compute_book_weight, normalize_reserve_books, plan_smart_cycle_leg
+
+        self.assertEqual(normalize_reserve_books(None), 0)
+        self.assertEqual(normalize_reserve_books(-5), 0)
+        self.assertEqual(normalize_reserve_books(' 50 '), 50)
+        self.assertEqual(compute_book_weight(50, reserve_books=50), (120.0, 0))
+        self.assertEqual(compute_book_weight(53, reserve_books=50), (90.0, 1))
+
+        # High buyLot + huge price gap makes unconstrained smart cycle want 1 book per leg (total >= 2-3 books);
+        # with owned=2, reserve=0 on a 3-city cycle wanting 3 books, or owned=50, reserve=50, cycle falls back to 0 books.
+        data = _cycle_graph_data()
+        for p in data['products']:
+            p['buyLot'] = {c: 10 for c in p['buyLot']}
+        prices = {
+            '甲货': {'buy': {'甲城': {'price': 500}}, 'sell': {'乙城': {'price': 4000}}},
+            '乙货': {'buy': {'乙城': {'price': 500}}, 'sell': {'丙城': {'price': 4000}}},
+            '丙货': {'buy': {'丙城': {'price': 500}}, 'sell': {'甲城': {'price': 4000}}},
+        }
+        cfg = {'maxLot': 200, 'prestige': {c: 20 for c in data['cities']}, 'excludedCities': ['丁城']}
+
+        unconstrained = plan_smart_cycle_leg(
+            '甲城', prices, cfg, data, smart_state={'owned_books': 100}, reserve_books=0,
+        )
+        self.assertIsNotNone(unconstrained)
+        need = unconstrained['cycle']['total_restock']
+        self.assertGreaterEqual(need, 2)
+
+        # 1) Whole-route shortage with reserve=0: owned = need - 1 < need -> falls back to 0-book cycle
+        short = plan_smart_cycle_leg(
+            '甲城', prices, cfg, data, smart_state={'owned_books': need - 1}, reserve_books=0,
+        )
+        self.assertIsNotNone(short)
+        self.assertEqual(short['cycle']['total_restock'], 0)
+        self.assertEqual(short['leg']['restock'], 0)
+
+        # 2) Reserve floor hit: owned=52, reserve=50 -> spendable=2 when cycle wants >= 3 -> or owned=50, reserve=50 -> 0 books
+        at_floor = plan_smart_cycle_leg(
+            '甲城', prices, cfg, data, smart_state={'owned_books': 50}, reserve_books=50,
+        )
+        self.assertIsNotNone(at_floor)
+        self.assertEqual(at_floor['cycle']['total_restock'], 0)

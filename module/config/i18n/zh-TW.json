@@ -2275,6 +2275,10 @@
       "name": "ResonanceTrade.RestockBooks.name",
       "help": "ResonanceTrade.RestockBooks.help"
     },
+    "RestockReserveBooks": {
+      "name": "進貨書保底數量",
+      "help": "進貨書保底閾值（0 表示不設額外保底）。庫存低於該數量，或用書後會低於該數量時不再使用進貨書；即使填 0，檢測到庫存不足本趟/整條路線所需進貨書時也會自動跳過用書（例如只剩 3 本但整條路線需 4 本則不用）。"
+    },
     "BargainPercent": {
       "name": "ResonanceTrade.BargainPercent.name",
       "help": "ResonanceTrade.BargainPercent.help"
@@ -2367,7 +2371,9 @@
       "Running": "執行中",
       "Inactive": "閒置",
       "Warning": "發生錯誤",
-      "Updating": "等待更新"
+      "Updating": "等待更新",
+      "Queued": "排隊中",
+      "Paused": "已暫停"
     },
     "MenuAlas": {
       "Overview": "總覽",
@@ -2378,7 +2384,8 @@
       "Translate": "翻譯",
       "Update": "更新器",
       "Remote": "遠程控制",
-      "Utils": "工具"
+      "Utils": "工具",
+      "Queue": "並發調度"
     },
     "Overview": {
       "Scheduler": "調度器",
@@ -2494,6 +2501,45 @@
       "EventRecorderRefresh": "重新整理",
       "EventRecorderClear": "清空記錄",
       "EventRecorderCleared": "已清空事件記錄"
+    },
+    "Queue": {
+      "ModeLabel": "跨實例串行 / 並發限制",
+      "ModeHelp": "關閉時各實例按原方式獨立並行運行；開啟後同一時刻只允許不超過上限數量的模擬器運行，隊列空閒時自動關閉模擬器並交棒給下一個實例。",
+      "Enabled": "已開啟（串行接管）",
+      "Disabled": "已關閉（自由並行）",
+      "MaxEmulatorsLabel": "最大同時運行模擬器數",
+      "ManualStopLabel": "手動點擊停止（Stop）運行中實例時",
+      "ManualStopKeep": "僅停止腳本（保留模擬器並暫停串行流轉）",
+      "ManualStopClose": "關閉模擬器並釋放名額給下一個實例",
+      "StartAll": "一鍵啟動全部實例",
+      "StartSelected": "一鍵啟動串行實例",
+      "StopAll": "全部停止",
+      "Resume": "恢復調度",
+      "HaltBanner": "串行調度已因 [{0}] 暫停：{1}",
+      "OrderHint": "有任務同時到期時按下方順序優先獲取模擬器；長任務（肉鴿 / 雷索納斯跑商）會在安全檢查點禮貌讓出給等待中的日常任務。",
+      "SidebarHint": "開啟串行後，從左側邊欄啟動「已加入串行」的實例同樣會進入串行排隊；「獨立運行」的實例（如測試實例）不佔名額、不自動關模擬器，可隨時並行啟動。",
+      "ColIndex": "順序",
+      "ColName": "實例",
+      "ColSerial": "串行參與",
+      "ColState": "狀態",
+      "ColTask": "當前任務",
+      "ColAction": "操作",
+      "MemberOn": "已加入串行",
+      "MemberOff": "獨立運行",
+      "StateHolding": "佔用模擬器",
+      "StateWaiting": "排隊等待中",
+      "StateHaltedWaiting": "暫停等待中",
+      "StateRunning": "運行中",
+      "StateError": "異常",
+      "StateIdle": "閒置",
+      "MoveUp": "上移",
+      "MoveDown": "下移",
+      "BtnStart": "啟動",
+      "BtnStop": "停止",
+      "Saved": "並發調度設定已保存",
+      "Resumed": "已恢復串行調度",
+      "StartedAll": "已啟動 {0} 個實例",
+      "StoppedAll": "已停止 {0} 個運行中實例"
     }
   }
 }

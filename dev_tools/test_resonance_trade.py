@@ -523,3 +523,61 @@ class TestResonanceTrade(unittest.TestCase):
         self.assertEqual(task._last_restock_used, 0)
         task.use_restock_books.assert_not_called()
         task._select_buy_targets.assert_not_called()
+
+    def test_use_restock_books_respects_reserve_and_route_requirement(self):
+        from module.resonance import assets
+        from module.resonance.trade import RESTOCK_OWN_OCR, RESTOCK_QTY_OCR, ResonanceTrade
+
+        buy_frame = load_image(assets.TRADE_BUY_CHECK.file) + load_image(assets.TRADE_USE_ITEM.file)
+        restock_frame = (
+            load_image(assets.TRADE_RESTOCK_MODAL.file)
+            + load_image(assets.TRADE_RESTOCK_PLUS.file)
+            + load_image(assets.TRADE_RESTOCK_CONFIRM.file)
+            + load_image(assets.TRADE_RESTOCK_CANCEL.file)
+        )
+
+        # 1) Unset reserve (=0): 3 books owned, whole route needs 4 -> skip spending, record owned=3
+        t1 = ResonanceTrade.__new__(ResonanceTrade)
+        t1.device = Mock()
+        t1.device.image = restock_frame
+        t1.interval_timer = {}
+        t1._open_restock_modal = Mock()
+        f1 = iter([buy_frame])
+        t1.device.screenshot.side_effect = lambda: setattr(t1.device, 'image', next(f1))
+        with patch('module.base.timer.time', side_effect=count(100, 0.6)), \
+                patch.object(RESTOCK_OWN_OCR, 'ocr', return_value='3'):
+            used1 = t1.use_restock_books(2, reserve_books=0, min_required=4)
+        self.assertEqual(used1, 0)
+        self.assertEqual(t1._last_restock_owned, 3)
+        self.assertNotIn(call(assets.TRADE_RESTOCK_CONFIRM), t1.device.click.call_args_list)
+
+        # 2) Reserve=50, owned=52, want=4 -> spendable=2 < 4 -> skip spending
+        t2 = ResonanceTrade.__new__(ResonanceTrade)
+        t2.device = Mock()
+        t2.device.image = restock_frame
+        t2.interval_timer = {}
+        t2._open_restock_modal = Mock()
+        f2 = iter([buy_frame])
+        t2.device.screenshot.side_effect = lambda: setattr(t2.device, 'image', next(f2))
+        with patch('module.base.timer.time', side_effect=count(100, 0.6)), \
+                patch.object(RESTOCK_OWN_OCR, 'ocr', return_value='52'):
+            used2 = t2.use_restock_books(4, reserve_books=50)
+        self.assertEqual(used2, 0)
+        self.assertEqual(t2._last_restock_owned, 52)
+        self.assertNotIn(call(assets.TRADE_RESTOCK_CONFIRM), t2.device.click.call_args_list)
+
+        # 3) Reserve=50, owned=54, want=4 -> spendable=4 >= 4 -> confirms 4, leaves owned=50
+        t3 = ResonanceTrade.__new__(ResonanceTrade)
+        t3.device = Mock()
+        t3.device.image = buy_frame
+        t3.interval_timer = {}
+        items_frame = load_image(assets.TRADE_ITEMS_MODAL.file) + load_image(assets.TRADE_ITEM_RESTOCK_USE.file)
+        f3 = iter([items_frame, restock_frame, restock_frame, restock_frame, restock_frame, buy_frame, buy_frame])
+        t3.device.screenshot.side_effect = lambda: setattr(t3.device, 'image', next(f3))
+        with patch('module.base.timer.time', side_effect=count(100, 0.6)), \
+                patch.object(RESTOCK_OWN_OCR, 'ocr', return_value='54'), \
+                patch.object(RESTOCK_QTY_OCR, 'ocr', side_effect=['1/10', '2/10', '3/10', '4/10']):
+            used3 = t3.use_restock_books(4, reserve_books=50)
+        self.assertEqual(used3, 4)
+        self.assertEqual(t3._last_restock_owned, 50)
+        self.assertIn(call(assets.TRADE_RESTOCK_CONFIRM), t3.device.click.call_args_list)

@@ -39,6 +39,9 @@ class TestResonanceCaravan(unittest.TestCase):
         patcher = patch('module.resonance.caravan.save_market_status')
         self.mock_save_market_status = patcher.start()
         self.addCleanup(patcher.stop)
+        planned_patcher = patch('module.resonance.caravan.update_market_planned_leg')
+        self.mock_update_market_planned_leg = planned_patcher.start()
+        self.addCleanup(planned_patcher.stop)
         profit_patcher = patch('module.resonance.caravan.record_trade_profit')
         self.mock_record_trade_profit = profit_patcher.start()
         self.addCleanup(profit_patcher.stop)
@@ -1448,3 +1451,108 @@ class TestResonanceCaravan(unittest.TestCase):
                     patch('module.resonance.caravan.save_trade_state'):
                 caravan._execute_one_leg('岚心城', {}, {'roles': {}}, state, self._wilderness_leg_opts(data))
             caravan.sell_all.assert_called_with(raise_target=20)
+
+    def test_log_planned_leg_syncs_market_status(self):
+        """_log_planned_leg must mirror both smart-cycle and regular plans into market status."""
+        from module.resonance.caravan import ResonanceCaravan
+
+        caravan = ResonanceCaravan.__new__(ResonanceCaravan)
+        caravan.config = SimpleNamespace(config_name='雷索纳斯')
+        cycle = {
+            'cities': ['阿妮塔发射中心', '岚心城', '阿妮塔发射中心'],
+            'legs': [
+                {'from_city': '阿妮塔发射中心', 'to_city': '岚心城', 'restock': 5, 'bargain_pct': 20, 'raise_pct': 20},
+                {'from_city': '岚心城', 'to_city': '阿妮塔发射中心', 'restock': 2, 'bargain_pct': 20, 'raise_pct': 20},
+            ],
+        }
+        smart_plan = {
+            'is_smart_cycle': True,
+            'from_city': '汇流塔',
+            'to_city': '阿妮塔发射中心',
+            'bargain_target': 0,
+            'raise_target': 0,
+            'expected_neg_fatigue': 0,
+            'leg': {'restock': 0, 'profit': 103132, 'fatigue': 35},
+            'cycle': cycle,
+        }
+        res = caravan._log_planned_leg(smart_plan, 20, 20, False)
+        self.assertEqual(res, (0, False, 0))
+        self.mock_update_market_planned_leg.assert_called_once_with(
+            '雷索纳斯',
+            '汇流塔 -> 阿妮塔发射中心 (书=0, 砍0/抬0, 预计利润=103132, 疲劳=35+0)',
+            cycle_detail='阿妮塔发射中心(5书·20/20) → 岚心城(2书·20/20) → 阿妮塔发射中心',
+            route='2城环: 阿妮塔发射中心→岚心城',
+        )
+
+        self.mock_update_market_planned_leg.reset_mock()
+        regular_plan = {
+            'is_smart_cycle': False,
+            'is_reposition': False,
+            'is_return': False,
+            'from_city': '岚心城',
+            'to_city': '阿妮塔发射中心',
+            'leg': {'restock': 2, 'profit': 250000, 'fatigue': 40},
+        }
+        res2 = caravan._log_planned_leg(regular_plan, 20, 20, False)
+        self.assertEqual(res2, (20, True, None))
+        self.mock_update_market_planned_leg.assert_called_once_with(
+            '雷索纳斯',
+            '[主路线] 岚心城 -> 阿妮塔发射中心 (进货书=2, 预计利润=250000, 路程疲劳=40)',
+            cycle_detail=None,
+            route=None,
+        )
+
+    def test_route_restock_books_and_reserve_forwarding(self):
+        from module.resonance.caravan import _route_restock_books
+        from module.resonance.columba import load_columba_data
+
+        # Smart cycle on ring leg vs entry leg
+        ring_plan = {
+            'is_smart_cycle': True,
+            'from_city': '阿妮塔发射中心',
+            'leg': {'restock': 1},
+            'cycle': {'cities': ['阿妮塔发射中心', '岚心城', '阿妮塔发射中心'], 'total_restock': 4},
+        }
+        self.assertEqual(_route_restock_books(ring_plan), 4)
+        entry_plan = {
+            'is_smart_cycle': True,
+            'from_city': '汇流塔',
+            'leg': {'restock': 1},
+            'cycle': {'cities': ['阿妮塔发射中心', '岚心城', '阿妮塔发射中心'], 'total_restock': 4},
+        }
+        self.assertEqual(_route_restock_books(entry_plan), 5)
+
+        # Auto single-way vs round-trip
+        rt_plan = {
+            'is_smart_cycle': False, 'is_reposition': False, 'is_return': False,
+            'leg': {'restock': 2},
+            'best_route': {'go_and_return': True, 'go': {'restock': 2}, 'ret': {'restock': 2}},
+        }
+        self.assertEqual(_route_restock_books(rt_plan), 4)
+        one_way = {
+            'is_smart_cycle': False, 'is_reposition': False, 'is_return': False,
+            'leg': {'restock': 2},
+            'best_route': {'go_and_return': False, 'go': {'restock': 2}, 'ret': None},
+        }
+        self.assertEqual(_route_restock_books(one_way), 2)
+
+        # Caravan forwards reserve_books and route_restock_books to buy_plan and persists observed owned books
+        data = load_columba_data()
+        caravan = self._wilderness_caravan()
+        caravan.config.ResonanceTrade_RecycleAtWilderness = False
+        caravan.config.ResonanceTrade_RestockReserveBooks = 50
+        caravan._plan_leg_for_mode = Mock(return_value={
+            'from_city': '阿妮塔发射中心', 'to_city': '岚心城',
+            'leg': {'restock': 2, 'profit': 120000, 'fatigue': 30, 'combinations': [{'name': '货'}]},
+            'is_reposition': False, 'is_return': False,
+            'best_route': {'go_and_return': True, 'go': {'restock': 2}, 'ret': {'restock': 2}},
+        })
+        caravan.buy_plan = Mock(side_effect=lambda *a, **kw: setattr(caravan, '_last_restock_owned', 3) or True)
+        state = {}
+        with patch('module.resonance.caravan.clear_trade_state'), \
+                patch('module.resonance.caravan.save_trade_state'), \
+                patch('module.resonance.caravan.update_smart_books') as mock_books:
+            caravan._execute_one_leg('阿妮塔发射中心', {}, {'roles': {}}, state, self._wilderness_leg_opts(data))
+        self.assertEqual(caravan.buy_plan.call_args[1]['reserve_books'], 50)
+        self.assertEqual(caravan.buy_plan.call_args[1]['route_restock_books'], 4)
+        mock_books.assert_called_once_with('TEST', 3)

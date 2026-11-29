@@ -5692,6 +5692,11 @@
         "value": 2,
         "valuetype": "int"
       },
+      "RestockReserveBooks": {
+        "type": "input",
+        "value": 0,
+        "valuetype": "int"
+      },
       "BargainPercent": {
         "type": "input",
         "value": 20,

@@ -316,6 +316,7 @@ class GeneratedConfig:
     ResonanceTrade_MarketWaitMinutes = 30
     ResonanceTrade_RoundTrip = False
     ResonanceTrade_RestockBooks = 2
+    ResonanceTrade_RestockReserveBooks = 0
     ResonanceTrade_BargainPercent = 20
     ResonanceTrade_RaisePercent = 20
     ResonanceTrade_ReturnBargain = False

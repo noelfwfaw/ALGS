@@ -60,6 +60,7 @@ from module.submodule.submodule import load_config
 from module.submodule.utils import get_available_func, get_config_mod
 from module.webui.base import Frame
 from module.webui.discord_presence import close_discord_rpc, init_discord_rpc
+from module.webui.emulator_queue import emulator_queue
 from module.webui.fastapi import asgi_app
 from module.webui.lang import _t, t
 from module.webui.patch import fix_py37_subprocess_communicate, patch_executor, patch_mimetype
@@ -292,6 +293,10 @@ class AlasGUI(Frame):
             put_loading_text(t("Gui.Status.Warning"), shape="grow", color="warning")
         elif state == 4:
             put_loading_text(t("Gui.Status.Updating"), shape="grow", color="success")
+        elif state == 5:
+            put_loading_text(t("Gui.Status.Queued"), color="info")
+        elif state == 6:
+            put_loading_text(t("Gui.Status.Paused"), shape="grow", color="warning")
 
     @classmethod
     def set_theme(cls, theme="default") -> None:
@@ -1550,6 +1555,12 @@ class AlasGUI(Frame):
             color="menu",
         ).style(f"--menu-HomePage--")
 
+        put_button(
+            label=t("Gui.MenuDevelop.Queue"),
+            onclick=self.dev_queue,
+            color="menu",
+        ).style(f"--menu-Queue--")
+
         # put_button(
         #     label=t("Gui.MenuDevelop.Translate"),
         #     onclick=self.dev_translate,
@@ -1752,6 +1763,335 @@ class AlasGUI(Frame):
         self.task_handler.add(updater_switch.g(), delay=0.5, pending_delete=True)
 
         updater.check_update()
+
+    @use_scope("content", clear=True)
+    def dev_queue(self) -> None:
+        self.init_menu(name="Queue")
+        self.set_title(t("Gui.MenuDevelop.Queue"))
+
+        put_scope("queue_halt_banner")
+        put_scope("queue_settings")
+        put_scope("queue_actions")
+        put_scope("queue_table")
+
+        last_snap = [None]
+
+        def _ordered_instances(order: List[str]) -> List[str]:
+            all_inst = alas_instance()
+            ordered = [name for name in order if name in all_inst]
+            for name in all_inst:
+                if name not in ordered:
+                    ordered.append(name)
+            return ordered
+
+        def _effective_members(cfg: Dict, ordered: List[str]) -> List[str]:
+            if cfg.get("members") is None:
+                return list(ordered)
+            allowed = set(cfg["members"])
+            return [name for name in ordered if name in allowed]
+
+        def _save_and_refresh(cfg: Dict) -> None:
+            emulator_queue.save_config(cfg)
+            toast(t("Gui.Queue.Saved"), color="success")
+            _render_settings()
+            _render_actions()
+            _refresh(force=True)
+
+        def _set_enabled(enabled: bool) -> None:
+            cfg = emulator_queue.load_config()
+            ordered = _ordered_instances(cfg["order"])
+            cfg["enabled"] = bool(enabled)
+            cfg["order"] = ordered
+            if enabled and cfg.get("members") is None:
+                cfg["members"] = list(ordered)
+            _save_and_refresh(cfg)
+
+        def _toggle_member(name: str) -> None:
+            cfg = emulator_queue.load_config()
+            ordered = _ordered_instances(cfg["order"])
+            members = set(_effective_members(cfg, ordered))
+            if name in members:
+                members.remove(name)
+            else:
+                members.add(name)
+            cfg["order"] = ordered
+            cfg["members"] = [inst for inst in ordered if inst in members]
+            _save_and_refresh(cfg)
+
+        def _set_max_emulators(count: int) -> None:
+            cfg = emulator_queue.load_config()
+            cfg["max_emulators"] = int(count)
+            _save_and_refresh(cfg)
+
+        def _set_close_on_manual_stop(close_emu: bool) -> None:
+            cfg = emulator_queue.load_config()
+            cfg["close_emulator_on_manual_stop"] = bool(close_emu)
+            _save_and_refresh(cfg)
+
+        def _move(name: str, delta: int) -> None:
+            cfg = emulator_queue.load_config()
+            ordered = _ordered_instances(cfg["order"])
+            if name not in ordered:
+                return
+            idx = ordered.index(name)
+            nxt = idx + delta
+            if nxt < 0 or nxt >= len(ordered):
+                return
+            ordered[idx], ordered[nxt] = ordered[nxt], ordered[idx]
+            cfg["order"] = ordered
+            _save_and_refresh(cfg)
+
+        def _start_instance(name: str) -> None:
+            mgr = ProcessManager.get_manager(name)
+            if not mgr.alive:
+                mgr.start(None, updater.event)
+            _refresh(force=True)
+
+        def _stop_instance(name: str) -> None:
+            mgr = ProcessManager.get_manager(name)
+            if mgr.alive:
+                mgr.stop()
+            _refresh(force=True)
+
+        def _start_all() -> None:
+            cfg = emulator_queue.load_config()
+            ordered = _ordered_instances(cfg["order"])
+            if cfg["enabled"] and cfg["order"] != ordered:
+                cfg["order"] = ordered
+                emulator_queue.save_config(cfg)
+            targets = _effective_members(cfg, ordered) if cfg["enabled"] else ordered
+            started = 0
+            for name in targets:
+                mgr = ProcessManager.get_manager(name)
+                if not mgr.alive:
+                    mgr.start(None, updater.event)
+                    started += 1
+            toast(t("Gui.Queue.StartedAll", started), color="success")
+            _refresh(force=True)
+
+        def _stop_all() -> None:
+            stopped = 0
+            for mgr in list(ProcessManager._processes.values()):
+                if mgr.alive:
+                    mgr.stop()
+                    stopped += 1
+            if emulator_queue.is_halted():
+                emulator_queue.resume()
+            toast(t("Gui.Queue.StoppedAll", stopped), color="info")
+            _refresh(force=True)
+
+        def _resume() -> None:
+            emulator_queue.resume()
+            toast(t("Gui.Queue.Resumed"), color="success")
+            _refresh(force=True)
+
+        def _render_settings() -> None:
+            cfg = emulator_queue.load_config()
+            clear("queue_settings")
+            with use_scope("queue_settings"):
+                put_text(t("Gui.Queue.ModeLabel")).style("font-weight: bold;")
+                put_text(t("Gui.Queue.ModeHelp")).style("font-size: .85rem; color: #6c757d; margin-bottom: .5rem;")
+                put_buttons(
+                    buttons=[
+                        {
+                            "label": t("Gui.Queue.Enabled"),
+                            "value": "on",
+                            "color": "success" if cfg["enabled"] else "light",
+                        },
+                        {
+                            "label": t("Gui.Queue.Disabled"),
+                            "value": "off",
+                            "color": "secondary" if not cfg["enabled"] else "light",
+                        },
+                    ],
+                    onclick=[partial(_set_enabled, True), partial(_set_enabled, False)],
+                    group=True,
+                )
+
+                put_text(t("Gui.Queue.MaxEmulatorsLabel")).style("font-weight: bold; margin-top: .75rem;")
+                put_buttons(
+                    buttons=[
+                        {
+                            "label": str(n),
+                            "value": str(n),
+                            "color": "info" if cfg["max_emulators"] == n else "light",
+                            "disabled": not cfg["enabled"],
+                        }
+                        for n in (1, 2, 3, 4)
+                    ],
+                    onclick=[partial(_set_max_emulators, n) for n in (1, 2, 3, 4)],
+                    group=True,
+                )
+
+                put_text(t("Gui.Queue.ManualStopLabel")).style("font-weight: bold; margin-top: .75rem;")
+                put_buttons(
+                    buttons=[
+                        {
+                            "label": t("Gui.Queue.ManualStopKeep"),
+                            "value": "keep",
+                            "color": "info" if not cfg["close_emulator_on_manual_stop"] else "light",
+                            "disabled": not cfg["enabled"],
+                        },
+                        {
+                            "label": t("Gui.Queue.ManualStopClose"),
+                            "value": "close",
+                            "color": "info" if cfg["close_emulator_on_manual_stop"] else "light",
+                            "disabled": not cfg["enabled"],
+                        },
+                    ],
+                    onclick=[
+                        partial(_set_close_on_manual_stop, False),
+                        partial(_set_close_on_manual_stop, True),
+                    ],
+                    group=True,
+                )
+
+        def _render_actions() -> None:
+            cfg = emulator_queue.load_config()
+            start_label = t("Gui.Queue.StartSelected") if cfg["enabled"] else t("Gui.Queue.StartAll")
+            clear("queue_actions")
+            with use_scope("queue_actions"):
+                put_html('<hr class="hr-group">')
+                put_buttons(
+                    buttons=[
+                        {"label": start_label, "value": "start_all", "color": "success"},
+                        {"label": t("Gui.Queue.StopAll"), "value": "stop_all", "color": "danger"},
+                    ],
+                    onclick=[_start_all, _stop_all],
+                )
+
+        def _state_label(
+            name: str,
+            mgr_state: int,
+            alive: bool,
+            is_member: bool,
+            holders: Dict,
+            waiters: Dict,
+            halted: bool,
+        ) -> str:
+            if alive:
+                if is_member:
+                    if name in holders:
+                        return t("Gui.Queue.StateHolding")
+                    if name in waiters:
+                        return t("Gui.Queue.StateHaltedWaiting") if halted else t("Gui.Queue.StateWaiting")
+                    if mgr_state == 5:
+                        return t("Gui.Queue.StateWaiting")
+                    if mgr_state == 6:
+                        return t("Gui.Queue.StateHaltedWaiting")
+                return t("Gui.Queue.StateRunning")
+            if mgr_state == 3:
+                return t("Gui.Queue.StateError")
+            return t("Gui.Queue.StateIdle")
+
+        def _refresh(force: bool = False) -> None:
+            status = emulator_queue.get_status()
+            cfg = status["config"]
+            ordered = _ordered_instances(cfg["order"])
+            members = _effective_members(cfg, ordered)
+            members_set = set(members)
+            holders = status["holders"]
+            waiters = status["waiters"]
+            halted = bool(status["halted"])
+            rows_snap = []
+            for name in ordered:
+                mgr = ProcessManager.get_manager(name)
+                alive = mgr.alive
+                mstate = mgr.state
+                is_member = name in members_set
+                task_name = ""
+                if is_member:
+                    if name in holders:
+                        task_name = str(holders[name].get("task", "") or "")
+                    elif name in waiters:
+                        task_name = str(waiters[name].get("task", "") or "")
+                rows_snap.append((name, mstate, alive, is_member, task_name))
+
+            snap = (
+                bool(cfg["enabled"]),
+                int(cfg["max_emulators"]),
+                bool(cfg["close_emulator_on_manual_stop"]),
+                tuple(members),
+                halted,
+                status["halt_instance"],
+                status["halt_reason"],
+                tuple(rows_snap),
+            )
+            if not force and snap == last_snap[0]:
+                return
+            last_snap[0] = snap
+
+            clear("queue_halt_banner")
+            if halted:
+                with use_scope("queue_halt_banner"):
+                    put_warning(
+                        t("Gui.Queue.HaltBanner", status["halt_instance"], status["halt_reason"]),
+                        closable=False,
+                    )
+                    put_button(
+                        label=t("Gui.Queue.Resume"),
+                        onclick=_resume,
+                        color="warning",
+                    )
+
+            clear("queue_table")
+            with use_scope("queue_table"):
+                put_text(t("Gui.Queue.OrderHint")).style("font-size: .85rem; color: #6c757d; margin: .5rem 0 0;")
+                put_text(t("Gui.Queue.SidebarHint")).style("font-size: .85rem; color: #6c757d; margin: .25rem 0 .5rem;")
+
+                def _task_label(task_name: str) -> str:
+                    if not task_name:
+                        return "-"
+                    key = f"Task.{task_name}.name"
+                    translated = t(key)
+                    return task_name if translated == key else translated
+
+                tdata = []
+                total = len(rows_snap)
+                for idx, (name, mstate, alive, is_member, task_name) in enumerate(rows_snap):
+                    label = _state_label(name, mstate, alive, is_member, holders, waiters, halted)
+                    member_btn = put_buttons(
+                        buttons=[{
+                            "label": t("Gui.Queue.MemberOn") if is_member else t("Gui.Queue.MemberOff"),
+                            "value": f"member_{name}",
+                            "color": "success" if is_member else "secondary",
+                        }],
+                        onclick=[partial(_toggle_member, name)],
+                        small=True,
+                    )
+                    if alive:
+                        run_btn = {"label": t("Gui.Queue.BtnStop"), "value": f"stop_{name}", "color": "danger"}
+                        run_cb = partial(_stop_instance, name)
+                    else:
+                        run_btn = {"label": t("Gui.Queue.BtnStart"), "value": f"start_{name}", "color": "success"}
+                        run_cb = partial(_start_instance, name)
+                    actions = put_buttons(
+                        buttons=[
+                            {"label": t("Gui.Queue.MoveUp"), "value": f"up_{name}", "disabled": idx == 0},
+                            {"label": t("Gui.Queue.MoveDown"), "value": f"down_{name}", "disabled": idx == total - 1},
+                            run_btn,
+                        ],
+                        onclick=[partial(_move, name, -1), partial(_move, name, 1), run_cb],
+                        group=True,
+                        small=True,
+                    )
+                    tdata.append((idx + 1, name, member_btn, label, _task_label(task_name), actions))
+                put_table(
+                    tdata=tdata,
+                    header=[
+                        t("Gui.Queue.ColIndex"),
+                        t("Gui.Queue.ColName"),
+                        t("Gui.Queue.ColSerial"),
+                        t("Gui.Queue.ColState"),
+                        t("Gui.Queue.ColTask"),
+                        t("Gui.Queue.ColAction"),
+                    ],
+                )
+
+        _render_settings()
+        _render_actions()
+        _refresh(force=True)
+        self.task_handler.add(lambda: _refresh(force=False), delay=2, pending_delete=True)
 
     @use_scope("content", clear=True)
     def dev_utils(self) -> None:
@@ -2249,6 +2589,7 @@ def debug():
 
 def startup():
     State.init()
+    emulator_queue.reset_runtime_on_startup()
     lang.reload()
     updater.event = State.manager.Event()
     if updater.delay > 0:

@@ -1,6 +1,8 @@
 import argparse
 import os
 import queue
+import subprocess
+import sys
 import threading
 from multiprocessing import Process
 from typing import Dict, List, Union
@@ -19,7 +21,25 @@ from module.logger import logger, set_file_logger, set_func_logger
 from module.submodule.submodule import load_mod
 from module.submodule.utils import get_available_func, get_available_mod, get_available_mod_func, get_config_mod, \
     get_func_mod, list_mod_instance
+from module.webui.emulator_queue import emulator_queue
 from module.webui.setting import State
+
+
+def _stop_emulator_for_config(config_name: str) -> bool:
+    """Best-effort shutdown of the local emulator bound to `config_name` in a clean subprocess."""
+    try:
+        result = subprocess.run(
+            [sys.executable, '-m', 'module.webui.emulator_queue', '--stop-emulator', config_name],
+            capture_output=True,
+            timeout=75,
+        )
+        if result.returncode != 0:
+            logger.warning(f'[{config_name}] Stop emulator subprocess returned {result.returncode}')
+            return False
+        return True
+    except Exception as e:
+        logger.warning(f'[{config_name}] Stop emulator failed: {e}')
+        return False
 
 
 class ProcessManager:
@@ -34,9 +54,13 @@ class ProcessManager:
         self._process: Process = None
         self._process_locks: Dict[str, threading.Lock] = {}
         self.thd_log_queue_handler: threading.Thread = None
+        self._manual_stopping = False
 
     def start(self, func, ev: threading.Event = None) -> None:
         if not self.alive:
+            self._manual_stopping = False
+            if emulator_queue.is_managed(self.config_name) and emulator_queue.is_halted_by(self.config_name):
+                emulator_queue.resume()
             if func is None:
                 func = get_config_mod(self.config_name)
             self._process = Process(
@@ -69,6 +93,17 @@ class ProcessManager:
             lock = threading.Lock()
             self._process_locks[self.config_name] = lock
 
+        self._manual_stopping = True
+        serial_managed = emulator_queue.is_managed(self.config_name)
+        was_holding = serial_managed and emulator_queue.is_holding(self.config_name)
+        close_on_stop = (
+            bool(emulator_queue.load_config().get('close_emulator_on_manual_stop', False))
+            if was_holding
+            else False
+        )
+        if was_holding and close_on_stop:
+            emulator_queue.mark_holder_closing(self.config_name)
+
         with lock:
             if self.alive:
                 self._process.kill()
@@ -81,6 +116,33 @@ class ProcessManager:
                     logger.warning(
                         "Log queue handler thread does not stop within 1 seconds"
                     )
+        if serial_managed:
+            emulator_queue.cancel_wait(self.config_name)
+        if was_holding:
+            if close_on_stop:
+                def _close_and_release():
+                    if _stop_emulator_for_config(self.config_name):
+                        emulator_queue.release(self.config_name)
+                        self.renderables.append(
+                            f"[{self.config_name}] emulator stopped on manual stop, serial queue released\n"
+                        )
+                    else:
+                        emulator_queue.halt(
+                            self.config_name,
+                            kind='manual_stop',
+                            reason='手动停止时关闭模拟器失败，已暂停串行调度',
+                        )
+                        self.renderables.append(
+                            f"[{self.config_name}] failed to stop emulator, serial queue paused\n"
+                        )
+
+                threading.Thread(target=_close_and_release, daemon=True).start()
+            else:
+                emulator_queue.halt(
+                    self.config_name,
+                    kind='manual_stop',
+                    reason='手动停止运行中的实例（保留模拟器），已暂停串行调度',
+                )
         logger.info(f"[{self.config_name}] exited")
 
     def _thread_log_queue_handler(self) -> None:
@@ -92,6 +154,30 @@ class ProcessManager:
             self.renderables.append(log)
             if len(self.renderables) > self.renderables_max_length:
                 self.renderables = self.renderables[self.renderables_reduce_length :]
+        while True:
+            try:
+                log = self._renderable_queue.get_nowait()
+            except queue.Empty:
+                break
+            self.renderables.append(log)
+            if len(self.renderables) > self.renderables_max_length:
+                self.renderables = self.renderables[self.renderables_reduce_length :]
+        if not self._manual_stopping and emulator_queue.is_managed(self.config_name):
+            s = self.state
+            if s == 3 and (
+                emulator_queue.is_holding(self.config_name)
+                or emulator_queue.is_halted_by(self.config_name)
+            ):
+                if not emulator_queue.is_halted_by(self.config_name):
+                    emulator_queue.halt(
+                        self.config_name,
+                        kind='error',
+                        reason='实例异常退出，已暂停串行调度并保留现场',
+                    )
+            elif s == 4:
+                emulator_queue.release(self.config_name)
+            elif s == 2:
+                emulator_queue.cancel_wait(self.config_name)
         logger.info("End of log queue handler loop")
 
     @property
@@ -104,6 +190,11 @@ class ProcessManager:
     @property
     def state(self) -> int:
         if self.alive:
+            qstate = emulator_queue.instance_state(self.config_name)
+            if qstate == 'halted_waiting':
+                return 6
+            if qstate == 'waiting':
+                return 5
             return 1
         elif len(self.renderables) == 0:
             return 2
