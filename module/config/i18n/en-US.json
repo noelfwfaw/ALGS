@@ -2514,6 +2514,7 @@
       "StartAll": "Start All Instances",
       "StartSelected": "Start Queued Instances",
       "StopAll": "Stop All",
+      "StopSelected": "Stop Queued Instances",
       "Resume": "Resume Queue",
       "HaltBanner": "Serial queue paused by [{0}]: {1}",
       "OrderHint": "When multiple instances have due tasks, higher entries acquire the emulator first. Long tasks (Chaoszero Rogue / Resonance Trade) yield politely at safe checkpoints.",

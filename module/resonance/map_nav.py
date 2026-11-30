@@ -19,6 +19,7 @@ from module.resonance.shop import normalize_name
 
 OFFSET = (5, 5)
 MAP_CENTER = (639, 360)
+MAP_CENTER_SNAP_RADIUS = 60
 SAFE_VIEWPORT = (150, 110, 1110, 595)
 CLICKABLE_VIEWPORT = (80, 100, 1115, 640)
 ZOOM_SLIDER_X = (1130, 1175)
@@ -494,9 +495,15 @@ class ResonanceMapNav(ResonanceUI):
             if self.ui_page_appear(page_resonance_world_map, offset=OFFSET) and retry.reached():
                 cx, cy = MAP_CENTER
                 if tried_center:
-                    markers = detect_map_markers_05x(self.device.image)
-                    if markers:
-                        _, cx, cy = min(markers, key=lambda m: (m[1] - MAP_CENTER[0]) ** 2 + (m[2] - MAP_CENTER[1]) ** 2)
+                    max_d2 = MAP_CENTER_SNAP_RADIUS ** 2
+                    nearby = [
+                        m for m in detect_map_markers_05x(self.device.image)
+                        if (m[1] - MAP_CENTER[0]) ** 2 + (m[2] - MAP_CENTER[1]) ** 2 <= max_d2
+                    ]
+                    if nearby:
+                        _, cx, cy = min(
+                            nearby, key=lambda m: (m[1] - MAP_CENTER[0]) ** 2 + (m[2] - MAP_CENTER[1]) ** 2,
+                        )
                 else:
                     tried_center = True
                 self.device.click(_make_point_button(cx, cy, 'MAP_CENTER_STATION'))

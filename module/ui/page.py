@@ -18,26 +18,30 @@ class Page:
     all_pages = {}
 
     @classmethod
-    def clear_connection(cls):
-        for page in cls.all_pages.values():
+    def clear_connection(cls, pages=None):
+        target_pages = cls.iter_pages() if pages is None else pages
+        for page in target_pages:
             page.parent = None
 
     @classmethod
-    def init_connection(cls, destination):
+    def init_connection(cls, destination, pages=None):
         """
         Initialize an A* path finding among pages.
 
         Args:
             destination (Page):
+            pages (Iterable[Page]): Optional per-game page scope. When None,
+                falls back to `cls.iter_pages()`.
         """
-        cls.clear_connection()
+        page_list = list(cls.iter_pages() if pages is None else pages)
+        cls.clear_connection(page_list)
 
         visited = [destination]
         visited = set(visited)
         while 1:
             new = visited.copy()
             for page in visited:
-                for link in cls.iter_pages():
+                for link in page_list:
                     if link in visited:
                         continue
                     if page in link.links:

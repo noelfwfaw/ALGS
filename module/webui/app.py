@@ -1870,8 +1870,13 @@ class AlasGUI(Frame):
             _refresh(force=True)
 
         def _stop_all() -> None:
+            cfg = emulator_queue.load_config()
+            ordered = _ordered_instances(cfg["order"])
+            targets = set(_effective_members(cfg, ordered)) if cfg["enabled"] else None
             stopped = 0
-            for mgr in list(ProcessManager._processes.values()):
+            for name, mgr in list(ProcessManager._processes.items()):
+                if targets is not None and name not in targets:
+                    continue
                 if mgr.alive:
                     mgr.stop()
                     stopped += 1
@@ -1949,13 +1954,14 @@ class AlasGUI(Frame):
         def _render_actions() -> None:
             cfg = emulator_queue.load_config()
             start_label = t("Gui.Queue.StartSelected") if cfg["enabled"] else t("Gui.Queue.StartAll")
+            stop_label = t("Gui.Queue.StopSelected") if cfg["enabled"] else t("Gui.Queue.StopAll")
             clear("queue_actions")
             with use_scope("queue_actions"):
                 put_html('<hr class="hr-group">')
                 put_buttons(
                     buttons=[
                         {"label": start_label, "value": "start_all", "color": "success"},
-                        {"label": t("Gui.Queue.StopAll"), "value": "stop_all", "color": "danger"},
+                        {"label": stop_label, "value": "stop_all", "color": "danger"},
                     ],
                     onclick=[_start_all, _stop_all],
                 )

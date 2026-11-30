@@ -722,3 +722,50 @@ class TestResonanceMap(unittest.TestCase):
             with self.assertRaises(GameStuckError) as ctx2:
                 prof.wait_until_docked(timeout=900)
         self.assertIn('frozen', str(ctx2.exception))
+
+    def test_open_current_city_exchange_ignores_distant_markers(self):
+        """Station retry must ignore distant markers (>60px from MAP_CENTER) while still snapping nearby ones."""
+        from module.resonance import assets
+        from module.resonance.map_nav import MAP_CENTER, ResonanceMapNav
+        from module.resonance.page import page_resonance_trade_hub
+
+        world_map = load_image(assets.MAP_ZOOM_PLUS.file)
+        station = load_image(assets.MAP_EXCHANGE.file)
+        err_shot = os.path.join(_REPO_ROOT, 'log', 'error', '1795958351962', '2026-11-29_21-19-11-956772.png')
+        map_frame = load_image(err_shot) if os.path.exists(err_shot) else world_map
+
+        def _click_center(btn):
+            return (btn.area[0] + btn.area[2]) // 2, (btn.area[1] + btn.area[3]) // 2
+
+        # 1) Distant red encounter marker at (386, 362) must NOT hijack retry away from MAP_CENTER
+        nav = ResonanceMapNav.__new__(ResonanceMapNav)
+        nav.device = Mock()
+        nav.device.image = map_frame
+        nav.interval_timer = {}
+        nav.ui_ensure = Mock()
+        f1 = iter([map_frame, station])
+        nav.device.screenshot.side_effect = lambda: setattr(nav.device, 'image', next(f1))
+        with patch('module.base.timer.time', side_effect=count(100, 2.5)), \
+                patch('module.resonance.map_nav.detect_map_markers_05x',
+                      return_value=[('blue', 239, 364), ('red', 386, 362)]):
+            nav.open_current_city_exchange()
+
+        centers = [_click_center(c[0][0]) for c in nav.device.click.call_args_list]
+        self.assertEqual(centers, [MAP_CENTER, MAP_CENTER])
+        nav.ui_ensure.assert_any_call(page_resonance_trade_hub, skip_first_screenshot=True)
+
+        # 2) Nearby marker within 60px of MAP_CENTER is still snapped to on retry
+        nav2 = ResonanceMapNav.__new__(ResonanceMapNav)
+        nav2.device = Mock()
+        nav2.device.image = world_map
+        nav2.interval_timer = {}
+        nav2.ui_ensure = Mock()
+        f2 = iter([world_map, station])
+        nav2.device.screenshot.side_effect = lambda: setattr(nav2.device, 'image', next(f2))
+        with patch('module.base.timer.time', side_effect=count(100, 2.5)), \
+                patch('module.resonance.map_nav.detect_map_markers_05x',
+                      return_value=[('red', 386, 362), ('gold', 665, 375)]):
+            nav2.open_current_city_exchange()
+
+        centers2 = [_click_center(c[0][0]) for c in nav2.device.click.call_args_list]
+        self.assertEqual(centers2, [MAP_CENTER, (665, 375)])

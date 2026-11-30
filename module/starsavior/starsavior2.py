@@ -1005,6 +1005,10 @@ class Starsavior2(JourneySpeed, TrainFail, RescuerScan, StarsaviorUI):
         """
         self.device.stuck_record_clear()
         self.device.screenshot()
+        if self.appear(E_119_1, offset=CHAIN_OFFSET):
+            self.click_button(E_119_1, '续跑：跳过新手教学')
+            self.wait_until_disappear(E_119_1, offset=CHAIN_OFFSET, timeout=5, settle=2)
+            self.device.screenshot()
         if self.in_battle():
             return RESUME_BATTLE
         if self.at_journey():
@@ -1269,6 +1273,10 @@ class Starsavior2(JourneySpeed, TrainFail, RescuerScan, StarsaviorUI):
         # 重启有时直接落回昵称框（page_60），这里也要算已进游戏，
         # 否则 wait_start_screen 会白等 180 秒、login 也判失败。
         if self.appear(E_60_2, offset=CHAIN_OFFSET):
+            return True
+        # 2026-11-30 闪退重进后可能直接落回主大厅上的「跳过新手教学」弹窗，
+        # 半透明黑幕会盖住底层四格；认出 E_119_1 即已进游戏。
+        if self.appear(E_119_1, offset=CHAIN_OFFSET):
             return True
         for button in STORY_SKIP:
             if self.appear(button, offset=CHAIN_OFFSET):
@@ -2924,6 +2932,8 @@ class Starsavior2(JourneySpeed, TrainFail, RescuerScan, StarsaviorUI):
                 self.click_button(E_206_2, '确认（通知）')
                 self.wait_until_disappear(E_206_2, offset=(10, 10), timeout=5)
                 return True
+            if self.appear(E_119_1, offset=CHAIN_OFFSET):
+                return False
             logger.info('登录：看到「通知」弹窗但没有「确认」按钮，先不动')
         return False
 
@@ -3093,6 +3103,7 @@ class Starsavior2(JourneySpeed, TrainFail, RescuerScan, StarsaviorUI):
                 # 冷启动也可能不经标题页、直接恢复到教学战 / 旅程 / 剧情页
                 # （2026-11-13 逐页强杀实测），只等 START_SCREENS 会白等 180 秒。
                 if not found and (self.in_battle() or self.at_journey()
+                                  or self.appear(E_119_1, offset=CHAIN_OFFSET)
                                   or any(self.appear(b, offset=CHAIN_OFFSET)
                                          for b in STORY_SKIP)):
                     found = True

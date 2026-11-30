@@ -272,7 +272,7 @@ class UI(ModuleBase):
         logger.attr("EMULATOR__SCREENSHOT_METHOD", self.config.Emulator_ScreenshotMethod)
         logger.attr("EMULATOR__CONTROL_METHOD", self.config.Emulator_ControlMethod)
         logger.warning("Starting from current page is not supported")
-        logger.warning(f"Supported page: {[str(page) for page in Page.iter_pages()]}")
+        logger.warning(f"Supported page: {[str(page) for page in self.ui_iter_pages()]}")
         logger.critical("Please switch to a supported page before starting")
         raise GamePageUnknownError
 
@@ -379,52 +379,54 @@ class UI(ModuleBase):
             skip_first_screenshot:
         """
         # Create connection
-        Page.init_connection(destination)
+        pages = list(self.ui_iter_pages())
+        Page.init_connection(destination, pages=pages)
         self.interval_clear(list(self.ui_iter_check_buttons()))
 
         logger.hr(f"UI goto {destination}")
-        while 1:
-            if skip_first_screenshot:
-                skip_first_screenshot = False
-            else:
-                self.device.screenshot()
+        try:
+            while 1:
+                if skip_first_screenshot:
+                    skip_first_screenshot = False
+                else:
+                    self.device.screenshot()
 
-            # A loading screen covers the page that is coming up, so every check
-            # below would read the page that is going away.
-            if self.ui_loading_appear():
-                self.ui_wait_loading()
-                skip_first_screenshot = False
-                continue
-
-            # Destination page
-            if self.ui_page_appear(page=destination, offset=offset):
-                logger.info(f'Page arrive: {destination}')
-                self.ui_current = destination
-                break
-
-            # Other pages
-            clicked = False
-            for page in self.ui_iter_pages():
-                if page.parent is None or page.check_button is None:
+                # A loading screen covers the page that is coming up, so every check
+                # below would read the page that is going away.
+                if self.ui_loading_appear():
+                    self.ui_wait_loading()
+                    skip_first_screenshot = False
                     continue
-                if self.ui_page_appear(page, offset=offset, interval=5):
-                    self.ui_current = page
-                    logger.info(f'Page switch: {page} -> {page.parent}')
-                    button = page.links[page.parent]
-                    self.device.click(button)
-                    self.interval_reset(button)
-                    clicked = True
+
+                # Destination page
+                if self.ui_page_appear(page=destination, offset=offset):
+                    logger.info(f'Page arrive: {destination}')
+                    self.ui_current = destination
                     break
-            if clicked:
-                self.ui_wait_page_leave(page, offset=offset)
-                continue
 
-            # Additional
-            if self.ui_additional():
-                continue
+                # Other pages
+                clicked = False
+                for page in pages:
+                    if page.parent is None or page.check_button is None:
+                        continue
+                    if self.ui_page_appear(page, offset=offset, interval=5):
+                        self.ui_current = page
+                        logger.info(f'Page switch: {page} -> {page.parent}')
+                        button = page.links[page.parent]
+                        self.device.click(button)
+                        self.interval_reset(button)
+                        clicked = True
+                        break
+                if clicked:
+                    self.ui_wait_page_leave(page, offset=offset)
+                    continue
 
-        # Reset connection
-        Page.clear_connection()
+                # Additional
+                if self.ui_additional():
+                    continue
+        finally:
+            # Reset connection
+            Page.clear_connection(pages=pages)
 
     def ui_ensure(self, destination, skip_first_screenshot=True):
         """

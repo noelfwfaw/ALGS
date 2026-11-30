@@ -137,7 +137,8 @@ class TrickcalUI(RewardPopup, UI):
         if destination != page_main:
             return super().ui_goto(destination, offset=offset, skip_first_screenshot=skip_first_screenshot)
 
-        Page.init_connection(destination)
+        pages = list(self.ui_iter_pages())
+        Page.init_connection(destination, pages=pages)
         self.interval_clear(list(self.ui_iter_check_buttons()))
         home_retry = Timer(HOME_INTERVAL)
         logger.hr(f'UI goto {destination}')
@@ -160,7 +161,7 @@ class TrickcalUI(RewardPopup, UI):
                     continue
 
                 hopped = False
-                for page in self.ui_iter_pages():
+                for page in pages:
                     if page.parent is None or page.check_button is None:
                         continue
                     if self.ui_page_appear(page, offset=offset, interval=5):
@@ -176,7 +177,7 @@ class TrickcalUI(RewardPopup, UI):
 
             raise GameStuckError(f'UI goto {destination} timed out')
         finally:
-            Page.clear_connection()
+            Page.clear_connection(pages=pages)
 
     def app_start(self):
         """

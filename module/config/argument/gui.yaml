@@ -176,6 +176,7 @@ Queue:
   StartAll:
   StartSelected:
   StopAll:
+  StopSelected:
   Resume:
   HaltBanner:
   OrderHint:
