@@ -19,6 +19,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 env:
   UPSTREAM_TAG: v2026.10.09
@@ -127,3 +128,13 @@ jobs:
           gh release upload $env:TAG @assets --clobber
           if ($LASTEXITCODE -ne 0) { throw 'failed to upload assets' }
           gh release view $env:TAG --json assets --jq '.assets[].name'
+
+      - name: Trigger GitOverCdn pack
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          # A release created by GITHUB_TOKEN does not emit release.published.
+          gh workflow run git-over-cdn.yml -f tag=$env:TAG
+          if ($LASTEXITCODE -ne 0) { throw 'failed to trigger GitOverCdn pack' }
