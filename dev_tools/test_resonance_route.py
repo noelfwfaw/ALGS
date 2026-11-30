@@ -425,22 +425,114 @@ class TestResonanceRoute(unittest.TestCase):
         self.assertEqual('2026-11-28 12:30:00', waited['next_check'])
 
     def test_scheduler_precheck_skips_offline_gate_when_overflow_protect_on(self):
-        """Fatigue is only readable in game, so the offline gate must never defer protected runs."""
+        """Missing or stale fatigue snapshot under overflow protection must boot the game to verify."""
+        import os
+        import tempfile
         from types import SimpleNamespace
         from module.resonance.market import precheck_resonance_market
 
-        for protect in (True, None):
-            attrs = {
-                'config_name': 'TEST', 'ResonanceTrade_MarketFilter': 'good',
-                'ResonanceTrade_MarketWaitMinutes': 30, 'ResonanceTrade_RefreshProfile': False,
-            }
-            if protect is not None:
-                attrs['ResonanceTrade_MarketOverflowProtect'] = True
-            config = SimpleNamespace(**attrs)
-            with self.subTest(protect=protect), \
-                    patch('module.resonance.market.fetch_prices') as fetch:
-                self.assertIsNone(precheck_resonance_market(config))
+        with tempfile.TemporaryDirectory() as tmp:
+            status_path = os.path.join(tmp, 'market-status.json')
+            for protect in (True, None):
+                attrs = {
+                    'config_name': 'TEST', 'ResonanceTrade_MarketFilter': 'good',
+                    'ResonanceTrade_MarketWaitMinutes': 30, 'ResonanceTrade_RefreshProfile': False,
+                }
+                if protect is not None:
+                    attrs['ResonanceTrade_MarketOverflowProtect'] = True
+                config = SimpleNamespace(**attrs)
+                with self.subTest(protect=protect), \
+                        patch('module.resonance.market.fetch_prices') as fetch:
+                    self.assertIsNone(precheck_resonance_market(config, status_path=status_path))
+                fetch.assert_not_called()
+
+    def test_scheduler_precheck_uses_offline_fatigue_estimate_when_overflow_protect_on(self):
+        """Fresh live fatigue snapshots allow offline market deferral while protecting against overflow."""
+        import os
+        import tempfile
+        from datetime import datetime
+        from types import SimpleNamespace
+        from module.resonance.market import (
+            clear_fatigue_snapshot, estimate_offline_fatigue, load_market_status, precheck_resonance_market,
+            record_live_fatigue, save_market_status,
+        )
+
+        data = _sample_data()
+        parity = {'高利特产': {
+            'buy': {'修格里城': {'price': 1000, 'variation': 100}},
+            'sell': {'七号自由港': {'price': 2000, 'variation': 100}},
+        }}
+        good = {'高利特产': {
+            'buy': {'修格里城': {'price': 800, 'variation': 80}},
+            'sell': {'七号自由港': {'price': 2400, 'variation': 120}},
+        }}
+        config = SimpleNamespace(
+            config_name='TEST', ResonanceTrade_MarketFilter='good',
+            ResonanceTrade_MarketWaitMinutes=10, ResonanceTrade_RefreshProfile=False,
+            ResonanceTrade_MarketOverflowProtect=True,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            profile_path = os.path.join(tmp, 'missing-profile.json')
+            status_path = os.path.join(tmp, 'market-status.json')
+            # 1. Fresh snapshot (780 at 11:00) -> 770 at 12:00 (> 70) -> defers offline without booting game
+            record_live_fatigue('TEST', 780, path=status_path, now=datetime(2026, 11, 28, 11, 0, 0))
+            with patch('module.resonance.market.load_columba_data', return_value=data), \
+                    patch('module.resonance.market.fetch_prices', side_effect=[parity, good]) as fetch, \
+                    patch('module.resonance.market.datetime') as clock:
+                clock.now.return_value = datetime(2026, 11, 28, 12, 0, 0)
+                clock.strptime.side_effect = datetime.strptime
+                self.assertEqual(
+                    estimate_offline_fatigue('TEST', path=status_path, now=datetime(2026, 11, 28, 12, 0, 0)),
+                    770,
+                )
+                nxt = precheck_resonance_market(config, profile_path=profile_path, status_path=status_path)
+                waited = load_market_status('TEST', path=status_path)
+                # Manual refresh with fatigue=None must preserve the snapshot untouched.
+                save_market_status('TEST', {'status': 'wait', 'source': 'manual', 'fatigue': None}, path=status_path)
+                after_manual = load_market_status('TEST', path=status_path)
+                passed = precheck_resonance_market(config, profile_path=profile_path, status_path=status_path)
+
+            self.assertEqual(nxt, datetime(2026, 11, 28, 12, 10, 0))
+            self.assertEqual(waited['status'], 'wait')
+            self.assertEqual(waited['fatigue'], 770)
+            self.assertEqual(waited['fatigue_snapshot'], 780)
+            self.assertEqual(waited['fatigue_recorded_at'], '2026-11-28 11:00:00')
+            self.assertEqual(after_manual['fatigue_snapshot'], 780)
+            self.assertIsNone(passed)
+            self.assertEqual(fetch.call_count, 2)
+
+            # 2. High MarketWaitMinutes (120) caps to (75 - 60) * 6 = 90 min before overflow
+            record_live_fatigue('TEST', 75, path=status_path, now=datetime(2026, 11, 28, 12, 0, 0))
+            cap_cfg = SimpleNamespace(
+                config_name='TEST', ResonanceTrade_MarketFilter='good',
+                ResonanceTrade_MarketWaitMinutes=120, ResonanceTrade_RefreshProfile=False,
+                ResonanceTrade_MarketOverflowProtect=True,
+            )
+            with patch('module.resonance.market.load_columba_data', return_value=data), \
+                    patch('module.resonance.market.fetch_prices', return_value=parity), \
+                    patch('module.resonance.market.datetime') as clock:
+                clock.now.return_value = datetime(2026, 11, 28, 12, 0, 0)
+                clock.strptime.side_effect = datetime.strptime
+                capped_next = precheck_resonance_market(cap_cfg, profile_path=profile_path, status_path=status_path)
+            self.assertEqual(capped_next, datetime(2026, 11, 28, 13, 30, 0))
+
+            # 3. Decayed snapshot (120 at 07:00 -> 70 at 12:00 <= 70) -> boots game without HTTP check
+            record_live_fatigue('TEST', 120, path=status_path, now=datetime(2026, 11, 28, 7, 0, 0))
+            with patch('module.resonance.market.fetch_prices') as fetch, \
+                    patch('module.resonance.market.datetime') as clock:
+                clock.now.return_value = datetime(2026, 11, 28, 12, 0, 0)
+                clock.strptime.side_effect = datetime.strptime
+                self.assertIsNone(precheck_resonance_market(config, profile_path=profile_path, status_path=status_path))
             fetch.assert_not_called()
+
+            # 4. Stale (>48h) and cleared snapshots return None
+            self.assertIsNone(
+                estimate_offline_fatigue('TEST', path=status_path, now=datetime(2026, 12, 1, 12, 0, 0))
+            )
+            clear_fatigue_snapshot('TEST', path=status_path)
+            self.assertIsNone(
+                estimate_offline_fatigue('TEST', path=status_path, now=datetime(2026, 11, 28, 12, 0, 0))
+            )
 
     def test_market_status_persistence_webui_refresh_and_formatting(self):
         self.addCleanup(server.set_server, server.server)

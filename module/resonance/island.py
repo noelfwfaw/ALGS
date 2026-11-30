@@ -2,19 +2,24 @@
 
 import re
 
+import cv2
+
 from module.base.button import Button
 from module.base.timer import Timer
+from module.base.utils import load_image
 from module.exception import GameStuckError
 from module.logger import logger
 from module.ocr.ocr import Ocr
 from module.resonance import assets
 from module.resonance.island_friends import TOAST_OCR, run_island_friends
+from module.resonance.island_invest import run_island_invest
 from module.resonance.island_volleyball import run_beach_volleyball
 from module.resonance.page import (
-    page_resonance_garbage, page_resonance_island_beach, page_resonance_island_hub, page_resonance_island_promo,
-    page_resonance_island_revenue, page_resonance_terminal,
+    page_resonance_garbage, page_resonance_island_beach, page_resonance_island_garbage,
+    page_resonance_island_hub, page_resonance_island_promo, page_resonance_island_revenue, page_resonance_terminal,
 )
 from module.resonance.resonance_ui import ResonanceUI
+from module.resonance.trade_parse import parse_fraction_text
 
 
 OFFSET = (5, 5)
@@ -22,6 +27,9 @@ PROMO_TOURIST_OCR = Ocr((1145, 22, 1268, 44), threshold=128, alphabet='012345678
 PROMO_FLYER_OCR = Ocr((980, 18, 1085, 58), threshold=128, alphabet='0123456789', name='Island flyers')
 PROMO_AD_OCR = Ocr((820, 18, 930, 58), threshold=128, alphabet='0123456789', name='Island ad tickets')
 BEACH_INCOME_OCR = Ocr((125, 650, 248, 686), threshold=128, alphabet='0123456789', name='Island income')
+OWN_GARBAGE_STORAGE_OCR = Ocr((1135, 175, 1245, 210), lang='cnocr', threshold=128,
+                              alphabet='0123456789/', name='Island own garbage storage')
+OWN_GARBAGE_ROI = (0, 480, 320, 720)
 
 PROMO_CARD_BOXES = {
     'promotion': (160, 440, 340, 580),
@@ -87,6 +95,37 @@ def find_sidebar_template(image, template, roi):
     if score <= 0.85:
         return None
     return button.move((rx1, ry1))
+
+
+def find_own_garbage_icon(image, threshold=0.78):
+    """Locate own island garbage icon in bottom-left of beach via multi-scale template matching."""
+    rx1, ry1, rx2, ry2 = OWN_GARBAGE_ROI
+    roi = image[ry1:ry2, rx1:rx2]
+    tpl = load_image(assets.TEMPLATE_ISLAND_OWN_GARBAGE.file)
+    best_val = 0.0
+    best_box = None
+    for idx in range(13):
+        scale = 0.45 + 0.05 * idx
+        tw = max(8, int(round(tpl.shape[1] * scale)))
+        th = max(8, int(round(tpl.shape[0] * scale)))
+        if th > roi.shape[0] or tw > roi.shape[1]:
+            continue
+        interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC
+        resized = cv2.resize(tpl, (tw, th), interpolation=interp)
+        res = cv2.matchTemplate(roi, resized, cv2.TM_CCOEFF_NORMED)
+        _, max_val, _, max_loc = cv2.minMaxLoc(res)
+        if max_val > best_val:
+            best_val = float(max_val)
+            x, y = int(max_loc[0]), int(max_loc[1])
+            best_box = (rx1 + x, ry1 + y, rx1 + x + tw, ry1 + y + th)
+    if best_box is None or best_val < threshold:
+        return None
+    return _box_button(best_box, 'ISLAND_OWN_GARBAGE_ENTRY')
+
+
+def read_own_garbage_storage(image):
+    """Parse `(cur, cap)` from `压缩垃圾暂存区` on the garbage overview panel, or None."""
+    return parse_fraction_text(OWN_GARBAGE_STORAGE_OCR.ocr(image))
 
 
 def load_garbage_clean_record():
@@ -313,13 +352,67 @@ class ResonanceIsland(ResonanceUI):
                 break
         self.ui_ensure(page_resonance_island_beach, skip_first_screenshot=False)
 
+    def collect_own_island_garbage(self):
+        """Open own island garbage overview from bottom-left icon and tap `一键收取` (no popup)."""
+        if self.device.image is None:
+            return False
+        click_timer = Timer(1.5)
+        miss_timer = Timer(3.0).start()
+        for _ in self.loop(timeout=12):
+            if self.appear(assets.ISLAND_GARBAGE_OVERVIEW_CHECK, offset=OFFSET):
+                break
+            if self.appear(assets.ISLAND_BEACH_CHECK, offset=OFFSET):
+                icon_btn = find_own_garbage_icon(self.device.image)
+                if icon_btn is not None:
+                    miss_timer.reset()
+                    if click_timer.reached():
+                        self.device.click(icon_btn)
+                        click_timer.reset()
+                elif miss_timer.reached():
+                    logger.warning('海岛左下角未找到自己海岛的垃圾图标，跳过自己海岛垃圾收取')
+                    return False
+                continue
+        else:
+            logger.warning('未能打开自己海岛垃圾产出总览界面')
+            return False
+
+        initial = read_own_garbage_storage(self.device.image)
+        if initial is not None and initial[0] == 0:
+            logger.info('自己海岛垃圾暂存区为空，跳过收取')
+            self.ui_ensure(page_resonance_island_beach, skip_first_screenshot=False)
+            return False
+
+        collected = False
+        settle = Timer(1.5)
+        for _ in self.loop(timeout=10):
+            cur = read_own_garbage_storage(self.device.image)
+            if cur is not None and (cur[0] == 0 or (initial is not None and cur[0] < initial[0])):
+                collected = True
+                break
+            if collected and settle.reached():
+                break
+            if not collected and self.appear_then_click(assets.ISLAND_GARBAGE_COLLECT, offset=OFFSET, interval=2):
+                collected = True
+                settle.reset()
+                continue
+
+        if collected:
+            logger.info('自己海岛垃圾一键收取完成')
+        self.ui_ensure(page_resonance_island_beach, skip_first_screenshot=False)
+        return collected
+
+    def invest_island_once(self):
+        """Run one Cape City / Island investment visit and return to main."""
+        return run_island_invest(self)
+
     def clean_friend_islands_only(self):
-        """Enter 海岛物语 beach, clean ready friend islands once (no cooldown wait), and return to main."""
+        """Enter 海岛物语 beach, collect own garbage first, then clean friends, and return count."""
         self.goto_island_hub()
         self.ui_ensure(page_resonance_island_beach, skip_first_screenshot=False)
+        own_collected = self.collect_own_island_garbage()
         cleaned = run_island_friends(self, fight=False, clean=True, arrest=False)
         self.ui_goto_main()
-        return cleaned
+        return cleaned + (1 if own_collected else 0)
 
     def run(self):
         promo_type = getattr(self.config, 'ResonanceIsland_PromotionType', 'promotion')

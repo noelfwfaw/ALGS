@@ -23,21 +23,25 @@ What the 2026-11-09 measurements settled:
    等弹窗出现再点掉，避免同一次购买按两遍。
 """
 
+import numpy as np
+
 from module.base.timer import Timer
-from module.crosscore.assets import (E_5_1, EXERCISE_BUY, EXERCISE_BUY_QTY,
-                                     EXERCISE_CHALLENGE, EXERCISE_COIN_ITEM,
-                                     EXERCISE_DIALOG_OUTSIDE, EXERCISE_ENTRY,
-                                     EXERCISE_ITEM_1, EXERCISE_LOSE,
-                                     EXERCISE_MAX, EXERCISE_MIRROR,
-                                     EXERCISE_NO_ATTEMPT, EXERCISE_OPPONENT,
-                                     EXERCISE_OPPONENT_1, EXERCISE_RESULT,
-                                     EXERCISE_RESULT_CLICK, EXERCISE_SHOP,
-                                     EXERCISE_SHOP_PAGE, EXERCISE_TECH_ITEM,
-                                     EXERCISE_WIN, EXPLORE_SORTIE)
+from module.crosscore.assets import (BOOT_HOME, E_5_1, EXERCISE_BUY, EXERCISE_BUY_CLOSE,
+                                     EXERCISE_BUY_QTY, EXERCISE_CHALLENGE,
+                                     EXERCISE_COIN_ITEM, EXERCISE_DIALOG_OUTSIDE,
+                                     EXERCISE_ENTRY, EXERCISE_ITEM_1,
+                                     EXERCISE_LOSE, EXERCISE_MAX,
+                                     EXERCISE_MIRROR, EXERCISE_NO_ATTEMPT,
+                                     EXERCISE_OPPONENT, EXERCISE_OPPONENT_1,
+                                     EXERCISE_RESULT, EXERCISE_RESULT_CLICK,
+                                     EXERCISE_SHOP, EXERCISE_SHOP_PAGE,
+                                     EXERCISE_TECH_ITEM, EXERCISE_WIN,
+                                     EXPLORE_SORTIE)
 from module.crosscore.crosscore_ui import CrosscoreUI
 from module.crosscore.page import page_main
 from module.crosscore.utils import has_template, template_of
 from module.logger import logger
+from module.ocr.ocr import Ocr
 
 # 商店左上第一格。商品买完后会排到队尾，所以第一格永远是「下一个要买的」。
 FIRST_CARD_REGION = (0, 120, 250, 400)
@@ -45,6 +49,9 @@ FIRST_CARD_REGION = (0, 120, 250, 400)
 SHOP_CARD_REGION = (0, 120, 1280, 660)
 # 选对手页左下「商店兑换」那一带，用来等结算页彻底退掉。
 OPPONENT_READY_REGION = (210, 630, 390, 690)
+# 购买失败中央横幅提示（「演习勋章数量不足」）。
+EXERCISE_TOAST_OCR = Ocr((450, 340, 830, 380), lang='cnocr', letter=(235, 235, 235),
+                         threshold=128, name='Exercise toast')
 
 # 模拟次数每天 10 次，打满即止。
 MAX_BATTLE = 10
@@ -372,7 +379,10 @@ class CrosscoreExercise(CrosscoreUI):
             if self.appear(EXERCISE_MAX, offset=(20, 20)) \
                     or self.appear(EXERCISE_BUY, offset=(20, 20)) \
                     or self.appear(EXERCISE_BUY_QTY, offset=(20, 20)):
-                if not self.exercise_buy_one():
+                status = self.exercise_buy_one()
+                if status == 'insufficient':
+                    return bought
+                if status != 'bought':
                     return None
                 bought += 1
                 logger.info(f'Bought {bought} item(s)')
@@ -389,12 +399,47 @@ class CrosscoreExercise(CrosscoreUI):
         logger.warning('The shop did not finish in time')
         return None
 
+    def exercise_insufficient_medals(self, image=None):
+        """Return True when the centered 「演习勋章数量不足」 toast banner is visible."""
+        img = self.device.image if image is None else image
+        if img is None:
+            return False
+        for y1, y2, x1, x2 in ((345, 375, 50, 120), (345, 375, 1150, 1230)):
+            dots = img[y1:y2, x1:x2].astype(np.int16)
+            gold = int(((dots[:, :, 0] > 180) & (dots[:, :, 1] > 140) & (dots[:, :, 2] < 120)).sum())
+            if gold < 20:
+                return False
+        text = str(EXERCISE_TOAST_OCR.ocr(img))
+        return any(k in text for k in ('不足', '勋章'))
+
+    def exercise_close_buy_dialog(self, timeout=8):
+        """Close the open shop purchase dialog and wait until back on the shop grid."""
+        retry = Timer(2)
+        settled = 0
+        for _ in self.loop(timeout=timeout):
+            if self.appear(EXERCISE_BUY, offset=(20, 20)) \
+                    or self.appear(EXERCISE_BUY_QTY, offset=(20, 20)) \
+                    or self.appear(EXERCISE_MAX, offset=(20, 20)):
+                settled = 0
+                if retry.reached():
+                    retry.reset()
+                    self.device.click(EXERCISE_BUY_CLOSE)  # alas-lint: allow - guarded by purchase dialog buttons above
+                continue
+            if self.appear(EXERCISE_SHOP_PAGE, offset=(20, 20)) \
+                    or self.appear(BOOT_HOME, offset=(20, 20)):
+                settled += 1
+                if settled >= 2:
+                    return True
+            else:
+                settled = 0
+        return False
+
     def exercise_buy_one(self):
         """
-        Buy the open purchase dialog: 最大 (if present) → 购买 → 获得物品.
+        Buy the open purchase dialog: 最大 (if present) → 购买 → 获得物品 / 勋章不足.
 
         Returns:
-            bool: If the purchase popup was raised.
+            str: `'bought'`, `'insufficient'`, or None on failure.
         """
         if self.appear(EXERCISE_MAX, offset=(20, 20)):
             logger.info('Press 最大')
@@ -410,14 +455,19 @@ class CrosscoreExercise(CrosscoreUI):
                 break
         else:
             logger.warning('The purchase dialog has no 购买')
-            return False
+            return None
 
-        if self.wait_until_appear(E_5_1, offset=(20, 20), timeout=10):
-            self.handle_item_popup()
-            return True
+        for _ in self.loop(timeout=10, skip_first=False):
+            if self.appear(E_5_1, offset=(20, 20)):
+                self.handle_item_popup()
+                return 'bought'
+            if self.exercise_insufficient_medals():
+                logger.info('演习勋章数量不足，结束军演商店兑换')
+                self.exercise_close_buy_dialog()
+                return 'insufficient'
 
         logger.warning('No purchase popup')
-        return False
+        return None
 
     def exercise_only_currency_left(self):
         """

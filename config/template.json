@@ -1338,6 +1338,9 @@
       "FailureInterval": 120,
       "ServerUpdate": "05:00, 18:00"
     },
+    "ResonanceBookMaze": {
+      "UseClarityItem": "none"
+    },
     "Storage": {
       "Storage": {}
     }
@@ -1434,7 +1437,8 @@
       "UseFatigueItem": "none",
       "ExcludedCities": "武林源",
       "RefreshProfile": false,
-      "RecycleAtWilderness": false
+      "RecycleAtWilderness": false,
+      "InvestIslandAtCape": false
     },
     "Storage": {
       "Storage": {}

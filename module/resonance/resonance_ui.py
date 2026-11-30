@@ -11,15 +11,18 @@ from module.resonance.assets import (
     ARREST_RESULT, BENTO_CONFIRM_MODAL, BENTO_RESULT_MODAL, DAILY_HOME, DISPATCH_REPORT, EXCHANGE_MODAL_ARROW,
     FATIGUE_CONFIRM_CANCEL, FATIGUE_CONFIRM_MODAL, LOGIN_DAILY_CHECK_IN, LOGIN_ENTER, LOGIN_REWARD, LOGIN_START,
     LOGIN_UPDATE_CONFIRM, LOGIN_UPDATE_MODAL,
-    MAP_ASSIST_PANEL, MAP_DRIVE_ASSIST, OP_NEXT, OP_PAUSE, OP_WIN, PRESTIGE_MODAL_CHECK, PRESTIGE_MODAL_CONFIRM,
+    MAP_ASSIST_PANEL, MAP_DRIVE_ASSIST, NETWORK_RECONNECT_CONFIRM, NETWORK_RECONNECT_MODAL,
+    OP_NEXT, OP_PAUSE, OP_WIN, PRESTIGE_MODAL_CHECK, PRESTIGE_MODAL_CONFIRM,
+    SERVER_RETRY_CONFIRM, SERVER_RETRY_MODAL,
     PREP_REWARD_MODAL, SHOP_CANCEL, SHOP_MAX, SHOP_MODAL_PRICE, TAP_BLANK_EXIT, TRADE_BUY_REPORT,
     TRADE_ITEMS_MODAL, TRADE_RESTOCK_CANCEL, TRADE_RESTOCK_MODAL, TRADE_SELL_REPORT,
 )
 from module.resonance.page import (
     page_daily, page_main, page_resonance_activity, page_resonance_bento, page_resonance_city, page_resonance_crew,
     page_resonance_dispatch, page_resonance_exchange, page_resonance_fatigue, page_resonance_garbage,
-    page_resonance_island_beach, page_resonance_island_friend, page_resonance_island_hub,
-    page_resonance_island_promo, page_resonance_island_revenue, page_resonance_local_shop, page_resonance_mail,
+    page_resonance_island_beach, page_resonance_island_friend, page_resonance_island_garbage,
+    page_resonance_island_hub, page_resonance_island_promo, page_resonance_island_revenue,
+    page_resonance_local_shop, page_resonance_mail,
     page_resonance_map_station, page_resonance_operation_detail, page_resonance_operation_team,
     page_resonance_operations, page_resonance_pass, page_resonance_prep, page_resonance_rest_area,
     page_resonance_rest_drink, page_resonance_shop, page_resonance_survey, page_resonance_terminal,
@@ -53,6 +56,8 @@ TRANSIT_FORBIDDEN_BOXES = (
 LOGIN_UPDATE_MODAL_OFFSET = (80, 20)
 LOGIN_UPDATE_CONFIRM_OFFSET = (20, 20)
 LOGIN_UPDATE_DOWNLOAD_TIMEOUT = 1800
+NETWORK_RECONNECT_OFFSET = (20, 20)
+NETWORK_RECONNECT_TIMEOUT = 10
 LOGIN_BOOT_IDLE_TIMEOUT = 90
 LOGIN_BOOT_MAX_TIMEOUT = 300
 TRANSIT_FREEZE_TIMEOUT = 60
@@ -249,7 +254,7 @@ class ResonanceUI(UI):
         page_resonance_trade_hub, page_resonance_trade_invest, page_resonance_trade_buy, page_resonance_trade_sell,
         page_resonance_train_maint, page_resonance_garbage, page_resonance_island_hub,
         page_resonance_island_promo, page_resonance_island_beach, page_resonance_island_revenue,
-        page_resonance_island_friend, page_resonance_activity,
+        page_resonance_island_friend, page_resonance_island_garbage, page_resonance_activity,
         # City shares MAIN_CHECK's top-right icon, so page_resonance_city must precede page_main.
         page_resonance_city, page_main,
     )
@@ -295,6 +300,53 @@ class ResonanceUI(UI):
             if boot_timer.reached() or total_timer.reached():
                 break
         raise GameStuckError('Resonance did not reach the main page after login')
+
+    def _network_reconnect_ready(self):
+        """Return the confirm Button of the visible reconnect popup, if any."""
+        if (self.appear(NETWORK_RECONNECT_MODAL, offset=NETWORK_RECONNECT_OFFSET)
+                and self.appear(NETWORK_RECONNECT_CONFIRM, offset=NETWORK_RECONNECT_OFFSET)):
+            return NETWORK_RECONNECT_CONFIRM
+        if (self.appear(SERVER_RETRY_MODAL, offset=NETWORK_RECONNECT_OFFSET)
+                and self.appear(SERVER_RETRY_CONFIRM, offset=NETWORK_RECONNECT_OFFSET)):
+            return SERVER_RETRY_CONFIRM
+        return None
+
+    def handle_network_reconnect(self, timeout=NETWORK_RECONNECT_TIMEOUT):
+        """Retry the network modal twice, then cold-start after the third failure."""
+        confirm = self._network_reconnect_ready()
+        if confirm is None:
+            return False
+
+        failures = getattr(self, '_network_reconnect_failures', 0)
+        if failures >= 2:
+            logger.critical('Resonance network reconnect failed 3 times, restarting game')
+            self._network_reconnect_failures = 0
+            self.device.app_stop()
+            self.app_start()
+            return True
+
+        logger.info(f'Resonance network reconnect attempt {failures + 1}/2')
+        self.interval_clear(confirm)
+        self.appear_then_click(confirm, offset=NETWORK_RECONNECT_OFFSET, interval=2)
+        self._network_reconnect_failures = failures + 1
+        timer = Timer(timeout).start()
+        disappeared = False
+        for _ in self.loop(skip_first=False):
+            self.device.stuck_record_clear()
+            if self._network_reconnect_ready():
+                if disappeared:
+                    logger.warning('Resonance network reconnect popup returned')
+                    return True
+            else:
+                disappeared = True
+                if any(self.ui_page_appear(page) for page in self.pages):
+                    self._network_reconnect_failures = 0
+                    logger.info('Resonance network reconnect reached a known page')
+                    return True
+            if timer.reached():
+                logger.warning('Resonance network reconnect result not observed in time')
+                return True
+        return True
 
     def handle_update_popup(self, timeout=LOGIN_UPDATE_DOWNLOAD_TIMEOUT):
         """Confirm resource pack download modal and wait until download completes."""
@@ -427,6 +479,8 @@ class ResonanceUI(UI):
         return self.appear_then_click(TRADE_ITEMS_MODAL, offset=offset, interval=2)
 
     def ui_additional(self):
+        if self.handle_network_reconnect():
+            return True
         if (self.handle_update_popup() or self.handle_reward_popup() or self.handle_operation_victory()
                 or self.handle_shop_preview() or self.handle_trade_report() or self.handle_trade_modal()):
             return True

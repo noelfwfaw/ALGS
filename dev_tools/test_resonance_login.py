@@ -10,6 +10,8 @@ from module.config import server
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UPDATE_SHOT = os.path.join(ROOT, 'screenshots', 'resonance', 'login_update_popup_20261129.png')
+NETWORK_SHOT = os.path.join(ROOT, 'screenshots', 'resonance', 'network_reconnect_crop_20261130_180809.png')
+SERVER_SHOT = os.path.join(ROOT, 'screenshots', 'resonance', 'server_retry_20261130_202416.png')
 
 
 class TestResonanceLogin(unittest.TestCase):
@@ -102,6 +104,116 @@ class TestResonanceLogin(unittest.TestCase):
         self.assertTrue(ui3.ui_additional())
         self.assertEqual(ui3.device.click.call_args_list, [call(LOGIN_UPDATE_CONFIRM)])
 
+    def test_network_reconnect_assets_match_popup_only(self):
+        self.addCleanup(server.set_server, server.server)
+        server.set_server('resonance')
+        from module.resonance.assets import (
+            CITY_CHECK, LOGIN_START, MAIN_CHECK, NETWORK_RECONNECT_CONFIRM, NETWORK_RECONNECT_MODAL,
+            TRADE_HUB_CHECK,
+        )
+        from module.resonance.resonance_ui import NETWORK_RECONNECT_OFFSET, ResonanceUI
+
+        ui = ResonanceUI.__new__(ResonanceUI)
+        ui.device = Mock()
+        ui.interval_timer = {}
+        ui.device.image = load_image(NETWORK_SHOT)
+        self.assertTrue(ui.appear(NETWORK_RECONNECT_MODAL, offset=NETWORK_RECONNECT_OFFSET))
+        self.assertTrue(ui.appear(NETWORK_RECONNECT_CONFIRM, offset=NETWORK_RECONNECT_OFFSET))
+
+        for frame in (
+            load_image(MAIN_CHECK.file), load_image(CITY_CHECK.file),
+            load_image(TRADE_HUB_CHECK.file), load_image(LOGIN_START.file),
+        ):
+            ui.device.image = frame
+            self.assertFalse(ui.appear(NETWORK_RECONNECT_MODAL, offset=NETWORK_RECONNECT_OFFSET))
+            self.assertFalse(ui.appear(NETWORK_RECONNECT_CONFIRM, offset=NETWORK_RECONNECT_OFFSET))
+
+    def test_network_reconnect_clicks_confirm_twice(self):
+        self.addCleanup(server.set_server, server.server)
+        server.set_server('resonance')
+        from module.resonance.assets import NETWORK_RECONNECT_CONFIRM
+        from module.resonance.resonance_ui import ResonanceUI
+
+        popup = load_image(NETWORK_SHOT)
+        blank = np.zeros_like(popup)
+        ui = ResonanceUI.__new__(ResonanceUI)
+        ui.device = Mock()
+        ui.interval_timer = {}
+        for expected in (1, 2):
+            ui.device.image = popup
+            frames = iter((blank, popup))
+            ui.device.screenshot.side_effect = lambda: setattr(ui.device, 'image', next(frames))
+            self.assertTrue(ui.ui_additional())
+            self.assertEqual(ui._network_reconnect_failures, expected)
+
+        self.assertEqual(ui.device.click.call_args_list, [call(NETWORK_RECONNECT_CONFIRM)] * 2)
+        ui.device.app_stop.assert_not_called()
+        self.assertGreaterEqual(ui.device.stuck_record_clear.call_count, 4)
+
+    def test_network_reconnect_timeout_keeps_failure_count(self):
+        self.addCleanup(server.set_server, server.server)
+        server.set_server('resonance')
+        from module.resonance.resonance_ui import ResonanceUI
+
+        popup = load_image(NETWORK_SHOT)
+        ui = ResonanceUI.__new__(ResonanceUI)
+        ui.device = Mock()
+        ui.interval_timer = {}
+        ui.device.image = popup
+        frames = iter((np.zeros_like(popup),))
+        ui.device.screenshot.side_effect = lambda: setattr(ui.device, 'image', next(frames))
+
+        self.assertTrue(ui.handle_network_reconnect(timeout=0))
+        self.assertEqual(ui._network_reconnect_failures, 1)
+
+    def test_network_reconnect_third_popup_restarts_game(self):
+        self.addCleanup(server.set_server, server.server)
+        server.set_server('resonance')
+        from module.resonance.resonance_ui import ResonanceUI
+
+        ui = ResonanceUI.__new__(ResonanceUI)
+        ui.device = Mock()
+        ui.interval_timer = {}
+        ui.device.image = load_image(NETWORK_SHOT)
+        ui._network_reconnect_failures = 2
+        ui.app_start = Mock()
+
+        self.assertTrue(ui.ui_additional())
+        ui.device.click.assert_not_called()
+        ui.device.app_stop.assert_called_once_with()
+        ui.app_start.assert_called_once_with()
+        self.assertEqual(ui._network_reconnect_failures, 0)
+
+    def test_network_reconnect_success_resets_failure_count(self):
+        self.addCleanup(server.set_server, server.server)
+        server.set_server('resonance')
+        from module.resonance.assets import MAIN_CHECK, NETWORK_RECONNECT_CONFIRM
+        from module.resonance.resonance_ui import ResonanceUI
+
+        popup = load_image(NETWORK_SHOT)
+        blank = np.zeros_like(popup)
+        main = load_image(MAIN_CHECK.file)
+        ui = ResonanceUI.__new__(ResonanceUI)
+        ui.device = Mock()
+        ui.interval_timer = {}
+        ui._network_reconnect_failures = 1
+        ui.app_start = Mock()
+
+        ui.device.image = popup
+        frames = iter((blank, main))
+        ui.device.screenshot.side_effect = lambda: setattr(ui.device, 'image', next(frames))
+        self.assertTrue(ui.ui_additional())
+        self.assertEqual(ui._network_reconnect_failures, 0)
+
+        ui.device.image = popup
+        frames = iter((blank, popup))
+        ui.device.screenshot.side_effect = lambda: setattr(ui.device, 'image', next(frames))
+        self.assertTrue(ui.ui_additional())
+        self.assertEqual(ui._network_reconnect_failures, 1)
+        self.assertEqual(ui.device.click.call_args_list, [call(NETWORK_RECONNECT_CONFIRM)] * 2)
+        ui.device.app_stop.assert_not_called()
+        ui.app_start.assert_not_called()
+
     def test_app_start_survives_interrupted_transit_battle_and_catches_frozen_battle(self):
         self.addCleanup(server.set_server, server.server)
         server.set_server('resonance')
@@ -171,3 +283,93 @@ class TestResonanceLogin(unittest.TestCase):
             with self.assertRaises(GameStuckError) as ctx:
                 ui_frozen.app_start()
         self.assertIn('frozen', str(ctx.exception))
+
+    def test_server_retry_assets_match_popup_only(self):
+        self.addCleanup(server.set_server, server.server)
+        server.set_server('resonance')
+        from module.resonance.assets import (
+            CITY_CHECK, LOGIN_START, MAIN_CHECK, SERVER_RETRY_CONFIRM, SERVER_RETRY_MODAL,
+            TRADE_HUB_CHECK,
+        )
+        from module.resonance.resonance_ui import NETWORK_RECONNECT_OFFSET, ResonanceUI
+
+        ui = ResonanceUI.__new__(ResonanceUI)
+        ui.device = Mock()
+        ui.interval_timer = {}
+        ui.device.image = load_image(SERVER_SHOT)
+        self.assertTrue(ui.appear(SERVER_RETRY_MODAL, offset=NETWORK_RECONNECT_OFFSET))
+        self.assertTrue(ui.appear(SERVER_RETRY_CONFIRM, offset=NETWORK_RECONNECT_OFFSET))
+
+        for frame in (
+            load_image(MAIN_CHECK.file), load_image(CITY_CHECK.file),
+            load_image(TRADE_HUB_CHECK.file), load_image(LOGIN_START.file),
+        ):
+            ui.device.image = frame
+            self.assertFalse(ui.appear(SERVER_RETRY_MODAL, offset=NETWORK_RECONNECT_OFFSET))
+            self.assertFalse(ui.appear(SERVER_RETRY_CONFIRM, offset=NETWORK_RECONNECT_OFFSET))
+
+        # The confirm button is pixel-identical to the update popup confirm, so the
+        # modal must gate the click: never treat another page's button as this popup.
+        ui.device.image = load_image(UPDATE_SHOT)
+        self.assertFalse(ui.appear(SERVER_RETRY_MODAL, offset=NETWORK_RECONNECT_OFFSET))
+        self.assertIsNone(ui._network_reconnect_ready())
+
+    def test_server_retry_and_network_popups_share_failure_count(self):
+        self.addCleanup(server.set_server, server.server)
+        server.set_server('resonance')
+        from module.resonance.assets import NETWORK_RECONNECT_CONFIRM, SERVER_RETRY_CONFIRM
+        from module.resonance.resonance_ui import ResonanceUI
+
+        ui = ResonanceUI.__new__(ResonanceUI)
+        ui.device = Mock()
+        ui.interval_timer = {}
+        for popup, expected in ((load_image(NETWORK_SHOT), 1), (load_image(SERVER_SHOT), 2)):
+            ui.device.image = popup
+            frames = iter((np.zeros_like(popup), popup))
+            ui.device.screenshot.side_effect = lambda: setattr(ui.device, 'image', next(frames))
+            self.assertTrue(ui.ui_additional())
+            self.assertEqual(ui._network_reconnect_failures, expected)
+
+        self.assertEqual(
+            ui.device.click.call_args_list,
+            [call(NETWORK_RECONNECT_CONFIRM), call(SERVER_RETRY_CONFIRM)],
+        )
+        ui.device.app_stop.assert_not_called()
+
+    def test_server_retry_third_popup_restarts_game(self):
+        self.addCleanup(server.set_server, server.server)
+        server.set_server('resonance')
+        from module.resonance.resonance_ui import ResonanceUI
+
+        ui = ResonanceUI.__new__(ResonanceUI)
+        ui.device = Mock()
+        ui.interval_timer = {}
+        ui.device.image = load_image(SERVER_SHOT)
+        ui._network_reconnect_failures = 2
+        ui.app_start = Mock()
+
+        self.assertTrue(ui.ui_additional())
+        ui.device.click.assert_not_called()
+        ui.device.app_stop.assert_called_once_with()
+        ui.app_start.assert_called_once_with()
+        self.assertEqual(ui._network_reconnect_failures, 0)
+
+    def test_server_retry_success_resets_failure_count(self):
+        self.addCleanup(server.set_server, server.server)
+        server.set_server('resonance')
+        from module.resonance.assets import MAIN_CHECK, SERVER_RETRY_CONFIRM
+        from module.resonance.resonance_ui import ResonanceUI
+
+        popup = load_image(SERVER_SHOT)
+        main = load_image(MAIN_CHECK.file)
+        ui = ResonanceUI.__new__(ResonanceUI)
+        ui.device = Mock()
+        ui.interval_timer = {}
+        ui._network_reconnect_failures = 1
+        ui.device.image = popup
+        frames = iter((np.zeros_like(popup), main))
+        ui.device.screenshot.side_effect = lambda: setattr(ui.device, 'image', next(frames))
+
+        self.assertTrue(ui.ui_additional())
+        self.assertEqual(ui._network_reconnect_failures, 0)
+        self.assertEqual(ui.device.click.call_args_list, [call(SERVER_RETRY_CONFIRM)])

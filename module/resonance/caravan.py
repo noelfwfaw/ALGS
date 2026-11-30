@@ -16,10 +16,11 @@ from module.resonance.fatigue import (
     is_rest_area_done_today, mark_rest_area_done, nearest_rest_area_city, normalize_fatigue_item_mode,
 )
 from module.resonance.invest import ResonanceInvest
+from module.resonance.island_invest import CAPE_CITY
 from module.resonance.map_nav import MAP_COORDS_05X, WILDERNESS_CITY, canonical_city_name, route_passes_wilderness
 from module.resonance.market import (
-    MARKET_FILTER_THRESHOLDS, MARKET_OVERFLOW_FATIGUE, build_market_status_record, evaluate_market_quality,
-    save_market_status, update_market_planned_leg,
+    MARKET_FILTER_THRESHOLDS, MARKET_OVERFLOW_FATIGUE, build_market_status_record, clear_fatigue_snapshot,
+    evaluate_market_quality, record_live_fatigue, save_market_status, update_market_planned_leg,
 )
 from module.resonance.page import page_main, page_resonance_trade_buy
 from module.resonance.profit_log import parse_sell_profit_text, record_restock_usage, record_trade_profit
@@ -217,6 +218,13 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle):
     def _wilderness_enabled(self):
         return bool(getattr(self.config, 'ResonanceTrade_RecycleAtWilderness', False))
 
+    def _island_invest_enabled(self):
+        return bool(getattr(self.config, 'ResonanceTrade_InvestIslandAtCape', False))
+
+    def _invest_island_at_cape(self):
+        from module.resonance.island import ResonanceIsland
+        return ResonanceIsland(config=self.config, device=self.device).invest_island_once()
+
     def _garbage_cleaned_today(self, config_name):
         from module.resonance.wilderness_recycle import is_garbage_cleaned_today
         return is_garbage_cleaned_today(config_name)
@@ -398,6 +406,7 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle):
 
     def _schedule_fatigue_wait(self, cur_fatigue, max_fatigue, needed_fatigue):
         """Return to main screen and schedule NextRun based on 6 min/fatigue recovery."""
+        record_live_fatigue(getattr(getattr(self, 'config', None), 'config_name', '') or 'default', cur_fatigue)
         wait_min = max(6, compute_fatigue_recovery_minutes(cur_fatigue, max_fatigue, needed_fatigue))
         remaining = max(0, max_fatigue - cur_fatigue)
         logger.info('琐呐跑商疲劳不足 (剩余 %d, 本趟预计需要 %d), 已排期 %d 分钟后继续', remaining, needed_fatigue, wait_min)
@@ -506,6 +515,8 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle):
             assist_done = True
 
         drinks, exhausted, _ = self.drink_rest_area_soda(max_drinks=REST_AREA_MAX_DRINKS)
+        if drinks > 0:
+            clear_fatigue_snapshot(getattr(getattr(self, 'config', None), 'config_name', '') or 'default')
         if exhausted or drinks >= REST_AREA_MAX_DRINKS:
             mark_rest_area_done()
         return current_city, assist_done
@@ -606,9 +617,16 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle):
                 self.ui_goto_main()
                 self.config.task_delay(minute=1)
                 return None, assist_done
+        if current_city != CAPE_CITY:
+            self._cape_island_invested = False
         if auto_invest and invest_state.get('city') != current_city and state.get('bought_city') != current_city:
             self.invest_current_city()
             invest_state['city'] = current_city
+        if (current_city == CAPE_CITY and self._island_invest_enabled()
+                and not getattr(self, '_cape_island_invested', False)
+                and state.get('bought_city') != current_city):
+            self._invest_island_at_cape()
+            self._cape_island_invested = True
         fatigue = self._read_current_fatigue(player_cfg)
         if fatigue is None:
             self._delay_unreadable_fatigue()
@@ -796,6 +814,7 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle):
         state, invest_state = load_trade_state(), {'city': None}
         config_name = getattr(self.config, 'config_name', '') or 'default'
         self._wilderness_dock_cleaned = False
+        self._cape_island_invested = False
         pending_wilderness_stop = bool(state.get('via_wilderness')) and state.get('target_city') != WILDERNESS_CITY
         if current_city == WILDERNESS_CITY and self._wilderness_enabled() and not pending_wilderness_stop:
             if not self._clean_at_wilderness(config_name, city_verified=True):

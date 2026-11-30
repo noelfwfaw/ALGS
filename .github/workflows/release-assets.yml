@@ -99,7 +99,7 @@ jobs:
           & .\toolkit\python.exe --version
           if ($LASTEXITCODE -ne 0) { throw 'trimmed toolkit is broken' }
 
-      - name: Build full package and environment package
+      - name: Build full, environment and update packages
         shell: pwsh
         run: |
           python -m dev_tools.make_full_package --tag "${{ steps.meta.outputs.tag }}"
@@ -117,7 +117,13 @@ jobs:
             gh release create $env:TAG --title "AlGS $env:TAG" --generate-notes
             if ($LASTEXITCODE -ne 0) { throw 'failed to create release' }
           }
-          gh release upload $env:TAG `
-            "dist/AlGS-$env:TAG-full.zip" "dist/toolkit.zip" --clobber
+          $assets = @(
+            "dist/AlGS-$env:TAG-full.zip",
+            "dist/toolkit.zip"
+          )
+          # No previous tag (first release): make_full_package skips the diff.
+          $update = "dist/AlGS-$env:TAG-update.zip"
+          if (Test-Path $update) { $assets += $update }
+          gh release upload $env:TAG @assets --clobber
           if ($LASTEXITCODE -ne 0) { throw 'failed to upload assets' }
           gh release view $env:TAG --json assets --jq '.assets[].name'

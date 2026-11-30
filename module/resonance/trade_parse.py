@@ -6,14 +6,66 @@ import re
 from module.resonance.shop import normalize_name
 
 
-def parse_cargo_text(text):
-    """Parse cargo indicator like '108+226/994' or '3-3/994' into (loaded, delta, capacity)."""
-    match = re.fullmatch(r'(\d+)([+-]\d+)?/(\d+)', normalize_name(text or ''))
-    if not match:
+def _split_cargo_tail(tail, cap_len, cap):
+    """Split '<prefix>[1]<cap>' into int(prefix) or None, preferring misread '1' over dropped '/'."""
+    for sep in (1, 0):
+        cut = len(tail) - cap_len - sep
+        if cut <= 0 or (sep and tail[cut] != '1'):
+            continue
+        prefix = tail[:cut]
+        if len(prefix) > 1 and prefix[0] == '0':
+            continue
+        return int(prefix)
+    return None
+
+
+def parse_cargo_text(text, known_max=None):
+    """Parse cargo indicator like '108+226/994' or '41934' (misread '/') into (loaded, delta, capacity)."""
+    raw = normalize_name(text or '')
+    match = re.fullmatch(r'(\d+)([+-]\d+)?/(\d+)', raw)
+    if match:
+        loaded = int(match.group(1))
+        delta = int(match.group(2)) if match.group(2) else 0
+        return loaded, delta, int(match.group(3))
+
+    delta_match = re.fullmatch(r'(\d+)([+-])(\d+)', raw)
+    if delta_match:
+        loaded = int(delta_match.group(1))
+        sign = 1 if delta_match.group(2) == '+' else -1
+        tail = delta_match.group(3)
+    elif raw.isdigit():
+        loaded = None
+        sign = 0
+        tail = raw
+    else:
         return None
-    loaded = int(match.group(1))
-    delta = int(match.group(2)) if match.group(2) else 0
-    return loaded, delta, int(match.group(3))
+
+    def try_cap(cap_len, cap):
+        val = _split_cargo_tail(tail, cap_len, cap)
+        if val is None:
+            return None
+        if loaded is None:
+            return (val, 0, cap) if 0 <= val <= cap else None
+        delta = sign * val
+        if 0 <= loaded <= cap and 0 <= loaded + delta <= cap:
+            return loaded, delta, cap
+        return None
+
+    if known_max and known_max > 0:
+        ms = str(known_max)
+        if tail.endswith(ms):
+            parsed = try_cap(len(ms), known_max)
+            if parsed is not None:
+                return parsed
+    for n_total, lo, hi in ((3, 150, 999), (4, 1000, 3000)):
+        if len(tail) <= n_total:
+            continue
+        cap = int(tail[-n_total:])
+        if lo <= cap <= hi:
+            parsed = try_cap(n_total, cap)
+            if parsed is not None:
+                return parsed
+    return None
 
 
 def parse_fraction_text(text):

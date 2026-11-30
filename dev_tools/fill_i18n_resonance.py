@@ -68,9 +68,14 @@ GROUPS = {
             'RecycleAtWilderness': {
                 'name': '荒原站顺路免费回收垃圾',
                 'help': '开启后，跑商路线每次途经荒原站都会顺路停靠，先免费回收列车垃圾，'
-                        '再前往海岛清扫可清扫好友的垃圾（不等待 5 分钟冷却），最后再次免费回收；'
+                        '再前往海岛先一键收取自己的垃圾、再清扫可清扫好友的垃圾（不等待 5 分钟冷却），最后再次免费回收；'
                         '海岛物语自动跳过车厢付费清理与好友清扫。'
                         '关闭后跑商不为清理额外停靠，由海岛物语执行每天最多一次的车厢付费清理与好友清扫。',
+            },
+            'InvestIslandAtCape': {
+                'name': '到达海角城顺便投资海岛',
+                'help': '开启后，跑商停靠海角城且剩余海岛投资次数大于 0 时，顺便前往海岛投资一次；'
+                        '按 分成(上限35%) > 票价(上限2000) > 税率(上限0%) 优先级自动选择最划算的投资卡片（含复合卡）。',
             },
         },
         'zh-TW': {
@@ -82,9 +87,14 @@ GROUPS = {
             'RecycleAtWilderness': {
                 'name': '荒原站順路免費回收垃圾',
                 'help': '開啟後，跑商路線每次途經荒原站都會順路停靠，先免費回收列車垃圾，'
-                        '再前往海島清掃可清掃好友的垃圾（不等待 5 分鐘冷卻），最後再次免費回收；'
+                        '再前往海島先一鍵收取自己的垃圾、再清掃可清掃好友的垃圾（不等待 5 分鐘冷卻），最後再次免費回收；'
                         '海島物語自動跳過車廂付費清理與好友清掃。'
                         '關閉後跑商不為清理額外停靠，由海島物語執行每天最多一次的車廂付費清理與好友清掃。',
+            },
+            'InvestIslandAtCape': {
+                'name': '到達海角城順便投資海島',
+                'help': '開啟後，跑商停靠海角城且剩餘海島投資次數大於 0 時，順便前往海島投資一次；'
+                        '按 分成(上限35%) > 票價(上限2000) > 稅率(上限0%) 優先級自動選擇最划算的投資卡片（含複合卡）。',
             },
         },
         'en-US': {
@@ -97,10 +107,15 @@ GROUPS = {
             'RecycleAtWilderness': {
                 'name': 'Recycle garbage at Wasteland Station on the way',
                 'help': 'When on, every trade leg that passes 荒原站 stops there to recycle train garbage for '
-                        'free, cleans any ready friend islands on Island Diary (without waiting for the '
-                        '5-minute cooldown), and recycles again before leaving; Island Diary skips both the '
-                        'paid train-car cleanup and friend cleaning. When off, trading makes no extra stop '
+                        'free, collects your own island garbage and cleans ready friend islands on Island Diary '
+                        '(without waiting for the 5-minute cooldown), and recycles again before leaving; Island Diary '
+                        'skips both the paid train-car cleanup and friend cleaning. When off, trading makes no extra stop '
                         'and Island Diary handles the daily paid cleanup and friend cleaning.',
+            },
+            'InvestIslandAtCape': {
+                'name': 'Invest in Island at Cape City on the way',
+                'help': 'When on, arriving at Cape City (海角城) during trading visits Island Diary to make one island investment '
+                        'if attempts remain, picking cards by Share (max 35%) > Ticket Price (max 2000) > Tax Rate (max 0%).',
             },
         },
         'ja-JP': {
@@ -112,9 +127,72 @@ GROUPS = {
             'RecycleAtWilderness': {
                 'name': '荒野駅でついでに無料ゴミ回収',
                 'help': 'オンにすると、交易ルートが荒野駅を通過するたびに立ち寄り、列車ゴミの無料回収 → '
-                        '島で清掃可能なフレンドのゴミ清掃（5分クールダウンは待機しない）→ 再度の無料回収を実行し、'
+                        '自分の島のゴミ一括回収＆清掃可能なフレンドのゴミ清掃（5分クールダウンは待機しない）→ 再度の無料回収を実行し、'
                         '島物語は車両の有料清掃とフレンド清掃をスキップします。'
                         'オフにすると交易は追加停車せず、島物語が従来の1日1回の有料清掃とフレンド清掃を行います。',
+            },
+            'InvestIslandAtCape': {
+                'name': 'ケープシティ到着時に島投資を行う',
+                'help': 'オンにすると、交易でケープシティ（海角城）に到着した際、残り投資回数があれば島へ行って1回投資します。'
+                        '分配(上限35%) > チケット価格(上限2000) > 税率(上限0%) の優先度でカードを選択します。',
+            },
+        },
+    },
+    'ResonanceBookMaze': {
+        'zh-CN': {
+            '_info': {
+                'name': '书林迷津设置',
+                'help': '配置限时肉鸽活动「书林迷津」遭遇澄明度不足时的道具恢复策略；不使用或道具不足时自动暂离保存进度并等待体力恢复。',
+            },
+            'UseClarityItem': {
+                'name': '使用道具恢复澄明度',
+                'help': '可选择不使用、仅仙人掌能量棒棒糖(+40)、棒棒糖+跳跳卷(+60)或全部三档道具(+180，绝不消耗桦石)；不足时自动暂离保存进度并按差额排期恢复。',
+                'none': '不使用恢复道具',
+                'lollipop': '仅使用仙人掌能量棒棒糖',
+                'lollipop_gum': '棒棒糖 + 仙人掌跳跳卷',
+                'all': '棒棒糖 + 跳跳卷 + 能量跳糖',
+            },
+        },
+        'zh-TW': {
+            '_info': {
+                'name': '書林迷津設定',
+                'help': '配置限時肉鴿活動「書林迷津」遭遇澄明度不足時的道具恢復策略；不使用或道具不足時自動暫離保存進度並等待體力恢復。',
+            },
+            'UseClarityItem': {
+                'name': '使用道具恢復澄明度',
+                'help': '可選擇不使用、僅仙人掌能量棒棒糖(+40)、棒棒糖+跳跳卷(+60)或全部三檔道具(+180，絕不消耗樺石)；不足時自動暫離保存進度並按差額排期恢復。',
+                'none': '不使用恢復道具',
+                'lollipop': '僅使用仙人掌能量棒棒糖',
+                'lollipop_gum': '棒棒糖 + 仙人掌跳跳卷',
+                'all': '棒棒糖 + 跳跳卷 + 能量跳糖',
+            },
+        },
+        'en-US': {
+            '_info': {
+                'name': 'Book Maze Settings',
+                'help': 'Configure clarity (stamina) item usage when battling in Book Maze; pauses and saves progress if disabled or out of items.',
+            },
+            'UseClarityItem': {
+                'name': 'Use Clarity Recovery Items',
+                'help': 'Choose whether to use Lollipop (+40), Gum (+60), or Candy (+180) without spending Prism; otherwise pause-leave preserving progress and wait for recovery.',
+                'none': 'Do not use items',
+                'lollipop': 'Lollipop only',
+                'lollipop_gum': 'Lollipop + Gum',
+                'all': 'Lollipop + Gum + Candy',
+            },
+        },
+        'ja-JP': {
+            '_info': {
+                'name': '書林迷津設定',
+                'help': '書林迷津で澄明度（スタミナ）が不足した際の回復アイテム使用設定。未使用または不足時は進行状況を保存して一時退出します。',
+            },
+            'UseClarityItem': {
+                'name': 'アイテムで澄明度を回復',
+                'help': '使用しない、キャンディ(+40)、ガム(+60)、全種(+180、樺石は未使用)から選択。不足時は一時退出して回復待ちします。',
+                'none': 'アイテムを使用しない',
+                'lollipop': 'キャンディのみ使用',
+                'lollipop_gum': 'キャンディ + ガム',
+                'all': 'キャンディ + ガム + ジャンプ糖',
             },
         },
     },

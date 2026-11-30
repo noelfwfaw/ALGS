@@ -1,5 +1,7 @@
 """Limited-time roguelike event 书林迷津 for 雷索纳斯."""
 
+import re
+
 import cv2
 import numpy as np
 
@@ -8,9 +10,12 @@ from module.base.timer import Timer
 from module.base.utils import load_image
 from module.exception import GameStuckError
 from module.logger import logger
+from module.ocr.ocr import Ocr
 from module.resonance import assets
+from module.resonance.clarity import handle_clarity_recovery
 from module.resonance.page import page_resonance_activity
 from module.resonance.resonance_ui import ResonanceUI
+from module.resonance.trade_parse import parse_fraction_text
 
 
 OFFSET = (5, 5)
@@ -24,6 +29,9 @@ CARD_3_FIRST_BOX = (160, 260, 320, 460)
 CARD_10_FIRST_BOX = (90, 240, 210, 400)
 LANTERN_FIRST_BOX = (490, 300, 590, 430)
 FALLBACK_NODE_BOX = (600, 220, 680, 300)
+
+ENEMY_CLARITY_OCR = Ocr([], lang='cnocr', threshold=128, alphabet='0123456789/', name='Book maze clarity')
+ENEMY_COST_OCR = Ocr([], lang='cnocr', threshold=128, alphabet='0123456789-', name='Book maze clarity cost')
 
 
 def _box_button(box, name):
@@ -92,6 +100,41 @@ def detect_event_ribbons(image):
     return spans
 
 
+def read_enemy_clarity(image):
+    """Read `(current, capacity)` clarity from enemy detail header, or None."""
+    crop = image[34:64, 1105:1205]
+    gray = crop.max(axis=2)
+    rgb = np.stack((gray, gray, gray), axis=2)
+    up = cv2.resize(rgb, (rgb.shape[1] * 2, rgb.shape[0] * 2), interpolation=cv2.INTER_CUBIC)
+    raw = ENEMY_CLARITY_OCR.ocr([up], direct_ocr=True)
+    text = raw[0] if isinstance(raw, list) and raw else str(raw or '')
+    return parse_fraction_text(text)
+
+
+def read_enemy_clarity_cost(image):
+    """Read battle clarity cost on the enemy start button (`5..100`), or None."""
+    crop = image[610:648, 1140:1205]
+    gray = crop.min(axis=2)
+    rgb = np.stack((gray, gray, gray), axis=2)
+    up = cv2.resize(rgb, (rgb.shape[1] * 2, rgb.shape[0] * 2), interpolation=cv2.INTER_CUBIC)
+    raw = ENEMY_COST_OCR.ocr([up], direct_ocr=True)
+    text = raw[0] if isinstance(raw, list) and raw else str(raw or '')
+    digits = re.findall(r'\d+', text)
+    if not digits:
+        return None
+    val = int(digits[0])
+    return val if 5 <= val <= 100 else None
+
+
+def compute_clarity_wait_minutes(clarity, cost=20, per_point=6, buffer_minutes=2):
+    """Compute minutes until clarity reaches `cost` (`6` min/pt + buffer)."""
+    if clarity is not None:
+        shortfall = max(1, int(cost) - int(clarity[0]))
+    else:
+        shortfall = max(1, int(cost))
+    return shortfall * per_point + buffer_minutes
+
+
 class ResonanceBookMaze(ResonanceUI):
     """Run one daily/available expedition in the limited-time 书林迷津 roguelike."""
 
@@ -108,7 +151,12 @@ class ResonanceBookMaze(ResonanceUI):
             self.ui_goto_main()
             self.config.task_delay(server_update=True)
             return
-        self._run_maze_loop()
+        result = self._run_maze_loop()
+        if isinstance(result, tuple) and result[0] == 'no_clarity':
+            logger.info('书林迷津澄明度不足，已暂离保留进度，%d 分钟后继续', result[1])
+            self.ui_goto_main()
+            self.config.task_delay(minute=result[1])
+            return
         self.ui_goto_main()
         self.config.task_delay(server_update=True)
 
@@ -128,32 +176,48 @@ class ResonanceBookMaze(ResonanceUI):
         return self.appear(assets.BOOK_MAZE_HUB_CHECK, offset=OFFSET)
 
     def _in_maze_page(self):
-        return any(
-            self.appear(btn, offset=(10, 10))
-            for btn in (
-                assets.BOOK_MAZE_START_DOORS,
-                assets.BOOK_MAZE_MAP_BTN,
-                assets.BOOK_MAZE_EVENT_HEADER,
-                assets.BOOK_MAZE_ENEMY_CHECK,
-                assets.BOOK_MAZE_BOOK_SELECT_3,
-                assets.BOOK_MAZE_BOOK_SELECT_10,
-                assets.BOOK_MAZE_LANTERN_COPY,
-                assets.BOOK_MAZE_UPGRADE_CHECK,
-                assets.BOOK_MAZE_SHOP_CHECK,
-                assets.BOOK_MAZE_COMPLETE,
-                assets.BOOK_MAZE_STORY_SKIP,
-                assets.OP_TEAM,
-                assets.OP_PAUSE,
-                assets.OP_WIN,
+        return (
+            any(
+                self.appear(btn, offset=(10, 10))
+                for btn in (
+                    assets.BOOK_MAZE_START_DOORS,
+                    assets.BOOK_MAZE_MAP_BTN,
+                    assets.BOOK_MAZE_EVENT_HEADER,
+                    assets.BOOK_MAZE_ENEMY_CHECK,
+                    assets.BOOK_MAZE_BOOK_SELECT_3,
+                    assets.BOOK_MAZE_BOOK_SELECT_10,
+                    assets.BOOK_MAZE_LANTERN_COPY,
+                    assets.BOOK_MAZE_UPGRADE_CHECK,
+                    assets.BOOK_MAZE_SHOP_CHECK,
+                    assets.BOOK_MAZE_GATE_UNLOCK,
+                    assets.BOOK_MAZE_NEW_LANTERN,
+                    assets.BOOK_MAZE_CLEAR_RECORD,
+                    assets.BOOK_MAZE_LEAVE_CONFIRM,
+                    assets.BOOK_MAZE_NO_AP,
+                    assets.BOOK_MAZE_COMPLETE,
+                    assets.BOOK_MAZE_ABORTED,
+                    assets.BOOK_MAZE_STORY_SKIP,
+                    assets.OP_TEAM,
+                    assets.OP_PAUSE,
+                    assets.OP_WIN,
+                )
             )
+            or self.appear(assets.BOOK_MAZE_TAP_EXIT, offset=(15, 30))
+            or self.appear(assets.BOOK_MAZE_SELECT_CONFIRM, offset=(15, 55))
         )
 
     def _enter_maze_run(self):
-        """Tap 开启奇妙巡游 until entering the maze or seeing 请先购买许可."""
+        """Tap 开启奇妙巡游 (and confirm ticket prompt if shown) until entering the maze or seeing 请先购买许可."""
         retry = Timer(2)
+        confirm_retry = Timer(2)
         for _ in self.loop(timeout=20, skip_first=True):
             if self.appear(assets.BOOK_MAZE_NO_TICKET, offset=OFFSET):
                 return 'no_ticket'
+            if self.appear(assets.BOOK_MAZE_TICKET_CONFIRM, offset=OFFSET):
+                if confirm_retry.reached():
+                    self.device.click(assets.BOOK_MAZE_TICKET_CONFIRM)
+                    confirm_retry.reset()
+                continue
             if self._in_maze_page():
                 return 'entered'
             if self.appear(assets.BOOK_MAZE_HUB_CHECK, offset=OFFSET) and retry.reached():
@@ -218,6 +282,7 @@ class ResonanceBookMaze(ResonanceUI):
             tracker['maze_node_idx'] = 0
             tracker['maze_same_clicks'] = 0
             tracker['upgrade_attempts'] = 0
+            tracker['start_doors_confirm'] = 0
             tracker['action_timer'] = Timer(interval)
         if tracker['action_timer'].reached():
             self.device.click(button)  # alas-lint: allow - callers verify frame via self.appear() before clicking.
@@ -234,11 +299,20 @@ class ResonanceBookMaze(ResonanceUI):
             tracker['completed'] = True
             self._step_click('complete', assets.BOOK_MAZE_COMPLETE, 2.0, tracker)
             return 'handled'
+        if self.appear(assets.BOOK_MAZE_ABORTED, offset=(10, 10)):
+            tracker['completed'] = True
+            self._step_click('aborted', assets.BOOK_MAZE_ABORTED, 2.0, tracker)
+            return 'handled'
         if tracker['completed'] and (
             self.appear(assets.BOOK_MAZE_HUB_CHECK, offset=OFFSET)
             or self.appear(assets.ACTIVITY_LIMITED_TAB, offset=OFFSET)
         ):
             return 'done'
+        if self.appear(assets.BOOK_MAZE_NO_AP, offset=OFFSET):
+            logger.info('书林迷津行动点数不足，立即结算退出')
+            tracker['completed'] = True
+            self._step_click('no_ap', assets.BOOK_MAZE_NO_AP, 2.0, tracker)
+            return 'handled'
         if self.appear(assets.BOOK_MAZE_LEAVE_CONFIRM, offset=OFFSET):
             self._step_click('leave_confirm', assets.BOOK_MAZE_LEAVE_CONFIRM, 2.0, tracker)
             return 'handled'
@@ -269,7 +343,7 @@ class ResonanceBookMaze(ResonanceUI):
             self._step_click('popup_exit', _box_button(BLANK_TAP_BOX, 'BOOK_MAZE_BLANK_TAP'), 1.5, tracker)
             return 'handled'
         if self.appear(assets.BOOK_MAZE_START_DOORS, offset=OFFSET):
-            self._step_click('start_doors', assets.BOOK_MAZE_START_DOORS, 2.0, tracker)
+            self._step_click('start_doors', assets.BOOK_MAZE_START_DOORS, 1.5, tracker)
             return 'handled'
         if self.appear(assets.BOOK_MAZE_SELECT_CONFIRM, offset=(15, 55)):
             self._step_click('select_confirm', assets.BOOK_MAZE_SELECT_CONFIRM, 2.0, tracker)
@@ -283,6 +357,12 @@ class ResonanceBookMaze(ResonanceUI):
                 self._step_click(state_key, _box_button(box, btn_name), 1.5, tracker)
                 return 'handled'
         if self.appear(assets.BOOK_MAZE_ENEMY_CHECK, offset=OFFSET):
+            clarity = read_enemy_clarity(self.device.image)
+            if clarity is not None:
+                tracker['last_clarity'] = clarity
+            cost = read_enemy_clarity_cost(self.device.image)
+            if cost is not None:
+                tracker['last_clarity_cost'] = cost
             self._step_click('enemy', assets.BOOK_MAZE_ENEMY_CHECK, 2.0, tracker)
             return 'handled'
         if self.appear(assets.BOOK_MAZE_UPGRADE_CHECK, offset=OFFSET):
@@ -302,7 +382,52 @@ class ResonanceBookMaze(ResonanceUI):
         if self.appear(assets.BOOK_MAZE_MAP_BTN, offset=OFFSET):
             self._click_maze_board(tracker)
             return 'handled'
+        if tracker['last_state'] == 'start_doors' and self.appear(assets.BOOK_MAZE_BACK, offset=OFFSET):
+            if tracker['start_doors_confirm'] >= 5:
+                raise GameStuckError('Resonance Book Maze did not enter after confirming start door')
+            if self._step_click('start_doors', assets.BOOK_MAZE_START_DOORS, 1.5, tracker):
+                tracker['start_doors_confirm'] += 1
+            return 'handled'
         return 'none'
+
+    def _pause_leave_maze(self):
+        """Back out of battle card/board via `保存进度/暂离` (or settle if AP ran out)."""
+        for _ in self.loop(timeout=25):
+            if (
+                self.appear(assets.BOOK_MAZE_HUB_CHECK, offset=OFFSET)
+                or self.appear(assets.ACTIVITY_LIMITED_TAB, offset=OFFSET)
+            ):
+                return True
+            if self.handle_reward_popup():
+                continue
+            if self.appear(assets.BOOK_MAZE_COMPLETE, offset=(10, 10)):
+                self.appear_then_click(assets.BOOK_MAZE_COMPLETE, offset=(10, 10), interval=2.0)
+                continue
+            if self.appear(assets.BOOK_MAZE_ABORTED, offset=(10, 10)):
+                self.appear_then_click(assets.BOOK_MAZE_ABORTED, offset=(10, 10), interval=2.0)
+                continue
+            if self.appear(assets.BOOK_MAZE_CLEAR_RECORD, offset=OFFSET):
+                self.device.click(_box_button(CLEAR_RECORD_BOX, 'BOOK_MAZE_RECORD_EXIT'))
+                continue
+            if self.appear(assets.BOOK_MAZE_NO_AP, offset=OFFSET):
+                self.appear_then_click(assets.BOOK_MAZE_NO_AP, offset=OFFSET, interval=2.0)
+                continue
+            if self.appear(assets.CLARITY_PROMPT, offset=OFFSET):
+                self.appear_then_click(assets.CLARITY_PROMPT_CANCEL, offset=OFFSET, interval=1.5)
+                continue
+            if self.appear(assets.BOOK_MAZE_PAUSE_LEAVE, offset=OFFSET):
+                self.appear_then_click(assets.BOOK_MAZE_PAUSE_LEAVE, offset=OFFSET, interval=1.5)
+                continue
+            if self.appear(assets.BOOK_MAZE_FORFEIT_CONFIRM, offset=OFFSET):
+                self.appear_then_click(assets.BOOK_MAZE_FORFEIT_CONFIRM, offset=OFFSET, interval=1.5)
+                continue
+            if self.appear(assets.BOOK_MAZE_LEAVE_CONFIRM, offset=OFFSET):
+                self.appear_then_click(assets.BOOK_MAZE_LEAVE_CONFIRM, offset=OFFSET, interval=1.5)
+                continue
+            if self.appear(assets.BOOK_MAZE_BACK, offset=OFFSET):
+                self.appear_then_click(assets.BOOK_MAZE_BACK, offset=OFFSET, interval=2.0)
+                continue
+        raise GameStuckError('Resonance Book Maze did not return to hub on pause-leave')
 
     def _run_maze_loop(self):
         """Drive one complete 书林迷津 run from entrance doors through final completion."""
@@ -310,6 +435,9 @@ class ResonanceBookMaze(ResonanceUI):
             'completed': False,
             'last_state': None,
             'upgrade_attempts': 0,
+            'start_doors_confirm': 0,
+            'last_clarity': None,
+            'last_clarity_cost': 20,
             'event_choice_idx': 0,
             'event_same_clicks': 0,
             'maze_node_idx': 0,
@@ -321,6 +449,21 @@ class ResonanceBookMaze(ResonanceUI):
             'auto_retry': Timer(4),
         }
         for _ in self.loop(timeout=900, skip_first=True):
+            if (
+                self.appear(assets.CLARITY_PROMPT, offset=OFFSET)
+                or self.appear(assets.CLARITY_RECOVERY_CHECK, offset=OFFSET)
+            ):
+                mode = getattr(self.config, 'ResonanceBookMaze_UseClarityItem', 'none')
+                needed = tracker['last_clarity_cost'] or 20
+                if handle_clarity_recovery(self, mode, needed=needed):
+                    tracker['last_state'] = None
+                    tracker['stall'].reset()
+                    tracker['unknown_tap'].reset()
+                    self.device.stuck_record_clear()
+                    continue
+                wait_min = compute_clarity_wait_minutes(tracker['last_clarity'], cost=needed)
+                self._pause_leave_maze()
+                return ('no_clarity', wait_min)
             if self.handle_operation_victory():
                 tracker['last_state'] = 'victory'
                 tracker['stall'].reset()

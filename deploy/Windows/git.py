@@ -4,7 +4,7 @@ import os
 from deploy.Windows.config import DeployConfig
 from deploy.Windows.logger import Progress, logger
 from deploy.Windows.utils import cached_property
-from deploy.git_over_cdn.client import GitOverCdnClient
+from deploy.git_over_cdn.client import GitOverCdnClient, GithubReleaseSource
 
 
 class GitConfigParser(configparser.ConfigParser):
@@ -25,13 +25,13 @@ class GitOverCdnClientWindows(GitOverCdnClient):
         return _
 
     @cached_property
-    def latest_commit(self) -> str:
-        _ = super().latest_commit
+    def latest_info(self):
+        info = super().latest_info
         Progress.GitLatestCommit()
-        return _
+        return info
 
-    def download_pack(self):
-        _ = super().download_pack()
+    def download_pack(self, info):
+        _ = super().download_pack(info)
         Progress.GitDownloadPack()
         return _
 
@@ -114,16 +114,34 @@ class GitManager(DeployConfig):
         self.execute(f'"{self.git}" --no-pager log --no-merges -1')
         Progress.GitShowVersion()
 
-    def git_install(self):
+    @property
+    def goc_client(self):
+        """AlGS pack client, reading the assets of our own GitHub Releases."""
+        client = GitOverCdnClientWindows(
+            folder=self.root_filepath,
+            release=GithubReleaseSource.from_repository(self.Repository),
+            remote='origin',
+            branch=self.Branch,
+            git=self.git,
+        )
+        client.logger = logger
+        return client
+
+    def git_install(self, manual=False):
         logger.hr('Update AlGS', 0)
 
-        if not self.AutoUpdate:
+        if not (self.AutoUpdate or manual):
             logger.info('AutoUpdate is disabled, skip')
             Progress.GitShowVersion()
             return
 
-        # GitOverCdn packs are built from upstream ALAS / StarRailCopilot
-        # commits only. AlGS updates exclusively from its own git remote.
+        # AlGS GitOverCdn packs (dev_tools/build_git_over_cdn.py) are an
+        # optional fast path; any failure falls back to the plain git fetch.
+        if self.GitOverCdn:
+            if self.goc_client.update():
+                return
+            logger.warning('GitOverCdn update failed, falling back to git fetch')
+
         self.git_repository_init(
             repo=self.Repository,
             source='origin',

@@ -34,7 +34,8 @@ class LostswordUI(BattleNav, LobbyHide, EventPassPopup, OfferPopup, SignIn, UI):
     # `ui_get_current_page()` said page_copy_stage on the star panel, and
     # `ui_goto(page_star)` then walked 副本 -> 战斗 -> 星辰 button by button until
     # `GameTooManyClickError`). The 冒险区域 title is the specific one.
-    pages = (page_treasure_quick, page_boss_dialog, page_boss_ticket,
+    pages = (page_maze_start,
+             page_treasure_quick, page_boss_dialog, page_boss_ticket,
              page_mail, page_treasure, page_task, page_shop_dialog, page_shop,
              page_dungeon_dialog, page_dungeon,
              page_lostsword_world_boss_sortie, page_lostsword_world_boss,
@@ -471,8 +472,12 @@ class LostswordUI(BattleNav, LobbyHide, EventPassPopup, OfferPopup, SignIn, UI):
             # False while cooling down, and reading that as "gone" would leave
             # the loop with the popup still on screen.
             if not self.appear(REWARD_POPUP_TITLE, offset=30):  # alas-lint: allow - a "is gone" test
-                return self.wait_until_disappear(
+                gone = self.wait_until_disappear(
                     REWARD_POPUP_TITLE, offset=30, timeout=3, settle=self.SETTLE_FRAMES)
+                if gone:
+                    # Independent reward popups must not accumulate as repeated clicks.
+                    self.device.click_record_remove(button)
+                return gone
 
             if timeout.reached():
                 logger.warning('Reward popup is still on screen')

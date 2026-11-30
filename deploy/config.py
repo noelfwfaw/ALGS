@@ -90,7 +90,7 @@ class ConfigModel:
     Run: Optional[str] = None
 
     # Dynamic
-    GitOverCdn: bool = False
+    GitOverCdn: bool = True
 
 
 class DeployConfig(ConfigModel):
@@ -156,11 +156,6 @@ class DeployConfig(ConfigModel):
         ]:
             self.PypiMirror = 'https://mirrors.aliyun.com/pypi/simple'
             self.config['PypiMirror'] = 'https://mirrors.aliyun.com/pypi/simple'
-
-        # GitOverCdn packs contain upstream ALAS commits only and are not
-        # compatible with AlGS. Keep the flag off unconditionally.
-        # Bypass webui.config.DeployConfig.__setattr__(), don't write it to yaml.
-        super().__setattr__('GitOverCdn', False)
 
     def filepath(self, key):
         """

@@ -5343,6 +5343,18 @@
         "display": "hide"
       }
     },
+    "ResonanceBookMaze": {
+      "UseClarityItem": {
+        "type": "select",
+        "value": "none",
+        "option": [
+          "none",
+          "lollipop",
+          "lollipop_gum",
+          "all"
+        ]
+      }
+    },
     "Storage": {
       "Storage": {
         "type": "storage",
@@ -5747,6 +5759,10 @@
         "value": false
       },
       "RecycleAtWilderness": {
+        "type": "checkbox",
+        "value": false
+      },
+      "InvestIslandAtCape": {
         "type": "checkbox",
         "value": false
       }

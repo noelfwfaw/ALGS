@@ -480,10 +480,43 @@ class ResonanceMapNav(ResonanceUI):
         self.ui_goto_main()
         return False
 
+    def _enter_exchange_from_station(self, attempts=3, timeout=6):
+        """Click 交易所 on the station panel and verify that the hub page opened.
+
+        A tap that lands while the station panel is still fading in is dropped by
+        the game without any visible change. `ui_goto` used to re-click the same
+        button every 5 seconds until the device click guard fired
+        (GameTooManyClickError after six MAP_EXCHANGE taps, 2026-11-30 14:37),
+        which killed the whole scheduler run. Retry a bounded number of times and
+        report the stuck screen instead.
+
+        Pages:
+            in: page_resonance_map_station
+            out: page_resonance_trade_hub
+
+        Args:
+            attempts (int): Maximum MAP_EXCHANGE clicks before giving up.
+            timeout (int): Seconds to wait for the hub page after each click.
+
+        Raises:
+            GameStuckError: The station panel never turned into the exchange hub.
+        """
+        retry = Timer(timeout)
+        clicks = 0
+        for _ in self.loop(skip_first=True, timeout=timeout * attempts + timeout // 2):
+            if self.ui_page_appear(page_resonance_trade_hub, offset=OFFSET):
+                self.ui_current = page_resonance_trade_hub
+                return
+            if clicks < attempts and self.appear(assets.MAP_EXCHANGE, offset=OFFSET) and retry.reached():
+                self.device.click(assets.MAP_EXCHANGE)
+                clicks += 1
+                retry.reset()
+        raise GameStuckError('Resonance exchange hub did not open after %d MAP_EXCHANGE clicks' % clicks)
+
     def open_current_city_exchange(self):
         """Open the current city's exchange hub via world map -> station -> MAP_EXCHANGE."""
         if self.ui_page_appear(page_resonance_map_station, offset=OFFSET):
-            self.ui_ensure(page_resonance_trade_hub, skip_first_screenshot=True)
+            self._enter_exchange_from_station()
             return
 
         self.ui_ensure(page_resonance_world_map, skip_first_screenshot=False)
@@ -510,4 +543,4 @@ class ResonanceMapNav(ResonanceUI):
                 retry.reset()
         else:
             raise GameStuckError('Resonance current city station did not open on map')
-        self.ui_ensure(page_resonance_trade_hub, skip_first_screenshot=True)
+        self._enter_exchange_from_station()

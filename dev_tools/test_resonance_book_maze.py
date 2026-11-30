@@ -5,6 +5,7 @@ from itertools import count
 from unittest.mock import Mock, patch
 
 import numpy as np
+from PIL import Image
 
 from module.base.utils import load_image
 from module.config import server
@@ -84,13 +85,28 @@ class TestResonanceBookMaze(unittest.TestCase):
             (assets.BOOK_MAZE_NEW_LANTERN, (5, 5), {14, 46, 51}),
             (assets.BOOK_MAZE_TAP_EXIT, (15, 30), {11, 21, 27, 34, 40, 49, 50, 55}),
             (assets.BOOK_MAZE_STORY_SKIP, (5, 5), {62, 63}),
+            (assets.BOOK_MAZE_TICKET_CONFIRM, (5, 5), set()),
+            (assets.BOOK_MAZE_FORFEIT_CONFIRM, (5, 5), set()),
+            (assets.BOOK_MAZE_PAUSE_LEAVE, (5, 5), set()),
+            (assets.BOOK_MAZE_NO_AP, (5, 5), set()),
             (assets.BOOK_MAZE_CLEAR_RECORD, (5, 5), {64}),
             (assets.BOOK_MAZE_COMPLETE, (10, 10), {66}),
+            (assets.BOOK_MAZE_ABORTED, (10, 10), set()),
         ]
         for btn, off, owners in expected_hits:
             for idx in range(2, len(imgs)):
                 matched = btn.match(imgs[idx], offset=off)
                 self.assertEqual(matched, idx in owners, f'{btn.name} on #{idx:02d}: expected {idx in owners}')
+
+        ticket_confirm_path = 'screenshots/resonance/book_maze/ticket_confirm.jpg'
+        if os.path.exists(ticket_confirm_path):
+            ticket_img = np.array(
+                Image.open(ticket_confirm_path).convert('RGB').resize((1280, 720), Image.LANCZOS)
+            )
+            self.assertTrue(assets.BOOK_MAZE_TICKET_CONFIRM.match(ticket_img, offset=(5, 5)))
+            self.assertFalse(assets.BOOK_MAZE_NO_TICKET.match(ticket_img, offset=(5, 5)))
+            self.assertFalse(assets.BOOK_MAZE_HUB_CHECK.match(ticket_img, offset=(5, 5)))
+            self.assertFalse(assets.BOOK_MAZE_LEAVE_CONFIRM.match(ticket_img, offset=(5, 5)))
 
         self.assertFalse(is_maze_board_bright(imgs[3]))
         for idx in maze_active_ids:
@@ -127,6 +143,111 @@ class TestResonanceBookMaze(unittest.TestCase):
         self.assertEqual([c[0][0].name for c in t_no_tkt.device.click.call_args_list], ['BOOK_MAZE_HUB_CHECK'])
         t_no_tkt.ui_goto_main.assert_called_once_with()
         t_no_tkt.config.task_delay.assert_called_once_with(server_update=True)
+
+    def test_ticket_confirm_popup_before_entering_maze(self):
+        from module.resonance import assets
+
+        hub = _blank_with(assets.ACTIVITY_LIMITED_TAB, assets.BOOK_MAZE_HUB_CHECK)
+        ticket_confirm = _blank_with(assets.BOOK_MAZE_TICKET_CONFIRM)
+        doors = _blank_with(assets.BOOK_MAZE_START_DOORS, assets.BOOK_MAZE_BACK)
+
+        task = _new_book_maze_task()
+        task.device.image = hub
+        frames = iter([ticket_confirm, ticket_confirm, doors])
+        task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
+        with patch('module.base.timer.time', side_effect=count(100, 1.0)):
+            entry = task._enter_maze_run()
+
+        self.assertEqual(entry, 'entered')
+        self.assertEqual(
+            [c[0][0].name for c in task.device.click.call_args_list],
+            ['BOOK_MAZE_HUB_CHECK', 'BOOK_MAZE_TICKET_CONFIRM'],
+        )
+
+    def test_reenter_maze_recognizes_in_maze_modals_including_gate_unlock(self):
+        from module.resonance import assets
+
+        hub = _blank_with(assets.ACTIVITY_LIMITED_TAB, assets.BOOK_MAZE_HUB_CHECK)
+        no_tkt = _blank_with(assets.ACTIVITY_LIMITED_TAB, assets.BOOK_MAZE_HUB_CHECK, assets.BOOK_MAZE_NO_TICKET)
+        ticket_confirm = _blank_with(assets.BOOK_MAZE_TICKET_CONFIRM)
+        t_check = _new_book_maze_task()
+        t_check.appear = lambda btn, offset=(0, 0), **kw: btn.match(t_check.device.image, offset=offset)
+        for img in (hub, no_tkt, ticket_confirm):
+            t_check.device.image = img
+            self.assertFalse(t_check._in_maze_page())
+
+        error_shot = 'log/error/1796017403743/2026-11-30_13-43-23-644255.png'
+        if os.path.exists(error_shot):
+            t_check.device.image = load_image(error_shot)
+            self.assertTrue(t_check._in_maze_page())
+
+        aborted = _blank_with(assets.BOOK_MAZE_ABORTED)
+        t_check.device.image = aborted
+        self.assertTrue(t_check._in_maze_page())
+
+        for modal in (assets.BOOK_MAZE_GATE_UNLOCK, assets.BOOK_MAZE_TAP_EXIT):
+            with self.subTest(modal=modal.name):
+                task = _new_book_maze_task()
+                task.appear = lambda btn, offset=(0, 0), **kw: btn.match(task.device.image, offset=offset)
+                task.device.image = hub
+                modal_img = _blank_with(modal)
+                frames = iter([modal_img])
+                task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
+                with patch('module.base.timer.time', side_effect=count(100, 1.0)):
+                    self.assertEqual(task._enter_maze_run(), 'entered')
+                self.assertEqual([c[0][0].name for c in task.device.click.call_args_list], ['BOOK_MAZE_HUB_CHECK'])
+
+    def test_no_ap_modal_settles_and_exits_without_spending_prism(self):
+        from module.resonance import assets
+
+        no_ap_path = 'screenshots/resonance/book_maze/no_ap.jpg'
+        if os.path.exists(no_ap_path):
+            no_ap_img = np.array(Image.open(no_ap_path).convert('RGB').resize((1280, 720), Image.LANCZOS))
+            self.assertTrue(assets.BOOK_MAZE_NO_AP.match(no_ap_img, offset=(5, 5)))
+            self.assertFalse(assets.BOOK_MAZE_PAUSE_LEAVE.match(no_ap_img, offset=(5, 5)))
+
+        aborted_path = 'screenshots/resonance/book_maze/aborted.jpg'
+        if os.path.exists(aborted_path):
+            aborted_img = np.array(Image.open(aborted_path).convert('RGB').resize((1280, 720), Image.LANCZOS))
+            self.assertTrue(assets.BOOK_MAZE_ABORTED.match(aborted_img, offset=(10, 10)))
+            self.assertFalse(assets.BOOK_MAZE_COMPLETE.match(aborted_img, offset=(10, 10)))
+
+        hub = _blank_with(assets.ACTIVITY_LIMITED_TAB, assets.BOOK_MAZE_HUB_CHECK)
+        no_ap = _blank_with(assets.BOOK_MAZE_NO_AP, assets.BOOK_MAZE_TAP_EXIT)
+        record = _blank_with(assets.BOOK_MAZE_CLEAR_RECORD)
+        aborted = _blank_with(assets.BOOK_MAZE_ABORTED)
+
+        task = _new_book_maze_task()
+        task.device.image = no_ap
+        frames = iter([record, aborted, hub])
+        task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
+        with patch('module.base.timer.time', side_effect=count(100, 2.5)):
+            task._run_maze_loop()
+
+        self.assertEqual(
+            [c[0][0].name for c in task.device.click.call_args_list],
+            ['BOOK_MAZE_NO_AP', 'BOOK_MAZE_RECORD_EXIT', 'BOOK_MAZE_ABORTED'],
+        )
+
+    def test_start_doors_clicks_same_door_again_after_selection(self):
+        from module.resonance import assets
+
+        doors = _blank_with(assets.BOOK_MAZE_START_DOORS, assets.BOOK_MAZE_BACK)
+        doors_selected = _blank_with(assets.BOOK_MAZE_BACK)
+        complete = _blank_with(assets.BOOK_MAZE_COMPLETE)
+        hub = _blank_with(assets.BOOK_MAZE_HUB_CHECK)
+
+        task = _new_book_maze_task()
+        task.device.image = doors
+        frames = iter([doors_selected, complete, hub])
+        task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
+        with patch('module.base.timer.time', side_effect=count(100, 1.0)):
+            task._run_maze_loop()
+
+        self.assertEqual(
+            [c[0][0].name for c in task.device.click.call_args_list],
+            ['BOOK_MAZE_START_DOORS', 'BOOK_MAZE_START_DOORS', 'BOOK_MAZE_COMPLETE'],
+        )
 
     def test_full_maze_state_machine_flow(self):
         from module.resonance import assets
@@ -242,6 +363,72 @@ class TestResonanceBookMaze(unittest.TestCase):
         tpl = read_file('config/template.json')
         self.assertIn('ResonanceBookMaze', tpl)
         self.assertEqual(deep_get(tpl, 'ResonanceBookMaze.Scheduler.ServerUpdate'), '05:00, 18:00')
+        self.assertEqual(deep_get(tpl, 'ResonanceBookMaze.ResonanceBookMaze.UseClarityItem'), 'none')
+        self.assertEqual(deep_get(tpl, 'ResonanceTrade.ResonanceTrade.InvestIslandAtCape'), False)
 
         zh = read_file('module/config/i18n/zh-CN.json')
         self.assertEqual(deep_get(zh, 'Task.ResonanceBookMaze.name'), '琐呐书林迷津')
+        self.assertIn('UseClarityItem', deep_get(zh, 'ResonanceBookMaze') or {})
+        self.assertIn('InvestIslandAtCape', deep_get(zh, 'ResonanceTrade') or {})
+
+    def test_book_maze_clarity_recovery_and_pause_leave_scheduling(self):
+        from module.resonance import assets
+        from module.resonance.book_maze import compute_clarity_wait_minutes, read_enemy_clarity
+
+        for path, btn in (
+            ('screenshots/resonance/book_maze/forfeit_battle.jpg', assets.BOOK_MAZE_FORFEIT_CONFIRM),
+            ('screenshots/resonance/book_maze/leave_maze.jpg', assets.BOOK_MAZE_PAUSE_LEAVE),
+            ('screenshots/resonance/book_maze/clarity_popup.jpg', assets.CLARITY_PROMPT),
+        ):
+            if os.path.exists(path):
+                img = np.array(Image.open(path).convert('RGB').resize((1280, 720), Image.LANCZOS))
+                self.assertTrue(btn.match(img, offset=(5, 5)), msg=path)
+
+        enemy_path = 'screenshots/resonance/book_maze/enemy_clarity_low.jpg'
+        if os.path.exists(enemy_path):
+            enemy_img = np.array(Image.open(enemy_path).convert('RGB').resize((1280, 720), Image.LANCZOS))
+            clarity = read_enemy_clarity(enemy_img)
+            self.assertEqual(clarity, (3, 358))
+            self.assertEqual(compute_clarity_wait_minutes(clarity, cost=20), 104)
+
+        hub = _blank_with(assets.ACTIVITY_LIMITED_TAB, assets.BOOK_MAZE_HUB_CHECK)
+        enemy = _blank_with(assets.BOOK_MAZE_ENEMY_CHECK, assets.BOOK_MAZE_BACK)
+        prompt = _blank_with(assets.CLARITY_PROMPT, assets.CLARITY_PROMPT_CANCEL, assets.CLARITY_PROMPT_CONFIRM)
+        forfeit = _blank_with(assets.BOOK_MAZE_FORFEIT_CONFIRM)
+        board = _blank_with(assets.BOOK_MAZE_MAP_BTN, assets.BOOK_MAZE_BACK)
+        pause_leave = _blank_with(assets.BOOK_MAZE_PAUSE_LEAVE)
+
+        # Case 1: UseClarityItem='none' -> cancel prompt -> forfeit battle -> back -> pause-leave -> task_delay(minute=104)
+        t_none = _new_book_maze_task()
+        t_none.config.ResonanceBookMaze_UseClarityItem = 'none'
+        t_none.device.image = hub
+        seq_none = iter([enemy, prompt, prompt, forfeit, board, pause_leave, hub])
+        t_none.device.screenshot.side_effect = lambda: setattr(t_none.device, 'image', next(seq_none))
+        with patch('module.resonance.book_maze.read_enemy_clarity', return_value=(3, 358)), \
+                patch('module.resonance.book_maze.read_enemy_clarity_cost', return_value=20), \
+                patch('module.base.timer.time', side_effect=count(100, 1.5)):
+            t_none.run()
+        self.assertEqual(
+            [c[0][0].name for c in t_none.device.click.call_args_list],
+            [
+                'BOOK_MAZE_HUB_CHECK', 'BOOK_MAZE_ENEMY_CHECK', 'CLARITY_PROMPT_CANCEL',
+                'BOOK_MAZE_FORFEIT_CONFIRM', 'BOOK_MAZE_BACK', 'BOOK_MAZE_PAUSE_LEAVE',
+            ],
+        )
+        t_none.ui_goto_main.assert_called_once_with()
+        t_none.config.task_delay.assert_called_once_with(minute=104)
+
+        # Case 2: UseClarityItem='lollipop' -> refill succeeds -> continues to completion
+        complete = _blank_with(assets.BOOK_MAZE_COMPLETE)
+        t_use = _new_book_maze_task()
+        t_use.config.ResonanceBookMaze_UseClarityItem = 'lollipop'
+        t_use.device.image = hub
+        seq_use = iter([enemy, prompt, complete, hub])
+        t_use.device.screenshot.side_effect = lambda: setattr(t_use.device, 'image', next(seq_use))
+        with patch('module.resonance.book_maze.read_enemy_clarity', return_value=(3, 358)), \
+                patch('module.resonance.book_maze.read_enemy_clarity_cost', return_value=20), \
+                patch('module.resonance.book_maze.handle_clarity_recovery', return_value=True) as m_rec, \
+                patch('module.base.timer.time', side_effect=count(200, 2.5)):
+            t_use.run()
+        m_rec.assert_called_once_with(t_use, 'lollipop', needed=20)
+        t_use.config.task_delay.assert_called_once_with(server_update=True)

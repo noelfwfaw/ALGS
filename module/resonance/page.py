@@ -8,8 +8,9 @@ currently is.
 from module.resonance.assets import (
     ACTIVITY_ENTRY, ACTIVITY_LIMITED_TAB, BENTO_CHECK, CITY_CHECK, CREW_ROSTER_CHECK, DAILY_CHECK, DAILY_ENTRY,
     DAILY_HOME, DISPATCH_CHECK, EXCHANGE_HQ_TAB, EXCHANGE_HUB, FATIGUE_BENTO_ENTRY, FATIGUE_MODAL_CHECK,
-    FATIGUE_REST_AREA_ENTRY, GARBAGE_CHECK, INVEST_CHECK, ISLAND_BEACH_CHECK, ISLAND_FRIEND_CHECK, ISLAND_HUB_CHECK,
-    ISLAND_HUB_ENTER, ISLAND_HUB_PROMO, ISLAND_INCOME_ENTRY, ISLAND_PROMO_CHECK, ISLAND_REVENUE_CHECK,
+    FATIGUE_REST_AREA_ENTRY, GARBAGE_CHECK, INVEST_CHECK, ISLAND_BEACH_CHECK, ISLAND_FRIEND_CHECK,
+    ISLAND_GARBAGE_OVERVIEW_CHECK, ISLAND_HUB_CHECK, ISLAND_HUB_ENTER, ISLAND_HUB_PROMO, ISLAND_INCOME_ENTRY,
+    ISLAND_INVEST_TAB_CHECK, ISLAND_PROMO_CHECK, ISLAND_REVENUE_CHECK,
     LOCAL_SHOP_CHECK, LOCAL_SHOP_REST_ENTRY, MAIL_CHECK, MAIN_CHECK, MAIN_CREW_ENTRY, MAIN_START_ENGINE,
     MAIN_TERMINAL, MAIN_TRAIN_PREP, MAIN_VISIT_CITY, MAP_EXCHANGE, MAP_FATIGUE_PLUS, MAP_ZOOM_PLUS, OP_BACK,
     OP_DETAIL, OP_HUB, OP_TAB, OP_TEAM, PASS_ENTRY, PASS_REWARDS_SELECTED, PASS_TASKS_SELECTED, PREP_CHECK,
@@ -55,8 +56,9 @@ page_resonance_garbage = Page(GARBAGE_CHECK)
 page_resonance_island_hub = Page(ISLAND_HUB_CHECK)
 page_resonance_island_promo = Page(ISLAND_PROMO_CHECK)
 page_resonance_island_beach = Page(ISLAND_BEACH_CHECK)
-page_resonance_island_revenue = Page(ISLAND_REVENUE_CHECK)
+page_resonance_island_revenue = Page((ISLAND_REVENUE_CHECK, ISLAND_INVEST_TAB_CHECK))
 page_resonance_island_friend = Page(ISLAND_FRIEND_CHECK)
+page_resonance_island_garbage = Page(ISLAND_GARBAGE_OVERVIEW_CHECK)
 
 page_main.link(DAILY_ENTRY, page_daily)
 page_main.link(MAIN_TERMINAL, page_resonance_terminal)
@@ -137,3 +139,4 @@ page_resonance_island_beach.link(ISLAND_INCOME_ENTRY, page_resonance_island_reve
 page_resonance_island_revenue.link(OP_BACK, page_resonance_island_beach)
 page_resonance_island_revenue.link(DAILY_HOME, page_main)
 page_resonance_island_friend.link(OP_BACK, page_resonance_island_beach)
+page_resonance_island_garbage.link(OP_BACK, page_resonance_island_beach)

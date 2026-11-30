@@ -61,7 +61,9 @@ from module.lostsword.assets import (ACTIVITY_TITLE,
                                      MENU_BTN_LOBBY,
                                      MENU_BTN_MAIL,
                                      MAZE_BTN_AUTO,
+                                     MAZE_START_CHECK,
                                      MAZE_DONE,
+                                     MAZE_TITLE,
                                      MENU_BTN_TASK,
                                      PASS_BTN,
                                      PASS_TITLE,
@@ -241,9 +243,13 @@ page_character_detail = Page(CHAR_BTN_AFFECTION)
 page_affection = Page([AFFECTION_BTN_TALK, AFFECTION_BTN_DONE])
 # A running conversation: the continue arrow at the bottom right.
 page_talk = Page(AFFECTION_TAP)
-# The maze map, opened from the last card of the battle page. Its 「自动进行」
-# button is drawn whether or not a run is left today (the panel it raises tells).
-page_maze = Page([MAZE_BTN_AUTO, MAZE_DONE])
+# The boss sortie page keeps 「迷宫N层」 above the party list. Its right-side
+# title is a stable check that does not include the changing floor number.
+page_maze_start = Page(MAZE_START_CHECK)
+# The maze map, opened from the last card of the battle page. The static 「迷宫」
+# title excludes the floor number, which changes as the run advances; the two
+# bottom buttons remain fallbacks for older map layouts.
+page_maze = Page([MAZE_TITLE, MAZE_BTN_AUTO, MAZE_DONE])
 # The round table panel, opened from the menu grid. Its 「升级」 button is drawn
 # whether or not the resources are enough (the colour tells, read separately),
 # and it covers the menu behind it.
@@ -316,6 +322,7 @@ page_avalon_sortie.link(button=ARENA_BTN_CLOSE, destination=page_avalon_status)
 page_copy_stage.link(button=ARENA_BTN_CLOSE, destination=page_battle)
 page_dungeon.link(button=ARENA_BTN_CLOSE, destination=page_battle)
 page_dungeon_dialog.link(button=DUNGEON_DIALOG_CLOSE, destination=page_dungeon)
+page_maze_start.link(button=ARENA_BTN_CLOSE, destination=page_maze)
 page_maze.link(button=ARENA_BTN_CLOSE, destination=page_battle)
 # All three cards lead to the same versus page: which one is fought is decided
 # by the task, not by the page graph.

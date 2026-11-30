@@ -1607,7 +1607,11 @@ class AlasGUI(Frame):
         put_scope("updater_info")
 
         def update_table():
-            if not updater.updater_available(log=False):
+            if updater.install_mode() != 'git':
+                version = updater.installed_version()
+                if version:
+                    with use_scope("updater_info", clear=True):
+                        put_text("AlGS %s" % version)
                 return
             with use_scope("updater_info", clear=True):
                 local_commit = updater.get_commit(short_sha1=True)
@@ -1748,6 +1752,14 @@ class AlasGUI(Frame):
                 )
             elif state == "unavailable":
                 put_text(t("Gui.Update.NoGitRepo"), scope="updater_state")
+            elif state == "manual":
+                # i18n keys are generated from fill_i18n_*.py and are out of
+                # this change's scope; keep the broken-chain hint explicit.
+                put_text(
+                    "增量更新链中断，请手动下载最新 Release 覆盖安装"
+                    "（保留 config/ 与 toolkit/）。",
+                    scope="updater_state",
+                )
             else:
                 put_text(
                     "Something went wrong, please contact develops",

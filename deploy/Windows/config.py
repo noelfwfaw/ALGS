@@ -79,7 +79,7 @@ class ConfigModel:
     NoSandbox: bool = True
 
     # Dynamic
-    GitOverCdn: bool = False
+    GitOverCdn: bool = True
 
 
 class DeployConfig(ConfigModel):
@@ -136,10 +136,6 @@ class DeployConfig(ConfigModel):
             # Bypass DeployConfig.__setattr__(), don't write in the middle of read()
             super().__setattr__('Repository', ALGS_REPOSITORY)
             self.config['Repository'] = ALGS_REPOSITORY
-
-        # CDN packs are upstream ALAS / StarRailCopilot only, never AlGS.
-        # Bypass __setattr__(), don't write this into deploy.yaml.
-        super().__setattr__('GitOverCdn', False)
 
     def filepath(self, path):
         """

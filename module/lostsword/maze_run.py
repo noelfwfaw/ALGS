@@ -2,24 +2,29 @@
 
 The map plays itself: no battle screen, no click, the floors go up while the
 camera pans (measured: 1 层 to 16 层 in about fifteen seconds). What is left is
-the waiting - and the three ways the game interrupts itself:
+the waiting - and the ways the game interrupts itself:
 
 - a story scene, which a tap in the middle advances;
 - 「女神的祝福」, a choice of three cards, answered by picking a 增益型 one;
+- a current question/event node, which has to be entered before the run resumes;
 - the last room, which the auto run does not enter - see `maze_fight_boss`.
 
-A run is over when the map stops moving: two frames of a running maze always
-differ, a finished one is the same image.
+A stopped map is not necessarily the end: overlays and the current node are
+handled first, and the King is tried only when no current node is visible.
 """
 
 import numpy as np
 
 from module.base.timer import Timer
 from module.logger import logger
-from module.lostsword.assets import (AFFECTION_TAP, BOSS_VICTORY,
+from module.lostsword.assets import (AFFECTION_TAP, ARENA_DEFEAT,
+                                     ARENA_VICTORY, BOSS_VICTORY,
                                      MAZE_AUTO_TITLE, MAZE_BTN_AUTO,
-                                     REWARD_POPUP_TITLE)
-from module.lostsword.page import page_battle, page_main
+                                     MAZE_BTN_START,
+                                     REWARD_POPUP_TITLE,
+                                     TEMPLATE_MAZE_CURRENT_NODE)
+from module.lostsword.page import (BOSS_RESULT_TAP, page_battle, page_main,
+                                   page_maze)
 from module.lostsword.utils import match, read_text
 
 # Every few rooms the game stops at 「女神的祝福」: three cards and a 「选择」
@@ -41,16 +46,17 @@ MAZE_TALK_REGION = (1150, 600, 1280, 720)
 # stops in front of it (measured: the run went to floor 50 of 50) and pressing
 # the King node asks 「是否移动?」, then the sortie page starts the fight.
 MAZE_BOSS_NODE = (1064, 384)
-# Tapping the boss room raises 「感受到怪物的气息。是否移动?」 with a checkbox that
-# stops the question from coming back for the rest of the session; a tap on the
-# node then moves straight on and the sortie page comes up without the dialog.
-MAZE_MOVE_CHECKBOX = (488, 432)
-MAZE_MOVE_CONFIRM = (640, 520)
-MAZE_MOVE_ASK_AREA = (520, 300, 780, 375)
-# The boss room opens the usual sortie page: 「出发」 bottom right (measured
-# 2026-11-04, the button spans (886, 643) - (1197, 687)).
-MAZE_BOSS_START = (996, 664)
-MAZE_SORTIE_AREA = (900, 640, 1180, 690)
+# Tapping a question node or the boss room raises 「感受到怪物的气息。是否移动?」
+# with a checkbox that stops the question from coming back for the rest of the
+# session; a tap on the node then moves straight on and the sortie page comes up
+# without the dialog. Measured on 2026-11-30 (1280x720): the confirm button spans
+# (503, 494) - (776, 540), the checkbox (480, 417) - (505, 442). The ask area is
+# the second line only - OCR reads a two-line crop as noise.
+MAZE_MOVE_CHECKBOX = (492, 430)
+MAZE_MOVE_CONFIRM = (640, 517)
+MAZE_MOVE_ASK_AREA = (520, 336, 780, 372)
+# The boss room opens the usual sortie page. Its file-backed 「出发」 button
+# is identified by MAZE_BTN_START instead of an OCR-only coordinate guess.
 # The 「自动进行迷宫」 panel: its own 「自动进行」 button sits in the middle of
 # the bottom bar. Measured 2026-11-04 on V1.610.1: the panel sits higher than
 # before, the old (640, 600) landed under the button and only dismissed it.
@@ -59,6 +65,10 @@ MAZE_PANEL_POINT = (640, 538)
 # differ (the camera pans), a finished one is the same image.
 MAZE_STILL_FRAMES = 3
 MAZE_STILL_DIFF = 1.0
+# A stopped map may be waiting at a current node. Retry only within one
+# stationary window; movement resets the budget for the next node.
+MAZE_CURRENT_NODE_TRIES = 3
+MAZE_CURRENT_NODE_SIMILARITY = 0.85
 # Its result page: 「VICTORY」 over the loot, 「点击屏幕」 at the bottom.
 MAZE_VICTORY_REGION = (0, 0, 1280, 300)
 # When the boss room is down the map shows 「完成」 over the head of the maze: the
@@ -77,6 +87,21 @@ class MazeAutoRun:
     (`MazePriority`) and `tap_point()` / `handle_reward_popup()` (`LostswordUI`).
     """
 
+    def maze_btn_auto_appear(self):
+        """
+        Whether the map shows the 「自动进行」 button.
+
+        The button is not always there: a map whose run is already going (or
+        whose week is spent) has no button in the corner, and pressing its
+        coordinates lands on empty grass. Measured 2026-11-30 16:42 on a real
+        50 层 map: the button scored 0.277542 in its own corner.
+
+        Returns:
+            bool: If the button is there.
+        """
+        return match(self.device.image, MAZE_BTN_AUTO,
+                     (100, 600, 320, 700)) > 0.85
+
     def maze_auto_start(self, timeout=12):
         """
         Press 「自动进行」 and confirm the panel it raises.
@@ -86,6 +111,16 @@ class MazeAutoRun:
         when it cannot. The press is repeated until the panel shows - pressing
         it twice is harmless, it only raises the same panel.
 
+        The button itself is checked before every press. It is missing on a map
+        whose run is already going (50 层 map, measured 2026-11-30 16:42: the
+        button scored 0.277542 and its coordinates are empty ground), and
+        tapping there did nothing for the whole window, which used to read as
+        "no run today" and postponed the weekly task by three hours. A window
+        that never sees the button therefore counts as a running map and
+        returns True, so the caller waits for the run instead. A button that
+        showed but never raised the panel is still a spent run and returns
+        False.
+
         Pages:
             in: page_maze
             out: page_maze
@@ -94,11 +129,13 @@ class MazeAutoRun:
             timeout (int, float): Seconds to wait for the panel.
 
         Returns:
-            bool: If a run was started.
+            bool: True if a run was started, or was already running; False if
+                the button was there but the panel never came.
         """
         x1, y1, x2, y2 = MAZE_BTN_AUTO.button
         button = ((x1 + x2) // 2, (y1 + y2) // 2)
 
+        seen = False
         retry = Timer(2, count=2).start()
         for _ in self.loop(timeout=timeout):
             # The tap is repeated on an interval instead of trusted to the first
@@ -107,10 +144,18 @@ class MazeAutoRun:
             self.device.stuck_record_clear()
             if self.maze_panel_appear():
                 break
+            if not self.maze_btn_auto_appear():
+                # Empty ground: there is no button to press, the run is on.
+                continue
+            seen = True
             if retry.reached():
                 retry.reset()
                 self.tap_point(*button)
         else:
+            if not seen:
+                logger.info('The auto run button is not on the map, '
+                            'the run is already going, continue it')
+                return True
             logger.info('The auto run panel did not show, nothing to start')
             return False
 
@@ -203,15 +248,36 @@ class MazeAutoRun:
         """
         return '完成' in read_text(self.device.image, MAZE_DONE_AREA)
 
+    def maze_sortie_appear(self):
+        """Whether the boss sortie page shows its 「出发」 button."""
+        return self.appear(MAZE_BTN_START, offset=30)
+
+    def maze_battle_result(self):
+        """Return victory/defeat when a known result page is on screen."""
+        for button, outcome in ((BOSS_VICTORY, 'victory'),
+                                (ARENA_VICTORY, 'victory'),
+                                (ARENA_DEFEAT, 'defeat')):
+            if match(self.device.image, button, MAZE_VICTORY_REGION) > 0.85:
+                return outcome
+        return None
+
     def maze_victory_appear(self):
+        """Whether a victory result page of the last room is on screen."""
+        return self.maze_battle_result() == 'victory'
+
+    def maze_map_or_lobby_appear(self):
         """
-        Whether the result page of the last room is on screen.
+        Whether the map or the lobby is back after a result.
+
+        The map is asked as its page (`page_maze`), not as the two bottom
+        buttons alone: a 50 层 map whose run is spent shows neither
+        「自动进行」 nor 「完成」, only the 「迷宫N层」 title, and the wait after
+        a result sat there for the whole 240 s (2026-11-30).
 
         Returns:
-            bool: If 「VICTORY」 is there.
+            bool: If the map or the lobby is on screen.
         """
-        return match(self.device.image, BOSS_VICTORY,
-                     MAZE_VICTORY_REGION) > 0.85
+        return self.ui_page_appear(page_maze) or self.ui_page_appear(page_main)
 
     def maze_talk_appear(self):
         """
@@ -222,23 +288,31 @@ class MazeAutoRun:
         """
         return match(self.device.image, AFFECTION_TAP, MAZE_TALK_REGION) > 0.85
 
+    def maze_current_node(self):
+        """
+        Find the current question/event node on a stopped maze map.
+
+        Returns:
+            Button | None: The matched node, if it is visible.
+        """
+        similarity, button = TEMPLATE_MAZE_CURRENT_NODE.match_result(
+            self.device.image)
+        if similarity < MAZE_CURRENT_NODE_SIMILARITY:
+            return None
+        return button
+
     def maze_fight_boss(self, timeout=240):
         """
         Fight the last room of the maze.
 
-        Called when the map has stopped moving in front of the Minotauros King
-        (the run reached floor 50 of 50 that way, 2026-11-04). The King node
-        asks 「是否移动?」, its 确认 moves the party in, the sortie page starts
-        the fight; the old party-check presses ahead of the node are gone, the
-        node works alone. Every step waits for its own screen instead of
-        trusting a press - the map's idle animation alone exceeds the "screen
-        moved" threshold, which let a stale chain "succeed" against nothing.
-        The fight cannot be skipped, so the victory page is waited for here:
-        the generic wait loop would read the static loading screen as "the run
-        is over".
+        The King node asks 「是否移动?」, its 确认 moves the party in, and the
+        sortie page starts the fight. Every step waits for its own screen. The
+        result page is tapped until it leaves, then the map controls or lobby
+        must return before the outcome is accepted.
 
         Returns:
-            bool: If the fight was fought and its result page answered.
+            bool: True only for a confirmed victory; False on defeat or when the
+                result and return to the map/lobby cannot be confirmed.
         """
         logger.hr('Start the last room', level=2)
         # Press the King node until the move dialog asks or the sortie page is
@@ -249,10 +323,10 @@ class MazeAutoRun:
         while 1:
             self.device.stuck_record_clear()
             self.device.screenshot()
+            if self.maze_sortie_appear():
+                break
             if '是否移动' in read_text(self.device.image, MAZE_MOVE_ASK_AREA):
                 asked = True
-                break
-            if '出发' in read_text(self.device.image, MAZE_SORTIE_AREA):
                 break
             if retry.reached():
                 retry.reset()
@@ -272,7 +346,7 @@ class MazeAutoRun:
         while 1:
             self.device.stuck_record_clear()
             self.device.screenshot()
-            if '出发' in read_text(self.device.image, MAZE_SORTIE_AREA):
+            if self.maze_sortie_appear():
                 break
             if asked and '是否移动' in read_text(self.device.image, MAZE_MOVE_ASK_AREA):
                 # The confirm was eaten, the dialog is still there.
@@ -280,22 +354,45 @@ class MazeAutoRun:
             if timer.reached():
                 logger.warning('The sortie page did not come up')
                 return False
-        self.tap_point(*MAZE_BOSS_START)
-        logger.info('The last room is running')
 
-        timer = Timer(timeout).start()
-        while 1:
+        self.tap_asset(MAZE_BTN_START)
+        outcome = None
+        start_retry = Timer(3).reset()
+        result_retry = Timer(2)
+        for _ in self.loop(timeout=timeout):
             self.device.stuck_record_clear()
-            self.device.screenshot()
-            if self.maze_victory_appear():
-                logger.info('The last room is won')
-                self.tap_point(*MAZE_VICTORY_TAP)
-                return True
-            if self.maze_finished() or self.maze_on_map():
-                return True
-            if timer.reached():
-                logger.warning('The boss fight did not finish in time')
-                return False
+            result = self.maze_battle_result()
+            if result is not None:
+                outcome = result
+                if result_retry.reached():
+                    result_retry.reset()
+                    self.tap_asset(BOSS_RESULT_TAP)
+                continue
+
+            if outcome is not None:
+                if self.reward_appear():
+                    self.handle_reward_popup()
+                    continue
+                if self.maze_sortie_appear():
+                    continue
+                if self.maze_map_or_lobby_appear():
+                    if outcome == 'victory':
+                        logger.info('The last room is won')
+                        return True
+                    logger.info('The last room is lost')
+                    return False
+                continue
+
+            if self.maze_sortie_appear():
+                if start_retry.reached():
+                    start_retry.reset()
+                    self.tap_asset(MAZE_BTN_START)
+                continue
+            if asked and '是否移动' in read_text(self.device.image, MAZE_MOVE_ASK_AREA):
+                self.tap_point(*MAZE_MOVE_CONFIRM)
+        else:
+            logger.warning('The boss fight did not finish in time')
+            return False
 
     def maze_choice_appear(self):
         """
@@ -398,13 +495,19 @@ class MazeAutoRun:
         """
         Answer whatever the auto run stopped on, if anything.
 
-        The game interrupts itself in three ways and each one freezes the map
+        The game interrupts itself in several ways and each one freezes the map
         exactly like the end of a run does, so they have to be answered before a
-        still frame is read as "the run is over".
+        still frame is read as "the run is over". The move dialog comes first: it
+        covers the map after a node is pressed and its 「确认」 is all that is
+        needed - the checkbox is left alone, its checked state is unknown.
 
         Returns:
             bool: True if something was pressed, so the caller reads a new frame.
         """
+        if '是否移动' in read_text(self.device.image, MAZE_MOVE_ASK_AREA):
+            logger.info('The maze asks to move, confirm it')
+            self.tap_point(*MAZE_MOVE_CONFIRM)
+            return True
         if self.maze_panel_appear():
             logger.info('The panel is back, confirm it again')
             self.tap_point(*MAZE_PANEL_POINT)
@@ -426,9 +529,9 @@ class MazeAutoRun:
         """
         Wait until the auto run stops moving, then answer whatever stopped it.
 
-        The map pans while the run goes on and freezes the moment it ends, so a
-        run of identical frames is the end; the boss chain owns the fight once
-        the map stops in front of the King (see `maze_fight_boss`).
+        The map pans while the run goes on, but it also freezes for overlays,
+        choices and the current node. Those are answered first; only a stopped
+        map without a current node enters the King chain (`maze_fight_boss`).
 
         Args:
             timeout (int, float): Seconds, a safety net only.
@@ -441,12 +544,19 @@ class MazeAutoRun:
         still = 0
         previous = None
         boss_tried = False
+        current_tried = 0
         choice_gave_up = False
 
         for _ in self.loop():
             # A map panning in front of a live scene reads as a frozen game to
             # the stuck detector.
             self.device.stuck_record_clear()
+            # First, before any `continue`: the overlay, choice and node
+            # branches all restart the loop, so a check at the end of the body
+            # is skipped exactly when a screen answers every frame (2026-11-30).
+            if timeout.reached():
+                logger.warning('The auto run did not stop in time')
+                return False
             image = np.array(self.device.image).astype(np.int16)
 
             # End - 「完成」 over the head of the maze: the last room is down and
@@ -459,6 +569,7 @@ class MazeAutoRun:
             if self.maze_answer_overlay():
                 previous = None
                 still = 0
+                current_tried = 0
                 continue
 
             # A screen that does not answer is dropped after three tries instead
@@ -469,6 +580,7 @@ class MazeAutoRun:
                     choice_gave_up = True
                 previous = None
                 still = 0
+                current_tried = 0
                 continue
 
             if previous is not None:
@@ -477,23 +589,30 @@ class MazeAutoRun:
                     still += 1
                 else:
                     still = 0
+                    current_tried = 0
             previous = image
 
-            # End - the map also freezes when it stops in front of the last
-            # room, which the auto run does not enter by itself. One attempt is
-            # enough: a press chain that does not move on the first try means the
-            # run really is over.
+            # A stopped map can wait at the current question/event node. Enter
+            # it and let the normal overlay/choice/reward handling continue the
+            # run. The King is only the fallback when no current node is there.
             if still >= MAZE_STILL_FRAMES:
+                current = self.maze_current_node()
+                if current is not None:
+                    if current_tried < MAZE_CURRENT_NODE_TRIES:
+                        current_tried += 1
+                        logger.info('Enter the current maze node')
+                        self.tap_asset(current)
+                        still = 0
+                        continue
+                    logger.warning('The current maze node does not answer, give up')
+                    return False
                 if not boss_tried:
                     boss_tried = True
                     if self.maze_fight_boss():
                         previous = None
                         still = 0
                         continue
+                    return False
                 logger.info('The map has stopped, the run is over')
                 return True
-
-            if timeout.reached():
-                logger.warning('The auto run did not stop in time')
-                return False
 

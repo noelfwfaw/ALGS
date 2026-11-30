@@ -9,7 +9,7 @@ from module.exception import GameStuckError
 from module.logger import logger
 from module.ocr.ocr import Ocr
 from module.resonance import assets
-from module.resonance.map_nav import ResonanceMapNav
+from module.resonance.map_nav import ResonanceMapNav, canonical_city_name
 from module.resonance.page import page_resonance_city, page_resonance_trade_buy, page_resonance_trade_hub, page_resonance_trade_sell
 from module.resonance.shop import normalize_name
 from module.resonance.trade_parse import (
@@ -30,6 +30,8 @@ MODE_MAX_DOT = (827, 93, 851, 117)
 CARGO_AREA = (1085, 386, 1252, 414)
 SELL_TOTAL_AREA = (1140, 570, 1255, 600)
 SELL_SUMMARY_AREA = (1100, 534, 1255, 600)
+GRONRU_CITY_EXCHANGE = Button(area=(620, 437, 668, 485), color=(0, 0, 0),  # alas-lint: allow - fixed city-map click point, never matched
+                              button=(620, 437, 668, 485), name='GRONRU_CITY_EXCHANGE')
 
 FATIGUE_OCR = Ocr((940, 16, 1040, 48), lang='cnocr', threshold=128, alphabet='0123456789/', name='Trade fatigue')
 CARGO_OCR = Ocr([], lang='cnocr', threshold=128, alphabet='0123456789/+-', name='Trade cargo')
@@ -93,7 +95,11 @@ class ResonanceTrade(ResonanceMapNav):
         raw = CARGO_OCR.ocr([rgb], direct_ocr=True)
         if isinstance(raw, list):
             raw = raw[0] if raw else ''
-        return parse_cargo_text(raw)
+        known_max = getattr(self, '_last_max_cargo', None)
+        cargo = parse_cargo_text(raw, known_max=known_max)
+        if cargo is not None and cargo[2] > 0:
+            self._last_max_cargo = cargo[2]
+        return cargo
 
     def cargo_remaining(self):
         """Return remaining cargo slots, or None if cargo OCR failed."""
@@ -163,7 +169,28 @@ class ResonanceTrade(ResonanceMapNav):
         if current in (page_resonance_trade_hub, page_resonance_trade_buy, page_resonance_trade_sell):
             self.ui_ensure(target_page, skip_first_screenshot=True)
             return
-        if current is page_resonance_city:
+
+        resolved_city = canonical_city_name(city_name)
+        if not resolved_city:
+            get_current_city = getattr(self, 'get_current_city', None)
+            if get_current_city is not None:
+                resolved_city = canonical_city_name(get_current_city())
+
+        if resolved_city == '贡露城':
+            self.ui_ensure(page_resonance_city, skip_first_screenshot=True)
+            retry = Timer(2)
+            for _ in self.loop(skip_first=True, timeout=15):
+                if self.ui_page_appear(page_resonance_trade_hub, offset=OFFSET):
+                    self.ui_current = page_resonance_trade_hub
+                    break
+                if self.appear(assets.CITY_CHECK, offset=OFFSET) and retry.reached():
+                    self.device.click(GRONRU_CITY_EXCHANGE)
+                    retry.reset()
+            else:
+                raise GameStuckError('Resonance Gronru city exchange marker did not open the exchange hub')
+        elif resolved_city:
+            self.open_current_city_exchange()
+        elif current is page_resonance_city:
             self.open_city_exchange(city_name=city_name)
         else:
             self.open_current_city_exchange()

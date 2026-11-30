@@ -2117,6 +2117,20 @@
       "help": "ResonanceIsland.FriendClean.help"
     }
   },
+  "ResonanceBookMaze": {
+    "_info": {
+      "name": "Book Maze Settings",
+      "help": "Configure clarity (stamina) item usage when battling in Book Maze; pauses and saves progress if disabled or out of items."
+    },
+    "UseClarityItem": {
+      "name": "Use Clarity Recovery Items",
+      "help": "Choose whether to use Lollipop (+40), Gum (+60), or Candy (+180) without spending Prism; otherwise pause-leave preserving progress and wait for recovery.",
+      "none": "Do not use items",
+      "lollipop": "Lollipop only",
+      "lollipop_gum": "Lollipop + Gum",
+      "all": "Lollipop + Gum + Candy"
+    }
+  },
   "ResonanceDispatch": {
     "_info": {
       "name": "ResonanceDispatch._info.name",
@@ -2325,7 +2339,11 @@
     },
     "RecycleAtWilderness": {
       "name": "Recycle garbage at Wasteland Station on the way",
-      "help": "When on, every trade leg that passes 荒原站 stops there to recycle train garbage for free, cleans any ready friend islands on Island Diary (without waiting for the 5-minute cooldown), and recycles again before leaving; Island Diary skips both the paid train-car cleanup and friend cleaning. When off, trading makes no extra stop and Island Diary handles the daily paid cleanup and friend cleaning."
+      "help": "When on, every trade leg that passes 荒原站 stops there to recycle train garbage for free, collects your own island garbage and cleans ready friend islands on Island Diary (without waiting for the 5-minute cooldown), and recycles again before leaving; Island Diary skips both the paid train-car cleanup and friend cleaning. When off, trading makes no extra stop and Island Diary handles the daily paid cleanup and friend cleaning."
+    },
+    "InvestIslandAtCape": {
+      "name": "Invest in Island at Cape City on the way",
+      "help": "When on, arriving at Cape City (海角城) during trading visits Island Diary to make one island investment if attempts remain, picking cards by Share (max 35%) > Ticket Price (max 2000) > Tax Rate (max 0%)."
     }
   },
   "Storage": {

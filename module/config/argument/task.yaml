@@ -283,6 +283,7 @@ Resonance:
       - ResonanceIsland
     ResonanceBookMaze:
       - Scheduler
+      - ResonanceBookMaze
     ResonancePass:
       - Scheduler
     ResonanceShop:

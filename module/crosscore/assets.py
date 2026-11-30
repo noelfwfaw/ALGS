@@ -234,6 +234,7 @@ EXERCISE_TECH_ITEM = Button(area={'crosscore': (1155, 435, 1275, 515)}, color={'
 EXERCISE_OPPONENT_1 = Button(area={'crosscore': (340, 115, 1010, 255)}, color={'crosscore': (0, 0, 0)}, button={'crosscore': (340, 115, 1010, 255)}, name='EXERCISE_OPPONENT_1')
 EXERCISE_ITEM_1 = Button(area={'crosscore': (15, 135, 225, 390)}, color={'crosscore': (0, 0, 0)}, button={'crosscore': (15, 135, 225, 390)}, name='EXERCISE_ITEM_1')
 EXERCISE_RESULT_CLICK = Button(area={'crosscore': (560, 650, 720, 710)}, color={'crosscore': (0, 0, 0)}, button={'crosscore': (560, 650, 720, 710)}, name='EXERCISE_RESULT_CLICK')
+EXERCISE_BUY_CLOSE = Button(area={'crosscore': (1012, 134, 1038, 160)}, color={'crosscore': (0, 0, 0)}, button={'crosscore': (1012, 134, 1038, 160)}, name='EXERCISE_BUY_CLOSE')
 
 # 模拟次数用尽时点对手行弹出的「模拟次数购买」对话框标题（绝对不能点黄色购买按钮）。
 EXERCISE_NO_ATTEMPT = Button(area={'crosscore': (217, 179, 379, 207)}, color={'crosscore': (112, 113, 117)}, button={'crosscore': (217, 179, 379, 207)}, file={'crosscore': './assets/crosscore/crosscore/EXERCISE_NO_ATTEMPT.png'}, name='EXERCISE_NO_ATTEMPT')

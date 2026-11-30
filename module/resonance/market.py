@@ -37,11 +37,13 @@ MARKET_BASE_BUY_V = 100
 MARKET_BASE_SELL_V = 100
 MARKET_GOOD_BUY_V = 80
 MARKET_GOOD_SELL_V = 120
-# Multi-city cycles average independent city swings across 2-3 legs (~1/sqrt(3) of ±20%),
-# so 89/111 aligns smart_cycle's 15/25/40 thresholds with single-leg auto mode.
-SMART_CYCLE_GOOD_BUY_V = 89
-SMART_CYCLE_GOOD_SELL_V = 111
+# Keep the same 80/120 full-scale benchmark across single-leg and smart_cycle modes.
+SMART_CYCLE_GOOD_BUY_V = MARKET_GOOD_BUY_V
+SMART_CYCLE_GOOD_SELL_V = MARKET_GOOD_SELL_V
 MARKET_OVERFLOW_FATIGUE = 60
+FATIGUE_RECOVERY_MINUTES_PER_POINT = 6
+MARKET_OFFLINE_OVERFLOW_BUFFER = 10
+FATIGUE_SNAPSHOT_MAX_AGE_SECONDS = 48 * 3600
 
 MARKET_STATUS_PATH = os.path.join('config', 'state', 'resonance_market_status.json')
 PROFILE_CACHE_PATH = os.path.join('config', 'state', 'resonance_profile.json')
@@ -163,7 +165,7 @@ def _smart_cycle_best_score(price_table, player_config, data, book_weight, max_b
 def evaluate_market_quality(
     prices, player_config, sort_by, data, manual_cities=None, route_mode='auto', smart_state=None, reserve_books=0,
 ):
-    """Evaluate config-normalized market index in 0..100+ (0=100% parity, 100=80/120 for auto/manual or 89/111 for smart_cycle)."""
+    """Evaluate config-normalized market index in 0..100+ (0=100% parity, 100=80/120 across all modes)."""
     base_prices = build_scaled_prices(data, prices, MARKET_BASE_BUY_V, MARKET_BASE_SELL_V)
 
     if route_mode == 'smart_cycle':
@@ -232,11 +234,7 @@ def load_market_status(config_name, path=MARKET_STATUS_PATH):
     return record if isinstance(record, dict) else None
 
 
-def save_market_status(config_name, record, path=MARKET_STATUS_PATH):
-    """Atomically persist latest market check record under `config_name`."""
-    key = str(config_name or 'default')
-    payload = _read_json_dict(path)
-    payload[key] = dict(record)
+def _write_market_status_payload(payload, path=MARKET_STATUS_PATH):
     folder = os.path.dirname(path)
     if folder:
         os.makedirs(folder, exist_ok=True)
@@ -244,6 +242,79 @@ def save_market_status(config_name, record, path=MARKET_STATUS_PATH):
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
     os.replace(tmp, path)
+
+
+def save_market_status(config_name, record, path=MARKET_STATUS_PATH):
+    """Atomically persist latest market check record under `config_name`."""
+    key = str(config_name or 'default')
+    payload = _read_json_dict(path)
+    prev = payload.get(key)
+    entry = dict(record)
+    if entry.get('source') == 'task' and entry.get('fatigue') is not None:
+        entry['fatigue_snapshot'] = int(entry['fatigue'])
+        entry['fatigue_recorded_at'] = entry.get('updated_at') or datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    elif isinstance(prev, dict):
+        if 'fatigue_snapshot' in prev and 'fatigue_recorded_at' in prev:
+            entry['fatigue_snapshot'] = prev['fatigue_snapshot']
+            entry['fatigue_recorded_at'] = prev['fatigue_recorded_at']
+    payload[key] = entry
+    _write_market_status_payload(payload, path=path)
+
+
+def record_live_fatigue(config_name, cur_fatigue, path=MARKET_STATUS_PATH, now=None):
+    """Persist live in-game fatigue snapshot without touching market evaluation fields."""
+    if cur_fatigue is None:
+        return
+    key = str(config_name or 'default')
+    payload = _read_json_dict(path)
+    entry = dict(payload.get(key)) if isinstance(payload.get(key), dict) else {}
+    current = now if now is not None else datetime.now()
+    entry['fatigue'] = int(cur_fatigue)
+    entry['fatigue_snapshot'] = int(cur_fatigue)
+    entry['fatigue_recorded_at'] = current.strftime('%Y-%m-%d %H:%M:%S')
+    payload[key] = entry
+    _write_market_status_payload(payload, path=path)
+
+
+def clear_fatigue_snapshot(config_name, path=MARKET_STATUS_PATH):
+    """Invalidate persisted fatigue snapshot after items/drinks reduce fatigue."""
+    key = str(config_name or 'default')
+    payload = _read_json_dict(path)
+    prev = payload.get(key)
+    if not isinstance(prev, dict):
+        return
+    if 'fatigue_snapshot' not in prev and 'fatigue_recorded_at' not in prev:
+        return
+    entry = dict(prev)
+    entry.pop('fatigue_snapshot', None)
+    entry.pop('fatigue_recorded_at', None)
+    payload[key] = entry
+    _write_market_status_payload(payload, path=path)
+
+
+def estimate_offline_fatigue(config_name, path=MARKET_STATUS_PATH, now=None):
+    """Estimate current used fatigue from the latest in-game snapshot (6 min recovery per point)."""
+    record = load_market_status(config_name, path=path)
+    if not record:
+        return None
+    snap = record.get('fatigue_snapshot')
+    ts_str = record.get('fatigue_recorded_at')
+    if snap is None or not ts_str:
+        if record.get('source') == 'task' and record.get('fatigue') is not None and record.get('updated_at'):
+            snap = record['fatigue']
+            ts_str = record['updated_at']
+        else:
+            return None
+    try:
+        recorded_at = datetime.strptime(str(ts_str), '%Y-%m-%d %H:%M:%S')
+    except (TypeError, ValueError):
+        return None
+    current = now if now is not None else datetime.now()
+    elapsed_sec = (current - recorded_at).total_seconds()
+    if elapsed_sec < -60 or elapsed_sec > FATIGUE_SNAPSHOT_MAX_AGE_SECONDS:
+        return None
+    recovered = max(0, int(elapsed_sec // (FATIGUE_RECOVERY_MINUTES_PER_POINT * 60)))
+    return max(0, int(snap) - recovered)
 
 
 def update_market_planned_leg(config_name, planned_leg, cycle_detail=None, route=None, path=MARKET_STATUS_PATH):
@@ -391,12 +462,24 @@ def precheck_resonance_market(config, profile_path=PROFILE_CACHE_PATH, status_pa
     """
     if not resonance_market_wait_required(config):
         return None
-    if bool(getattr(config, 'ResonanceTrade_MarketOverflowProtect', True)):
-        # Fatigue is only readable with the game running, so the in-game gate may
-        # still let a low market through to avoid an overflow. Never defer offline.
-        logger.info('防疲劳溢出保护已开启，跳过离线行情预检，交给实时疲劳门控')
-        return None
+    overflow_protect = bool(getattr(config, 'ResonanceTrade_MarketOverflowProtect', True))
+    est_fatigue = None
+    if overflow_protect:
+        est_fatigue = estimate_offline_fatigue(config.config_name, path=status_path)
+        if est_fatigue is None:
+            logger.info('防疲劳溢出保护已开启且无近期疲劳快照，交由实时疲劳门控')
+            return None
+        safe_gate = MARKET_OVERFLOW_FATIGUE + MARKET_OFFLINE_OVERFLOW_BUFFER
+        if est_fatigue <= safe_gate:
+            logger.info(
+                '防疲劳溢出保护：离线推算疲劳 %d <= %d，启动游戏核实实时疲劳',
+                est_fatigue, safe_gate,
+            )
+            return None
     wait_minutes = max(5, int(getattr(config, 'ResonanceTrade_MarketWaitMinutes', 30) or 30))
+    if overflow_protect and est_fatigue is not None:
+        max_safe_wait = max(5, (est_fatigue - MARKET_OVERFLOW_FATIGUE) * FATIGUE_RECOVERY_MINUTES_PER_POINT)
+        wait_minutes = min(wait_minutes, max_safe_wait)
     next_check = (datetime.now() + timedelta(minutes=wait_minutes)).replace(microsecond=0)
     profile = _read_json_dict(profile_path)
     if not profile.get('prestige'):
@@ -434,10 +517,10 @@ def precheck_resonance_market(config, profile_path=PROFILE_CACHE_PATH, status_pa
 
     threshold = MARKET_FILTER_THRESHOLDS[trade_cfg['MarketFilter']]
     if mq['index'] >= threshold:
-        record = build_market_status_record(mq, 'pass', trade_cfg['MarketFilter'], source='scheduler')
+        record = build_market_status_record(mq, 'pass', trade_cfg['MarketFilter'], fatigue=est_fatigue, source='scheduler')
     else:
         record = build_market_status_record(
-            mq, 'wait', trade_cfg['MarketFilter'],
+            mq, 'wait', trade_cfg['MarketFilter'], fatigue=est_fatigue,
             next_check=next_check.strftime('%Y-%m-%d %H:%M:%S'), source='scheduler',
         )
     save_market_status(config.config_name, record, path=status_path)

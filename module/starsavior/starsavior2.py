@@ -3723,17 +3723,37 @@ class Starsavior2(JourneySpeed, TrainFail, RescuerScan, StarsaviorUI):
         for attempt in range(1, 5):
             # 弹窗还在淡入时点框会点空（00:04 那轮 537ms 抢跑），先等画面静止
             self.wait_until_still((0, 300, 1280, 720), timeout=3, threshold=3.0)
+            if self.dismiss_game_error() or self.dismiss_notice():
+                logger.info('重置：点掉掉线/异常弹窗，等加载回标题页')
+                break
+            if self.appear(E_1_1, offset=CHAIN_OFFSET):
+                logger.info('重置完成，回到标题页')
+                return True
+            if attempt > 1 and not self.reset_input_ready(self.device.image):
+                logger.info('重置：输入弹窗已经关了，等加载回标题页')
+                break
+
             self.tap_at(640, 401, '点输入框')
             self.wait_reset_overlay()
             self.type_text(RESET_WORD)
             # 回读只为了在日志里留下框里到底是什么：读准了就提前收，
             # 读不准就等满 3 秒再拿最后一帧。
             seen = ''
+            interrupted = False
             for _ in self.loop(timeout=3):
                 self.device.stuck_record_clear()
+                if self.dismiss_game_error() or self.dismiss_notice():
+                    logger.info('重置：点掉掉线/异常弹窗，等加载回标题页')
+                    interrupted = True
+                    break
+                if self.appear(E_1_1, offset=CHAIN_OFFSET):
+                    logger.info('重置完成，回到标题页')
+                    return True
                 seen = read_reset_input(self.device.image)
                 if self.reset_word_ok(seen):
                     break
+            if interrupted:
+                break
             if not seen:
                 logger.warning('重置：第 %d 次字没进框（框里一片空），重输' % attempt)
                 continue
@@ -3749,13 +3769,20 @@ class Starsavior2(JourneySpeed, TrainFail, RescuerScan, StarsaviorUI):
             #   弹窗还杵着、框里已经空了。所以「弹窗还在」就是这次没过。
             for _ in self.loop(timeout=10):
                 self.device.stuck_record_clear()
-                # 回到标题页的同一帧可能先弹「与服务器联机中断。」，点掉再判
-                if self.dismiss_notice():
-                    continue
+                # 回到标题页前可能先弹「与服务器联机中断。」，点掉后直接转去等标题页
+                if self.dismiss_game_error() or self.dismiss_notice():
+                    logger.info('重置：点掉掉线/异常弹窗，等加载回标题页')
+                    interrupted = True
+                    break
                 if self.appear(E_1_1, offset=CHAIN_OFFSET):
                     logger.info('重置完成，回到标题页')
                     return True
+            if interrupted:
+                break
             self.device.screenshot()
+            if self.dismiss_game_error() or self.dismiss_notice():
+                logger.info('重置：点掉掉线/异常弹窗，等加载回标题页')
+                break
             if not self.reset_input_ready(self.device.image):
                 logger.info('重置：输入弹窗已经关了，等加载回标题页')
                 break
@@ -3768,7 +3795,7 @@ class Starsavior2(JourneySpeed, TrainFail, RescuerScan, StarsaviorUI):
         for _ in self.loop(timeout=120):
             self.device.stuck_record_clear()
             # 加载完到标题页的这一刻最容易弹「与服务器联机中断。」
-            if self.dismiss_notice():
+            if self.dismiss_game_error() or self.dismiss_notice():
                 continue
             if self.appear(E_1_1, offset=CHAIN_OFFSET):
                 logger.info('重置完成，回到标题页')
@@ -3778,18 +3805,21 @@ class Starsavior2(JourneySpeed, TrainFail, RescuerScan, StarsaviorUI):
 
     @staticmethod
     def reset_input_ready(image):
-        """输入确认语的弹窗出来没有：看那块**深灰输入框**。
+        """输入确认语的弹窗出来没有：白底弹窗顶部 + 中间深灰输入框同时成立。
 
-        `E_200_1` (566,380,676,415) 是纯色（std 3.7），拿模板当判据对任何
-        暗画面都成立；`RESET_DIALOG` 的 OCR 在这屏读成乱码「扒羹立讹|」
-        （真机 00:59 连读 10 秒）。直接量亮度最稳：
-            输入弹窗  mean 68.3 / dark<150 占 1.000
-            警告弹窗  mean 245.5 / dark<150 占 0.000
+        只查 (566..676, 380..415) 深灰输入框的话，确认关闭弹窗后的深色背景 /
+        加载黑屏也会被误判成弹窗还在（2026-11-30 11:21 实测 10 秒未切屏后
+        把黑底当成输入弹窗继续重输，进而撞上掉线「通知」弹窗）。同时要求
+        白底弹窗标题区 (600..920, 230..262) 为亮白色 (>80%)：
+            输入弹窗  hdr=1.000, box_dark=1.000 -> True
+            掉线弹窗  hdr=1.000, box_dark=0.000 -> False
+            深色底/黑屏 hdr=0.000, box_dark=1.000 -> False
         """
         if image is None:
             return False
-        a = np.asarray(image[380:415, 566:676], dtype=np.int32)
-        return float((a.mean(axis=2) < 150).mean()) > 0.80
+        box = np.asarray(image[380:415, 566:676], dtype=np.int32)
+        hdr = np.asarray(image[230:262, 600:920], dtype=np.int32)
+        return float((box.mean(axis=2) < 150).mean()) > 0.80 and float((hdr.mean(axis=2) > 180).mean()) > 0.80
 
     @staticmethod
     def task_claim_ready(image):
@@ -4461,6 +4491,8 @@ class Starsavior2(JourneySpeed, TrainFail, RescuerScan, StarsaviorUI):
 
         for _ in self.loop(timeout=12):
             self.device.screenshot()
+            if self.dismiss_game_error() or self.dismiss_notice():
+                continue
             if at_hall():
                 logger.info('重置：已经在主界面')
                 break

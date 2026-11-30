@@ -45,6 +45,12 @@ class TestResonanceCaravan(unittest.TestCase):
         profit_patcher = patch('module.resonance.caravan.record_trade_profit')
         self.mock_record_trade_profit = profit_patcher.start()
         self.addCleanup(profit_patcher.stop)
+        live_fatigue_patcher = patch('module.resonance.caravan.record_live_fatigue')
+        self.mock_record_live_fatigue = live_fatigue_patcher.start()
+        self.addCleanup(live_fatigue_patcher.stop)
+        clear_fatigue_patcher = patch('module.resonance.caravan.clear_fatigue_snapshot')
+        self.mock_clear_fatigue_snapshot = clear_fatigue_patcher.start()
+        self.addCleanup(clear_fatigue_patcher.stop)
 
     def test_plan_next_leg_reposition_uses_zero_restock(self):
         from module.resonance.caravan import build_player_config, plan_next_leg

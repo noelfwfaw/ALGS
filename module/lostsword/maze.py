@@ -14,10 +14,11 @@ fifteen seconds). What is left to do is to wait until the map stops moving.
 
 from module.base.timer import Timer
 from module.logger import logger
-from module.lostsword.assets import ARENA_BTN_CLOSE, MAZE_BTN_AUTO, MAZE_CARD
+from module.lostsword.assets import ARENA_BTN_CLOSE, MAZE_BTN_AUTO, MAZE_CARD, MAZE_TITLE
 from module.lostsword.lostsword_ui import LostswordUI, page_battle
 from module.lostsword.maze_priority import MazePriority
 from module.lostsword.maze_run import MazeAutoRun
+from module.lostsword.utils import match
 
 
 class LostswordMaze(MazeAutoRun, MazePriority, LostswordUI):
@@ -166,11 +167,19 @@ class LostswordMaze(MazeAutoRun, MazePriority, LostswordUI):
         """
         Whether the maze map is on screen.
 
+        Two positive checks on purpose: the map always shows the 「迷宫N层」
+        title, while the 「自动进行」 button is gone once the week is spent - and
+        the auto button alone was also the reason the entry failed on a real
+        50 层 map (measured 2026-11-30 16:42: the button scored 0.28 on a map
+        that was plainly open, and `maze_enter()` pressed the card twice).
+
         Returns:
-            bool: If the 「自动进行」 button is in its corner.
+            bool: If the map title or the 「自动进行」 button is in its corner.
         """
-        return match(self.device.image, MAZE_BTN_AUTO,
-                     (100, 600, 320, 700)) > 0.85
+        image = self.device.image
+        if match(image, MAZE_TITLE, (563, 25, 656, 77)) > 0.85:
+            return True
+        return match(image, MAZE_BTN_AUTO, (100, 600, 320, 700)) > 0.85
 
     def maze_exit(self, timeout=15):
         """

@@ -1,4 +1,5 @@
 from deploy.config import DeployConfig
+from deploy.git_over_cdn.client import GitOverCdnClient, GithubReleaseSource
 from deploy.logger import logger
 from deploy.utils import *
 
@@ -67,16 +68,35 @@ class GitManager(DeployConfig):
         logger.hr('Show Version', 1)
         self.execute(f'"{self.git}" --no-pager log --no-merges -1')
 
-    def git_install(self):
+    @property
+    def goc_client(self):
+        """AlGS pack client, reading the assets of our own GitHub Releases."""
+        client = GitOverCdnClient(
+            folder=self.root_filepath,
+            release=GithubReleaseSource.from_repository(self.Repository),
+            remote='origin',
+            branch=self.Branch,
+            git=self.git,
+        )
+        client.logger = logger
+        return client
+
+    def git_install(self, manual=False):
         logger.hr('Update AlGS', 0)
 
-        if not self.AutoUpdate:
+        if not (self.AutoUpdate or manual):
             logger.info('AutoUpdate is disabled, skip')
             return
 
-        # GitOverCdn packs contain upstream ALAS commits only. AlGS always
-        # updates from its own git remote, and DeployConfig.config_redirect()
-        # forces GitOverCdn to False, so there is no CDN branch here.
+        # AlGS GitOverCdn packs (dev_tools/build_git_over_cdn.py) carry only
+        # the git objects added since the previous tag. A release without a
+        # pack fails here and falls back to the plain git fetch below, so it
+        # can never block an update.
+        if self.GitOverCdn:
+            if self.goc_client.update():
+                return
+            logger.warning('GitOverCdn update failed, falling back to git fetch')
+
         self.git_repository_init(
             repo=self.Repository,
             source='origin',

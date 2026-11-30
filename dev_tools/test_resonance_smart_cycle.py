@@ -263,16 +263,16 @@ class TestResonanceSmartCycle(unittest.TestCase):
         }
         good = {
             '甲货': {
-                'buy': {'甲城': {'price': 890, 'variation': SMART_CYCLE_GOOD_BUY_V}},
-                'sell': {'乙城': {'price': 3330, 'variation': SMART_CYCLE_GOOD_SELL_V}},
+                'buy': {'甲城': {'price': 800, 'variation': SMART_CYCLE_GOOD_BUY_V}},
+                'sell': {'乙城': {'price': 3600, 'variation': SMART_CYCLE_GOOD_SELL_V}},
             },
             '乙货': {
-                'buy': {'乙城': {'price': 890, 'variation': SMART_CYCLE_GOOD_BUY_V}},
-                'sell': {'丙城': {'price': 3330, 'variation': SMART_CYCLE_GOOD_SELL_V}},
+                'buy': {'乙城': {'price': 800, 'variation': SMART_CYCLE_GOOD_BUY_V}},
+                'sell': {'丙城': {'price': 3600, 'variation': SMART_CYCLE_GOOD_SELL_V}},
             },
             '丙货': {
-                'buy': {'丙城': {'price': 890, 'variation': SMART_CYCLE_GOOD_BUY_V}},
-                'sell': {'甲城': {'price': 3108, 'variation': SMART_CYCLE_GOOD_SELL_V}},
+                'buy': {'丙城': {'price': 800, 'variation': SMART_CYCLE_GOOD_BUY_V}},
+                'sell': {'甲城': {'price': 3360, 'variation': SMART_CYCLE_GOOD_SELL_V}},
             },
         }
         one_leg_boom = {

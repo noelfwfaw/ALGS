@@ -93,7 +93,7 @@ AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)
 | 星辰轮回 | 三个冒险区域各挑战一次，周常 |
 | 世界领主 | 按阶段连续挑战世界领主，直至战败、结算关闭或通关全部 5 个阶段，周常 |
 | 副本扫荡 | 扫荡金币、经验书、属性石的每日免费次数 |
-| 迷宫 | 自动推进，处理途中剧情、祝福与最终 BOSS，周常 |
+| 迷宫 | 自动推进 50 层地图：处理移动确认弹窗、当前节点与途中剧情/祝福，到 Boss 出战页自动开战并识别胜负，周常 |
 | 活动 | 新活动自动开荒，完成后扫荡已通关关卡 |
 | 竞技场 | 消耗票券完成竞技场并领取赛季任务奖励 |
 | 圆桌升级 | 消耗金币与经验书提升骑士团等级 |
@@ -155,7 +155,7 @@ AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)
 | 交错通行证 | 通行证（勘探指南）：每日 / 每周 / 本期任务逐行领取，再点「全部领取」领等级奖励 |
 | 交错每日探索 | 选一个探索子项，只扫它的最高已解锁层（遇未通关且有前层时回退可扫荡层，未开放关卡跳过），扫荡消耗全部体力 |
 | 交错芯片分解 | 进仓库芯片页按配置星级批量分解芯片（从 1 星依次勾选至目标星级） |
-| 交错模拟军演 | 固定打对手列表第一个，打满或次数用尽后停手；结算后去军演商店，从左上第一件开始买，不买星币与技术点 |
+| 交错模拟军演 | 固定打对手列表第一个，打满或次数用尽后停手；结算后去军演商店，从左上第一件开始买，不买星币与技术点；勋章不足时关闭购买弹窗并结束兑换，不再空转 |
 | 交错周本（碎星虚影） | 自动进入碎星虚影战棋打满每周「本周报酬微晶」上限，打满后按倒计时排至下周重置；**暂时对「诺斯虚影」和「尼克罗虚影」未完美适配，建议打「戈里刻虚影」** |
 | 交错基地 | 领取基地素材；每次运行把所有设施的驻员换到另一队；扫自己与好友的订单库，买得起就交付构建订单，资源不足时先合成黑匣、压电石英与熔融石英 |
 | 交错跳过剧情（工具） | 不参与排期的独立工具：持续监测画面并自动点「跳过」与确认弹窗 |
@@ -193,8 +193,8 @@ AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)
 | 琐呐每日活跃领取 | 领取已完成任务的活跃度，再领取上排已解锁的礼盒 |
 | 琐呐行动汇总 | 按游戏剩余奖励次数打「利刃围剿」「全境特供」「私贩追缴」三类关卡，开战后开启自动战斗。次数按本周期已用次数累计，中途手动打过也不会多打 |
 | 琐呐全域整备 | 进入「构析勘探」按配置勾选紫 / 彩 / 白 / 红树并开启自动讨伐至体力不足或无目标，随后领取「本周奖励」进度里程碑 |
-| 琐呐海岛物语 | 默认先按日清理列车车厢垃圾，再执行海岛宣传、沙滩排球、收取今日收益及好友治安和清扫。开启跑商的荒原站回收后，海岛跳过车厢付费清理 |
-| 琐呐书林迷津 | 限时活动「书林迷津」自动消耗门票推进迷宫、选灯与领奖，默认关闭 |
+| 琐呐海岛物语 | 默认先按日清理列车车厢垃圾、收取自己海岛的垃圾，再执行海岛宣传、沙滩排球、收取今日收益及好友治安和清扫；跑商到达海角城时可按 `InvestIslandAtCape` 顺手投资一次。开启跑商的荒原站回收后，海岛跳过车厢付费清理 |
+| 琐呐书林迷津 | 限时活动「书林迷津」自动消耗门票推进迷宫、选灯、战斗与领奖；`UseClarityItem` 可按配置使用棒棒糖/口香糖补澄明度，不足时暂离保留进度并按恢复时间排期，遇到放弃或行动点耗尽会结算退出，默认关闭 |
 | 琐呐通行证领取 | 领取各本「环游手册」的每日任务、每周任务与已解锁的等级奖励。面板里有两本手册时逐本切换领取 |
 | 琐呐总部商店 | 逐件买到金币商品的可购上限。`Include` 留空＝买全部金币商品，`Exclude` 优先级更高 |
 | 琐呐赴命商店 | 只兑换过滤器中的道具，每种按单笔可兑上限兑换；默认兑换「进货采买书」「追加注资申请书」 |
@@ -271,13 +271,13 @@ AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)
 
 ## 🔄 安装与更新
 
-- ❗**新机器请下载 Release 里的完整包** `AlGS-vX.Y.Z-full.zip`（约 270 MB，内含 `toolkit/`：固定的 Python 3.7.6、adb 和全部依赖）。解压后进入 `AlGS` 文件夹，双击 `start_algs.bat` 就能启动 WebUI，不用另装 Python，也不用联网装依赖。GitHub 的 `Source code (zip)` **只有代码**、不含 `toolkit/` 和 `.git/`。
+- ❗**新机器请下载 Release 里的完整包** `AlGS-vX.Y.Z-full.zip`（约 270 MB，内含 `toolkit/`：固定的 Python 3.7.6、adb 和全部依赖）。解压后进入 `AlGS` 文件夹，双击 `start_algs.bat` 就能启动 WebUI，不用另装 Python，也不用联网装依赖。包内根目录的 `.algs-version` 记录版本号，供内置增量更新使用；GitHub 的 `Source code (zip)` **只有代码**、不含 `toolkit/`、`.git/` 和这个标记。
 - 只下了 `Source code (zip)` 也能用：第一次双击 `start_algs.bat` 时，脚本会自动从最新 Release 下载 `toolkit.zip`（约 190 MB，只下一次）并解压；`curl.exe` / `tar.exe` 都是 Win10 自带，缺失时回退 PowerShell。GitHub 慢的话先设置 `HTTPS_PROXY` 环境变量再运行；自动下载失败时脚本会打印完整包地址。
-- **升级**：下载新版 `Source code (zip)` 覆盖解压到原目录，**保留 `config/` 与 `toolkit/`**（任务配置、NextRun 排期、兑换码账本都在 `config/`；`toolkit/` 是运行环境）。想换干净环境也可以直接下新版完整包，再把旧 `config/` 拷过去。
-- 维护者发版：推一个 `v*` tag 就会触发 `.github/workflows/release-assets.yml`，由 GitHub Actions 在云端提取 `toolkit/`、打包并上传上面两个 asset，本机不用传大文件；也可以手动 `workflow_dispatch` 指定 tag 给已发的版本补打包。`toolkit/` 不在 git 里，CI 从上游 ALAS 的完整安装包取同一套 Python 3.7 环境（两边 `requirements.txt` 一致，`mxnet==1.6.0` 没有 Windows wheel，重装不出来）。`toolkit\python.exe -m dev_tools.make_full_package --tag vX.Y.Z` 仍可本地兜底生成两个包。
-- **内置更新器是 git 更新器**，靠 `git fetch` / `git log` / `git reset --hard origin/master` 工作，只适用于 `git clone https://github.com/noelfwfaw/ALGS` 出来的目录。压缩包安装没有 `.git/`，WebUI 的「更新」页会提示不可用，也不会去改写目录。
-- 默认 `AutoUpdate: false`、`CheckUpdateInterval: 0`、`AutoRestartTime: null`，避免刚解压的目录被自动 `git init` + `reset --hard` 重置。想启用内置更新器：改用 git clone 安装，再到 `config/deploy.yaml` 把三项改成 `true` / `5` / `'03:50'`。
-- 更新源固定为 AlGS 仓库；早期配置里指向上游 ALAS / StarRailCopilot 的地址（`global`、`cn`、lyoko / gitee 镜像等）会自动纠正，指向上游 CDN 更新包的通道已关闭，避免更新时把目录换成别的项目的代码。
+- **升级**：完整包安装可直接用 WebUI 的「更新」页下载 `AlGS-<tag>-update.zip` 增量包，只替换改动的代码，保留 `config/` 里的用户配置、`toolkit/`、`log/`、`screenshots/`（`config/template.json`、`config/deploy.template*.yaml` 这类随代码发布的 tracked 模板会一起更新）。想手动升级仍可下载新版完整包覆盖解压到原目录，**保留 `config/` 与 `toolkit/`**（任务配置、NextRun 排期、兑换码账本都在 `config/`；`toolkit/` 是运行环境）；也可以直接把旧 `config/` 拷进新版完整包。
+- 维护者发版：推一个 `v*` tag 就会触发 `.github/workflows/release-assets.yml`，由 GitHub Actions 在云端提取 `toolkit/`、打包并上传完整包、环境包与增量包，本机不用传大文件；也可以手动 `workflow_dispatch` 指定 tag 给已发的版本补打包。`toolkit/` 不在 git 里，CI 从上游 ALAS 的完整安装包取同一套 Python 3.7 环境（两边 `requirements.txt` 一致，`mxnet==1.6.0` 没有 Windows wheel，重装不出来）。`toolkit\python.exe -m dev_tools.make_full_package --tag vX.Y.Z` 仍可本地兜底生成完整包、环境包和增量包（有上一个 `v*` tag 时）。
+- **内置更新器支持两种安装**：`git clone` 出来的目录继续用 git 更新（`git fetch` / `git reset --hard origin/master`）；完整包解压安装没有 `.git/`，改用 Release 里的 `AlGS-<tag>-update.zip` 增量包，从 `.algs-version` 记录的上一个版本开始按连续版本链逐包下载。增量包只含 tracked 代码的增改删和 `update.json`（from/to、文件清单、每个文件的 SHA256），落盘前校验哈希与 zip 路径，先备份再原子替换，失败自动回滚；不跑 pip / toolkit 安装，用户配置（`config/<实例>.json`、`config/deploy.yaml`、`override.yaml` 等）、`toolkit/`、`log/`、`screenshots/` 原样保留，`config/` 下随代码发布的 tracked 模板（`config/template.json`、`config/deploy.template*.yaml`）仍会更新。缺中间版本的增量包（断链）时只提示手动升级，不会自动下载完整包。没有 `.algs-version` 的 `Source code (zip)` 仍只能手动升级。
+- 默认 `AutoUpdate: false`、`CheckUpdateInterval: 0`、`AutoRestartTime: null`，避免刚解压的目录被自动改写。想启用计划更新：用完整包安装或 `git clone` 后，到 `config/deploy.yaml` 把三项改成 `true` / `5` / `'03:50'`。WebUI「更新」页手动点击更新不受该开关限制；自动检查与计划更新仍严格遵守这三项设置。
+- 更新源固定为 AlGS 仓库；早期配置里指向上游 ALAS / StarRailCopilot 的地址（`global`、`cn`、lyoko / gitee 镜像等）会自动纠正，避免更新时把目录换成别的项目的代码。`GitOverCdn` 默认开启：Release 附带增量 git pack 时优先使用，该版本没有 pack 或下载失败时自动回退普通 `git fetch`，不会阻断更新。
 - 版本号与变更内容见 [Releases](https://github.com/noelfwfaw/ALGS/releases)。
 
 <a name="config"></a>
@@ -382,7 +382,7 @@ AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)
 - SSR 数量兜底：目标角色没凑够，但本轮读到的 SSR **只数**（重复抽到的也算）达到设定值也停下，**不重置**，号留在游戏里——数量够多也算不错的初始号。`0` 为不启用（默认）；和目标角色同时设置时目标优先，两个都达成按「目标达成」处理。
 - 当前轮数：跑刷初始时工具页顶部会显示「第 N 轮」，从点「启动」起算、每次启动归零，不用翻日志。
 - 停止节点：节点 1 到昵称输入前、节点 2 引导走完、节点 3 验号结束；用于调试或分段验证，停下时都不重置账号。
-- 闪退重启：游戏进程消失、退回桌面，或客户端意外回到标题/登录页时自动重登，本轮轮数不递增。重进若已在大厅、旅程、战斗或剧情页，按落点接着跑（大厅接领奖 / 抽卡 / 验号，旅程从当前画面续跑，无 SKIP 的剧情页先点完剧情），不再空转引导链；重进后若出现「跳过新手教学」弹窗，会先关闭弹窗再识别落点，避免半透明遮罩导致误判。仍在引导期则按当前画面重扫按钮表，从能认到的节点继续。登录会先给客户端和服务器留足落定时间，选完账号落到标题页才补点 `Touch to Start`；登录走不完、引导结束却没到旅程时明确停下并推送，不会在错误画面上一直空转。连续 3 次重启仍不行才停止。
+- 闪退重启：游戏进程消失、退回桌面，或客户端意外回到标题/登录页时自动重登，本轮轮数不递增。重进若已在大厅、旅程、战斗或剧情页，按落点接着跑（大厅接领奖 / 抽卡 / 验号，旅程从当前画面续跑，无 SKIP 的剧情页先点完剧情），不再空转引导链；重进后若出现「跳过新手教学」弹窗，会先关闭弹窗再识别落点，避免半透明遮罩导致误判；重置账号时若弹出掉线或异常提示，会先关闭弹窗再等待标题页，深色加载背景不会被误判成输入框反复重输。仍在引导期则按当前画面重扫按钮表，从能认到的节点继续。登录会先给客户端和服务器留足落定时间，选完账号落到标题页才补点 `Touch to Start`；登录走不完、引导结束却没到旅程时明确停下并推送，不会在错误画面上一直空转。连续 3 次重启仍不行才停止。
   重进游戏会落在游戏自己记录的开荒进度上，已过的前置引导不会重放，各段按当前画面重新接。
 
 <a name="notes"></a>

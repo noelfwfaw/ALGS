@@ -1119,8 +1119,10 @@ class TestResonanceIsland(unittest.TestCase):
 
         task = _new_island_task(recycle_at_wilderness=True)
         task.goto_island_hub = Mock()
+        task.collect_own_island_garbage = Mock(return_value=False)
         with patch('module.resonance.island.run_island_friends', return_value=2) as m_fr:
             self.assertEqual(task.clean_friend_islands_only(), 2)
+        task.collect_own_island_garbage.assert_called_once_with()
         task.goto_island_hub.assert_called_once_with()
         task.ui_ensure.assert_called_once_with(page_resonance_island_beach, skip_first_screenshot=False)
         m_fr.assert_called_once_with(task, fight=False, clean=True, arrest=False)
@@ -1340,3 +1342,56 @@ class TestResonanceIsland(unittest.TestCase):
              patch('module.resonance.island_friends._clean_current_friend', return_value='none') as m_clean:
             self.assertEqual(_run_friend_clean_phase(phase_task), 0)
         m_clean.assert_called_once_with(phase_task, require_bubble=False)
+
+    def test_own_island_garbage_collection_runs_before_friends(self):
+        from module.resonance import assets
+        from module.resonance.island import find_own_garbage_icon, read_own_garbage_storage
+        from module.resonance.page import page_resonance_island_beach
+
+        friend_shot = 'screenshots/resonance/island_cleanup_skipped_20261128.png'
+        overview_shot = 'screenshots/resonance/island_garbage/overview.jpg'
+        icon_shot = 'screenshots/resonance/island_garbage/beach_icon.png'
+        if os.path.exists(friend_shot) and os.path.exists(overview_shot) and os.path.exists(icon_shot):
+            self.assertIsNone(find_own_garbage_icon(load_image(friend_shot)))
+
+            ov_img = np.array(Image.open(overview_shot).convert('RGB').resize((1280, 720), Image.LANCZOS))
+            self.assertTrue(assets.ISLAND_GARBAGE_OVERVIEW_CHECK.match(ov_img, offset=(5, 5)))
+            self.assertTrue(assets.ISLAND_GARBAGE_COLLECT.match(ov_img, offset=(5, 5)))
+            self.assertEqual(read_own_garbage_storage(ov_img), (173, 230))
+
+            beach = _blank_with(assets.ISLAND_BEACH_CHECK)
+            tpl = load_image(assets.TEMPLATE_ISLAND_OWN_GARBAGE.file)
+            beach[560:560 + tpl.shape[0], 30:30 + tpl.shape[1]] = tpl
+            hit = find_own_garbage_icon(beach)
+            self.assertIsNotNone(hit)
+            self.assertEqual(hit.area, (30, 560, 30 + tpl.shape[1], 560 + tpl.shape[0]))
+
+        beach_frame = _blank_with(assets.ISLAND_BEACH_CHECK)
+        tpl = load_image(assets.TEMPLATE_ISLAND_OWN_GARBAGE.file)
+        beach_frame[560:560 + tpl.shape[0], 30:30 + tpl.shape[1]] = tpl
+        overview_frame = _blank_with(assets.ISLAND_GARBAGE_OVERVIEW_CHECK, assets.ISLAND_GARBAGE_COLLECT)
+
+        t_own = _new_island_task(recycle_at_wilderness=True)
+        t_own.device.image = beach_frame
+        frames = iter([overview_frame, overview_frame])
+        t_own.device.screenshot.side_effect = lambda: setattr(t_own.device, 'image', next(frames))
+        with patch('module.resonance.island.read_own_garbage_storage',
+                   side_effect=[(173, 230), (173, 230), (0, 230)]), \
+                patch('module.base.timer.time', side_effect=count(100, 1.0)):
+            self.assertTrue(t_own.collect_own_island_garbage())
+        self.assertEqual(
+            [c[0][0].name for c in t_own.device.click.call_args_list],
+            ['ISLAND_OWN_GARBAGE_ENTRY', 'ISLAND_GARBAGE_COLLECT'],
+        )
+        t_own.ui_ensure.assert_called_once_with(page_resonance_island_beach, skip_first_screenshot=False)
+
+        # Ordering check: own garbage collected before friends, and return > 0 even when friends == 0
+        events = []
+        t_order = _new_island_task(recycle_at_wilderness=True)
+        t_order.goto_island_hub = Mock()
+        t_order.collect_own_island_garbage = Mock(side_effect=lambda: events.append('own') or True)
+        with patch('module.resonance.island.run_island_friends',
+                   side_effect=lambda *a, **kw: events.append('friends') or 0):
+            total = t_order.clean_friend_islands_only()
+        self.assertEqual(events, ['own', 'friends'])
+        self.assertEqual(total, 1)

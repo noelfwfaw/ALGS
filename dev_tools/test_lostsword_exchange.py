@@ -20,7 +20,8 @@ try:
     )
     from module.lostsword.exchange import (EXCHANGE_DIALOG_COST_AREA,  # noqa: E402
                                            EXCHANGE_SUBTABS,
-                                           LostswordExchange)
+                                           LostswordExchange,
+                                           exchange_is_priority_ticket)
     from module.lostsword.exchange_filter import (exchange_is_event_ticket,  # noqa: E402
                                                    exchange_keyword_hit,
                                                    exchange_norm,
@@ -543,11 +544,14 @@ class TestLostswordExchange(unittest.TestCase):
                 self.assertEqual([c['price'] for c in cards], expected_prices)
 
     def test_real_event_ticket_gold_detection_and_keyword_hit(self):
-        """Archived event frames identify only gold-priced tickets (`*票券`)."""
+        """Archived event frames identify gold tickets and the wheel ticket separately."""
         self.assertTrue(exchange_keyword_hit('票券', '驯鹿票券'))
         self.assertTrue(exchange_keyword_hit('票券', '南瓜票券'))
-        for other in ('单人突袭门票', '轮盘券', '角色召唤券', '词条转换券'):
+        for other in ('单人突袭门票', '角色召唤券', '词条转换券'):
             self.assertFalse(exchange_keyword_hit('票券', other), other)
+        wheel = _card('轮盘券', 0)
+        self.assertTrue(exchange_is_priority_ticket(wheel))
+        self.assertFalse(exchange_is_event_ticket(wheel))
 
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         for idx in range(1, 5):
@@ -663,6 +667,110 @@ class TestLostswordExchange(unittest.TestCase):
             [c[0][0]['title'] for c in ex_skip.exchange_buy_card.call_args_list],
             ['角色召唤券'],
         )
+
+    def test_single_pass_event_sweep_buys_wheel_ticket_before_normal_items(self):
+        """轮盘券 is a priority ticket: bought first, then its 20 coins are refreshed."""
+        includes, excludes = exchange_parse_filter('全部')
+        ex = _make_exchange()
+        balances = iter([100, 80, 5])
+        ex.exchange_read_event_balance = MagicMock(side_effect=lambda image: next(balances))
+        ex.exchange_scroll_home = MagicMock()
+        ex.exchange_drag_shelf = MagicMock(return_value=False)
+        shelf = [
+            dict(_card('轮盘券', 0), price=20, gold=False),
+            dict(_card('稀有灵魂', 1), price=75, gold=False),
+        ]
+
+        def _scan(*args, **kwargs):
+            return list(shelf)
+
+        def _buy(card):
+            shelf[:] = [c for c in shelf if c is not card]
+            return 'bought'
+
+        ex.exchange_scan_screen = MagicMock(side_effect=_scan)
+        ex.exchange_buy_card = MagicMock(side_effect=_buy)
+
+        self.assertEqual(ex.exchange_sweep('活动·驯鹿币', includes, excludes, single_currency=True), 2)
+        self.assertEqual(
+            [c[0][0]['title'] for c in ex.exchange_buy_card.call_args_list],
+            ['轮盘券', '稀有灵魂'],
+        )
+        self.assertEqual(ex.exchange_read_event_balance.call_count, 3)
+
+    def test_zero_balance_skips_wheel_ticket(self):
+        """轮盘券 costs event coins, so a 0 balance never buys it."""
+        includes, excludes = exchange_parse_filter('全部')
+        ex = _make_exchange()
+        ex.exchange_read_event_balance = MagicMock(return_value=0)
+        ex.exchange_scroll_home = MagicMock()
+        ex.exchange_drag_shelf = MagicMock(return_value=False)
+        ex.exchange_scan_screen = MagicMock(return_value=[
+            dict(_card('轮盘券', 0), price=20, gold=False),
+        ])
+        ex.exchange_buy_card = MagicMock()
+
+        self.assertEqual(ex.exchange_sweep('活动·驯鹿币', includes, excludes, single_currency=True), 0)
+        ex.exchange_buy_card.assert_not_called()
+
+    def test_excluded_wheel_ticket_leaves_normal_items_buyable(self):
+        """`!轮盘券` removes it from the priority phase without blocking normal goods."""
+        includes, excludes = exchange_parse_filter('全部 > !轮盘券')
+        ex = _make_exchange()
+        balances = iter([100, 20])
+        ex.exchange_read_event_balance = MagicMock(side_effect=lambda image: next(balances))
+        ex.exchange_scroll_home = MagicMock()
+        ex.exchange_drag_shelf = MagicMock(return_value=False)
+        shelf = [
+            dict(_card('轮盘券', 0), price=20, gold=False),
+            dict(_card('稀有灵魂', 1), price=75, gold=False),
+        ]
+
+        def _scan(*args, **kwargs):
+            return list(shelf)
+
+        def _buy(card):
+            shelf[:] = [c for c in shelf if c is not card]
+            return 'bought'
+
+        ex.exchange_scan_screen = MagicMock(side_effect=_scan)
+        ex.exchange_buy_card = MagicMock(side_effect=_buy)
+
+        self.assertEqual(ex.exchange_sweep('活动·驯鹿币', includes, excludes, single_currency=True), 1)
+        self.assertEqual(
+            [c[0][0]['title'] for c in ex.exchange_buy_card.call_args_list],
+            ['稀有灵魂'],
+        )
+
+    def test_wheel_ticket_spend_leaves_later_item_unaffordable(self):
+        """After 轮盘券 spends 20 coins, a 75-coin item must not be attempted."""
+        includes, excludes = exchange_parse_filter('全部')
+        ex = _make_exchange()
+        balances = iter([25, 5])
+        ex.exchange_read_event_balance = MagicMock(side_effect=lambda image: next(balances))
+        ex.exchange_scroll_home = MagicMock()
+        ex.exchange_drag_shelf = MagicMock(return_value=False)
+        shelf = [
+            dict(_card('轮盘券', 0), price=20, gold=False),
+            dict(_card('稀有灵魂', 1), price=75, gold=False),
+        ]
+
+        def _scan(*args, **kwargs):
+            return list(shelf)
+
+        def _buy(card):
+            shelf[:] = [c for c in shelf if c is not card]
+            return 'bought'
+
+        ex.exchange_scan_screen = MagicMock(side_effect=_scan)
+        ex.exchange_buy_card = MagicMock(side_effect=_buy)
+
+        self.assertEqual(ex.exchange_sweep('活动·驯鹿币', includes, excludes, single_currency=True), 1)
+        self.assertEqual(
+            [c[0][0]['title'] for c in ex.exchange_buy_card.call_args_list],
+            ['轮盘券'],
+        )
+        self.assertEqual(ex.exchange_read_event_balance.call_count, 2)
 
     def test_multi_priority_event_sweep_buys_gold_ticket_at_zero_balance(self):
         """Multi-priority event sweep buys matching gold tickets even at 0 event coins."""

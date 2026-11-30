@@ -91,6 +91,15 @@ def exchange_same_card(first, second):
     return exchange_keyword_hit(first['title'], second['title'])
 
 
+EXCHANGE_WHEEL_TICKET = '轮盘券'
+
+
+def exchange_is_priority_ticket(card):
+    """Whether a card is bought in the ticket phase: gold ticket or `轮盘券`."""
+    return exchange_is_event_ticket(card) or exchange_keyword_hit(
+        EXCHANGE_WHEEL_TICKET, card.get('title', ''))
+
+
 class LostswordExchange:
     """
     Mixin providing Lost Sword Exchange (`交易所`) sub-shop purchasing.
@@ -449,7 +458,7 @@ class LostswordExchange:
                 rank = exchange_match_rank(card['title'], includes, excludes)
                 if rank is None or not self._exchange_affordable(card, budget, single_currency=single_currency):
                     continue
-                if single_currency and exchange_is_event_ticket(card):
+                if single_currency and exchange_is_priority_ticket(card):
                     rank = -1
                 key = card['norm'] or card['title']
                 if key in skipped or key in found:
@@ -536,7 +545,8 @@ class LostswordExchange:
 
     def _exchange_buy_event_tickets(self, label, includes, excludes, budget):
         """
-        Scan left-to-right to buy gold-priced event sweep tickets first.
+        Scan left-to-right to buy priority tickets first: gold sweep tickets
+        (no event coin cost) and the event-coin `轮盘券`.
 
         Also records whether any non-ticket wanted item is affordable so Phase 2
         can be skipped completely when event coins are 0 or insufficient.
@@ -568,10 +578,13 @@ class LostswordExchange:
                     and (c['norm'] or c['title']) not in attempted
                 ]
                 for c in matches:
-                    if not exchange_is_event_ticket(c) and budget != 0 and self._exchange_affordable(c, budget):
+                    if (not exchange_is_priority_ticket(c)
+                            and budget != 0 and self._exchange_affordable(c, budget)):
                         has_affordable_event = True
                 tickets = sorted(
-                    (c for c in matches if exchange_is_event_ticket(c)),
+                    (c for c in matches
+                     if exchange_is_priority_ticket(c)
+                     and self._exchange_affordable(c, budget, single_currency=True)),
                     key=lambda c: (c['x1'], c['row']),
                 )
                 if tickets:
@@ -581,6 +594,13 @@ class LostswordExchange:
                         bought += 1
                         page_bought = True
                         prev_view = None
+                        if not exchange_is_event_ticket(target):
+                            # 轮盘券 spends event coins; refresh before the normal phase.
+                            self.device.screenshot()
+                            refreshed = self.exchange_read_event_balance(self.device.image)
+                            if refreshed is not None:
+                                budget = refreshed
+                                logger.info(f'[Exchange] {label}: remaining balance={budget}')
                 else:
                     prev_view = view
                     break
@@ -591,7 +611,7 @@ class LostswordExchange:
                 break
             drags += 1
 
-        return bought, attempted, drags, has_affordable_event, reached_end, last_cards
+        return bought, attempted, drags, has_affordable_event, reached_end, last_cards, budget
 
     def _exchange_sweep_single_pass(self, label, includes, excludes, budget, single_currency):
         """
@@ -602,12 +622,12 @@ class LostswordExchange:
         """
         if single_currency:
             (bought, attempted, drags, has_affordable_event,
-             reached_end, last_cards) = self._exchange_buy_event_tickets(label, includes, excludes, budget)
+             reached_end, last_cards, budget) = self._exchange_buy_event_tickets(label, includes, excludes, budget)
             if budget == 0 or (reached_end and not has_affordable_event):
                 if not has_affordable_event and last_cards:
                     for c in last_cards:
                         if (exchange_match_rank(c['title'], includes, excludes) is not None
-                                and not exchange_is_event_ticket(c)
+                                and not exchange_is_priority_ticket(c)
                                 and not self._exchange_affordable(c, budget)):
                             logger.info(
                                 f"[Exchange] {label}: skip {c['title']} (price={c.get('price')} > budget={budget})"

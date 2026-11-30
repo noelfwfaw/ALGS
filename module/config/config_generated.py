@@ -291,6 +291,9 @@ class GeneratedConfig:
     ResonanceIsland_FriendArrest = False
     ResonanceIsland_FriendClean = True
 
+    # Group `ResonanceBookMaze`
+    ResonanceBookMaze_UseClarityItem = 'none'  # none, lollipop, lollipop_gum, all
+
     # Group `ResonanceDispatch`
     ResonanceDispatch_Task1 = 'patrol'  # patrol, drill, collect, materialize, enhance
     ResonanceDispatch_Task2 = 'drill'  # none, patrol, drill, collect, materialize, enhance
@@ -328,6 +331,7 @@ class GeneratedConfig:
     ResonanceTrade_ExcludedCities = '武林源'
     ResonanceTrade_RefreshProfile = False
     ResonanceTrade_RecycleAtWilderness = False
+    ResonanceTrade_InvestIslandAtCape = False
 
     # Group `Storage`
     Storage_Storage = {}

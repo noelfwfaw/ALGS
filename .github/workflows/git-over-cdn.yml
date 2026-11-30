@@ -1,0 +1,80 @@
+name: AlGS GitOverCdn pack
+
+# Attach the incremental git pack to the release that was just published.
+# `deploy/git_over_cdn/client.py` resolves it through
+# /releases/latest/download/latest.json, so this job needs no CDN credential.
+# A self-hosted mirror can copy the same two assets later without touching the
+# client or the manifest format.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to rebuild the pack for (e.g. v1.69.0)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve tag
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            tag="${{ inputs.tag }}"
+          else
+            tag="${{ github.event.release.tag_name }}"
+          fi
+          if [ -z "$tag" ]; then
+            echo "no tag to package" >&2
+            exit 1
+          fi
+          # The checkout below is a detached tag, so the client's branch must
+          # come from the repository context instead of the working tree.
+          branch="${{ github.event.repository.default_branch }}"
+          if [ -z "$branch" ]; then
+            echo "cannot resolve the repository branch" >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          echo "Building git-over-cdn assets for $tag on $branch"
+
+      - name: Checkout AlGS at tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Build incremental pack
+        run: |
+          python -m dev_tools.build_git_over_cdn \
+            --tag "${{ steps.meta.outputs.tag }}" \
+            --branch "${{ steps.meta.outputs.branch }}" \
+            --dist dist/goc
+          ls -l dist/goc || true
+
+      - name: Upload pack to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          # The first release has no previous tag: build_git_over_cdn writes
+          # nothing and the client falls back to the plain git updater.
+          if [ ! -f dist/goc/latest.json ]; then
+            echo "No previous tag: release $TAG intentionally has no pack"
+            exit 0
+          fi
+          gh release upload "$TAG" dist/goc/latest.json dist/goc/*.zip --clobber
+          gh release view "$TAG" --json assets --jq '.assets[].name'

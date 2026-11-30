@@ -131,8 +131,10 @@ class ResonanceLocalShop(ResonanceProfile):
                 return
             if city != current:
                 self._open_profile_drawer()
-                meter, _ = self._read_drawer_bars()
+                meter, max_lot = self._read_drawer_bars()
                 self._close_profile_drawer()
+                if max_lot and max_lot > 0:
+                    self._last_max_cargo = max_lot
                 if meter is None:
                     raise GameStuckError('Resonance local shop could not read the fatigue bar')
                 needed = fatigue[frozenset((current, city))] + max(0, meter[0] - meter[1])
@@ -352,6 +354,9 @@ class ResonanceLocalShop(ResonanceProfile):
                         balance_changed = True
                         if remaining == balance - total:
                             logger.info('本地商店未看到获得物品弹窗，已核实扣除金币 %s', total)
+                            return True
+                        if remaining < balance and self.local_shop_empty():
+                            logger.info('本地商店未看到获得物品弹窗，已核实余额减少 %s 且商品全部售罄', balance - remaining)
                             return True
         return None if received or balance_changed else False
 

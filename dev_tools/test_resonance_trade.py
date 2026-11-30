@@ -13,6 +13,87 @@ class TestResonanceTrade(unittest.TestCase):
         self.addCleanup(server.set_server, server.server)
         server.set_server('resonance')
 
+    def test_real_city_and_trade_hub_frames_are_recognized(self):
+        from module.resonance.page import page_resonance_city, page_resonance_trade_hub
+        from module.resonance.trade import OFFSET, ResonanceTrade
+
+        task = ResonanceTrade.__new__(ResonanceTrade)
+        task.device = Mock()
+        task.interval_timer = {}
+        task.device.image = load_image('screenshots/resonance/city_map_exchange_20261130_173547.png')
+        self.assertTrue(task.ui_page_appear(page_resonance_city, offset=OFFSET))
+        task.device.image = load_image('screenshots/resonance/trade_hub_20261130_173551.png')
+        self.assertTrue(task.ui_page_appear(page_resonance_trade_hub, offset=OFFSET))
+
+    def test_gronru_city_uses_fixed_city_marker_once(self):
+        from module.resonance.page import page_main, page_resonance_city, page_resonance_trade_buy, page_resonance_trade_hub
+        from module.resonance.trade import GRONRU_CITY_EXCHANGE, ResonanceTrade
+
+        city_frame = load_image('screenshots/resonance/city_map_exchange_20261130_173547.png')
+        hub_frame = load_image('screenshots/resonance/trade_hub_20261130_173551.png')
+        task = ResonanceTrade.__new__(ResonanceTrade)
+        task.device = Mock()
+        task.device.image = city_frame
+        task.interval_timer = {}
+        task.ui_current = page_main
+        task.ui_get_current_page = Mock(return_value=page_main)
+        task.ui_ensure = Mock()
+        task.open_current_city_exchange = Mock()
+        task.open_city_exchange = Mock()
+        frames = iter([hub_frame])
+        task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
+
+        task.enter_exchange(page_resonance_trade_buy, city_name='贡露城')
+
+        self.assertEqual(task.device.click.call_args_list, [call(GRONRU_CITY_EXCHANGE)])
+        self.assertEqual(task.ui_ensure.call_args_list, [
+            call(page_resonance_city, skip_first_screenshot=True),
+            call(page_resonance_trade_buy, skip_first_screenshot=True),
+        ])
+        task.open_current_city_exchange.assert_not_called()
+        task.open_city_exchange.assert_not_called()
+        self.assertIs(task.ui_current, page_resonance_trade_hub)
+
+    def test_non_gronru_city_keeps_station_exchange_route(self):
+        from module.resonance.page import page_resonance_city, page_resonance_trade_sell
+        from module.resonance.trade import ResonanceTrade
+
+        task = ResonanceTrade.__new__(ResonanceTrade)
+        task.device = Mock()
+        task.interval_timer = {}
+        task.ui_get_current_page = Mock(return_value=page_resonance_city)
+        task.ui_ensure = Mock()
+        task.open_current_city_exchange = Mock()
+        task.open_city_exchange = Mock()
+
+        task.enter_exchange(page_resonance_trade_sell, city_name='修格里城')
+
+        task.open_current_city_exchange.assert_called_once_with()
+        task.open_city_exchange.assert_not_called()
+        task.ui_ensure.assert_called_once_with(page_resonance_trade_sell, skip_first_screenshot=True)
+        task.device.click.assert_not_called()
+
+    def test_enter_exchange_preserves_existing_trade_pages(self):
+        from module.resonance.page import page_resonance_trade_buy, page_resonance_trade_hub, page_resonance_trade_sell
+        from module.resonance.trade import ResonanceTrade
+
+        for current in (page_resonance_trade_hub, page_resonance_trade_buy, page_resonance_trade_sell):
+            with self.subTest(current=current):
+                task = ResonanceTrade.__new__(ResonanceTrade)
+                task.device = Mock()
+                task.interval_timer = {}
+                task.ui_get_current_page = Mock(return_value=current)
+                task.ui_ensure = Mock()
+                task.open_current_city_exchange = Mock()
+                task.get_current_city = Mock()
+
+                task.enter_exchange(page_resonance_trade_buy, city_name='贡露城')
+
+                task.ui_ensure.assert_called_once_with(page_resonance_trade_buy, skip_first_screenshot=True)
+                task.open_current_city_exchange.assert_not_called()
+                task.get_current_city.assert_not_called()
+                task.device.click.assert_not_called()
+
     def test_city_page_takes_priority_over_main_check(self):
         from module.resonance import assets
         from module.resonance.page import page_main, page_resonance_city
@@ -52,7 +133,20 @@ class TestResonanceTrade(unittest.TestCase):
         self.assertEqual(parse_cargo_text('3/994'), (3, 0, 994))
         self.assertEqual(parse_cargo_text('108+226/994'), (108, 226, 994))
         self.assertEqual(parse_cargo_text('3-3/994'), (3, -3, 994))
-        self.assertIsNone(parse_cargo_text(''))
+        for raw, expected in (
+            ('41934', (4, 0, 934)),
+            ('4934', (4, 0, 934)),
+            ('01934', (0, 0, 934)),
+            ('261934', (26, 0, 934)),
+            ('4+811934', (4, 81, 934)),
+            ('3-31994', (3, -3, 994)),
+            ('10811200', (108, 0, 1200)),
+            ('934', None),
+            ('950934', None),
+            ('', None),
+        ):
+            self.assertEqual(parse_cargo_text(raw), expected, msg=raw)
+        self.assertEqual(parse_cargo_text('411200', known_max=1200), (4, 0, 1200))
 
         from module.resonance.trade import CARGO_OCR, ResonanceTrade
         t_cargo = ResonanceTrade.__new__(ResonanceTrade)
@@ -61,6 +155,10 @@ class TestResonanceTrade(unittest.TestCase):
         with patch.object(CARGO_OCR, 'ocr', return_value=['108+226/994']):
             self.assertEqual(t_cargo.read_cargo(), (108, 226, 994))
             self.assertEqual(t_cargo.cargo_remaining(), 660)
+        with patch.object(CARGO_OCR, 'ocr', side_effect=[['4+81/934'], ['41934']]):
+            self.assertEqual(t_cargo.read_cargo(), (4, 81, 934))
+            self.assertEqual(t_cargo._last_max_cargo, 934)
+            self.assertEqual(t_cargo.read_cargo(), (4, 0, 934))
 
         self.assertEqual(parse_fraction_text('8/912'), (8, 912))
         self.assertIsNone(parse_fraction_text('bad'))

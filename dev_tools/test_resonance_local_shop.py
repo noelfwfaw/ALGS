@@ -330,3 +330,26 @@ class TestResonanceLocalShop(unittest.TestCase):
             task.run()
         task.ui_ensure.assert_not_called()
         task.config.task_delay.assert_called_once_with(minute=15)
+
+    def test_debit_with_sold_out_shop_confirms_purchase_despite_total_ocr_typo(self):
+        for empty, expected in ((True, True), (False, None)):
+            with self.subTest(empty=empty):
+                task = self.make_task()
+                task.loop = Mock(return_value=iter((None,)))
+                task.handle_reward_popup = Mock(return_value=False)
+                task.appear = Mock(return_value=True)
+                task.local_shop_empty = Mock(return_value=empty)
+                with patch.object(local_shop.BALANCE, 'ocr', return_value='535794216'), \
+                        patch.object(local_shop, 'Timer') as timer:
+                    timer.return_value.start.return_value.reached.return_value = True
+                    self.assertEqual(task.wait_for_local_purchase(537387133, 159297), expected)
+
+    def test_read_sweep_cargo_recovers_misread_slash_and_drawer_capacity(self):
+        from module.resonance.trade import CARGO_OCR
+
+        task = self.make_task()
+        task.device.image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        task.enter_exchange = Mock()
+        task._last_max_cargo = 934
+        with patch.object(CARGO_OCR, 'ocr', return_value=['41934']):
+            self.assertEqual(task.read_sweep_cargo(local_shop.page_resonance_trade_buy), (4, 0, 934))

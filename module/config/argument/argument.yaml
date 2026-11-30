@@ -754,6 +754,12 @@ ResonanceIsland:
   FriendArrest: false
   FriendClean: true
 
+ResonanceBookMaze:
+  UseClarityItem:
+    type: select
+    value: none
+    option: [ none, lollipop, lollipop_gum, all ]
+
 ResonanceDispatch:
   Task1:
     type: select
@@ -851,3 +857,4 @@ ResonanceTrade:
     valuetype: str
   RefreshProfile: false
   RecycleAtWilderness: false
+  InvestIslandAtCape: false
