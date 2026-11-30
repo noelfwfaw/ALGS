@@ -6,6 +6,13 @@
 
 ![games](https://img.shields.io/badge/games-8-success?style=flat-square)
 ![tasks](https://img.shields.io/badge/tasks-85-blue?style=flat-square)
+![release](https://img.shields.io/github/v/release/noelfwfaw/ALGS?style=flat-square)
+![python](https://img.shields.io/badge/python-3.7.6-blue?style=flat-square&logo=python&logoColor=white)
+![platform](https://img.shields.io/badge/platform-Windows-informational?style=flat-square&logo=windows&logoColor=white)
+![emulator](https://img.shields.io/badge/emulator-Android-green?style=flat-square&logo=android&logoColor=white)
+![webui](https://img.shields.io/badge/WebUI-enabled-blueviolet?style=flat-square)
+![serial](https://img.shields.io/badge/serial%20queue-multi--instance-success?style=flat-square)
+![vision](https://img.shields.io/badge/vision-OpenCV%20%2B%20OCR-orange?style=flat-square&logo=opencv&logoColor=white)
 ![resolution](https://img.shields.io/badge/resolution-1280x720-informational?style=flat-square)
 ![license](https://img.shields.io/badge/license-GPL--3.0-red?style=flat-square)
 
@@ -420,6 +427,10 @@ AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)
 ## 📄 许可
 
 GNU General Public License v3.0，见 [`LICENSE`](LICENSE)。
+
+> **开源与免责声明**
+>
+> 本项目以 GPL-3.0 开源，免费提供。除作者本人明确书面授权外，任何个人或组织通过第三方购买、付费获取、代理或转售本项目脚本所产生的交易纠纷、经济损失及法律责任，均与本项目和作者无关。作者仅履行 GPL-3.0 规定的义务，不对第三方交易、服务或使用结果作担保。
 
 框架层来自 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)，版权归其作者所有。本仓库是在 GPL-3.0 下移除碧蓝航线业务、改造成多游戏调度器的衍生作品。
 
