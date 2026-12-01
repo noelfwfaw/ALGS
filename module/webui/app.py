@@ -1865,12 +1865,27 @@ class AlasGUI(Frame):
                 mgr.stop()
             _refresh(force=True)
 
+        def _cleanup_idle_emulators_async() -> None:
+            def _worker() -> None:
+                ok, failed = emulator_queue.close_idle_member_emulators(all_instances=alas_instance())
+                if not ok:
+                    emulator_queue.halt(
+                        failed,
+                        kind='error',
+                        reason=f'关闭未排期串行实例 [{failed}] 的模拟器失败，已暂停串行调度以避免多开',
+                    )
+                    logger.warning(f'Serial queue halted: failed to stop unscheduled emulator [{failed}]')
+
+            threading.Thread(target=_worker, daemon=True).start()
+
         def _start_all() -> None:
             cfg = emulator_queue.load_config()
             ordered = _ordered_instances(cfg["order"])
             if cfg["enabled"] and cfg["order"] != ordered:
                 cfg["order"] = ordered
                 emulator_queue.save_config(cfg)
+            if cfg["enabled"]:
+                _cleanup_idle_emulators_async()
             targets = _effective_members(cfg, ordered) if cfg["enabled"] else ordered
             started = 0
             for name in targets:
@@ -1899,6 +1914,7 @@ class AlasGUI(Frame):
 
         def _resume() -> None:
             emulator_queue.resume()
+            _cleanup_idle_emulators_async()
             toast(t("Gui.Queue.Resumed"), color="success")
             _refresh(force=True)
 

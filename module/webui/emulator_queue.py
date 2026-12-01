@@ -1,11 +1,16 @@
 import json
 import os
+import re
+import socket
+import subprocess
+import sys
 import time
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from filelock import FileLock
 
 from deploy.atomic import atomic_read_text, atomic_write
+from module.logger import logger
 
 QUEUE_CONFIG_PATH = os.path.join('config', 'state', 'emulator_queue.json')
 QUEUE_RUNTIME_PATH = os.path.join('config', 'state', 'emulator_queue_runtime.json')
@@ -125,6 +130,137 @@ def _normalize_runtime(raw: Optional[Dict]) -> Dict:
     }
 
 
+def _serial_aliases(serial: str) -> Set[str]:
+    """Return known local ADB serial aliases (e.g. emulator-5554 <-> 127.0.0.1:5555)."""
+    s = str(serial or '').strip()
+    if not s or s == 'auto':
+        return set()
+    aliases = {s}
+    if s.startswith('localhost:'):
+        aliases.add('127.0.0.1:' + s[len('localhost:'):])
+    elif s.startswith('127.0.0.1:'):
+        aliases.add('localhost:' + s[len('127.0.0.1:'):])
+    if s.startswith('emulator-'):
+        try:
+            port = int(s[9:])
+            aliases.add(f'127.0.0.1:{port + 1}')
+            aliases.add(f'localhost:{port + 1}')
+        except ValueError:
+            pass
+    elif s.startswith('127.0.0.1:') or s.startswith('localhost:'):
+        try:
+            port = int(s.split(':', 1)[1])
+            if 5555 <= port <= 5585 and port % 2 == 1:
+                aliases.add(f'emulator-{port - 1}')
+        except ValueError:
+            pass
+    return aliases
+
+
+def _read_instance_emulator_target(config_name: str, config_dir: str = 'config') -> Dict:
+    """Read serial and EmulatorInfo fields from `config/<name>.json` without importing AlasConfig."""
+    empty = {'serial': '', 'emulator': '', 'name': '', 'path': ''}
+    path = os.path.join(config_dir, f'{config_name}.json')
+    if not os.path.exists(path):
+        return empty
+    try:
+        data = json.loads(atomic_read_text(path, encoding='utf-8', errors='replace'))
+    except (OSError, ValueError):
+        return empty
+    if not isinstance(data, dict):
+        return empty
+    alas = data.get('Alas') or {}
+    if not isinstance(alas, dict):
+        return empty
+    emu = alas.get('Emulator') or {}
+    info = alas.get('EmulatorInfo') or {}
+    return {
+        'serial': str((emu.get('Serial') if isinstance(emu, dict) else '') or '').strip(),
+        'emulator': str((info.get('Emulator') if isinstance(info, dict) else '') or '').strip(),
+        'name': str((info.get('name') if isinstance(info, dict) else '') or '').strip(),
+        'path': str((info.get('path') if isinstance(info, dict) else '') or '').strip(),
+    }
+
+
+def _mumu12_console_and_id(target: Dict) -> Tuple[str, Optional[int]]:
+    """Return `(MuMuManager.exe path, instance_id)` for a MuMuPlayer12 target, or `('', None)`."""
+    if not isinstance(target, dict) or target.get('emulator') != 'MuMuPlayer12':
+        return '', None
+    exe = str(target.get('path') or '').strip()
+    name = str(target.get('name') or '').strip()
+    if not exe or not name:
+        return '', None
+    if 'MuMuPlayer.exe' in exe:
+        console = exe.replace('MuMuPlayer.exe', 'MuMuManager.exe')
+    elif 'MuMuNxMain.exe' in exe:
+        console = exe.replace('MuMuNxMain.exe', 'MuMuManager.exe')
+    else:
+        return '', None
+    m = re.search(r'-(\d+)$', name)
+    if not m:
+        return '', None
+    return console, int(m.group(1))
+
+
+def _query_mumu12_info_all(console: str, timeout: int = 10) -> Optional[Dict]:
+    """Query `MuMuManager.exe info -v all` once and parse its JSON dict."""
+    try:
+        result = subprocess.run([console, 'info', '-v', 'all'], capture_output=True, timeout=timeout)
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    if result.returncode != 0:
+        return None
+    output = (result.stdout or b'').decode('utf-8', errors='ignore').strip()
+    if not output:
+        return None
+    try:
+        data = json.loads(output)
+        return data if isinstance(data, dict) else None
+    except ValueError:
+        return None
+
+
+def _probe_emulator_running(target: Dict, mumu_info_cache: Dict) -> bool:
+    """Return True if the target emulator appears to be currently running."""
+    serial = str((target or {}).get('serial') or '').strip()
+    if not serial or serial == 'auto':
+        return False
+    if os.name == 'nt':
+        console, mumu_id = _mumu12_console_and_id(target)
+        if console and mumu_id is not None:
+            if console not in mumu_info_cache:
+                mumu_info_cache[console] = _query_mumu12_info_all(console)
+            info_map = mumu_info_cache.get(console)
+            if isinstance(info_map, dict) and str(mumu_id) in info_map:
+                entry = info_map.get(str(mumu_id)) or {}
+                if isinstance(entry, dict):
+                    return bool(entry.get('is_process_started') or entry.get('is_android_started'))
+    m = re.match(r'^(127\.0\.0\.1|localhost):(\d+)$', serial)
+    if m:
+        host = m.group(1)
+        port = int(m.group(2))
+        try:
+            sock = socket.create_connection((host, port), timeout=0.3)
+            sock.close()
+            return True
+        except OSError:
+            return False
+    return False
+
+
+def _stop_emulator_subprocess(config_name: str) -> bool:
+    """Stop `config_name`'s emulator in a clean subprocess without touching parent server state."""
+    try:
+        result = subprocess.run(
+            [sys.executable, '-m', 'module.webui.emulator_queue', '--stop-emulator', config_name],
+            capture_output=True,
+            timeout=75,
+        )
+        return result.returncode == 0
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+
+
 class EmulatorQueue:
     """File-locked cross-process coordinator for limiting concurrent emulators."""
 
@@ -134,11 +270,17 @@ class EmulatorQueue:
         runtime_path: str = QUEUE_RUNTIME_PATH,
         pid_alive_fn: Optional[Callable[[int], bool]] = None,
         now_fn: Optional[Callable[[], float]] = None,
+        target_reader_fn: Optional[Callable[[str], Dict]] = None,
+        probe_running_fn: Optional[Callable[[Dict, Dict], bool]] = None,
+        stop_emulator_fn: Optional[Callable[[str], bool]] = None,
     ) -> None:
         self.config_path = config_path
         self.runtime_path = runtime_path
         self._pid_alive = pid_alive_fn or _default_pid_alive
         self._now = now_fn or time.time
+        self._target_reader = target_reader_fn or _read_instance_emulator_target
+        self._probe_running = probe_running_fn or _probe_emulator_running
+        self._stop_emulator = stop_emulator_fn or _stop_emulator_subprocess
 
     def _ensure_parent(self, path: str) -> None:
         folder = os.path.dirname(path)
@@ -559,6 +701,113 @@ class EmulatorQueue:
             runtime['halt_at'] = 0.0
             self._save_runtime_locked(runtime)
 
+    def close_idle_member_emulators(
+        self,
+        exclude_instance: Optional[str] = None,
+        all_instances: Optional[List[str]] = None,
+    ) -> Tuple[bool, str]:
+        """Pre-scan serial members and shut down any running emulator not currently scheduled."""
+        cfg = self.load_config()
+        if not cfg['enabled']:
+            return True, ''
+
+        with self._lock():
+            runtime = self._load_runtime_locked()
+            if self._prune_dead_locked(runtime, enabled=True):
+                self._save_runtime_locked(runtime)
+            if runtime['halted']:
+                return True, ''
+            if cfg['members'] is not None:
+                member_names = list(cfg['members'])
+            else:
+                if all_instances is not None:
+                    member_names = list(all_instances)
+                else:
+                    from module.config.utils import alas_instance
+                    member_names = list(alas_instance())
+            active_instances = set(runtime['holders'].keys())
+            if exclude_instance:
+                active_instances.add(exclude_instance)
+
+        targets = {}
+        for name in set(member_names) | active_instances:
+            targets[name] = self._target_reader(name) or {}
+
+        active_serials = set()
+        active_emu_keys = set()
+        for name in active_instances:
+            t = targets.get(name) or {}
+            active_serials.update(_serial_aliases(t.get('serial', '')))
+            emu = str(t.get('emulator') or '').strip()
+            emu_name = str(t.get('name') or '').strip()
+            emu_path = str(t.get('path') or '').strip()
+            if emu and emu_name and emu_path:
+                active_emu_keys.add((emu, emu_name, emu_path))
+
+        candidates = []
+        for member in member_names:
+            if member in active_instances:
+                continue
+            t = targets.get(member) or {}
+            serial = str(t.get('serial') or '').strip()
+            if not serial or serial == 'auto':
+                continue
+            if _serial_aliases(serial) & active_serials:
+                continue
+            emu = str(t.get('emulator') or '').strip()
+            emu_name = str(t.get('name') or '').strip()
+            emu_path = str(t.get('path') or '').strip()
+            if emu and emu_name and emu_path and (emu, emu_name, emu_path) in active_emu_keys:
+                continue
+            candidates.append(member)
+
+        if not candidates:
+            return True, ''
+
+        mumu_info_cache = {}
+        for member in candidates:
+            t = targets[member]
+            if not self._probe_running(t, mumu_info_cache):
+                continue
+
+            now = float(self._now())
+            with self._lock():
+                cur_cfg = self.load_config()
+                runtime = self._load_runtime_locked()
+                if (
+                    not cur_cfg['enabled']
+                    or runtime['halted']
+                    or not self._is_member(cur_cfg, member)
+                    or member in runtime['holders']
+                ):
+                    continue
+                runtime['holders'][member] = {
+                    'pid': os.getpid(),
+                    'task': '__closing_idle__',
+                    'is_long_task': False,
+                    'acquired_at': now,
+                    'task_started_at': now,
+                    'closing': True,
+                }
+                self._save_runtime_locked(runtime)
+
+            logger.info(
+                f"Serial queue: closing unscheduled member emulator '{member}' ({t.get('serial', '')})"
+            )
+            stopped = bool(self._stop_emulator(member))
+
+            with self._lock():
+                runtime = self._load_runtime_locked()
+                holder = runtime['holders'].get(member)
+                if holder and holder.get('closing', False):
+                    runtime['holders'].pop(member, None)
+                    self._save_runtime_locked(runtime)
+
+            if not stopped:
+                return False, member
+
+        return True, ''
+
 
 emulator_queue = EmulatorQueue()
 
@@ -590,6 +839,22 @@ def stop_emulator_for_config(config_name: str) -> bool:
         try:
             device = Device(config=config, start_emulator=False)
         except EmulatorNotRunningError:
+            if os.name == 'nt':
+                target = _read_instance_emulator_target(config_name)
+                console, mumu_id = _mumu12_console_and_id(target)
+                if console and mumu_id is not None:
+                    from module.device.platform.platform_windows import PlatformWindows
+
+                    if PlatformWindows._mumu_instance_is_stopped(console, mumu_id):
+                        return True
+                    if not PlatformWindows._mumu_manager_api(console, mumu_id, 'shutdown_player'):
+                        return False
+                    for attempt in range(10):
+                        if PlatformWindows._mumu_instance_is_stopped(console, mumu_id):
+                            return True
+                        if attempt < 9:
+                            time.sleep(1)
+                    return False
             return True
         except Exception:
             return False

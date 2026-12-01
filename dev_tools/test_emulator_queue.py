@@ -506,5 +506,142 @@ class MemberSelectionTest(unittest.TestCase):
         self.assertTrue(self.queue.is_holding('alas'))
 
 
+class PreScanIdleEmulatorTest(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        self.clock = _FakeClock(5000.0)
+        self.targets = {
+            'alas': {'serial': '127.0.0.1:16640', 'emulator': 'MuMuPlayer12', 'name': 'MuMuPlayer-12.0-8', 'path': 'C:/MuMu/MuMuNxMain.exe'},
+            'chaoszero': {'serial': '127.0.0.1:16448', 'emulator': 'MuMuPlayer12', 'name': 'MuMuPlayer-12.0-2', 'path': 'C:/MuMu/MuMuNxMain.exe'},
+            'TEST': {'serial': '127.0.0.1:16544', 'emulator': 'MuMuPlayer12', 'name': 'MuMuPlayer-15.0-6', 'path': 'C:/MuMu/MuMuNxMain.exe'},
+        }
+        self.running_serials = {'127.0.0.1:16640', '127.0.0.1:16448', '127.0.0.1:16544'}
+        self.stopped_calls = []
+        self.stop_result = True
+
+        def fake_stop(name):
+            self.stopped_calls.append(name)
+            if self.stop_result:
+                serial = self.targets[name]['serial']
+                self.running_serials.discard(serial)
+            return self.stop_result
+
+        self.queue = EmulatorQueue(
+            config_path=os.path.join(self.tmpdir.name, 'queue.json'),
+            runtime_path=os.path.join(self.tmpdir.name, 'runtime.json'),
+            pid_alive_fn=lambda pid: True,
+            now_fn=self.clock,
+            target_reader_fn=lambda name: dict(self.targets.get(name, {})),
+            probe_running_fn=lambda target, cache: target.get('serial') in self.running_serials,
+            stop_emulator_fn=fake_stop,
+        )
+
+    def test_closes_running_unscheduled_member_and_skips_independent(self):
+        self.queue.save_config({
+            'enabled': True,
+            'max_emulators': 1,
+            'order': ['alas', 'chaoszero', 'TEST'],
+            'members': ['alas', 'chaoszero'],
+        })
+        ok, failed = self.queue.close_idle_member_emulators(exclude_instance='alas')
+        self.assertTrue(ok)
+        self.assertEqual(failed, '')
+        self.assertEqual(self.stopped_calls, ['chaoszero'])
+        self.assertIn('127.0.0.1:16640', self.running_serials)
+        self.assertIn('127.0.0.1:16544', self.running_serials)
+
+    def test_skips_member_sharing_serial_with_active_holder(self):
+        self.targets['chaoszero'] = dict(self.targets['alas'])
+        self.queue.save_config({
+            'enabled': True,
+            'max_emulators': 1,
+            'order': ['alas', 'chaoszero'],
+            'members': ['alas', 'chaoszero'],
+        })
+        self.assertEqual(self.queue.try_acquire('alas', 'HazeworldMail', pid=101), (True, 'acquired'))
+        ok, failed = self.queue.close_idle_member_emulators()
+        self.assertTrue(ok)
+        self.assertEqual(failed, '')
+        self.assertEqual(self.stopped_calls, [])
+
+    def test_noop_when_halted_or_disabled(self):
+        self.queue.save_config({'enabled': False, 'members': ['alas', 'chaoszero']})
+        self.assertEqual(self.queue.close_idle_member_emulators(exclude_instance='alas'), (True, ''))
+        self.assertEqual(self.stopped_calls, [])
+
+        self.queue.save_config({'enabled': True, 'members': ['alas', 'chaoszero']})
+        self.queue.halt('chaoszero', kind='error', reason='keep screen')
+        self.assertEqual(self.queue.close_idle_member_emulators(exclude_instance='alas'), (True, ''))
+        self.assertEqual(self.stopped_calls, [])
+
+    def test_returns_failure_when_stop_fails(self):
+        self.stop_result = False
+        self.queue.save_config({
+            'enabled': True,
+            'max_emulators': 1,
+            'order': ['alas', 'chaoszero'],
+            'members': ['alas', 'chaoszero'],
+        })
+        ok, failed = self.queue.close_idle_member_emulators(exclude_instance='alas')
+        self.assertFalse(ok)
+        self.assertEqual(failed, 'chaoszero')
+        self.assertNotIn('chaoszero', self.queue.get_status()['holders'])
+
+    def test_closing_reservation_blocks_concurrent_acquire(self):
+        observed = []
+
+        def stop_checking_acquire(name):
+            observed.append(self.queue.try_acquire(name, 'ChaoszeroArk', pid=102))
+            return True
+
+        self.queue._stop_emulator = stop_checking_acquire
+        self.queue.save_config({
+            'enabled': True,
+            'max_emulators': 1,
+            'order': ['alas', 'chaoszero'],
+            'members': ['alas', 'chaoszero'],
+        })
+        ok, failed = self.queue.close_idle_member_emulators(exclude_instance='alas')
+        self.assertTrue(ok)
+        self.assertEqual(failed, '')
+        self.assertEqual(observed, [(False, 'queued')])
+
+    def test_scheduler_loop_runs_prescan_before_device_init_and_halts_on_failure(self):
+        self.stop_result = False
+        self.queue.save_config({
+            'enabled': True,
+            'max_emulators': 1,
+            'order': ['alas', 'chaoszero'],
+            'members': ['alas', 'chaoszero'],
+        })
+        sched = GameScheduler(config_name='alas')
+        sched._emulator_queue = self.queue
+        stop_ev = threading.Event()
+        sched.stop_event = stop_ev
+        cfg = SimpleNamespace(
+            start_watching=Mock(),
+            should_reload=Mock(return_value=False),
+            task=SimpleNamespace(command='Alas'),
+        )
+        sched.__dict__['config'] = cfg
+        device_access = Mock(side_effect=AssertionError('device should not init when pre-scan stop fails'))
+
+        def fake_get_next():
+            if self.queue.is_halted():
+                stop_ev.set()
+            return 'HazeworldMail'
+
+        with patch('alas.logger.set_file_logger'), \
+                patch.object(sched, 'get_next_task', side_effect=fake_get_next), \
+                patch.object(GameScheduler, 'device', property(device_access)):
+            with self.assertRaises(SystemExit) as cm:
+                sched._loop()
+
+        self.assertEqual(cm.exception.code, 0)
+        device_access.assert_not_called()
+        self.assertTrue(self.queue.is_halted_by('alas'))
+
+
 if __name__ == '__main__':
     unittest.main()

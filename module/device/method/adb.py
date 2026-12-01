@@ -303,6 +303,8 @@ class Adb(Connection):
         if not package_name:
             package_name = self.package
         if not activity_name:
+            activity_name = DICT_PACKAGE_TO_ACTIVITY.get(package_name)
+        if not activity_name:
             result = self.adb_shell(['dumpsys', 'package', package_name])
             res = re.search(r'android.intent.action.MAIN:\s+\w+ ([\w.\/]+) filter \w+\s+'
                             r'.*\s+Category: "android.intent.category.LAUNCHER"',
@@ -384,12 +386,12 @@ class Adb(Connection):
         Raises:
             PackageNotInstalled:
         """
-        if not package_name:
-            package_name = self.package
-        if not activity_name:
-            activity_name = DICT_PACKAGE_TO_ACTIVITY.get(package_name)
+        lookup_package = package_name or self.package
+        has_known_activity = bool(activity_name or DICT_PACKAGE_TO_ACTIVITY.get(lookup_package))
 
-        if activity_name:
+        # Keep `package_name` / `activity_name` as None when omitted so `@retry`
+        # picks up any updated `self.package` after `detect_package()`.
+        if has_known_activity:
             if self._app_start_adb_am(package_name, activity_name, allow_failure):
                 return True
         if self._app_start_adb_monkey(package_name, allow_failure):

@@ -1012,6 +1012,19 @@ class GameScheduler:
                     del_cached_property(self, 'config')
                     continue
                 self._serial_queue().update_holder_task(self.config_name, task)
+                if not has_cached_property(self, 'device'):
+                    ok, failed_member = self._serial_queue().close_idle_member_emulators(
+                        exclude_instance=self.config_name
+                    )
+                    if not ok:
+                        reason = (
+                            f'启动前关闭未排期串行实例 [{failed_member}] 的模拟器失败，'
+                            f'已暂停串行调度以避免多开'
+                        )
+                        logger.warning(reason)
+                        self._halt_serial_queue(reason)
+                        del_cached_property(self, 'config')
+                        continue
             # Init device and change server
             _ = self.device
             self.device.config = self.config
