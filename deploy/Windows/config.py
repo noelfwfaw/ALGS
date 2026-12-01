@@ -31,7 +31,7 @@ class ConfigModel:
     Branch: str = "master"
     GitExecutable: str = "./toolkit/Git/mingw64/bin/git.exe"
     GitProxy: Optional[str] = None
-    SSLVerify: bool = False
+    SSLVerify: bool = True
     AutoUpdate: bool = False
 
     # Python

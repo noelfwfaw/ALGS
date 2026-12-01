@@ -40,7 +40,7 @@ class ConfigModel:
     Branch: str = "master"
     GitExecutable: str = "./toolkit/Git/mingw64/bin/git.exe"
     GitProxy: Optional[str] = None
-    SSLVerify: bool = False
+    SSLVerify: bool = True
     # 与上游 ALAS 一致：自动跟随 master 的最新提交。release 包没有 `.git/`，
     # 第一次更新会就地 `git init`，之后就是普通的 `git pull`。
     AutoUpdate: bool = True

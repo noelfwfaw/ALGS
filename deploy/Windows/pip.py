@@ -1,8 +1,8 @@
 import os
 import re
 import typing as t
-from dataclasses import dataclass
 from urllib.parse import urlparse
+from dataclasses import dataclass
 
 from deploy.Windows.config import DeployConfig
 from deploy.Windows.logger import logger, Progress
@@ -114,12 +114,8 @@ class PipManager(DeployConfig):
         if self.PypiMirror:
             mirror = self.PypiMirror
             arg += ['-i', mirror]
-            # Trust http mirror or skip ssl verify
-            if 'http:' in mirror or not self.SSLVerify:
+            if mirror.startswith('http://'):
                 arg += ['--trusted-host', urlparse(mirror).hostname]
-        elif not self.SSLVerify:
-            arg += ['--trusted-host', 'pypi.org']
-            arg += ['--trusted-host', 'files.pythonhosted.org']
 
         # Don't update pip, just leave it.
         # logger.hr('Update pip', 1)

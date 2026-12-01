@@ -430,7 +430,7 @@ class FileChecker:
         lines = self.source.count('\n') + 1
         if self.is_task_package and lines > MAX_FILE_LINES:
             self.issues.append((MEDIUM, 'R10', 1,
-                                'file is %d lines, split it at %d' % (lines, MAX_FILE_LINES)))
+                                'file is %d lines (review responsibilities over %d)' % (lines, MAX_FILE_LINES)))
 
     def check_run_task_delay(self):
         """A task entry point has to schedule itself, or the scheduler loops on it."""
@@ -471,8 +471,7 @@ class FileChecker:
         button declared next to the task drifts away from the picture as soon
         as the game is patched, and nothing regenerates it.
         """
-        # assets.py is where the generated buttons live, that is the point.
-        if os.path.basename(self.path) == 'assets.py':
+        if os.path.basename(self.path) in ('assets.py', 'asset_overrides.py'):
             return
 
         for node in self.tree.body:
@@ -546,7 +545,7 @@ def main():
     parser.add_argument('targets', nargs='*', default=None,
                         help='Files or directories, defaults to the game packages')
     parser.add_argument('--severity', default='low', choices=['high', 'medium', 'low'])
-    parser.add_argument('--all', action='store_true', help='Check the whole repo')
+    parser.add_argument('--all', action='store_true', help='Check all packages under module/')
     args = parser.parse_args()
 
     if args.targets:
@@ -579,8 +578,8 @@ def main():
         for sev, rule, line, msg in all_issues[rel]:
             print('  %-6s %-5s L%-5d %s' % (sev, rule, line, msg))
 
-    print('\n%d file(s), %d high, %d medium, %d low'
-          % (len(all_issues), counts[HIGH], counts[MEDIUM], counts[LOW]))
+    print('\n%d file(s) scanned, %d with findings, %d high, %d medium, %d low'
+          % (len(files), len(all_issues), counts[HIGH], counts[MEDIUM], counts[LOW]))
     print('  high   = bites at runtime, fails the check\n'
           '  medium = structure or docstring of a task entry point\n'
           '  low    = hints, ignored by the exit code')

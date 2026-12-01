@@ -18,6 +18,7 @@ Usage:
 """
 
 import argparse
+import ast
 import base64
 import io
 import json
@@ -286,6 +287,9 @@ def insert_assets(path, entries):
         lines = f.read().splitlines()
 
     index = {}
+    for node in ast.parse('\n'.join(lines)).body:
+        if isinstance(node, ast.ImportFrom) and node.module and node.module.endswith('.asset_overrides'):
+            index.update((alias.name, node.lineno - 1) for alias in node.names)
     last = -1
     for i, line in enumerate(lines):
         m = ASSIGN.match(line)

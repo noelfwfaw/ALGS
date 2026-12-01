@@ -147,7 +147,7 @@ class SchedulerEmulatorIdleTest(unittest.TestCase):
 
         device_class.assert_not_called()
         scheduler.session_claim.assert_not_called()
-        scheduler.wait_until.assert_called_once_with(task.next_run, baseline_ready=True)
+        scheduler.wait_until.assert_called_once_with(task.next_run, baseline_ready=True, yield_on_waiter=False)
         self.assertEqual(1, config.watch_starts)
         self.assertEqual([], config.task_calls)
         self.assertNotIn('device', scheduler.__dict__)
@@ -586,11 +586,12 @@ class SchedulerEmulatorIdleTest(unittest.TestCase):
         stop_event.set()
         scheduler.stop_event = stop_event
 
-        with patch('alas.time.sleep') as sleep:
+        with patch('alas.time.sleep') as sleep, patch.object(scheduler, '_release_emulator_slot') as release:
             with self.assertRaises(SystemExit) as raised:
                 scheduler.wait_until(task.next_run)
 
         self.assertEqual(0, raised.exception.code)
+        release.assert_called_once_with()
         self.assertEqual(1, config.watch_starts)
         sleep.assert_not_called()
 

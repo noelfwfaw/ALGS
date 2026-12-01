@@ -75,12 +75,9 @@ class GitManager(DeployConfig):
             if not self.git_config.check('https', 'proxy', value=None):
                 self.execute(f'"{self.git}" config --local --unset https.proxy', allow_failure=True)
 
-        if ssl_verify:
-            if not self.git_config.check('http', 'sslVerify', value='true'):
-                self.execute(f'"{self.git}" config --local http.sslVerify true', allow_failure=True)
-        else:
-            if not self.git_config.check('http', 'sslVerify', value='false'):
-                self.execute(f'"{self.git}" config --local http.sslVerify false', allow_failure=True)
+        verify = 'true' if ssl_verify else 'false'
+        if not self.git_config.check('http', 'sslVerify', value=verify):
+            self.execute(f'"{self.git}" config --local http.sslVerify {verify}')
         Progress.GitSetConfig()
 
         logger.hr('Set Git Repository', 1)
@@ -135,11 +132,7 @@ class GitManager(DeployConfig):
             Progress.GitShowVersion()
             return
 
-        # AlGS GitOverCdn packs (dev_tools/build_git_over_cdn.py) are an
-        # optional fast path; any failure falls back to the plain git fetch.
-        if self.GitOverCdn:
-            if self.goc_client.update():
-                return
+        if self.GitOverCdn and not self.goc_client.update():
             logger.warning('GitOverCdn update failed, falling back to git fetch')
 
         self.git_repository_init(

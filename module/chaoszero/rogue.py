@@ -3346,6 +3346,9 @@ class ChaoszeroRogue(ChaoszeroUI):
         self.node_pending = None
         self.route_step += 1
         self.plan_index += 1
+        if self.route_plan and self.plan_index >= len(self.route_plan):
+            self.route_plan = None
+            self.route_reads = 0
         self.route_mismatch = None
         self.route_reread_step = None
         self.node_tries = 0

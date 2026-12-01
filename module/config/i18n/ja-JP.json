@@ -119,8 +119,8 @@
       "help": "金貨と精霊王の信物を寄付し、チェックインと2件のギルド投資を受け取る。ギルドに赤い通知がない日は何もしない"
     },
     "LostswordAvalon": {
-      "name": "Task.LostswordAvalon.name",
-      "help": "Task.LostswordAvalon.help"
+      "name": "ロストソードギルド戦",
+      "help": "「戦闘 → ギルド → アヴァロン」から指定都市に計6回挑戦します。完了後や休止期間中は次週に延期します。"
     },
     "LostswordBoss": {
       "name": "ロスト：ボスレイド",
@@ -271,16 +271,16 @@
       "help": "ロビーの「出擊 → 每日探索」から入り、設定した 1 つのサブ項目だけを周回します：そのサブ項目の解放済み最高層を選び、「掃蕩 → 開始戰鬥」を押し、ドロップボーナスの確認は「使用」、掃蕩完了後は右下の「獎勵」で結果画面を閉じてメイン画面に戻ります。掃蕩はスタミナをすべて消費します"
     },
     "CrosscoreChip": {
-      "name": "Task.CrosscoreChip.name",
-      "help": "Task.CrosscoreChip.help"
+      "name": "クロスコア チップ分解",
+      "help": "メイン画面の「倉庫 → チップ → 一括分解 → クイック選択」から星1～指定レア度を選び、確認と報酬画面を処理します。対象がなければメイン画面に戻ります。"
     },
     "CrosscoreExercise": {
       "name": "クロス：模擬演習",
       "help": "ロビーの「出擊 → 模擬軍演 → 鏡像競技」から入り、対戦相手リストの 1 番目だけを毎回選んで（戦力は見ません）1 日の模擬回数 10 回を使い切ります。勝敗どちらも同じ結果画面で止まるので、空白部分をタップして閉じます。その後「商店兌換」で左上の商品から順に購入し、数量を選べる商品は「最大」で買い、星幣と技術點は買わず、この 2 つだけになったら終了します"
     },
     "CrosscoreWeekly": {
-      "name": "Task.CrosscoreWeekly.name",
-      "help": "Task.CrosscoreWeekly.help"
+      "name": "クロスコア 週次ファントム",
+      "help": "「出撃 → イベント探索 → 碎星虚影」から敵とボスを倒し、週次報酬の上限後はリセット後に再開します。既定は第1部隊です。ノースとニクロの対応は限定的なので、戈里刻を推奨します。"
     },
     "CrosscoreBase": {
       "name": "クロス：基地",
@@ -347,12 +347,12 @@
       "help": "ロビー左上の「冒険通行証」と「便装通行証」（開催時）を開き、右下の「一鍵領取」で受け取れる報酬をまとめて受け取ります。受け取るものが無い場合や未開催時はそのまま戻り、報酬パネルは自動で閉じます。"
     },
     "ResonanceMail": {
-      "name": "Task.ResonanceMail.name",
-      "help": "Task.ResonanceMail.help"
+      "name": "レゾナンス メール受取",
+      "help": "メイン画面のサイドバーからメールを開き、一括受取後に報酬画面を閉じて戻ります。"
     },
     "ResonanceDispatch": {
-      "name": "Task.ResonanceDispatch.name",
-      "help": "Task.ResonanceDispatch.help"
+      "name": "レゾナンス 派遣依頼",
+      "help": "作戦端末から派遣依頼を開き、報酬を受け取って5人編成を最大2隊派遣します。残り時間に応じて再実行します。"
     },
     "ResonanceDaily": {
       "name": "レゾナンス：デイリー活躍度報酬",
@@ -363,12 +363,12 @@
       "help": "ゲーム内の残り報酬回数に応じて戦闘し、戦闘開始後にオートを有効にします。回数には期間内に消化した分を含めます。"
     },
     "ResonancePreparation": {
-      "name": "Task.ResonancePreparation.name",
-      "help": "Task.ResonancePreparation.help"
+      "name": "レゾナンス 全域整備",
+      "help": "作戦端末から全域整備と構析勘探を開き、体力または指定目標が尽きるまで自動討伐し、週間報酬を受け取ります。"
     },
     "ResonanceIsland": {
-      "name": "Task.ResonanceIsland.name",
-      "help": "Task.ResonanceIsland.help"
+      "name": "レゾナンス 海島物語",
+      "help": "列車のごみを処理し、海島物語で宣伝、ビーチバレー、収益受取、フレンドの討伐と清掃を行います。"
     },
     "ResonanceBookMaze": {
       "name": "レゾナンス書林迷津",
@@ -391,8 +391,8 @@
       "help": "毎週、現在地から運転疲労が最も少ない見込みのルートで6都市を巡り、補充用の本を使わずに利益の出る商品を取引します。"
     },
     "ResonanceTrade": {
-      "name": "Task.ResonanceTrade.name",
-      "help": "Task.ResonanceTrade.help"
+      "name": "レゾナンス 交易",
+      "help": "貨物容量、都市名声、乗員共鳴を読み取り、現在価格から交易と回送を計画します。疲労は6分につき1点回復する前提で再実行を調整します。"
     },
     "PromiliaActivity": {
       "name": "デイリー活躍報酬",
@@ -928,42 +928,42 @@
   },
   "LostswordShop": {
     "_info": {
-      "name": "LostswordShop._info.name",
-      "help": "LostswordShop._info.help"
+      "name": "ショップ・交換所設定",
+      "help": "購入優先順は > または改行で区切り、除外は先頭に ! を付けます。全部 はダイヤ不要の対象商品をすべて購入し、空欄または 不买 はカテゴリをスキップします。"
     },
     "ExchangeEnable": {
-      "name": "LostswordShop.ExchangeEnable.name",
-      "help": "LostswordShop.ExchangeEnable.help"
+      "name": "交換所で購入",
+      "help": "無料パックを受け取った後、消耗品、レイド、ギルド、アリーナ、イベント通貨の順に交換所を巡回します。"
     },
     "ConsumableFilter": {
-      "name": "LostswordShop.ConsumableFilter.name",
-      "help": "LostswordShop.ConsumableFilter.help"
+      "name": "消耗品フィルター",
+      "help": "消耗品の購入優先順です。ダイヤを使う商品はスキップします。"
     },
     "RaidFilter": {
-      "name": "LostswordShop.RaidFilter.name",
-      "help": "LostswordShop.RaidFilter.help"
+      "name": "レイドフィルター",
+      "help": "レイド交換所の購入優先順です。"
     },
     "GuildFilter": {
-      "name": "LostswordShop.GuildFilter.name",
-      "help": "LostswordShop.GuildFilter.help"
+      "name": "ギルドフィルター",
+      "help": "ギルド交換所の購入優先順です。"
     },
     "ArenaFilter": {
-      "name": "LostswordShop.ArenaFilter.name",
-      "help": "LostswordShop.ArenaFilter.help"
+      "name": "アリーナフィルター",
+      "help": "アリーナ交換所の購入優先順です。"
     },
     "EventFilter": {
-      "name": "LostswordShop.EventFilter.name",
-      "help": "LostswordShop.EventFilter.help"
+      "name": "イベント通貨フィルター",
+      "help": "開催中のみ期間限定通貨タブを使います。既定では初級経験書10冊セットを除く対象商品を購入します。"
     }
   },
   "LostswordAvalon": {
     "_info": {
-      "name": "LostswordAvalon._info.name",
-      "help": "LostswordAvalon._info.help"
+      "name": "ギルド戦設定",
+      "help": ""
     },
     "City": {
-      "name": "LostswordAvalon.City.name",
-      "help": "LostswordAvalon.City.help",
+      "name": "攻撃都市1",
+      "help": "アヴァロンで最初に挑む城を選びます。合計6回のうち、各都市に最大3回挑戦できます。",
       "埃塞尔城": "埃塞尔城",
       "爱尔亚城": "爱尔亚城",
       "埃尔达利亚城": "埃尔达利亚城",
@@ -972,8 +972,8 @@
       "默西亚城": "默西亚城"
     },
     "City2": {
-      "name": "LostswordAvalon.City2.name",
-      "help": "LostswordAvalon.City2.help",
+      "name": "攻撃都市2",
+      "help": "最初の都市に3回挑戦した後、次に挑む城を選びます。",
       "埃塞尔城": "埃塞尔城",
       "爱尔亚城": "爱尔亚城",
       "埃尔达利亚城": "埃尔达利亚城",
@@ -1408,12 +1408,12 @@
   },
   "CrosscoreChip": {
     "_info": {
-      "name": "CrosscoreChip._info.name",
-      "help": "CrosscoreChip._info.help"
+      "name": "チップ分解設定",
+      "help": "倉庫でチップを一括分解します。"
     },
     "Rarity": {
-      "name": "CrosscoreChip.Rarity.name",
-      "help": "CrosscoreChip.Rarity.help",
+      "name": "分解する最大レア度",
+      "help": "星1から指定レア度までのチップを分解します。",
       "5星": "5星",
       "4星": "4星",
       "3星": "3星",
@@ -1422,19 +1422,19 @@
   },
   "CrosscoreWeekly": {
     "_info": {
-      "name": "CrosscoreWeekly._info.name",
-      "help": "CrosscoreWeekly._info.help"
+      "name": "週次ファントム設定",
+      "help": "解放済みのマップとステージを選びます。後半は1周あたりの報酬が増えます。既定は第1部隊で、戈里刻を推奨します。"
     },
     "Map": {
-      "name": "CrosscoreWeekly.Map.name",
-      "help": "CrosscoreWeekly.Map.help",
+      "name": "週次マップ",
+      "help": "解放済みの虚影エリアを選択します。ノースとニクロの対応は限定的なので、戈里刻を推奨します。",
       "戈里刻虚影": "戈里刻虚影",
       "诺斯虚影": "诺斯虚影",
       "尼克罗虚影": "尼克罗虚影"
     },
     "Stage": {
-      "name": "CrosscoreWeekly.Stage.name",
-      "help": "CrosscoreWeekly.Stage.help",
+      "name": "週次ステージ",
+      "help": "各マップは6ステージあり、下ほど報酬が増えます。第5・第6ステージは下までスクロールして選択します。",
       "第1关": "第1关",
       "第2关": "第2关",
       "第3关": "第3关",
@@ -1443,8 +1443,8 @@
       "第6关": "第6关"
     },
     "IgnoreCap": {
-      "name": "CrosscoreWeekly.IgnoreCap.name",
-      "help": "CrosscoreWeekly.IgnoreCap.help"
+      "name": "結晶の上限を無視（デバッグ）",
+      "help": "ステージのクリアを検証する際に、週次報酬の上限確認を省略します。"
     }
   },
   "Starsavior2": {
@@ -2049,24 +2049,24 @@
   },
   "ResonancePreparation": {
     "_info": {
-      "name": "ResonancePreparation._info.name",
-      "help": "ResonancePreparation._info.help"
+      "name": "全域整備設定",
+      "help": "自動討伐する樹木・ビーコンの目標を複数選択できます。"
     },
     "FightPurple": {
-      "name": "ResonancePreparation.FightPurple.name",
-      "help": "ResonancePreparation.FightPurple.help"
+      "name": "紫の樹（樺のビーコン）",
+      "help": "構析勘探で樺のビーコンを選択します。"
     },
     "FightRainbow": {
-      "name": "ResonancePreparation.FightRainbow.name",
-      "help": "ResonancePreparation.FightRainbow.help"
+      "name": "虹色の樹（共鳴ビーコン）",
+      "help": "構析勘探で共鳴ビーコンを選択します。"
     },
     "FightWhite": {
-      "name": "ResonancePreparation.FightWhite.name",
-      "help": "ResonancePreparation.FightWhite.help"
+      "name": "白の樹（異構厄枝）",
+      "help": "構析勘探で異構厄枝を選択します。"
     },
     "FightRed": {
-      "name": "ResonancePreparation.FightRed.name",
-      "help": "ResonancePreparation.FightRed.help"
+      "name": "赤の樹（乱序根須）",
+      "help": "構析勘探で乱序根須を選択します。"
     },
     "UseClarityItem": {
       "name": "アイテムで澄明度を回復",
@@ -2079,42 +2079,42 @@
   },
   "ResonanceIsland": {
     "_info": {
-      "name": "ResonanceIsland._info.name",
-      "help": "ResonanceIsland._info.help"
+      "name": "海島物語設定",
+      "help": "海島物語の日課と宣伝を設定します。既定では列車ごみの有料清掃とフレンド清掃をここで行います。交易で荒原駅の無料回収を有効にすると、両方をそちらで実行します。"
     },
     "PromotionType": {
-      "name": "ResonanceIsland.PromotionType.name",
-      "help": "ResonanceIsland.PromotionType.help",
+      "name": "島の宣伝企画",
+      "help": "宣伝カードを選択します。宣伝しない設定も選べます。",
       "promotion": "promotion",
       "theme": "theme",
       "celebrity": "celebrity",
       "none": "none"
     },
     "PromotionMethod": {
-      "name": "ResonanceIsland.PromotionMethod.name",
-      "help": "ResonanceIsland.PromotionMethod.help",
+      "name": "宣伝に使うアイテム",
+      "help": "チラシまたは広告券を選びます。既定は最大投入で、余剰分は返却されます。",
       "flyer": "flyer",
       "ad_ticket": "ad_ticket"
     },
     "PlayVolleyball": {
-      "name": "ResonanceIsland.PlayVolleyball.name",
-      "help": "ResonanceIsland.PlayVolleyball.help"
+      "name": "ビーチバレー",
+      "help": "先頭の2人を固定し、デイリー報酬の上限まで対戦します。"
     },
     "CollectIncome": {
-      "name": "ResonanceIsland.CollectIncome.name",
-      "help": "ResonanceIsland.CollectIncome.help"
+      "name": "本日の収益を受け取る",
+      "help": "海島物語の入口で観光客の営業収益を受け取ります。"
     },
     "FriendFight": {
-      "name": "ResonanceIsland.FriendFight.name",
-      "help": "ResonanceIsland.FriendFight.help"
+      "name": "フレンドの討伐支援",
+      "help": "治安順にフレンドの島を訪れ、マーク付きの敵を自動討伐します。1日最大5回です。"
     },
     "FriendArrest": {
       "name": "戦闘後に囚人を逮捕",
       "help": "フレンド島の討伐勝利後、「逮捕」ボタンが表示されたら逮捕令を最大にして自動逮捕します（好友助战打怪が有効な場合のみ）。"
     },
     "FriendClean": {
-      "name": "ResonanceIsland.FriendClean.name",
-      "help": "ResonanceIsland.FriendClean.help"
+      "name": "フレンドの島を清掃",
+      "help": "清掃順に訪問し、コインマーク付きの清掃ボタンを押します。列車のごみ保管庫が満杯になると停止します。"
     }
   },
   "ResonanceBookMaze": {
@@ -2133,12 +2133,12 @@
   },
   "ResonanceDispatch": {
     "_info": {
-      "name": "ResonanceDispatch._info.name",
-      "help": "ResonanceDispatch._info.help"
+      "name": "派遣依頼設定",
+      "help": "作戦端末の右上から派遣依頼を開き、完了報酬を受け取って5人編成を最大2隊派遣します。"
     },
     "Task1": {
-      "name": "ResonanceDispatch.Task1.name",
-      "help": "ResonanceDispatch.Task1.help",
+      "name": "第1派遣",
+      "help": "最初に派遣する依頼を選択します。",
       "patrol": "patrol",
       "drill": "drill",
       "collect": "collect",
@@ -2146,8 +2146,8 @@
       "enhance": "enhance"
     },
     "Task2": {
-      "name": "ResonanceDispatch.Task2.name",
-      "help": "ResonanceDispatch.Task2.help",
+      "name": "第2派遣",
+      "help": "2番目に派遣する依頼を選択します。無効にすると1隊だけ派遣します。",
       "none": "none",
       "patrol": "patrol",
       "drill": "drill",
@@ -2156,8 +2156,8 @@
       "enhance": "enhance"
     },
     "Duration": {
-      "name": "ResonanceDispatch.Duration.name",
-      "help": "ResonanceDispatch.Duration.help",
+      "name": "派遣時間",
+      "help": "4・8・12・20時間から選択します。",
       "4h": "4h",
       "8h": "8h",
       "12h": "12h",
@@ -2200,19 +2200,19 @@
   },
   "ResonanceTrade": {
     "_info": {
-      "name": "ResonanceTrade._info.name",
-      "help": "ResonanceTrade._info.help"
+      "name": "交易設定",
+      "help": "貨物、都市名声、乗員共鳴、現在価格から経路を計画します。回送時は仕入れ本を使いません。自動入駅、急行弾丸、護衛迎撃は常に有効です。"
     },
     "RouteMode": {
-      "name": "ResonanceTrade.RouteMode.name",
+      "name": "経路モード",
       "help": "auto：固定の仕入れ書数と交渉目標で最適ルートを選択；smart_cycle：仕入れ書在庫に応じた重みで2〜4都市の最適ループと各区間の仕入れ書数・交渉目標（0/10/20%）を自動最適化；manual：指定した2都市間のみを往復。",
       "auto": "auto",
       "smart_cycle": "スマート全自動（多都市ループ）",
       "manual": "manual"
     },
     "ManualCityA": {
-      "name": "ResonanceTrade.ManualCityA.name",
-      "help": "ResonanceTrade.ManualCityA.help",
+      "name": "手動都市A",
+      "help": "手動2都市往復専用です。どちらにもいない場合、仕入れ本を使わず近い方へ回送します。",
       "修格里城": "修格里城",
       "澄明数据中心": "澄明数据中心",
       "七号自由港": "七号自由港",
@@ -2235,8 +2235,8 @@
       "汇流塔": "汇流塔"
     },
     "ManualCityB": {
-      "name": "ResonanceTrade.ManualCityB.name",
-      "help": "ResonanceTrade.ManualCityB.help",
+      "name": "手動都市B",
+      "help": "手動2都市往復専用です。都市AとBの間で利益の出る商品を売買します。",
       "修格里城": "修格里城",
       "澄明数据中心": "澄明数据中心",
       "七号自由港": "七号自由港",
@@ -2259,83 +2259,83 @@
       "汇流塔": "汇流塔"
     },
     "SortBy": {
-      "name": "ResonanceTrade.SortBy.name",
-      "help": "ResonanceTrade.SortBy.help",
+      "name": "経路の順位付け",
+      "help": "候補経路を比較する指標を選択します。",
       "profit": "profit",
       "profit_per_fatigue": "profit_per_fatigue",
       "general_profit_index": "general_profit_index"
     },
     "MarketFilter": {
-      "name": "ResonanceTrade.MarketFilter.name",
-      "help": "ResonanceTrade.MarketFilter.help",
+      "name": "相場しきい値",
+      "help": "相場指数は全体の等価100％を0、買値80％・売値120％の通常上限を100とします。しきい値未満では疲労に余裕があれば待機して再確認します。",
       "all": "all",
       "normal": "normal",
       "good": "good",
       "great": "great"
     },
     "MarketOverflowProtect": {
-      "name": "ResonanceTrade.MarketOverflowProtect.name",
-      "help": "ResonanceTrade.MarketOverflowProtect.help"
+      "name": "疲労回復のあふれ防止",
+      "help": "疲労が60以下なら、相場がしきい値未満でも1回の運行を許可します。"
     },
     "MarketWaitMinutes": {
-      "name": "ResonanceTrade.MarketWaitMinutes.name",
-      "help": "ResonanceTrade.MarketWaitMinutes.help"
+      "name": "相場再確認の間隔（分）",
+      "help": "相場がしきい値未満で疲労保護が発動しない場合の再確認間隔です。最短5分です。"
     },
     "RoundTrip": {
-      "name": "ResonanceTrade.RoundTrip.name",
-      "help": "ResonanceTrade.RoundTrip.help"
+      "name": "往復経路を計画",
+      "help": "オフは最適な片道を選びます。オンは往路と復路に仕入れ本を配分します。"
     },
     "RestockBooks": {
-      "name": "ResonanceTrade.RestockBooks.name",
-      "help": "ResonanceTrade.RestockBooks.help"
+      "name": "片道の仕入れ本の上限",
+      "help": "選択した交易区間1本で使う仕入れ本の上限です。回送では使いません。"
     },
     "RestockReserveBooks": {
       "name": "仕入書の温存下限",
       "help": "仕入書の最低温存数（0 は追加温存なし）。在庫がこの数以下、または使用後に下回る場合は仕入書を使用しません。0 の場合でもルート全体の必要数に足りない場合は使用をスキップします（例：残り3冊でルート全体が4冊必要な場合は不使用）。"
     },
     "BargainPercent": {
-      "name": "ResonanceTrade.BargainPercent.name",
-      "help": "ResonanceTrade.BargainPercent.help"
+      "name": "購入値引き目標（％）",
+      "help": "値引きが指定割合に達すると交渉を終了します。0で交渉しません。"
     },
     "RaisePercent": {
-      "name": "ResonanceTrade.RaisePercent.name",
-      "help": "ResonanceTrade.RaisePercent.help"
+      "name": "売却値上げ目標（％）",
+      "help": "値上げが指定割合に達すると交渉を終了します。0で交渉しません。"
     },
     "ReturnBargain": {
-      "name": "ResonanceTrade.ReturnBargain.name",
-      "help": "ResonanceTrade.ReturnBargain.help"
+      "name": "復路でも価格交渉",
+      "help": "往復計画のみ有効です。オフは往路の交易区間だけ交渉します。回送や端数商品の交渉は行いません。"
     },
     "AutoInvest": {
-      "name": "ResonanceTrade.AutoInvest.name",
-      "help": "ResonanceTrade.AutoInvest.help"
+      "name": "到着都市で交易品に投資",
+      "help": "売却後、購入前に、レベル20未満の解放済み商品へ上限まで投資します。都市の投資枠か資金が尽きると停止し、レベル10で次の商品が解放されます。"
     },
     "UseRamming": {
-      "name": "ResonanceTrade.UseRamming.name",
-      "help": "ResonanceTrade.UseRamming.help"
+      "name": "衝突武器の自動使用",
+      "help": "衝突武器の自動使用を切り替えます。自動入駅、急行弾丸、護衛迎撃は常に有効です。"
     },
     "UseRestArea": {
-      "name": "ResonanceTrade.UseRestArea.name",
-      "help": "ResonanceTrade.UseRestArea.help"
+      "name": "疲労300で休憩所を利用",
+      "help": "疲労が300以上で本日の飲用枠が残っている場合、対応する最寄りの休憩所へ向かいます。1杯で50回復し、各都市最大6杯です。"
     },
     "UseBento": {
-      "name": "ResonanceTrade.UseBento.name",
-      "help": "ResonanceTrade.UseBento.help"
+      "name": "無料弁当を先に使用",
+      "help": "疲労回復アイテムが必要な場合、先に弁当棚の無料食事を一括で使います。"
     },
     "UseFatigueItem": {
-      "name": "ResonanceTrade.UseFatigueItem.name",
-      "help": "ResonanceTrade.UseFatigueItem.help",
+      "name": "疲労回復アイテムを使う",
+      "help": "未使用、キャンディのみ、キャンディとガム、全3種から選びます。樺石は消費しません。不足時は6分につき1点の自然回復を待ちます。",
       "none": "none",
       "lollipop": "lollipop",
       "lollipop_gum": "lollipop_gum",
       "all": "all"
     },
     "ExcludedCities": {
-      "name": "ResonanceTrade.ExcludedCities.name",
-      "help": "ResonanceTrade.ExcludedCities.help"
+      "name": "除外都市",
+      "help": "経路から外す都市をカンマ、読点または改行で区切ります。地図座標が未登録の武林源は既定で除外されます。"
     },
     "RefreshProfile": {
-      "name": "ResonanceTrade.RefreshProfile.name",
-      "help": "ResonanceTrade.RefreshProfile.help"
+      "name": "名声と乗員共鳴を再読み込み",
+      "help": "次回に貨物容量、全12都市の名声、乗員共鳴を再取得してキャッシュを更新し、このチェックを解除します。"
     },
     "RecycleAtWilderness": {
       "name": "荒野駅でついでに無料ゴミ回収",

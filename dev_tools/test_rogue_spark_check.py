@@ -23,6 +23,7 @@ class SparkCheckTest(unittest.TestCase):
                human_takeover=False):
         task = rogue.ChaoszeroRogue.__new__(rogue.ChaoszeroRogue)
         task.config = SimpleNamespace(
+            config_name='spark-check-test',
             data={'ChaoszeroRogue': {'ChaoszeroRogue': {'RogueSparkFilter': rules}}},
             ChaoszeroRogue_RogueSparkCheck=enabled, ChaoszeroRogue_RogueSparkCheckCard=target,
             ChaoszeroRogue_RogueSlot1Member=member,

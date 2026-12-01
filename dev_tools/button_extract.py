@@ -1,9 +1,13 @@
+import argparse
+import ast
 import os
+from pathlib import Path
 
 import imageio
 import numpy as np
 from tqdm.contrib.concurrent import process_map
 
+from deploy.atomic import atomic_write
 from module.base.utils import get_bbox, get_color, image_size, load_image
 from module.config.config_manual import ManualConfig as AlasConfig
 from module.config.server import VALID_SERVER
@@ -185,6 +189,11 @@ class ModuleExtractor:
 
     @property
     def expression(self):
+        overrides_path = Path(MODULE_FOLDER, self.name, 'asset_overrides.py')
+        overridden = set()
+        if overrides_path.is_file():
+            source = ast.parse(overrides_path.read_text(encoding='utf-8'), filename=str(overrides_path))
+            overridden = {node.targets[0].id for node in source.body if isinstance(node, ast.Assign)}
         exp = []
         for file in os.listdir(self.folder):
             # [AlGS PATCH] Only images are assets. A stray manifest.json /
@@ -204,6 +213,8 @@ class ModuleExtractor:
                 continue
             if file[0].isdigit():
                 continue
+            if self.split(file)[0] in overridden:
+                continue
             if file.startswith('TEMPLATE_'):
                 exp.append(TemplateExtractor(module=self.name, file=file).expression)
                 continue
@@ -217,27 +228,17 @@ class ModuleExtractor:
         exp.sort()
 
         logger.info('Module: %s(%s)' % (self.name, len(exp)))
-        exp = IMPORT_EXP + exp
-        return exp
+        if overridden:
+            exp.append('')
+            exp.append(f'from module.{self.name}.asset_overrides import (')
+            exp.extend(f'    {name},' for name in sorted(overridden))
+            exp.append(')')
+        return IMPORT_EXP + exp
 
     def write(self):
-        folder = os.path.join(MODULE_FOLDER, self.name)
-        if not os.path.exists(folder):
-            os.mkdir(folder)
-        # Build the whole list before touching the file, and replace the file in
-        # one step. `self.expression` reads every png in the folder and a single
-        # unreadable asset raises halfway through; writing in place leaves a
-        # truncated assets.py behind, which breaks the module at import time
-        # with no trace of the real error. A broken pipe does the same thing to
-        # every module at once (2026-10-29: `| head -20` killed the pool while
-        # it was writing, emptying browndust, hazeworld and lostsword together).
-        exp = list(self.expression)
-        path = os.path.join(folder, BUTTON_FILE)
-        temp = path + '.tmp'
-        with open(temp, 'w', newline='') as f:
-            for text in exp:
-                f.write(text + '\n')
-        os.replace(temp, path)
+        path = os.path.join(MODULE_FOLDER, self.name, BUTTON_FILE)
+        # Build all entries before replacing the previous output.
+        atomic_write(path, '\n'.join(self.expression) + '\n')
 
 
 def worker(module):
@@ -287,4 +288,10 @@ class AssetExtractor:
 
 
 if __name__ == '__main__':
-    ae = AssetExtractor()
+    parser = argparse.ArgumentParser(description='Generate assets.py from game assets')
+    parser.add_argument('--module', choices=VALID_SERVER, help='Generate only this game module')
+    args = parser.parse_args()
+    if args.module:
+        worker(args.module)
+    else:
+        AssetExtractor()

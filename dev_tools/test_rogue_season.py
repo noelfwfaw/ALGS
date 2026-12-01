@@ -143,6 +143,7 @@ def make_task(frame_key='season_diff', **cfg_overrides):
     )
     defaults.update(cfg_overrides)
     task.config = SimpleNamespace(**defaults)
+    task.interval_timer = {}
     task.rogue_dump_unknown = Mock()
     task.rogue_state_save = Mock()
     task.rogue_state_load = Mock(return_value=None)

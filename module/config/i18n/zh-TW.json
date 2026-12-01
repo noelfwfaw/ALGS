@@ -119,8 +119,8 @@
       "help": "捐獻金幣與精靈王的信物、簽到、領取兩項公會投資獎勵；公會入口沒有紅點就跳過"
     },
     "LostswordAvalon": {
-      "name": "Task.LostswordAvalon.name",
-      "help": "Task.LostswordAvalon.help"
+      "name": "失落公會戰",
+      "help": "進「戰斗 → 公會 → 阿瓦隆」，按所選城市把 6 次挑戰機會打完；打完或處于休整期無法進入時自動推遲到下週"
     },
     "LostswordBoss": {
       "name": "失落領主突襲",
@@ -271,16 +271,16 @@
       "help": "從大廳「出擊 → 每日探索」進入，按設定只刷一個子項：選該子項的最高已解鎖層，點「掃蕩 → 開始戰鬥」，掉落加成提示點「使用」，掃蕩完成點右下角「獎勵」關閉結算後回主介面。掃蕩會消耗全部體力。"
     },
     "CrosscoreChip": {
-      "name": "Task.CrosscoreChip.name",
-      "help": "Task.CrosscoreChip.help"
+      "name": "交錯芯片分解",
+      "help": "從主畫面右上角進入「倉庫 → 芯片 → 批量分解 → 快捷選擇」，按所選星級從 1星 依次點選到目標星級並確認分解，處理確認彈窗與獲得物品彈窗後退回主畫面；若無可分解芯片則直接退回主畫面。"
     },
     "CrosscoreExercise": {
       "name": "交錯模擬軍演",
       "help": "從大廳「出擊 → 模擬軍演 → 鏡像競技」進入，固定打對手列表第一個（不看戰力），每天打滿 10 次模擬次數；戰鬥勝敗都停在同一個結算頁，腳本點螢幕空白處繼續。之後進「商店兌換」，從左上第一件開始買，能選數量的按「最大」買滿，星幣與技術點不買，直到第一件變成這兩者"
     },
     "CrosscoreWeekly": {
-      "name": "Task.CrosscoreWeekly.name",
-      "help": "Task.CrosscoreWeekly.help"
+      "name": "交錯週本（碎星虛影）",
+      "help": "從大廳「出擊 → 活動探索 → 碎星虛影」進入週本，自動走格子尋敵與擊敗 BOSS 循環刷取「本週報酬微晶」，打滿上限後按重置倒計時自動推遲到下週重置後（預設使用第 1 小隊）。⚠️ 暫時對「諾斯虛影」和「尼克羅虛影」未完美適配，建議打「戈里刻虛影」。"
     },
     "CrosscoreBase": {
       "name": "交錯基地",
@@ -347,12 +347,12 @@
       "help": "從主畫面左上角分別進入「冒險通行證」與「便裝通行證」（存在時），點右下角「一鍵領取」把能領的獎勵一次領完；沒有獎勵時按鈕變暗或置灰直接返回，獲得獎勵彈窗自動點掉，最後回到主畫面。"
     },
     "ResonanceMail": {
-      "name": "Task.ResonanceMail.name",
-      "help": "Task.ResonanceMail.help"
+      "name": "瑣吶郵件領取",
+      "help": "從主畫面打開側邊欄進入郵箱，點擊「一鍵領取」並自動關閉獎勵彈窗，領完返回主畫面。"
     },
     "ResonanceDispatch": {
-      "name": "Task.ResonanceDispatch.name",
-      "help": "Task.ResonanceDispatch.help"
+      "name": "瑣吶派遣委托",
+      "help": "經由作戰終端右上角進入派遣委托，自動領取已完成獎勵並選 5 人派出最多兩支隊伍，按剩余時間調度。"
     },
     "ResonanceDaily": {
       "name": "瑣吶每日活躍領取",
@@ -363,12 +363,12 @@
       "help": "按遊戲剩餘獎勵次數進行實戰，並在開戰後開啟自動戰鬥。次數從本週期已用次數累計。"
     },
     "ResonancePreparation": {
-      "name": "Task.ResonancePreparation.name",
-      "help": "Task.ResonancePreparation.help"
+      "name": "瑣吶全域整備",
+      "help": "經由作戰終端進入全域整備 -> 構析勘探，按配置勾選紫/彩/白/紅樹並開啟自動討伐至無體力或無目標，再領取本週進度獎勵。"
     },
     "ResonanceIsland": {
-      "name": "Task.ResonanceIsland.name",
-      "help": "Task.ResonanceIsland.help"
+      "name": "瑣吶海島物語",
+      "help": "清理列車垃圾壓縮機後，前往經營活動「海島物語」執行海島宣傳、沙灘排球、今日收益收取及好友打怪與清掃。"
     },
     "ResonanceBookMaze": {
       "name": "瑣吶書林迷津",
@@ -391,8 +391,8 @@
       "help": "每週從目前城市出發，按預計行車疲勞最低的路線掃貨，並順路用 0 書買賣盈利商品。"
     },
     "ResonanceTrade": {
-      "name": "Task.ResonanceTrade.name",
-      "help": "Task.ResonanceTrade.help"
+      "name": "瑣吶跑商",
+      "help": "自動讀取貨艙、城市聲望與乘員共振，結合實時物價規劃最優跑商與接駁路線，按疲勞恢復時間（6分鐘/點）調度。"
     },
     "PromiliaActivity": {
       "name": "每日活躍獎勵",
@@ -928,42 +928,42 @@
   },
   "LostswordShop": {
     "_info": {
-      "name": "LostswordShop._info.name",
-      "help": "LostswordShop._info.help"
+      "name": "商店與交易所設定",
+      "help": "每個交易所過濾器用 > 或換行分隔優先級，! 開頭表示排除，寫 全部 可購買非鉆石非排除道具，留空或寫 不買 則跳過該分類。自動跳過需消耗鉆石的道具。"
     },
     "ExchangeEnable": {
-      "name": "LostswordShop.ExchangeEnable.name",
-      "help": "LostswordShop.ExchangeEnable.help"
+      "name": "開啟交易所掃貨",
+      "help": "領完免費禮包後進入「交易所」，依次掃貨消耗品、突襲、公會、競技場與活動幣頁簽"
     },
     "ConsumableFilter": {
-      "name": "LostswordShop.ConsumableFilter.name",
-      "help": "LostswordShop.ConsumableFilter.help"
+      "name": "消耗品過濾器",
+      "help": "交易所-消耗品購買清單（越靠前越優先），自動跳過所有消耗鉆石的商品"
     },
     "RaidFilter": {
-      "name": "LostswordShop.RaidFilter.name",
-      "help": "LostswordShop.RaidFilter.help"
+      "name": "突襲過濾器",
+      "help": "交易所-突襲購買清單（越靠前越優先）"
     },
     "GuildFilter": {
-      "name": "LostswordShop.GuildFilter.name",
-      "help": "LostswordShop.GuildFilter.help"
+      "name": "公會過濾器",
+      "help": "交易所-公會購買清單（越靠前越優先）"
     },
     "ArenaFilter": {
-      "name": "LostswordShop.ArenaFilter.name",
-      "help": "LostswordShop.ArenaFilter.help"
+      "name": "競技場過濾器",
+      "help": "交易所-競技場購買清單（越靠前越優先）"
     },
     "EventFilter": {
-      "name": "LostswordShop.EventFilter.name",
-      "help": "LostswordShop.EventFilter.help"
+      "name": "活動幣過濾器",
+      "help": "交易所最下方帶截止日期的限時活動幣商店；無活動頁簽時自動跳過，預設排除初級經驗書10個後全部購買"
     }
   },
   "LostswordAvalon": {
     "_info": {
-      "name": "LostswordAvalon._info.name",
-      "help": "LostswordAvalon._info.help"
+      "name": "公會戰設定",
+      "help": ""
     },
     "City": {
-      "name": "LostswordAvalon.City.name",
-      "help": "LostswordAvalon.City.help",
+      "name": "進攻城市 1",
+      "help": "選擇阿瓦隆地圖上優先挑戰的城堡（單個城市最多挑戰 3 次，總計 6 次機會）",
       "埃塞尔城": "埃塞尔城",
       "爱尔亚城": "爱尔亚城",
       "埃尔达利亚城": "埃尔达利亚城",
@@ -972,8 +972,8 @@
       "默西亚城": "默西亚城"
     },
     "City2": {
-      "name": "LostswordAvalon.City2.name",
-      "help": "LostswordAvalon.City2.help",
+      "name": "進攻城市 2",
+      "help": "選擇阿瓦隆地圖上第二個挑戰的城堡（第一個城市打滿 3 次後繼續挑戰此城）",
       "埃塞尔城": "埃塞尔城",
       "爱尔亚城": "爱尔亚城",
       "埃尔达利亚城": "埃尔达利亚城",
@@ -1408,12 +1408,12 @@
   },
   "CrosscoreChip": {
     "_info": {
-      "name": "CrosscoreChip._info.name",
-      "help": "CrosscoreChip._info.help"
+      "name": "交錯芯片分解設定",
+      "help": "自動進入倉庫芯片頁進行批量分解"
     },
     "Rarity": {
-      "name": "CrosscoreChip.Rarity.name",
-      "help": "CrosscoreChip.Rarity.help",
+      "name": "分解星級",
+      "help": "分解幾星及以下的芯片（腳本會從 1星 依次勾選到所選星級）",
       "5星": "5星",
       "4星": "4星",
       "3星": "3星",
@@ -1422,19 +1422,19 @@
   },
   "CrosscoreWeekly": {
     "_info": {
-      "name": "CrosscoreWeekly._info.name",
-      "help": "CrosscoreWeekly._info.help"
+      "name": "交錯週本設定",
+      "help": "選擇碎星虛影週本地圖與關卡（越往後單次微晶越多；腳本假定已解鎖且使用第 1 小隊）。⚠️ 暫時對「諾斯虛影」和「尼克羅虛影」未完美適配，建議打「戈里刻虛影」"
     },
     "Map": {
-      "name": "CrosscoreWeekly.Map.name",
-      "help": "CrosscoreWeekly.Map.help",
+      "name": "週本地圖",
+      "help": "選擇要進入的碎星虛影區域（需用戶賬號已解鎖）。暫時對「諾斯虛影」和「尼克羅虛影」未完美適配，建議打「戈里刻虛影」",
       "戈里刻虚影": "戈里刻虚影",
       "诺斯虚影": "诺斯虚影",
       "尼克罗虚影": "尼克罗虚影"
     },
     "Stage": {
-      "name": "CrosscoreWeekly.Stage.name",
-      "help": "CrosscoreWeekly.Stage.help",
+      "name": "週本關卡",
+      "help": "每張圖共 6 關，自上而下微晶獎勵遞增；第 5、6 關腳本會先拖到底部再選擇",
       "第1关": "第1关",
       "第2关": "第2关",
       "第3关": "第3关",
@@ -1443,8 +1443,8 @@
       "第6关": "第6关"
     },
     "IgnoreCap": {
-      "name": "CrosscoreWeekly.IgnoreCap.name",
-      "help": "CrosscoreWeekly.IgnoreCap.help"
+      "name": "忽略微晶上限（調試）",
+      "help": "開啟後不檢測本週報酬微晶是否已達上限，用于測試各關卡能否正常通關"
     }
   },
   "Starsavior2": {
@@ -2049,24 +2049,24 @@
   },
   "ResonancePreparation": {
     "_info": {
-      "name": "ResonancePreparation._info.name",
-      "help": "ResonancePreparation._info.help"
+      "name": "全域整備設定",
+      "help": "選擇構析勘探自動討伐的樹/浮標目標，可多選同時開啟。"
     },
     "FightPurple": {
-      "name": "ResonancePreparation.FightPurple.name",
-      "help": "ResonancePreparation.FightPurple.help"
+      "name": "打紫樹（樺樹浮標）",
+      "help": "構析勘探設定中勾選「樺樹浮標」"
     },
     "FightRainbow": {
-      "name": "ResonancePreparation.FightRainbow.name",
-      "help": "ResonancePreparation.FightRainbow.help"
+      "name": "打彩樹（混響浮標）",
+      "help": "構析勘探設定中勾選「混響浮標」"
     },
     "FightWhite": {
-      "name": "ResonancePreparation.FightWhite.name",
-      "help": "ResonancePreparation.FightWhite.help"
+      "name": "打白樹（異構厄枝）",
+      "help": "構析勘探設定中勾選「異構厄枝」"
     },
     "FightRed": {
-      "name": "ResonancePreparation.FightRed.name",
-      "help": "ResonancePreparation.FightRed.help"
+      "name": "打紅樹（亂序根須）",
+      "help": "構析勘探設定中勾選「亂序根須」"
     },
     "UseClarityItem": {
       "name": "使用道具恢復澄明度",
@@ -2079,42 +2079,42 @@
   },
   "ResonanceIsland": {
     "_info": {
-      "name": "ResonanceIsland._info.name",
-      "help": "ResonanceIsland._info.help"
+      "name": "海島物語設定",
+      "help": "設定海島日常執行項目及宣傳偏好。列車垃圾的車廂付費清理與好友垃圾清掃預設在本任務執行；若開啟跑商設定中的「荒原站順路免費回收垃圾」，則改由跑商每次順路荒原站時免費回收並順帶清掃海島好友垃圾，這里跳過車廂付費清理和好友清掃。"
     },
     "PromotionType": {
-      "name": "ResonanceIsland.PromotionType.name",
-      "help": "ResonanceIsland.PromotionType.help",
+      "name": "海島宣傳項目",
+      "help": "選擇「海島宣傳」中執行的宣傳卡，選「不宣傳」則跳過。",
       "promotion": "promotion",
       "theme": "theme",
       "celebrity": "celebrity",
       "none": "none"
     },
     "PromotionMethod": {
-      "name": "ResonanceIsland.PromotionMethod.name",
-      "help": "ResonanceIsland.PromotionMethod.help",
+      "name": "宣傳消耗道具",
+      "help": "選擇使用傳單或廣告投放卷，預設按「最多」投放（多余數量會自動返還）。",
       "flyer": "flyer",
       "ad_ticket": "ad_ticket"
     },
     "PlayVolleyball": {
-      "name": "ResonanceIsland.PlayVolleyball.name",
-      "help": "ResonanceIsland.PlayVolleyball.help"
+      "name": "沙灘排球",
+      "help": "自動選擇前兩名角色並鎖定進行沙灘排球比賽，領完每日比賽獎勵次數。"
     },
     "CollectIncome": {
-      "name": "ResonanceIsland.CollectIncome.name",
-      "help": "ResonanceIsland.CollectIncome.help"
+      "name": "領取今日收益",
+      "help": "進入海島入口點擊「今日收益 -> 收錢」領取游客營業收益。"
     },
     "FriendFight": {
-      "name": "ResonanceIsland.FriendFight.name",
-      "help": "ResonanceIsland.FriendFight.help"
+      "name": "好友助戰打怪",
+      "help": "按「治安」排序拜訪好友海島，自動識別感嘆號怪物並開啟自動戰斗（每日最多 5 次）。"
     },
     "FriendArrest": {
       "name": "打怪順便逮捕囚犯",
       "help": "好友助戰打怪勝利後，若結算頁出現「逮捕」按鈕，自動拉滿逮捕令並執行逮捕（需同時開啟「好友助戰打怪」）。"
     },
     "FriendClean": {
-      "name": "ResonanceIsland.FriendClean.name",
-      "help": "ResonanceIsland.FriendClean.help"
+      "name": "好友清掃垃圾",
+      "help": "按「清掃」排序拜訪好友海島，點擊帶金幣標記的「清掃」；若列車垃圾暫存區已滿則提前停止。"
     }
   },
   "ResonanceBookMaze": {
@@ -2133,12 +2133,12 @@
   },
   "ResonanceDispatch": {
     "_info": {
-      "name": "ResonanceDispatch._info.name",
-      "help": "ResonanceDispatch._info.help"
+      "name": "派遣委托設定",
+      "help": "進入鐵安協同終端右上角「派遣委托」，自動領取已完成委托的獎勵並按設定派出最多兩支隊伍（每隊自動選 5 人）。"
     },
     "Task1": {
-      "name": "ResonanceDispatch.Task1.name",
-      "help": "ResonanceDispatch.Task1.help",
+      "name": "派遣委托一",
+      "help": "優先派出的第一支委托任務。",
       "patrol": "patrol",
       "drill": "drill",
       "collect": "collect",
@@ -2146,8 +2146,8 @@
       "enhance": "enhance"
     },
     "Task2": {
-      "name": "ResonanceDispatch.Task2.name",
-      "help": "ResonanceDispatch.Task2.help",
+      "name": "派遣委托二",
+      "help": "第二支隊列派出的委托任務；設為「不派遣」時僅派一隊。",
       "none": "none",
       "patrol": "patrol",
       "drill": "drill",
@@ -2156,8 +2156,8 @@
       "enhance": "enhance"
     },
     "Duration": {
-      "name": "ResonanceDispatch.Duration.name",
-      "help": "ResonanceDispatch.Duration.help",
+      "name": "派遣時長",
+      "help": "派遣界面選擇的時間檔位（4h / 8h / 12h / 20h）。",
       "4h": "4h",
       "8h": "8h",
       "12h": "12h",
@@ -2200,19 +2200,19 @@
   },
   "ResonanceTrade": {
     "_info": {
-      "name": "ResonanceTrade._info.name",
-      "help": "ResonanceTrade._info.help"
+      "name": "跑商設定",
+      "help": "自動掃描貨艙、全城市聲望與乘員共振，接入實時物價計算最優路線；若當前城市非最佳起點則自動 0 進貨書接駁前往。行駛輔助預設強制開啟自動進站、自動急行彈丸與自動護衛迎擊。"
     },
     "RouteMode": {
-      "name": "ResonanceTrade.RouteMode.name",
+      "name": "路線模式",
       "help": "auto：依固定進貨書與議價目標全域挑選最佳路線；smart_cycle：全自動求解 2~4 城最佳環路，依進貨書庫存自動調整權重並決定各段用書量與獨立砍價/抬價目標（0/10/20%）；manual：僅在手動指定的兩個城市間來回跑商。",
       "auto": "auto",
       "smart_cycle": "智慧全自動（多城環路）",
       "manual": "manual"
     },
     "ManualCityA": {
-      "name": "ResonanceTrade.ManualCityA.name",
-      "help": "ResonanceTrade.ManualCityA.help",
+      "name": "手動城市 A",
+      "help": "僅路線模式為「手動雙城往返」時生效；不在 A/B 任意一城時將 0 進貨書接駁至更近的一端。",
       "修格里城": "修格里城",
       "澄明数据中心": "澄明数据中心",
       "七号自由港": "七号自由港",
@@ -2235,8 +2235,8 @@
       "汇流塔": "汇流塔"
     },
     "ManualCityB": {
-      "name": "ResonanceTrade.ManualCityB.name",
-      "help": "ResonanceTrade.ManualCityB.help",
+      "name": "手動城市 B",
+      "help": "僅路線模式為「手動雙城往返」時生效，腳本會在城市 A 與城市 B 之間來回買賣盈利商品。",
       "修格里城": "修格里城",
       "澄明数据中心": "澄明数据中心",
       "七号自由港": "七号自由港",
@@ -2259,83 +2259,83 @@
       "汇流塔": "汇流塔"
     },
     "SortBy": {
-      "name": "ResonanceTrade.SortBy.name",
-      "help": "ResonanceTrade.SortBy.help",
+      "name": "路線排序依據",
+      "help": "決定全局最優路線的評估指標。",
       "profit": "profit",
       "profit_per_fatigue": "profit_per_fatigue",
       "general_profit_index": "general_profit_index"
     },
     "MarketFilter": {
-      "name": "ResonanceTrade.MarketFilter.name",
-      "help": "ResonanceTrade.MarketFilter.help",
+      "name": "行情過濾門檻",
+      "help": "按當前配置自適應計算行情指數（0=全圖100%平價基準，100=買80%/賣120%常規上限），不隨艙位、聲望或進貨書數變化；未達門檻且疲勞充足時暫停跑商並定時復查。",
       "all": "all",
       "normal": "normal",
       "good": "good",
       "great": "great"
     },
     "MarketOverflowProtect": {
-      "name": "ResonanceTrade.MarketOverflowProtect.name",
-      "help": "ResonanceTrade.MarketOverflowProtect.help"
+      "name": "防疲勞溢出保護",
+      "help": "開啟後，即使行情未達門檻，只要當前疲勞 ≤ 60（接近自然回滿）也會放行跑一趟，避免疲勞恢復浪費。"
     },
     "MarketWaitMinutes": {
-      "name": "ResonanceTrade.MarketWaitMinutes.name",
-      "help": "ResonanceTrade.MarketWaitMinutes.help"
+      "name": "行情不佳復查間隔 (分鐘)",
+      "help": "當行情未達門檻且未觸發防溢出放行時，推遲多少分鐘後再重新拉取物價檢查（最低 5 分鐘）。"
     },
     "RoundTrip": {
-      "name": "ResonanceTrade.RoundTrip.name",
-      "help": "ResonanceTrade.RoundTrip.help"
+      "name": "啟用往返路線規劃",
+      "help": "關閉則按單程最優路線跑商；開啟則按 A↔B 往返分配進貨書規劃。"
     },
     "RestockBooks": {
-      "name": "ResonanceTrade.RestockBooks.name",
-      "help": "ResonanceTrade.RestockBooks.help"
+      "name": "單程進貨采買書數量",
+      "help": "每次最佳貿易段最多使用的進貨采買書張數（接駁段固定使用 0 本）。"
     },
     "RestockReserveBooks": {
       "name": "進貨書保底數量",
       "help": "進貨書保底閾值（0 表示不設額外保底）。庫存低於該數量，或用書後會低於該數量時不再使用進貨書；即使填 0，檢測到庫存不足本趟/整條路線所需進貨書時也會自動跳過用書（例如只剩 3 本但整條路線需 4 本則不用）。"
     },
     "BargainPercent": {
-      "name": "ResonanceTrade.BargainPercent.name",
-      "help": "ResonanceTrade.BargainPercent.help"
+      "name": "買入砍價目標 (%)",
+      "help": "買入時砍價到該百分比以上停止（0 表示不砍價）。"
     },
     "RaisePercent": {
-      "name": "ResonanceTrade.RaisePercent.name",
-      "help": "ResonanceTrade.RaisePercent.help"
+      "name": "賣出抬價目標 (%)",
+      "help": "賣出時抬價到該百分比以上停止（0 表示不抬價）。"
     },
     "ReturnBargain": {
-      "name": "ResonanceTrade.ReturnBargain.name",
-      "help": "ResonanceTrade.ReturnBargain.help"
+      "name": "回程是否議價",
+      "help": "僅在開啟往返路線規劃時生效。關閉時回程不砍價也不抬價（預設關閉，僅去程最優路線議價；接駁段與零散雜貨永不議價）。"
     },
     "AutoInvest": {
-      "name": "ResonanceTrade.AutoInvest.name",
-      "help": "ResonanceTrade.AutoInvest.help"
+      "name": "到達城市順便投資交易品",
+      "help": "每次抵達當前車站賣貨後、買貨前，進入交易所「交易品投資」頁面，依次對未滿 20 級的已解鎖商品點 MAX 並直接確認投資（10 級自動解鎖下一個商品），直到當前車站投資額度或資金不足為止。"
     },
     "UseRamming": {
-      "name": "ResonanceTrade.UseRamming.name",
-      "help": "ResonanceTrade.UseRamming.help"
+      "name": "行駛輔助使用撞擊武器",
+      "help": "行車輔助中的「自動使用撞擊武器」開關；其余三項自動進站、急行彈丸、護衛迎擊均固定開啟。"
     },
     "UseRestArea": {
-      "name": "ResonanceTrade.UseRestArea.name",
-      "help": "ResonanceTrade.UseRestArea.help"
+      "name": "疲勞滿 300 先去最近休息區喝汽水",
+      "help": "若當日休息區喝一杯次數未用完且當前疲勞 ≥ 300（單城市最多喝 6 次、每次 -50），自動先前往最近的休息區城市（7號自由港/澄明數據中心/修格里城/嵐心城/海角城/貢露城）喝汽水回疲勞。"
     },
     "UseBento": {
-      "name": "ResonanceTrade.UseBento.name",
-      "help": "ResonanceTrade.UseBento.help"
+      "name": "恢復疲勞優先吃便當",
+      "help": "需要道具恢復疲勞時，先前往便當柜點擊「全部使用」吃掉免費工作餐，再按下方道具檔位使用恢復道具。"
     },
     "UseFatigueItem": {
-      "name": "ResonanceTrade.UseFatigueItem.name",
-      "help": "ResonanceTrade.UseFatigueItem.help",
+      "name": "使用道具恢復疲勞",
+      "help": "可選擇不使用、僅提神棒棒糖、棒棒糖+口香糖或全部三檔道具（絕不消耗樺石）；不足時按 6 分鐘/點自然恢復排期。",
       "none": "none",
       "lollipop": "lollipop",
       "lollipop_gum": "lollipop_gum",
       "all": "all"
     },
     "ExcludedCities": {
-      "name": "ResonanceTrade.ExcludedCities.name",
-      "help": "ResonanceTrade.ExcludedCities.help"
+      "name": "排除城市",
+      "help": "不參與跑商規劃的城市，逗號、頓號或換行分隔（預設排除暫未收錄地圖坐標的武林源）。"
     },
     "RefreshProfile": {
-      "name": "ResonanceTrade.RefreshProfile.name",
-      "help": "ResonanceTrade.RefreshProfile.help"
+      "name": "重新掃描聲望與乘員共振",
+      "help": "勾選後下次跑商將重新讀取貨艙上限、12城聲望及乘員共振並更新緩存，完成後自動取消勾選。"
     },
     "RecycleAtWilderness": {
       "name": "荒原站順路免費回收垃圾",

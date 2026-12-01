@@ -624,7 +624,6 @@ class PreScanIdleEmulatorTest(unittest.TestCase):
             should_reload=Mock(return_value=False),
             task=SimpleNamespace(command='Alas'),
         )
-        sched.__dict__['config'] = cfg
         device_access = Mock(side_effect=AssertionError('device should not init when pre-scan stop fails'))
 
         def fake_get_next():
@@ -633,6 +632,7 @@ class PreScanIdleEmulatorTest(unittest.TestCase):
             return 'HazeworldMail'
 
         with patch('alas.logger.set_file_logger'), \
+                patch('alas.AlasConfig', return_value=cfg), \
                 patch.object(sched, 'get_next_task', side_effect=fake_get_next), \
                 patch.object(GameScheduler, 'device', property(device_access)):
             with self.assertRaises(SystemExit) as cm:

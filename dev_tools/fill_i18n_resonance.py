@@ -18,6 +18,7 @@ import json
 import os
 
 from deploy.atomic import atomic_write
+from dev_tools.fill_i18n_config import apply_config_text
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LANGS = ('zh-CN', 'zh-TW', 'en-US', 'ja-JP')
@@ -199,6 +200,194 @@ GROUPS = {
 }
 
 
+# Each row is ordered zh-TW, en-US, ja-JP.
+CONFIG_TEXT = {'Task.ResonanceMail.name': ('瑣吶郵件領取', 'Resonance Mail', 'レゾナンス メール受取'),
+ 'Task.ResonanceMail.help': ('從主畫面打開側邊欄進入郵箱，點擊「一鍵領取」並自動關閉獎勵彈窗，領完返回主畫面。',
+                             'Open Mail from the main screen sidebar, claim all attachments, dismiss the reward popup '
+                             'and return.',
+                             'メイン画面のサイドバーからメールを開き、一括受取後に報酬画面を閉じて戻ります。'),
+ 'Task.ResonanceDispatch.name': ('瑣吶派遣委托', 'Resonance Dispatch', 'レゾナンス 派遣依頼'),
+ 'Task.ResonanceDispatch.help': ('經由作戰終端右上角進入派遣委托，自動領取已完成獎勵並選 5 人派出最多兩支隊伍，按剩余時間調度。',
+                                 'Open Dispatch from the operations terminal, claim rewards and send up to two '
+                                 'five-member teams. Schedule using the remaining time.',
+                                 '作戦端末から派遣依頼を開き、報酬を受け取って5人編成を最大2隊派遣します。残り時間に応じて再実行します。'),
+ 'Task.ResonancePreparation.name': ('瑣吶全域整備', 'Resonance Regional Preparation', 'レゾナンス 全域整備'),
+ 'Task.ResonancePreparation.help': ('經由作戰終端進入全域整備 -> 構析勘探，按配置勾選紫/彩/白/紅樹並開啟自動討伐至無體力或無目標，再領取本週進度獎勵。',
+                                    'Open Regional Preparation from the operations terminal, auto-battle selected '
+                                    'targets until stamina or targets run out, then claim weekly progress rewards.',
+                                    '作戦端末から全域整備と構析勘探を開き、体力または指定目標が尽きるまで自動討伐し、週間報酬を受け取ります。'),
+ 'Task.ResonanceIsland.name': ('瑣吶海島物語', 'Resonance Island Story', 'レゾナンス 海島物語'),
+ 'Task.ResonanceIsland.help': ('清理列車垃圾壓縮機後，前往經營活動「海島物語」執行海島宣傳、沙灘排球、今日收益收取及好友打怪與清掃。',
+                               'Handle train waste, then run island promotion, volleyball, income collection, and '
+                               "friends' combat and cleanup.",
+                               '列車のごみを処理し、海島物語で宣伝、ビーチバレー、収益受取、フレンドの討伐と清掃を行います。'),
+ 'Task.ResonanceTrade.name': ('瑣吶跑商', 'Resonance Trading', 'レゾナンス 交易'),
+ 'Task.ResonanceTrade.help': ('自動讀取貨艙、城市聲望與乘員共振，結合實時物價規劃最優跑商與接駁路線，按疲勞恢復時間（6分鐘/點）調度。',
+                              'Read cargo capacity, city reputation and crew resonance. Plan trading and repositioning '
+                              'with live prices, then schedule around fatigue recovery at one point per six minutes.',
+                              '貨物容量、都市名声、乗員共鳴を読み取り、現在価格から交易と回送を計画します。疲労は6分につき1点回復する前提で再実行を調整します。'),
+ 'ResonancePreparation._info.name': ('全域整備設置', 'Regional Preparation settings', '全域整備設定'),
+ 'ResonancePreparation._info.help': ('選擇構析勘探自動討伐的樹/浮標目標，可多選同時開啟。',
+                                     'Select one or more tree or beacon targets to auto-battle.',
+                                     '自動討伐する樹木・ビーコンの目標を複数選択できます。'),
+ 'ResonancePreparation.FightPurple.name': ('打紫樹（樺樹浮標）', 'Purple tree (Birch Beacon)', '紫の樹（樺のビーコン）'),
+ 'ResonancePreparation.FightPurple.help': ('構析勘探設置中勾選「樺樹浮標」',
+                                           'Select the Birch Beacon in exploration settings.',
+                                           '構析勘探で樺のビーコンを選択します。'),
+ 'ResonancePreparation.FightRainbow.name': ('打彩樹（混響浮標）', 'Rainbow tree (Resonance Beacon)', '虹色の樹（共鳴ビーコン）'),
+ 'ResonancePreparation.FightRainbow.help': ('構析勘探設置中勾選「混響浮標」',
+                                            'Select the Resonance Beacon in exploration settings.',
+                                            '構析勘探で共鳴ビーコンを選択します。'),
+ 'ResonancePreparation.FightWhite.name': ('打白樹（異構厄枝）', 'White tree (異構厄枝)', '白の樹（異構厄枝）'),
+ 'ResonancePreparation.FightWhite.help': ('構析勘探設置中勾選「異構厄枝」',
+                                          'Select 異構厄枝 in exploration settings.',
+                                          '構析勘探で異構厄枝を選択します。'),
+ 'ResonancePreparation.FightRed.name': ('打紅樹（亂序根須）', 'Red tree (乱序根須)', '赤の樹（乱序根須）'),
+ 'ResonancePreparation.FightRed.help': ('構析勘探設置中勾選「亂序根須」', 'Select 乱序根須 in exploration settings.', '構析勘探で乱序根須を選択します。'),
+ 'ResonanceIsland._info.name': ('海島物語設置', 'Island Story settings', '海島物語設定'),
+ 'ResonanceIsland._info.help': ('設置海島日常執行項目及宣傳偏好。列車垃圾的車廂付費清理與好友垃圾清掃預設在本任務執行；若開啟跑商設置中的「荒原站順路免費回收垃圾」，則改由跑商每次順路荒原站時免費回收並順帶清掃海島好友垃圾，這里跳過車廂付費清理和好友清掃。',
+                                "Configure island activities and promotion. Paid train waste cleanup and friends' "
+                                'cleanup run here by default. Enable free Wasteland Station recycling in Trading to '
+                                'move both there.',
+                                '海島物語の日課と宣伝を設定します。既定では列車ごみの有料清掃とフレンド清掃をここで行います。交易で荒原駅の無料回収を有効にすると、両方をそちらで実行します。'),
+ 'ResonanceIsland.PromotionType.name': ('海島宣傳項目', 'Island promotion', '島の宣伝企画'),
+ 'ResonanceIsland.PromotionType.help': ('選擇「海島宣傳」中執行的宣傳卡，選「不宣傳」則跳過。',
+                                        'Choose a promotion card or skip promotion.',
+                                        '宣伝カードを選択します。宣伝しない設定も選べます。'),
+ 'ResonanceIsland.PromotionMethod.name': ('宣傳消耗道具', 'Promotion item', '宣伝に使うアイテム'),
+ 'ResonanceIsland.PromotionMethod.help': ('選擇使用傳單或廣告投放卷，預設按「最多」投放（多余數量會自動返還）。',
+                                          'Choose flyers or ad vouchers. The maximum is used by default and excess '
+                                          'items are refunded.',
+                                          'チラシまたは広告券を選びます。既定は最大投入で、余剰分は返却されます。'),
+ 'ResonanceIsland.PlayVolleyball.name': ('沙灘排球', 'Beach volleyball', 'ビーチバレー'),
+ 'ResonanceIsland.PlayVolleyball.help': ('自動選擇前兩名角色並鎖定進行沙灘排球比賽，領完每日比賽獎勵次數。',
+                                         'Lock in the first two characters and play until daily match rewards are '
+                                         'exhausted.',
+                                         '先頭の2人を固定し、デイリー報酬の上限まで対戦します。'),
+ 'ResonanceIsland.CollectIncome.name': ('領取今日收益', "Collect today's income", '本日の収益を受け取る'),
+ 'ResonanceIsland.CollectIncome.help': ('進入海島入口點擊「今日收益 -> 收錢」領取游客營業收益。',
+                                        'Collect visitor income at the Island Story entrance.',
+                                        '海島物語の入口で観光客の営業収益を受け取ります。'),
+ 'ResonanceIsland.FriendFight.name': ('好友助戰打怪', 'Help friends fight monsters', 'フレンドの討伐支援'),
+ 'ResonanceIsland.FriendFight.help': ('按「治安」排序拜訪好友海島，自動識別感嘆號怪物並開啟自動戰斗（每日最多 5 次）。',
+                                      'Visit friends in public safety order, detect marked monsters and auto-battle up '
+                                      'to five times daily.',
+                                      '治安順にフレンドの島を訪れ、マーク付きの敵を自動討伐します。1日最大5回です。'),
+ 'ResonanceIsland.FriendClean.name': ('好友清掃垃圾', "Clean friends' islands", 'フレンドの島を清掃'),
+ 'ResonanceIsland.FriendClean.help': ('按「清掃」排序拜訪好友海島，點擊帶金幣標記的「清掃」；若列車垃圾暫存區已滿則提前停止。',
+                                      'Visit friends in cleanup order and tap coin-marked cleanup buttons. Stop if the '
+                                      'train waste storage fills.',
+                                      '清掃順に訪問し、コインマーク付きの清掃ボタンを押します。列車のごみ保管庫が満杯になると停止します。'),
+ 'ResonanceDispatch._info.name': ('派遣委托設置', 'Dispatch settings', '派遣依頼設定'),
+ 'ResonanceDispatch._info.help': ('進入鐵安協同終端右上角「派遣委托」，自動領取已完成委托的獎勵並按設置派出最多兩支隊伍（每隊自動選 5 人）。',
+                                  'Open Dispatch at the top right of the operations terminal, claim completed rewards '
+                                  'and send up to two teams with five members each.',
+                                  '作戦端末の右上から派遣依頼を開き、完了報酬を受け取って5人編成を最大2隊派遣します。'),
+ 'ResonanceDispatch.Task1.name': ('派遣委托一', 'First dispatch', '第1派遣'),
+ 'ResonanceDispatch.Task1.help': ('優先派出的第一支委托任務。', 'Select the dispatch to send first.', '最初に派遣する依頼を選択します。'),
+ 'ResonanceDispatch.Task2.name': ('派遣委托二', 'Second dispatch', '第2派遣'),
+ 'ResonanceDispatch.Task2.help': ('第二支隊列派出的委托任務；設為「不派遣」時僅派一隊。',
+                                  'Select the second dispatch, or leave it disabled to send one team only.',
+                                  '2番目に派遣する依頼を選択します。無効にすると1隊だけ派遣します。'),
+ 'ResonanceDispatch.Duration.name': ('派遣時長', 'Dispatch duration', '派遣時間'),
+ 'ResonanceDispatch.Duration.help': ('派遣界面選擇的時間檔位（4h / 8h / 12h / 20h）。',
+                                     'Choose 4, 8, 12 or 20 hours.',
+                                     '4・8・12・20時間から選択します。'),
+ 'ResonanceTrade._info.name': ('跑商設置', 'Trading settings', '交易設定'),
+ 'ResonanceTrade._info.help': ('自動掃描貨艙、全城市聲望與乘員共振，接入實時物價計算最優路線；若當前城市非最佳起點則自動 0 進貨書接駁前往。行駛輔助預設強制開啟自動進站、自動急行彈丸與自動護衛迎擊。',
+                               'Use cargo, city reputation, crew resonance and live prices to plan routes. Reposition '
+                               'without restock books. Auto arrival, express bullets and escort interception are '
+                               'always enabled.',
+                               '貨物、都市名声、乗員共鳴、現在価格から経路を計画します。回送時は仕入れ本を使いません。自動入駅、急行弾丸、護衛迎撃は常に有効です。'),
+ 'ResonanceTrade.RouteMode.name': ('路線模式', 'Route mode', '経路モード'),
+ 'ResonanceTrade.ManualCityA.name': ('手動城市 A', 'Manual city A', '手動都市A'),
+ 'ResonanceTrade.ManualCityA.help': ('僅路線模式為「手動雙城往返」時生效；不在 A/B 任意一城時將 0 進貨書接駁至更近的一端。',
+                                     'Used only for manual two-city trading. Reposition without restock books to the '
+                                     'nearer city when outside both endpoints.',
+                                     '手動2都市往復専用です。どちらにもいない場合、仕入れ本を使わず近い方へ回送します。'),
+ 'ResonanceTrade.ManualCityB.name': ('手動城市 B', 'Manual city B', '手動都市B'),
+ 'ResonanceTrade.ManualCityB.help': ('僅路線模式為「手動雙城往返」時生效，腳本會在城市 A 與城市 B 之間來回買賣盈利商品。',
+                                     'Used only for manual two-city trading. Buy and sell profitable goods between '
+                                     'cities A and B.',
+                                     '手動2都市往復専用です。都市AとBの間で利益の出る商品を売買します。'),
+ 'ResonanceTrade.SortBy.name': ('路線排序依據', 'Route ranking metric', '経路の順位付け'),
+ 'ResonanceTrade.SortBy.help': ('決定全局最優路線的評估指標。', 'Choose how to compare candidate routes.', '候補経路を比較する指標を選択します。'),
+ 'ResonanceTrade.MarketFilter.name': ('行情過濾門檻', 'Market threshold', '相場しきい値'),
+ 'ResonanceTrade.MarketFilter.help': ('按當前配置自適應計算行情指數（0=全圖100%平價基準，100=買80%/賣120%常規上限），不隨艙位、聲望或進貨書數變化；未達門檻且疲勞充足時暫停跑商並定時復查。',
+                                      'Market index: 0 is normal prices at 100%, 100 is the normal bound at 80% buy '
+                                      'and 120% sell. Below the threshold, wait and recheck if fatigue allows.',
+                                      '相場指数は全体の等価100％を0、買値80％・売値120％の通常上限を100とします。しきい値未満では疲労に余裕があれば待機して再確認します。'),
+ 'ResonanceTrade.MarketOverflowProtect.name': ('防疲勞溢出保護', 'Prevent wasted fatigue recovery', '疲労回復のあふれ防止'),
+ 'ResonanceTrade.MarketOverflowProtect.help': ('開啟後，即使行情未達門檻，只要當前疲勞 ≤ 60（接近自然回滿）也會放行跑一趟，避免疲勞恢復浪費。',
+                                               'Allow a trip below the market threshold when fatigue is at most 60.',
+                                               '疲労が60以下なら、相場がしきい値未満でも1回の運行を許可します。'),
+ 'ResonanceTrade.MarketWaitMinutes.name': ('行情不佳復查間隔 (分鐘)', 'Market recheck interval (minutes)', '相場再確認の間隔（分）'),
+ 'ResonanceTrade.MarketWaitMinutes.help': ('當行情未達門檻且未觸發防溢出放行時，推遲多少分鐘後再重新拉取物價檢查（最低 5 分鐘）。',
+                                           'Wait this many minutes before rechecking when the market is below '
+                                           'threshold and fatigue protection has not triggered. Minimum: 5.',
+                                           '相場がしきい値未満で疲労保護が発動しない場合の再確認間隔です。最短5分です。'),
+ 'ResonanceTrade.RoundTrip.name': ('啟用往返路線規劃', 'Plan round trips', '往復経路を計画'),
+ 'ResonanceTrade.RoundTrip.help': ('關閉則按單程最優路線跑商；開啟則按 A↔B 往返分配進貨書規劃。',
+                                   'Off chooses the best one-way route. On allocates restock books across both legs.',
+                                   'オフは最適な片道を選びます。オンは往路と復路に仕入れ本を配分します。'),
+ 'ResonanceTrade.RestockBooks.name': ('單程進貨采買書數量', 'Restock books per leg', '片道の仕入れ本の上限'),
+ 'ResonanceTrade.RestockBooks.help': ('每次最佳貿易段最多使用的進貨采買書張數（接駁段固定使用 0 本）。',
+                                      'Maximum restock books per selected trading leg. Repositioning uses zero.',
+                                      '選択した交易区間1本で使う仕入れ本の上限です。回送では使いません。'),
+ 'ResonanceTrade.BargainPercent.name': ('買入砍價目標 (%)', 'Buy discount target (%)', '購入値引き目標（％）'),
+ 'ResonanceTrade.BargainPercent.help': ('買入時砍價到該百分比以上停止（0 表示不砍價）。',
+                                        'Stop bargaining when the discount reaches this percentage. Zero disables '
+                                        'bargaining.',
+                                        '値引きが指定割合に達すると交渉を終了します。0で交渉しません。'),
+ 'ResonanceTrade.RaisePercent.name': ('賣出抬價目標 (%)', 'Sell markup target (%)', '売却値上げ目標（％）'),
+ 'ResonanceTrade.RaisePercent.help': ('賣出時抬價到該百分比以上停止（0 表示不抬價）。',
+                                      'Stop negotiating when the markup reaches this percentage. Zero disables '
+                                      'negotiating.',
+                                      '値上げが指定割合に達すると交渉を終了します。0で交渉しません。'),
+ 'ResonanceTrade.ReturnBargain.name': ('回程是否議價', 'Negotiate on the return leg', '復路でも価格交渉'),
+ 'ResonanceTrade.ReturnBargain.help': ('僅在開啟往返路線規劃時生效。關閉時回程不砍價也不抬價（預設關閉，僅去程最優路線議價；接駁段與零散雜貨永不議價）。',
+                                       'Applies to round trips only. Off negotiates on the outbound trading leg only. '
+                                       'Repositioning and incidental goods never negotiate.',
+                                       '往復計画のみ有効です。オフは往路の交易区間だけ交渉します。回送や端数商品の交渉は行いません。'),
+ 'ResonanceTrade.AutoInvest.name': ('到達城市順便投資交易品', 'Invest in goods on arrival', '到着都市で交易品に投資'),
+ 'ResonanceTrade.AutoInvest.help': ('每次抵達當前車站賣貨後、買貨前，進入交易所「交易品投資」頁面，依次對未滿 20 級的已解鎖商品點 MAX 並直接確認投資（10 '
+                                    '級自動解鎖下一個商品），直到當前車站投資額度或資金不足為止。',
+                                    'After selling and before buying, invest MAX in unlocked goods below level 20 '
+                                    "until the city's allocation or funds run out. Level 10 unlocks the next good.",
+                                    '売却後、購入前に、レベル20未満の解放済み商品へ上限まで投資します。都市の投資枠か資金が尽きると停止し、レベル10で次の商品が解放されます。'),
+ 'ResonanceTrade.UseRamming.name': ('行駛輔助使用撞擊武器', 'Auto-use ramming weapons', '衝突武器の自動使用'),
+ 'ResonanceTrade.UseRamming.help': ('行車輔助中的「自動使用撞擊武器」開關；其余三項自動進站、急行彈丸、護衛迎擊均固定開啟。',
+                                    'Toggle automatic ramming weapons. Auto arrival, express bullets and escort '
+                                    'interception remain enabled.',
+                                    '衝突武器の自動使用を切り替えます。自動入駅、急行弾丸、護衛迎撃は常に有効です。'),
+ 'ResonanceTrade.UseRestArea.name': ('疲勞滿 300 先去最近休息區喝汽水', 'Use a rest area at 300 fatigue', '疲労300で休憩所を利用'),
+ 'ResonanceTrade.UseRestArea.help': ('若當日休息區喝一杯次數未用完且當前疲勞 ≥ 300（單城市最多喝 6 次、每次 '
+                                     '-50），自動先前往最近的休息區城市（7號自由港/澄明數據中心/修格里城/嵐心城/海角城/貢露城）喝汽水回疲勞。',
+                                     'At 300 fatigue or higher, visit the nearest supported rest area if a daily drink '
+                                     'remains. Each drink removes 50 fatigue, up to six per city.',
+                                     '疲労が300以上で本日の飲用枠が残っている場合、対応する最寄りの休憩所へ向かいます。1杯で50回復し、各都市最大6杯です。'),
+ 'ResonanceTrade.UseBento.name': ('恢復疲勞優先吃便當', 'Use free lunch boxes first', '無料弁当を先に使用'),
+ 'ResonanceTrade.UseBento.help': ('需要道具恢復疲勞時，先前往便當柜點擊「全部使用」吃掉免費工作餐，再按下方道具檔位使用恢復道具。',
+                                  'When fatigue items are needed, use all free meals from the lunch cabinet before '
+                                  'other items.',
+                                  '疲労回復アイテムが必要な場合、先に弁当棚の無料食事を一括で使います。'),
+ 'ResonanceTrade.UseFatigueItem.name': ('使用道具恢復疲勞', 'Use fatigue recovery items', '疲労回復アイテムを使う'),
+ 'ResonanceTrade.UseFatigueItem.help': ('可選擇不使用、僅提神棒棒糖、棒棒糖+口香糖或全部三檔道具（絕不消耗樺石）；不足時按 6 分鐘/點自然恢復排期。',
+                                        'Choose none, lollipops, lollipops and gum, or all three item types. Never '
+                                        'spends premium stones. If items run out, wait for one point per six minutes.',
+                                        '未使用、キャンディのみ、キャンディとガム、全3種から選びます。樺石は消費しません。不足時は6分につき1点の自然回復を待ちます。'),
+ 'ResonanceTrade.ExcludedCities.name': ('排除城市', 'Excluded cities', '除外都市'),
+ 'ResonanceTrade.ExcludedCities.help': ('不參與跑商規劃的城市，逗號、頓號或換行分隔（預設排除暫未收錄地圖坐標的武林源）。',
+                                        'Separate excluded cities with commas, list separators or newlines. Wulinyuan '
+                                        'is excluded by default while its map coordinates are unavailable.',
+                                        '経路から外す都市をカンマ、読点または改行で区切ります。地図座標が未登録の武林源は既定で除外されます。'),
+ 'ResonanceTrade.RefreshProfile.name': ('重新掃描聲望與乘員共振', 'Rescan reputation and crew resonance', '名声と乗員共鳴を再読み込み'),
+ 'ResonanceTrade.RefreshProfile.help': ('勾選後下次跑商將重新讀取貨艙上限、12城聲望及乘員共振並更新緩存，完成後自動取消勾選。',
+                                        'On the next run, refresh cargo capacity, all 12 city reputation values and '
+                                        'crew resonance, update the cache, then clear this checkbox.',
+                                        '次回に貨物容量、全12都市の名声、乗員共鳴を再取得してキャッシュを更新し、このチェックを解除します。')}
+
+
 def main():
     """Write the strings into each language file, keeping every existing key."""
     for lang in LANGS:
@@ -216,6 +405,7 @@ def main():
                     group_data[key] = value
                 written.append(f'{group}.{key}')
 
+        apply_config_text(data, lang, CONFIG_TEXT)
         atomic_write(path, json.dumps(data, ensure_ascii=False, indent=2))
         print(f'{lang}: {", ".join(written)}')
 

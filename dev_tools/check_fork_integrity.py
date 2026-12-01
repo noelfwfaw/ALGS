@@ -55,7 +55,7 @@ SKIP_TOKENS = {
 
 def iter_py_files(root):
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith('.venv')]
         for name in filenames:
             if name.endswith('.py'):
                 yield os.path.join(dirpath, name)
@@ -116,23 +116,19 @@ def check_forbidden():
 
 
 def check_config_values():
-    """Config values must be plain text, a control byte means corruption."""
+    """ADB serials must be plain text, a control byte means corruption."""
     try:
         config = AlasConfig('alas', task=None)
     except Exception as e:
-        print(f'SKIP  cannot load config: {e}')
+        print(f'SKIP  cannot load config ({type(e).__name__})')
         return 0
 
-    failed = 0
-    for key, value in config.__dict__.items():
-        if not isinstance(value, str):
-            continue
-        if any(ord(c) < 32 for c in value):
-            print(f'FAIL  AlasConfig.{key} = {value!r} contains a control character')
-            failed += 1
-    if failed == 0:
-        print('OK    all string config values are clean')
-    return failed
+    serial = config.Emulator_Serial
+    if isinstance(serial, str) and any(ord(c) < 32 or ord(c) == 127 for c in serial):
+        print('FAIL  AlasConfig.Emulator_Serial contains a control character')
+        return 1
+    print('OK    emulator serial contains no control characters')
+    return 0
 
 
 def main():

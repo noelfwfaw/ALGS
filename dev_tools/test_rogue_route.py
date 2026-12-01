@@ -117,6 +117,7 @@ class TestRogueEntry(unittest.TestCase):
         task = ChaoszeroRogue.__new__(ChaoszeroRogue)
         task.config = SimpleNamespace(ChaoszeroRogue_RogueWorld='', ChaoszeroRogue_RogueDreamMode='')
         task.device = Mock()
+        task.interval_timer = {}
         task.tap_point = Mock()
         task.rogue_resume_appear = Mock(return_value=False)
         task.rogue_primary_point = Mock(return_value=True)
@@ -148,6 +149,7 @@ class TestRogueEntry(unittest.TestCase):
         task = ChaoszeroRogue.__new__(ChaoszeroRogue)
         task.config = SimpleNamespace(ChaoszeroRogue_RogueWorld='藍壺', ChaoszeroRogue_RogueDreamMode='開啟')
         task.device = Mock()
+        task.interval_timer = {}
         task.rogue_resume_appear = Mock(return_value=False)
         actions = Mock()
         task.tap_point = actions.tap
@@ -177,6 +179,7 @@ class TestRogueEntry(unittest.TestCase):
         task = ChaoszeroRogue.__new__(ChaoszeroRogue)
         task.config = SimpleNamespace(ChaoszeroRogue_RogueWorld='藍壺', ChaoszeroRogue_RogueDreamMode='開啟')
         task.device = Mock()
+        task.interval_timer = {}
         task.rogue_resume_appear = Mock(return_value=False)
         actions = Mock()
         task.tap_point = actions.tap
@@ -326,11 +329,11 @@ class TestRoute(unittest.TestCase):
         self.assertEqual(task.route_reads, rogue.ROUTE_READS)
         self.assertEqual(task.event_visit, {})
 
-        for end_step in (6, 12):
+        for end_step, segment in ((6, plan), (12, plan), (15, plan[:3])):
             with self.subTest(end_step=end_step):
-                task.route_step, task.plan_index = end_step - 1, len(plan) - 1
+                task.route_step, task.plan_index = end_step - 1, len(segment) - 1
                 task.node_pending = object()
-                task.route_plan, task.route_reads = plan, rogue.ROUTE_READS
+                task.route_plan, task.route_reads = segment, rogue.ROUTE_READS
                 self.assertTrue(confirm())
                 self.assertIsNone(task.route_plan)
                 self.assertEqual((task.route_step, task.route_reads), (end_step, 0))

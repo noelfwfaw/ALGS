@@ -14,10 +14,6 @@ CORE_DIALOG_MAX = Button(area={'hazeworld': (768, 225, 822, 250)}, color={'hazew
 CORE_DIALOG_PLUS = Button(area={'hazeworld': (695, 212, 754, 266)}, color={'hazeworld': (214, 127, 65)}, button={'hazeworld': (692, 206, 757, 270)}, file={'hazeworld': './assets/hazeworld/hazeworld/CORE_DIALOG_PLUS.png'})
 CORE_DIALOG_START = Button(area={'hazeworld': (590, 522, 727, 552)}, color={'hazeworld': (194, 107, 40)}, button={'hazeworld': (520, 520, 760, 565)}, file={'hazeworld': './assets/hazeworld/hazeworld/CORE_DIALOG_START.png'})
 CORE_DIALOG_TITLE = Button(area={'hazeworld': (605, 133, 710, 168)}, color={'hazeworld': (223, 220, 223)}, button={'hazeworld': (605, 133, 710, 168)}, file={'hazeworld': './assets/hazeworld/hazeworld/CORE_DIALOG_TITLE.png'})
-# The joint raid reminder that replaces the sweep dialog on the first sweep
-# after the daily stamina contribution reaches its cap. Title glyphs 1.000 with
-# the popup and at most 0.402 on the stage page, the sweep dialog and the
-# history screenshots; cancel button 1.000 against at most 0.697.
 CORE_RAID_POPUP = Button(area={'hazeworld': (590, 132, 690, 158)}, color={'hazeworld': (162, 161, 161)}, button={'hazeworld': (590, 132, 690, 158)}, file={'hazeworld': './assets/hazeworld/hazeworld/CORE_RAID_POPUP.png'})
 CORE_RAID_POPUP_CANCEL = Button(area={'hazeworld': (419, 525, 573, 569)}, color={'hazeworld': (64, 64, 64)}, button={'hazeworld': (419, 525, 573, 569)}, file={'hazeworld': './assets/hazeworld/hazeworld/CORE_RAID_POPUP_CANCEL.png'})
 CORE_RESULT_CONFIRM = Button(area={'hazeworld': (615, 607, 670, 640)}, color={'hazeworld': (187, 97, 41)}, button={'hazeworld': (510, 587, 769, 638)}, file={'hazeworld': './assets/hazeworld/hazeworld/CORE_RESULT_CONFIRM.png'})
@@ -27,30 +23,6 @@ CORE_TYPE_BURST = Button(area={'hazeworld': (1, 570, 10, 658)}, color={'hazeworl
 CORE_TYPE_CRIT = Button(area={'hazeworld': (1, 457, 10, 545)}, color={'hazeworld': (159, 136, 64)}, button={'hazeworld': (25, 465, 85, 515)}, file={'hazeworld': './assets/hazeworld/hazeworld/CORE_TYPE_CRIT.png'})
 CORE_TYPE_LIFE = Button(area={'hazeworld': (1, 117, 10, 205)}, color={'hazeworld': (160, 133, 62)}, button={'hazeworld': (25, 135, 85, 185)}, file={'hazeworld': './assets/hazeworld/hazeworld/CORE_TYPE_LIFE.png'})
 EXIT_CONFIRM = Button(area={'hazeworld': (585, 292, 695, 325)}, color={'hazeworld': (227, 227, 227)}, button={'hazeworld': (478, 373, 637, 432)}, file={'hazeworld': './assets/hazeworld/hazeworld/EXIT_CONFIRM.png'})
-# The exchange shop of the mall: the top tab in its selected look (white text
-# over an orange underline; 1.000 selected, 0.631 not) and the first entry of
-# the left sidebar, 精英商店, also in its selected look (black plate with orange
-# corner brackets; 1.000 selected, 0.402 next to it on the mall home page).
-EXCHANGE_TAB_ELITE = Button(area={'hazeworld': (21, 209, 214, 266)}, color={'hazeworld': (21, 19, 18)}, button={'hazeworld': (21, 209, 214, 266)}, file={'hazeworld': './assets/hazeworld/hazeworld/EXCHANGE_TAB_ELITE.png'})
-# 后勤商店, the third entry of the same sidebar, in its selected look (black
-# plate with orange corner brackets; 1.000 selected, 0.487 while 精英商店 is
-# the selected one). The sub shops listed above it keep their y, so this area
-# is the elite one moved down by the row pitch.
-EXCHANGE_TAB_LOGISTICS = Button(area={'hazeworld': (21, 386, 214, 436)}, color={'hazeworld': (54, 44, 35)}, button={'hazeworld': (21, 386, 214, 436)}, file={'hazeworld': './assets/hazeworld/hazeworld/EXCHANGE_TAB_LOGISTICS.png'})
-E_1_1 = Button(area={'hazeworld': (1192, 184, 1219, 214)}, color={'hazeworld': (107, 101, 107)}, button={'hazeworld': (1184, 176, 1227, 222)}, file={'hazeworld': './assets/hazeworld/hazeworld/E_1_1.png'})
-E_2_1 = Button(area={'hazeworld': (27, 356, 174, 376)}, color={'hazeworld': (73, 75, 86)}, button={'hazeworld': (19, 348, 182, 384)}, file={'hazeworld': './assets/hazeworld/hazeworld/E_2_1.png'})
-E_3_1 = Button(area={'hazeworld': (1046, 563, 1202, 602)}, color={'hazeworld': (118, 124, 138)}, button={'hazeworld': (1038, 555, 1210, 610)}, file={'hazeworld': './assets/hazeworld/hazeworld/E_3_1.png'})
-E_4_1 = Button(area={'hazeworld': (730, 106, 1007, 177)}, color={'hazeworld': (65, 91, 100)}, button={'hazeworld': (722, 98, 1015, 185)}, file={'hazeworld': './assets/hazeworld/hazeworld/E_4_1.png'})
-E_5_1 = Button(area={'hazeworld': (837, 633, 922, 675)}, color={'hazeworld': (47, 47, 44)}, button={'hazeworld': (829, 625, 930, 683)}, file={'hazeworld': './assets/hazeworld/hazeworld/E_5_1.png'})
-E_5_2 = Button(area={'hazeworld': (148, 20, 200, 55)}, color={'hazeworld': (42, 43, 42)}, button={'hazeworld': (140, 12, 208, 63)}, file={'hazeworld': './assets/hazeworld/hazeworld/E_5_2.png'})
-E_6_1 = Button(area={'hazeworld': (761, 216, 824, 255)}, color={'hazeworld': (81, 83, 80)}, button={'hazeworld': (753, 208, 832, 263)}, file={'hazeworld': './assets/hazeworld/hazeworld/E_6_1.png'})
-E_6_2 = Button(area={'hazeworld': (570, 519, 694, 562)}, color={'hazeworld': (205, 111, 43)}, button={'hazeworld': (562, 511, 702, 570)}, file={'hazeworld': './assets/hazeworld/hazeworld/E_6_2.png'})
-E_7_1 = Button(area={'hazeworld': (584, 591, 693, 635)}, color={'hazeworld': (227, 121, 47)}, button={'hazeworld': (576, 583, 701, 643)}, file={'hazeworld': './assets/hazeworld/hazeworld/E_7_1.png'})
-MALL_TAB_EXCHANGE = Button(area={'hazeworld': (655, 95, 835, 170)}, color={'hazeworld': (83, 66, 58)}, button={'hazeworld': (655, 95, 835, 170)}, file={'hazeworld': './assets/hazeworld/hazeworld/MALL_TAB_EXCHANGE.png'})
-# The tab one seat right of 兑换商店; its selected look carries the orange
-# underline at y 173-176, which the area includes so it can not be mistaken
-# for the neighbouring tabs.
-MALL_TAB_HONOR = Button(area={'hazeworld': (835, 95, 1011, 176)}, color={'hazeworld': (78, 56, 45)}, button={'hazeworld': (835, 95, 1011, 176)}, file={'hazeworld': './assets/hazeworld/hazeworld/MALL_TAB_HONOR.png'})
 EXP_BTN_CANCEL = Button(area={'hazeworld': (1040, 568, 1185, 606)}, color={'hazeworld': (69, 68, 69)}, button={'hazeworld': (1040, 568, 1185, 606)}, file={'hazeworld': './assets/hazeworld/hazeworld/EXP_BTN_CANCEL.png'})
 EXP_BTN_RECOMMEND = Button(area={'hazeworld': (860, 566, 1012, 608)}, color={'hazeworld': (67, 67, 67)}, button={'hazeworld': (860, 566, 1012, 608)}, file={'hazeworld': './assets/hazeworld/hazeworld/EXP_BTN_RECOMMEND.png'})
 EXP_BTN_START = Button(area={'hazeworld': (1040, 568, 1185, 606)}, color={'hazeworld': (50, 136, 234)}, button={'hazeworld': (1040, 568, 1185, 606)}, file={'hazeworld': './assets/hazeworld/hazeworld/EXP_BTN_START.png'})
@@ -77,7 +49,6 @@ EX_TITLE_LABEL = Button(area={'hazeworld': (229, 14, 382, 53)}, color={'hazeworl
 FRIEND_LIKE_ALL = Button(area={'hazeworld': (68, 620, 217, 667)}, color={'hazeworld': (50, 52, 46)}, button={'hazeworld': (68, 620, 217, 667)}, file={'hazeworld': './assets/hazeworld/hazeworld/FRIEND_LIKE_ALL.png'})
 FRIEND_TAB_LIST = Button(area={'hazeworld': (61, 130, 274, 193)}, color={'hazeworld': (54, 56, 52)}, button={'hazeworld': (61, 130, 274, 193)}, file={'hazeworld': './assets/hazeworld/hazeworld/FRIEND_TAB_LIST.png'})
 LOADING_TEXT = Button(area={'hazeworld': (556, 662, 724, 698)}, color={'hazeworld': (68, 67, 67)}, button={'hazeworld': (556, 662, 724, 698)}, file={'hazeworld': './assets/hazeworld/hazeworld/LOADING_TEXT.png'})
-BOOT_INIT_LOADING = Button(area={'hazeworld': (546, 666, 732, 701)}, color={'hazeworld': (127, 119, 115)}, button={'hazeworld': (546, 666, 732, 701)}, file={'hazeworld': './assets/hazeworld/hazeworld/BOOT_INIT_LOADING.png'})
 LOGIN_ANNOUNCE = Button(area={'hazeworld': (100, 55, 350, 100)}, color={'hazeworld': (44, 46, 42)}, button={'hazeworld': (100, 55, 350, 100)}, file={'hazeworld': './assets/hazeworld/hazeworld/LOGIN_ANNOUNCE.png'})
 LOGIN_DOWNLOAD_CONFIRM = Button(area={'hazeworld': (720, 411, 898, 451)}, color={'hazeworld': (56, 55, 56)}, button={'hazeworld': (720, 411, 898, 451)}, file={'hazeworld': './assets/hazeworld/hazeworld/LOGIN_DOWNLOAD_CONFIRM.png'})
 LOGIN_DOWNLOAD_NOTICE = Button(area={'hazeworld': (419, 264, 616, 312)}, color={'hazeworld': (154, 152, 154)}, button={'hazeworld': (419, 264, 616, 312)}, file={'hazeworld': './assets/hazeworld/hazeworld/LOGIN_DOWNLOAD_NOTICE.png'})
@@ -86,18 +57,12 @@ LOGIN_SIGN_IN = Button(area={'hazeworld': (1086, 614, 1222, 670)}, color={'hazew
 LOGIN_TOUCH_START = Button(area={'hazeworld': (525, 588, 775, 612)}, color={'hazeworld': (93, 90, 89)}, button={'hazeworld': (530, 592, 760, 628)}, file={'hazeworld': './assets/hazeworld/hazeworld/LOGIN_TOUCH_START.png'})
 MAIL_BTN_CLAIM = Button(area={'hazeworld': (1023, 628, 1177, 670)}, color={'hazeworld': (203, 118, 44)}, button={'hazeworld': (1023, 628, 1177, 670)}, file={'hazeworld': './assets/hazeworld/hazeworld/MAIL_BTN_CLAIM.png'})
 MAIL_BTN_CLAIM_ALL = Button(area={'hazeworld': (294, 645, 382, 670)}, color={'hazeworld': (93, 94, 91)}, button={'hazeworld': (294, 645, 382, 670)}, file={'hazeworld': './assets/hazeworld/hazeworld/MAIL_BTN_CLAIM_ALL.png'})
-# Title of the mall window, 「商城系统」 (1.000 on every mall tab, -0.06 on the
-# lobby) - the check button of page_mall.
-MALL_TITLE = Button(area={'hazeworld': (226, 16, 400, 66)}, color={'hazeworld': (60, 61, 58)}, button={'hazeworld': (226, 16, 400, 66)}, file={'hazeworld': './assets/hazeworld/hazeworld/MALL_TITLE.png'})
 MAIN_BTN_BATTLE = Button(area={'hazeworld': (1098, 650, 1145, 678)}, color={'hazeworld': (234, 147, 106)}, button={'hazeworld': (1068, 631, 1255, 692)}, file={'hazeworld': './assets/hazeworld/hazeworld/MAIN_BTN_BATTLE.png'})
 MAIN_BTN_EXERCISE = Button(area={'hazeworld': (1022, 566, 1175, 613)}, color={'hazeworld': (117, 151, 225)}, button={'hazeworld': (1022, 563, 1263, 613)}, file={'hazeworld': './assets/hazeworld/hazeworld/MAIN_BTN_EXERCISE.png'})
 MAIN_ICON_FRIEND = Button(area={'hazeworld': (1194, 361, 1232, 421)}, color={'hazeworld': (85, 79, 83)}, button={'hazeworld': (1194, 361, 1232, 421)}, file={'hazeworld': './assets/hazeworld/hazeworld/MAIN_ICON_FRIEND.png'})
 MAIN_ICON_MAIL = Button(area={'hazeworld': (1128, 25, 1154, 45)}, color={'hazeworld': (170, 167, 169)}, button={'hazeworld': (1128, 25, 1154, 45)}, file={'hazeworld': './assets/hazeworld/hazeworld/MAIN_ICON_MAIL.png'})
 MAIN_ICON_PASS = Button(area={'hazeworld': (1186, 88, 1226, 128)}, color={'hazeworld': (141, 120, 96)}, button={'hazeworld': (1186, 88, 1226, 128)}, file={'hazeworld': './assets/hazeworld/hazeworld/MAIN_ICON_PASS.png'})
 MAIN_ICON_ROOM = Button(area={'hazeworld': (37, 650, 85, 697)}, color={'hazeworld': (94, 94, 100)}, button={'hazeworld': (37, 650, 85, 697)}, file={'hazeworld': './assets/hazeworld/hazeworld/MAIN_ICON_ROOM.png'})
-# The mall entry of the bottom bar (1.000 on the lobby, -0.22 inside the mall,
-# where the bar is gone).
-MAIN_ICON_SHOP = Button(area={'hazeworld': (705, 656, 755, 690)}, color={'hazeworld': (114, 113, 118)}, button={'hazeworld': (700, 650, 760, 697)}, file={'hazeworld': './assets/hazeworld/hazeworld/MAIN_ICON_SHOP.png'})
 MAIN_ICON_TASK = Button(area={'hazeworld': (1201, 262, 1236, 302)}, color={'hazeworld': (160, 127, 123)}, button={'hazeworld': (1201, 262, 1236, 302)}, file={'hazeworld': './assets/hazeworld/hazeworld/MAIN_ICON_TASK.png'})
 PASS_BTN_RESOURCE = Button(area={'hazeworld': (900, 94, 1058, 137)}, color={'hazeworld': (57, 57, 58)}, button={'hazeworld': (900, 94, 1058, 137)}, file={'hazeworld': './assets/hazeworld/hazeworld/PASS_BTN_RESOURCE.png'})
 PASS_CLAIM_ALL = Button(area={'hazeworld': (1022, 634, 1225, 684)}, color={'hazeworld': (229, 132, 47)}, button={'hazeworld': (1022, 634, 1225, 684)}, file={'hazeworld': './assets/hazeworld/hazeworld/PASS_CLAIM_ALL.png'})
@@ -116,15 +81,6 @@ ROOM_EXP_CLAIM = Button(area={'hazeworld': (966, 576, 1078, 614)}, color={'hazew
 ROOM_EXP_PANEL_LABEL = Button(area={'hazeworld': (86, 88, 220, 116)}, color={'hazeworld': (154, 154, 152)}, button={'hazeworld': (86, 88, 220, 116)}, file={'hazeworld': './assets/hazeworld/hazeworld/ROOM_EXP_PANEL_LABEL.png'})
 ROOM_EXP_RESULT_CANCEL = Button(area={'hazeworld': (390, 566, 606, 615)}, color={'hazeworld': (61, 63, 61)}, button={'hazeworld': (390, 566, 606, 615)}, file={'hazeworld': './assets/hazeworld/hazeworld/ROOM_EXP_RESULT_CANCEL.png'})
 ROOM_TITLE_LABEL = Button(area={'hazeworld': (253, 26, 353, 56)}, color={'hazeworld': (169, 167, 185)}, button={'hazeworld': (253, 26, 353, 56)}, file={'hazeworld': './assets/hazeworld/hazeworld/ROOM_TITLE_LABEL.png'})
-# The purchase dialog of the shop: 「取消」 on the left, 「确认」 on the right,
-# and the quantity row between them: MIN - [n] + MAX.
-# Click-only buttons, nothing here is ever matched - the dialog itself is
-# detected by OCR over its title (shop.py).
-SHOP_DIALOG_CANCEL = Button(area={'hazeworld': (366, 479, 584, 521)}, color={'hazeworld': (170, 84, 87)}, button={'hazeworld': (366, 479, 584, 521)}, file=None)
-SHOP_DIALOG_CONFIRM = Button(area={'hazeworld': (685, 479, 903, 521)}, color={'hazeworld': (53, 53, 55)}, button={'hazeworld': (685, 479, 903, 521)}, file=None)
-# 「MAX」 pulls the quantity to as many as the stock and the balance allow
-# (measured 2026-11-09: 剩余 98 with 73285 gold at 300 each became 98 for 29400).
-SHOP_DIALOG_MAX = Button(area={'hazeworld': (770, 372, 874, 414)}, color={'hazeworld': (53, 53, 55)}, button={'hazeworld': (770, 372, 874, 414)}, file=None)
 SUPPORT_CARD = Button(area={'hazeworld': (45, 435, 130, 530)}, color={'hazeworld': (108, 92, 94)}, button={'hazeworld': (45, 435, 130, 530)}, file={'hazeworld': './assets/hazeworld/hazeworld/SUPPORT_CARD.png'})
 SUPPORT_CLAIM_1 = Button(area={'hazeworld': (248, 248, 356, 282)}, color={'hazeworld': (67, 68, 64)}, button={'hazeworld': (248, 248, 356, 282)}, file={'hazeworld': './assets/hazeworld/hazeworld/SUPPORT_CLAIM_1.png'})
 SUPPORT_CLAIM_2 = Button(area={'hazeworld': (248, 393, 356, 427)}, color={'hazeworld': (66, 66, 60)}, button={'hazeworld': (248, 393, 356, 427)}, file={'hazeworld': './assets/hazeworld/hazeworld/SUPPORT_CLAIM_2.png'})
@@ -139,3 +95,25 @@ TASK_TAB_DAILY = Button(area={'hazeworld': (97, 132, 280, 193)}, color={'hazewor
 TASK_TAB_MONTHLY = Button(area={'hazeworld': (62, 306, 282, 373)}, color={'hazeworld': (76, 74, 63)}, button={'hazeworld': (62, 306, 282, 373)}, file={'hazeworld': './assets/hazeworld/hazeworld/TASK_TAB_MONTHLY.png'})
 TASK_TAB_WEEKLY = Button(area={'hazeworld': (62, 213, 282, 282)}, color={'hazeworld': (76, 77, 71)}, button={'hazeworld': (62, 213, 282, 282)}, file={'hazeworld': './assets/hazeworld/hazeworld/TASK_TAB_WEEKLY.png'})
 TEMPLATE_TASK_MILESTONE = Template(file={'hazeworld': './assets/hazeworld/hazeworld/TEMPLATE_TASK_MILESTONE.png'})
+
+from module.hazeworld.asset_overrides import (
+    BOOT_INIT_LOADING,
+    EXCHANGE_TAB_ELITE,
+    EXCHANGE_TAB_LOGISTICS,
+    E_1_1,
+    E_2_1,
+    E_3_1,
+    E_4_1,
+    E_5_1,
+    E_5_2,
+    E_6_1,
+    E_6_2,
+    E_7_1,
+    MAIN_ICON_SHOP,
+    MALL_TAB_EXCHANGE,
+    MALL_TAB_HONOR,
+    MALL_TITLE,
+    SHOP_DIALOG_CANCEL,
+    SHOP_DIALOG_CONFIRM,
+    SHOP_DIALOG_MAX,
+)

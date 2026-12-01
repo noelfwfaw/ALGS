@@ -1,5 +1,6 @@
 import unittest
 from itertools import count
+from pathlib import Path
 from unittest.mock import Mock, call, patch
 
 import numpy as np
@@ -8,29 +9,34 @@ from module.base.utils import load_image
 from module.config import server
 
 
+FIXTURES = Path(__file__).parent / 'fixtures' / 'resonance'
+
+
 class TestResonanceTrade(unittest.TestCase):
     def setUp(self):
         self.addCleanup(server.set_server, server.server)
         server.set_server('resonance')
 
-    def test_real_city_and_trade_hub_frames_are_recognized(self):
+    def test_city_and_trade_hub_frames_are_recognized(self):
         from module.resonance.page import page_resonance_city, page_resonance_trade_hub
         from module.resonance.trade import OFFSET, ResonanceTrade
 
         task = ResonanceTrade.__new__(ResonanceTrade)
         task.device = Mock()
         task.interval_timer = {}
-        task.device.image = load_image('screenshots/resonance/city_map_exchange_20261130_173547.png')
+        task.device.image = load_image(FIXTURES / 'trade_city.png')
         self.assertTrue(task.ui_page_appear(page_resonance_city, offset=OFFSET))
-        task.device.image = load_image('screenshots/resonance/trade_hub_20261130_173551.png')
+        self.assertFalse(task.ui_page_appear(page_resonance_trade_hub, offset=OFFSET))
+        task.device.image = load_image(FIXTURES / 'trade_hub.png')
         self.assertTrue(task.ui_page_appear(page_resonance_trade_hub, offset=OFFSET))
+        self.assertFalse(task.ui_page_appear(page_resonance_city, offset=OFFSET))
 
     def test_gronru_city_uses_fixed_city_marker_once(self):
         from module.resonance.page import page_main, page_resonance_city, page_resonance_trade_buy, page_resonance_trade_hub
         from module.resonance.trade import GRONRU_CITY_EXCHANGE, ResonanceTrade
 
-        city_frame = load_image('screenshots/resonance/city_map_exchange_20261130_173547.png')
-        hub_frame = load_image('screenshots/resonance/trade_hub_20261130_173551.png')
+        city_frame = load_image(FIXTURES / 'trade_city.png')
+        hub_frame = load_image(FIXTURES / 'trade_hub.png')
         task = ResonanceTrade.__new__(ResonanceTrade)
         task.device = Mock()
         task.device.image = city_frame

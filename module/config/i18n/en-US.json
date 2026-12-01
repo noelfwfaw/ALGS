@@ -119,8 +119,8 @@
       "help": "Donate gold and spirit coins, sign in, and take both guild investments; skipped when the guild entry has no red dot"
     },
     "LostswordAvalon": {
-      "name": "Task.LostswordAvalon.name",
-      "help": "Task.LostswordAvalon.help"
+      "name": "Lostsword Guild War",
+      "help": "Open Battle → Guild → Avalon and use the six challenges on the selected cities. Defer to next week when finished or when Avalon is closed."
     },
     "LostswordBoss": {
       "name": "Lost Sword: Boss raid",
@@ -271,16 +271,16 @@
       "help": "Enter via 「出擊 → 每日探索」 from the lobby and farm a single sub-stage as configured: pick that sub-stage's highest unlocked floor, press 「掃蕩 → 開始戰鬥」, accept the drop bonus with 「使用」, then press 「獎勵」 at the bottom right to close the result screen and return to the main screen. Sweeping consumes all stamina"
     },
     "CrosscoreChip": {
-      "name": "Task.CrosscoreChip.name",
-      "help": "Task.CrosscoreChip.help"
+      "name": "Crosscore Chip Dismantling",
+      "help": "Open Warehouse → Chips → Batch Dismantle → Quick Select, choose rarities from 1 star through the configured limit, confirm, and dismiss the result. Return to the lobby if there are no eligible chips."
     },
     "CrosscoreExercise": {
       "name": "Cross Core: Simulation Exercise",
       "help": "Enter via 「出擊 → 模擬軍演 → 鏡像競技」 from the lobby. Always fight the first opponent (power is ignored) for all 10 daily simulation attempts; victory and defeat both end on the same result page, which is dismissed with a tap on the blank area. Then open 「商店兌換」 and buy from the top-left item in order, using 「最大」 for stackable items and skipping 星幣 / 技術點 until only those two are left"
     },
     "CrosscoreWeekly": {
-      "name": "Task.CrosscoreWeekly.name",
-      "help": "Task.CrosscoreWeekly.help"
+      "name": "Crosscore Weekly Phantom",
+      "help": "Open Sortie → Event Exploration → Weekly Phantom. Farm the weekly crystal cap, then schedule after reset. Uses squad 1 by default. The Gothik route is recommended while the other two maps have limited support."
     },
     "CrosscoreBase": {
       "name": "Cross Core: Base",
@@ -347,12 +347,12 @@
       "help": "Open 冒险通行证 and 便装通行证 (when active) at the top left of the lobby and press bottom-right 一键领取 to collect available rewards. Skips cleanly when grey/dim or inactive, dismisses reward popups, and returns to the lobby."
     },
     "ResonanceMail": {
-      "name": "Task.ResonanceMail.name",
-      "help": "Task.ResonanceMail.help"
+      "name": "Resonance Mail",
+      "help": "Open Mail from the main screen sidebar, claim all attachments, dismiss the reward popup and return."
     },
     "ResonanceDispatch": {
-      "name": "Task.ResonanceDispatch.name",
-      "help": "Task.ResonanceDispatch.help"
+      "name": "Resonance Dispatch",
+      "help": "Open Dispatch from the operations terminal, claim rewards and send up to two five-member teams. Schedule using the remaining time."
     },
     "ResonanceDaily": {
       "name": "Resonance: Daily Activity Rewards",
@@ -363,12 +363,12 @@
       "help": "Play battles using the game's remaining reward attempts and enable auto combat in battle. Counts include attempts already used in the period."
     },
     "ResonancePreparation": {
-      "name": "Task.ResonancePreparation.name",
-      "help": "Task.ResonancePreparation.help"
+      "name": "Resonance Regional Preparation",
+      "help": "Open Regional Preparation from the operations terminal, auto-battle selected targets until stamina or targets run out, then claim weekly progress rewards."
     },
     "ResonanceIsland": {
-      "name": "Task.ResonanceIsland.name",
-      "help": "Task.ResonanceIsland.help"
+      "name": "Resonance Island Story",
+      "help": "Handle train waste, then run island promotion, volleyball, income collection, and friends' combat and cleanup."
     },
     "ResonanceBookMaze": {
       "name": "Resonance Book Maze",
@@ -391,8 +391,8 @@
       "help": "Each week, shop along the lowest estimated driving-fatigue route from your current city and trade profitable goods using zero restock books."
     },
     "ResonanceTrade": {
-      "name": "Task.ResonanceTrade.name",
-      "help": "Task.ResonanceTrade.help"
+      "name": "Resonance Trading",
+      "help": "Read cargo capacity, city reputation and crew resonance. Plan trading and repositioning with live prices, then schedule around fatigue recovery at one point per six minutes."
     },
     "PromiliaActivity": {
       "name": "Daily Activity Rewards",
@@ -928,42 +928,42 @@
   },
   "LostswordShop": {
     "_info": {
-      "name": "LostswordShop._info.name",
-      "help": "LostswordShop._info.help"
+      "name": "Shop and exchange settings",
+      "help": "Separate purchase priorities with > or line breaks. Prefix exclusions with !. Use 全部 to buy eligible non-diamond items, or leave blank or use 不买 to skip the category."
     },
     "ExchangeEnable": {
-      "name": "LostswordShop.ExchangeEnable.name",
-      "help": "LostswordShop.ExchangeEnable.help"
+      "name": "Buy from the exchange",
+      "help": "After claiming free packs, visit the consumable, raid, guild, arena and event currency tabs in order."
     },
     "ConsumableFilter": {
-      "name": "LostswordShop.ConsumableFilter.name",
-      "help": "LostswordShop.ConsumableFilter.help"
+      "name": "Consumable filter",
+      "help": "Set purchase priority for consumables. Items priced in diamonds are skipped."
     },
     "RaidFilter": {
-      "name": "LostswordShop.RaidFilter.name",
-      "help": "LostswordShop.RaidFilter.help"
+      "name": "Raid filter",
+      "help": "Set purchase priority for the raid exchange."
     },
     "GuildFilter": {
-      "name": "LostswordShop.GuildFilter.name",
-      "help": "LostswordShop.GuildFilter.help"
+      "name": "Guild filter",
+      "help": "Set purchase priority for the guild exchange."
     },
     "ArenaFilter": {
-      "name": "LostswordShop.ArenaFilter.name",
-      "help": "LostswordShop.ArenaFilter.help"
+      "name": "Arena filter",
+      "help": "Set purchase priority for the arena exchange."
     },
     "EventFilter": {
-      "name": "LostswordShop.EventFilter.name",
-      "help": "LostswordShop.EventFilter.help"
+      "name": "Event currency filter",
+      "help": "Use the limited-time currency tab when available. The default buys all eligible items except the bundle of 10 Basic EXP Books."
     }
   },
   "LostswordAvalon": {
     "_info": {
-      "name": "LostswordAvalon._info.name",
-      "help": "LostswordAvalon._info.help"
+      "name": "Guild War settings",
+      "help": ""
     },
     "City": {
-      "name": "LostswordAvalon.City.name",
-      "help": "LostswordAvalon.City.help",
+      "name": "First target city",
+      "help": "Choose the first Avalon castle to challenge, up to three times out of six total challenges.",
       "埃塞尔城": "埃塞尔城",
       "爱尔亚城": "爱尔亚城",
       "埃尔达利亚城": "埃尔达利亚城",
@@ -972,8 +972,8 @@
       "默西亚城": "默西亚城"
     },
     "City2": {
-      "name": "LostswordAvalon.City2.name",
-      "help": "LostswordAvalon.City2.help",
+      "name": "Second target city",
+      "help": "Choose the next castle after using three challenges on the first city.",
       "埃塞尔城": "埃塞尔城",
       "爱尔亚城": "爱尔亚城",
       "埃尔达利亚城": "埃尔达利亚城",
@@ -1408,12 +1408,12 @@
   },
   "CrosscoreChip": {
     "_info": {
-      "name": "CrosscoreChip._info.name",
-      "help": "CrosscoreChip._info.help"
+      "name": "Chip dismantling settings",
+      "help": "Automatically batch dismantle chips in the warehouse."
     },
     "Rarity": {
-      "name": "CrosscoreChip.Rarity.name",
-      "help": "CrosscoreChip.Rarity.help",
+      "name": "Maximum dismantle rarity",
+      "help": "Dismantle chips from 1 star through this rarity.",
       "5星": "5星",
       "4星": "4星",
       "3星": "3星",
@@ -1422,19 +1422,19 @@
   },
   "CrosscoreWeekly": {
     "_info": {
-      "name": "CrosscoreWeekly._info.name",
-      "help": "CrosscoreWeekly._info.help"
+      "name": "Weekly Phantom settings",
+      "help": "Select an unlocked map and stage. Later stages give more crystals per clear. Uses squad 1 by default. Gothik is recommended."
     },
     "Map": {
-      "name": "CrosscoreWeekly.Map.name",
-      "help": "CrosscoreWeekly.Map.help",
+      "name": "Weekly map",
+      "help": "Choose an unlocked Phantom region. Gothik is recommended while the other two maps have limited support.",
       "戈里刻虚影": "戈里刻虚影",
       "诺斯虚影": "诺斯虚影",
       "尼克罗虚影": "尼克罗虚影"
     },
     "Stage": {
-      "name": "CrosscoreWeekly.Stage.name",
-      "help": "CrosscoreWeekly.Stage.help",
+      "name": "Weekly stage",
+      "help": "Each map has six stages with increasing rewards. The script scrolls down to select stages 5 and 6.",
       "第1关": "第1关",
       "第2关": "第2关",
       "第3关": "第3关",
@@ -1443,8 +1443,8 @@
       "第6关": "第6关"
     },
     "IgnoreCap": {
-      "name": "CrosscoreWeekly.IgnoreCap.name",
-      "help": "CrosscoreWeekly.IgnoreCap.help"
+      "name": "Ignore crystal cap (debug)",
+      "help": "Skip the weekly cap check when testing stage clears."
     }
   },
   "Starsavior2": {
@@ -2049,24 +2049,24 @@
   },
   "ResonancePreparation": {
     "_info": {
-      "name": "ResonancePreparation._info.name",
-      "help": "ResonancePreparation._info.help"
+      "name": "Regional Preparation settings",
+      "help": "Select one or more tree or beacon targets to auto-battle."
     },
     "FightPurple": {
-      "name": "ResonancePreparation.FightPurple.name",
-      "help": "ResonancePreparation.FightPurple.help"
+      "name": "Purple tree (Birch Beacon)",
+      "help": "Select the Birch Beacon in exploration settings."
     },
     "FightRainbow": {
-      "name": "ResonancePreparation.FightRainbow.name",
-      "help": "ResonancePreparation.FightRainbow.help"
+      "name": "Rainbow tree (Resonance Beacon)",
+      "help": "Select the Resonance Beacon in exploration settings."
     },
     "FightWhite": {
-      "name": "ResonancePreparation.FightWhite.name",
-      "help": "ResonancePreparation.FightWhite.help"
+      "name": "White tree (異構厄枝)",
+      "help": "Select 異構厄枝 in exploration settings."
     },
     "FightRed": {
-      "name": "ResonancePreparation.FightRed.name",
-      "help": "ResonancePreparation.FightRed.help"
+      "name": "Red tree (乱序根須)",
+      "help": "Select 乱序根須 in exploration settings."
     },
     "UseClarityItem": {
       "name": "UseClarityItem",
@@ -2079,42 +2079,42 @@
   },
   "ResonanceIsland": {
     "_info": {
-      "name": "ResonanceIsland._info.name",
-      "help": "ResonanceIsland._info.help"
+      "name": "Island Story settings",
+      "help": "Configure island activities and promotion. Paid train waste cleanup and friends' cleanup run here by default. Enable free Wasteland Station recycling in Trading to move both there."
     },
     "PromotionType": {
-      "name": "ResonanceIsland.PromotionType.name",
-      "help": "ResonanceIsland.PromotionType.help",
+      "name": "Island promotion",
+      "help": "Choose a promotion card or skip promotion.",
       "promotion": "promotion",
       "theme": "theme",
       "celebrity": "celebrity",
       "none": "none"
     },
     "PromotionMethod": {
-      "name": "ResonanceIsland.PromotionMethod.name",
-      "help": "ResonanceIsland.PromotionMethod.help",
+      "name": "Promotion item",
+      "help": "Choose flyers or ad vouchers. The maximum is used by default and excess items are refunded.",
       "flyer": "flyer",
       "ad_ticket": "ad_ticket"
     },
     "PlayVolleyball": {
-      "name": "ResonanceIsland.PlayVolleyball.name",
-      "help": "ResonanceIsland.PlayVolleyball.help"
+      "name": "Beach volleyball",
+      "help": "Lock in the first two characters and play until daily match rewards are exhausted."
     },
     "CollectIncome": {
-      "name": "ResonanceIsland.CollectIncome.name",
-      "help": "ResonanceIsland.CollectIncome.help"
+      "name": "Collect today's income",
+      "help": "Collect visitor income at the Island Story entrance."
     },
     "FriendFight": {
-      "name": "ResonanceIsland.FriendFight.name",
-      "help": "ResonanceIsland.FriendFight.help"
+      "name": "Help friends fight monsters",
+      "help": "Visit friends in public safety order, detect marked monsters and auto-battle up to five times daily."
     },
     "FriendArrest": {
       "name": "Arrest Prisoners After Fight",
       "help": "After winning a friend-island monster battle, if the Arrest button appears, select max warrants and arrest prisoners (requires FriendFight)."
     },
     "FriendClean": {
-      "name": "ResonanceIsland.FriendClean.name",
-      "help": "ResonanceIsland.FriendClean.help"
+      "name": "Clean friends' islands",
+      "help": "Visit friends in cleanup order and tap coin-marked cleanup buttons. Stop if the train waste storage fills."
     }
   },
   "ResonanceBookMaze": {
@@ -2133,12 +2133,12 @@
   },
   "ResonanceDispatch": {
     "_info": {
-      "name": "ResonanceDispatch._info.name",
-      "help": "ResonanceDispatch._info.help"
+      "name": "Dispatch settings",
+      "help": "Open Dispatch at the top right of the operations terminal, claim completed rewards and send up to two teams with five members each."
     },
     "Task1": {
-      "name": "ResonanceDispatch.Task1.name",
-      "help": "ResonanceDispatch.Task1.help",
+      "name": "First dispatch",
+      "help": "Select the dispatch to send first.",
       "patrol": "patrol",
       "drill": "drill",
       "collect": "collect",
@@ -2146,8 +2146,8 @@
       "enhance": "enhance"
     },
     "Task2": {
-      "name": "ResonanceDispatch.Task2.name",
-      "help": "ResonanceDispatch.Task2.help",
+      "name": "Second dispatch",
+      "help": "Select the second dispatch, or leave it disabled to send one team only.",
       "none": "none",
       "patrol": "patrol",
       "drill": "drill",
@@ -2156,8 +2156,8 @@
       "enhance": "enhance"
     },
     "Duration": {
-      "name": "ResonanceDispatch.Duration.name",
-      "help": "ResonanceDispatch.Duration.help",
+      "name": "Dispatch duration",
+      "help": "Choose 4, 8, 12 or 20 hours.",
       "4h": "4h",
       "8h": "8h",
       "12h": "12h",
@@ -2200,19 +2200,19 @@
   },
   "ResonanceTrade": {
     "_info": {
-      "name": "ResonanceTrade._info.name",
-      "help": "ResonanceTrade._info.help"
+      "name": "Trading settings",
+      "help": "Use cargo, city reputation, crew resonance and live prices to plan routes. Reposition without restock books. Auto arrival, express bullets and escort interception are always enabled."
     },
     "RouteMode": {
-      "name": "ResonanceTrade.RouteMode.name",
+      "name": "Route mode",
       "help": "auto: global best one-way/round-trip route using fixed settings; smart_cycle: automatically solves an optimal 2-4 city cycle with inventory-adaptive book weights and per-leg bargain/raise targets (0/10/20%); manual: shuttles only between ManualCityA and ManualCityB.",
       "auto": "auto",
       "smart_cycle": "Smart Auto (Multi-City Cycle)",
       "manual": "manual"
     },
     "ManualCityA": {
-      "name": "ResonanceTrade.ManualCityA.name",
-      "help": "ResonanceTrade.ManualCityA.help",
+      "name": "Manual city A",
+      "help": "Used only for manual two-city trading. Reposition without restock books to the nearer city when outside both endpoints.",
       "修格里城": "修格里城",
       "澄明数据中心": "澄明数据中心",
       "七号自由港": "七号自由港",
@@ -2235,8 +2235,8 @@
       "汇流塔": "汇流塔"
     },
     "ManualCityB": {
-      "name": "ResonanceTrade.ManualCityB.name",
-      "help": "ResonanceTrade.ManualCityB.help",
+      "name": "Manual city B",
+      "help": "Used only for manual two-city trading. Buy and sell profitable goods between cities A and B.",
       "修格里城": "修格里城",
       "澄明数据中心": "澄明数据中心",
       "七号自由港": "七号自由港",
@@ -2259,83 +2259,83 @@
       "汇流塔": "汇流塔"
     },
     "SortBy": {
-      "name": "ResonanceTrade.SortBy.name",
-      "help": "ResonanceTrade.SortBy.help",
+      "name": "Route ranking metric",
+      "help": "Choose how to compare candidate routes.",
       "profit": "profit",
       "profit_per_fatigue": "profit_per_fatigue",
       "general_profit_index": "general_profit_index"
     },
     "MarketFilter": {
-      "name": "ResonanceTrade.MarketFilter.name",
-      "help": "ResonanceTrade.MarketFilter.help",
+      "name": "Market threshold",
+      "help": "Market index: 0 is normal prices at 100%, 100 is the normal bound at 80% buy and 120% sell. Below the threshold, wait and recheck if fatigue allows.",
       "all": "all",
       "normal": "normal",
       "good": "good",
       "great": "great"
     },
     "MarketOverflowProtect": {
-      "name": "ResonanceTrade.MarketOverflowProtect.name",
-      "help": "ResonanceTrade.MarketOverflowProtect.help"
+      "name": "Prevent wasted fatigue recovery",
+      "help": "Allow a trip below the market threshold when fatigue is at most 60."
     },
     "MarketWaitMinutes": {
-      "name": "ResonanceTrade.MarketWaitMinutes.name",
-      "help": "ResonanceTrade.MarketWaitMinutes.help"
+      "name": "Market recheck interval (minutes)",
+      "help": "Wait this many minutes before rechecking when the market is below threshold and fatigue protection has not triggered. Minimum: 5."
     },
     "RoundTrip": {
-      "name": "ResonanceTrade.RoundTrip.name",
-      "help": "ResonanceTrade.RoundTrip.help"
+      "name": "Plan round trips",
+      "help": "Off chooses the best one-way route. On allocates restock books across both legs."
     },
     "RestockBooks": {
-      "name": "ResonanceTrade.RestockBooks.name",
-      "help": "ResonanceTrade.RestockBooks.help"
+      "name": "Restock books per leg",
+      "help": "Maximum restock books per selected trading leg. Repositioning uses zero."
     },
     "RestockReserveBooks": {
       "name": "Restock book reserve threshold",
       "help": "Minimum restock books to keep in reserve (0 means no extra reserve floor). Restock books are skipped whenever stock is at/below this floor or spending would drop below it; even at 0, books are skipped if stock is lower than the whole planned route needs (e.g. 3 left for a 4-book route)."
     },
     "BargainPercent": {
-      "name": "ResonanceTrade.BargainPercent.name",
-      "help": "ResonanceTrade.BargainPercent.help"
+      "name": "Buy discount target (%)",
+      "help": "Stop bargaining when the discount reaches this percentage. Zero disables bargaining."
     },
     "RaisePercent": {
-      "name": "ResonanceTrade.RaisePercent.name",
-      "help": "ResonanceTrade.RaisePercent.help"
+      "name": "Sell markup target (%)",
+      "help": "Stop negotiating when the markup reaches this percentage. Zero disables negotiating."
     },
     "ReturnBargain": {
-      "name": "ResonanceTrade.ReturnBargain.name",
-      "help": "ResonanceTrade.ReturnBargain.help"
+      "name": "Negotiate on the return leg",
+      "help": "Applies to round trips only. Off negotiates on the outbound trading leg only. Repositioning and incidental goods never negotiate."
     },
     "AutoInvest": {
-      "name": "ResonanceTrade.AutoInvest.name",
-      "help": "ResonanceTrade.AutoInvest.help"
+      "name": "Invest in goods on arrival",
+      "help": "After selling and before buying, invest MAX in unlocked goods below level 20 until the city's allocation or funds run out. Level 10 unlocks the next good."
     },
     "UseRamming": {
-      "name": "ResonanceTrade.UseRamming.name",
-      "help": "ResonanceTrade.UseRamming.help"
+      "name": "Auto-use ramming weapons",
+      "help": "Toggle automatic ramming weapons. Auto arrival, express bullets and escort interception remain enabled."
     },
     "UseRestArea": {
-      "name": "ResonanceTrade.UseRestArea.name",
-      "help": "ResonanceTrade.UseRestArea.help"
+      "name": "Use a rest area at 300 fatigue",
+      "help": "At 300 fatigue or higher, visit the nearest supported rest area if a daily drink remains. Each drink removes 50 fatigue, up to six per city."
     },
     "UseBento": {
-      "name": "ResonanceTrade.UseBento.name",
-      "help": "ResonanceTrade.UseBento.help"
+      "name": "Use free lunch boxes first",
+      "help": "When fatigue items are needed, use all free meals from the lunch cabinet before other items."
     },
     "UseFatigueItem": {
-      "name": "ResonanceTrade.UseFatigueItem.name",
-      "help": "ResonanceTrade.UseFatigueItem.help",
+      "name": "Use fatigue recovery items",
+      "help": "Choose none, lollipops, lollipops and gum, or all three item types. Never spends premium stones. If items run out, wait for one point per six minutes.",
       "none": "none",
       "lollipop": "lollipop",
       "lollipop_gum": "lollipop_gum",
       "all": "all"
     },
     "ExcludedCities": {
-      "name": "ResonanceTrade.ExcludedCities.name",
-      "help": "ResonanceTrade.ExcludedCities.help"
+      "name": "Excluded cities",
+      "help": "Separate excluded cities with commas, list separators or newlines. Wulinyuan is excluded by default while its map coordinates are unavailable."
     },
     "RefreshProfile": {
-      "name": "ResonanceTrade.RefreshProfile.name",
-      "help": "ResonanceTrade.RefreshProfile.help"
+      "name": "Rescan reputation and crew resonance",
+      "help": "On the next run, refresh cargo capacity, all 12 city reputation values and crew resonance, update the cache, then clear this checkbox."
     },
     "RecycleAtWilderness": {
       "name": "Recycle garbage at Wasteland Station on the way",

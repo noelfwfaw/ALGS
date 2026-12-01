@@ -229,6 +229,7 @@ class GitOverCdnClient:
     def session(self):
         session = requests.Session()
         session.trust_env = False
+        session.verify = os.environ.get('REQUESTS_CA_BUNDLE') or True
         session.mount('http://', HTTPAdapter(max_retries=3))
         session.mount('https://', HTTPAdapter(max_retries=3))
         return session

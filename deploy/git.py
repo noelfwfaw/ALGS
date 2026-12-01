@@ -40,10 +40,8 @@ class GitManager(DeployConfig):
             self.execute(f'"{self.git}" config --local --unset http.proxy', allow_failure=True)
             self.execute(f'"{self.git}" config --local --unset https.proxy', allow_failure=True)
 
-        if ssl_verify:
-            self.execute(f'"{self.git}" config --local http.sslVerify true', allow_failure=True)
-        else:
-            self.execute(f'"{self.git}" config --local http.sslVerify false', allow_failure=True)
+        verify = 'true' if ssl_verify else 'false'
+        self.execute(f'"{self.git}" config --local http.sslVerify {verify}')
 
         logger.hr('Set Git Repository', 1)
         if not self.execute(f'"{self.git}" remote set-url {source} {repo}', allow_failure=True):

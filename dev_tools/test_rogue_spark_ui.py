@@ -451,7 +451,8 @@ class RogueSparkWebUITest(unittest.TestCase):
                 patch.object(webui_app, 'put_text'), \
                 patch.object(webui_app, 'put_html'), \
                 patch.object(webui_app, 't', side_effect=lambda k, *_, **__: k):
-            gui.set_group(('ChaoszeroRogue',), settings, config, 'ChaoszeroRogue', section='Build')
+            gui.set_group.__wrapped__(gui, ('ChaoszeroRogue',), settings, config,
+                                      'ChaoszeroRogue', section='Build')
 
         self.assertEqual(created_scopes, ['rogue_spark_picker', 'rogue_spark_check_picker', 'rogue_remove_picker'])
         self.assertEqual(gui._rogue_hidden_values['RogueSparkFilter'], '劍之雨 = 3')

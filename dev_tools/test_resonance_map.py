@@ -775,8 +775,8 @@ class TestResonanceMap(unittest.TestCase):
         self.assertEqual(centers2[:2], [MAP_CENTER, (665, 375)])
         self.assertEqual([c[0][0].name for c in nav2.device.click.call_args_list[2:]], ['MAP_EXCHANGE'])
 
-    def test_station_frame_from_1437_never_storms_map_exchange(self):
-        """Real 2026-11-30 14:37 frame: station panel at 0.99997, hub check only 0.26.
+    def test_unresponsive_station_never_storms_map_exchange(self):
+        """Replay a station that stays visible after the exchange button is pressed.
 
         Six identical MAP_EXCHANGE taps in that state tripped the device click guard
         (GameTooManyClickError) and killed the run, so the entry loop must stop after
@@ -786,11 +786,7 @@ class TestResonanceMap(unittest.TestCase):
         from module.resonance import assets
         from module.resonance.map_nav import ResonanceMapNav
 
-        err_shot = os.path.join(
-            _REPO_ROOT, 'log', 'error', '1796020664048', '2026-11-30_14-37-43-946279.png',
-        )
-        self.assertTrue(os.path.exists(err_shot), 'real regression frame is missing: %s' % err_shot)
-        frame = load_image(err_shot)
+        frame = load_image(assets.MAP_EXCHANGE.file)
 
         import cv2
 

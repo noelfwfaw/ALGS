@@ -1,0 +1,64 @@
+name: Offline regression checks
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      UPSTREAM_TAG: v2026.10.09
+      UPSTREAM_ASSET: AlasApp_0.4.13_full.7z
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/cache@v4
+        id: toolkit
+        with:
+          path: toolkit
+          key: ${{ runner.os }}-algs-toolkit-${{ env.UPSTREAM_TAG }}-${{ env.UPSTREAM_ASSET }}
+      - name: Restore the release toolkit
+        if: steps.toolkit.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $url = "https://github.com/LmeSzinc/AzurLaneAutoScript/releases/download/$env:UPSTREAM_TAG/$env:UPSTREAM_ASSET"
+          curl.exe -fL --retry 3 -o upstream.7z $url
+          if ($LASTEXITCODE -ne 0) { throw 'toolkit download failed' }
+          7z x upstream.7z -oextract -y | Select-Object -Last 4
+          if ($LASTEXITCODE -ne 0) { throw 'toolkit extraction failed' }
+          $toolkit = Get-ChildItem extract -Recurse -Directory -Filter toolkit | Select-Object -First 1
+          if (-not $toolkit) { throw 'toolkit missing from upstream package' }
+          Move-Item $toolkit.FullName toolkit
+      - name: Check game code and button templates
+        shell: pwsh
+        run: |
+          & ./toolkit/python.exe -B -m dev_tools.alas_lint --severity high
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./toolkit/python.exe -B -m dev_tools.check_button_templates
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run isolated offline regressions
+        shell: pwsh
+        run: |
+          # Separate processes keep game asset namespaces and GUI shims isolated.
+          $modules = @(
+            'audit_regressions', 'app_start_retry', 'device_adb_health', 'emulator_power',
+            'emulator_queue', 'git_over_cdn', 'make_full_package', 'promilia_activity',
+            'promilia_activity_scheduling', 'promilia_login', 'promilia_update',
+            'resonance_map', 'resonance_trade', 'rogue_event_data', 'rogue_route_path',
+            'rogue_spark_ui', 'scheduler_emulator_idle', 'ui_page_isolation', 'updater', 'webui_lang'
+          )
+          foreach ($module in $modules) {
+            & ./toolkit/python.exe -B -m unittest "dev_tools.test_$module"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          node dev_tools/test_rogue_event_selector.js
+          exit $LASTEXITCODE
