@@ -16,9 +16,11 @@ Deploy:
     # [Other] Use null
     GitProxy: null
     # Set SSL Verify
-    # [In most cases] Use true
-    # [Other] Use false to when connected to an untrusted network
-    SSLVerify: true
+    # [In most cases] Use false: the updater fetches from GitHub itself, and
+    # networks that inspect TLS (local proxies, security suites) make it fail
+    # with 'unable to get local issuer certificate'.
+    # [Other] Use true on a network you trust end to end.
+    SSLVerify: false
     # Update at startup: follow the latest commit of `master`.
     AutoUpdate: true
 
