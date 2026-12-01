@@ -1252,6 +1252,51 @@
       }
     }
   },
+  "LostswordFriend": {
+    "Scheduler": {
+      "Enable": {
+        "type": "checkbox",
+        "value": false,
+        "option": [
+          true,
+          false
+        ]
+      },
+      "NextRun": {
+        "type": "datetime",
+        "value": "2020-01-01 00:00:00",
+        "validate": "datetime"
+      },
+      "Command": {
+        "type": "input",
+        "value": "LostswordFriend",
+        "display": "hide"
+      },
+      "SuccessInterval": {
+        "type": "input",
+        "value": 0,
+        "display": "hide"
+      },
+      "FailureInterval": {
+        "type": "input",
+        "value": 120,
+        "display": "hide"
+      },
+      "ServerUpdate": {
+        "type": "input",
+        "value": "23:00",
+        "display": "hide"
+      }
+    },
+    "Storage": {
+      "Storage": {
+        "type": "storage",
+        "value": {},
+        "valuetype": "ignore",
+        "display": "disabled"
+      }
+    }
+  },
   "LostswordAvalon": {
     "Scheduler": {
       "Enable": {
@@ -5280,6 +5325,10 @@
       "PlayVolleyball": {
         "type": "checkbox",
         "value": true
+      },
+      "BuyVolleyballBall": {
+        "type": "checkbox",
+        "value": false
       },
       "CollectIncome": {
         "type": "checkbox",

@@ -103,6 +103,7 @@ def _new_island_task(
     promo_type='promotion',
     promo_method='flyer',
     play_vb=True,
+    buy_vb_ball=False,
     collect_income=True,
     friend_fight=True,
     friend_arrest=False,
@@ -120,6 +121,7 @@ def _new_island_task(
     task.config.ResonanceIsland_PromotionType = promo_type
     task.config.ResonanceIsland_PromotionMethod = promo_method
     task.config.ResonanceIsland_PlayVolleyball = play_vb
+    task.config.ResonanceIsland_BuyVolleyballBall = buy_vb_ball
     task.config.ResonanceIsland_CollectIncome = collect_income
     task.config.ResonanceIsland_FriendFight = friend_fight
     task.config.ResonanceIsland_FriendArrest = friend_arrest
@@ -974,6 +976,26 @@ class TestResonanceIsland(unittest.TestCase):
         task.ui_goto_main.assert_called_once()
         task.config.task_delay.assert_called_once_with(server_update=True)
 
+    def test_island_buys_volleyball_ball_before_playing(self):
+        task = _new_island_task(
+            promo_type='none', play_vb=True, buy_vb_ball=True,
+            collect_income=False, friend_fight=False, friend_clean=False,
+        )
+        task.clean_train_garbage_once = Mock()
+        task.goto_island_hub = Mock()
+        calls = []
+
+        with patch('module.resonance.island.run_island_exchange_ball_purchase',
+                   side_effect=lambda ui: calls.append('buy') or True), \
+             patch('module.resonance.island.run_beach_volleyball',
+                   side_effect=lambda ui, use_ball=False: calls.append(('vb', use_ball))):
+            task.run()
+
+        self.assertEqual(calls, ['buy', ('vb', True)])
+        task.clean_train_garbage_once.assert_called_once()
+        task.goto_island_hub.assert_called_once()
+        task.ui_goto_main.assert_called_once()
+
     def test_island_reads_recycle_switch_through_cross_get(self):
         from module.resonance.island import RECYCLE_AT_WILDERNESS
 
@@ -1395,3 +1417,73 @@ class TestResonanceIsland(unittest.TestCase):
             total = t_order.clean_friend_islands_only()
         self.assertEqual(events, ['own', 'friends'])
         self.assertEqual(total, 1)
+
+    @staticmethod
+    def _button_frames(frames):
+        ui = Mock()
+
+        def draw():
+            for visible in frames:
+                ui.device.image = visible
+                yield visible
+
+        ui.loop.return_value = draw()
+        ui.appear.side_effect = lambda button, **kwargs: button.name in ui.device.image
+        ui.appear_then_click.side_effect = ui.appear.side_effect
+        ui.handle_reward_popup.side_effect = lambda: 'reward' in ui.device.image
+        return ui
+
+    def test_use_volleyball_ball_spends_once_and_verifies_the_result(self):
+        from module.resonance.island_volleyball import use_volleyball_ball
+
+        open_button = ('VB_MODE_MATCH', 'VB_REWARD_PLUS')
+        detail = ('VB_ITEM_DETAIL', 'VB_ITEM_USE')
+        cases = (
+            ([open_button, detail, ('VB_ATTEMPT_ADDED',), open_button], None, True, 1),
+            ([open_button, detail, open_button], (2, 3), True, 1),
+            ([open_button, detail, open_button, detail, open_button], (1, 3), False, 1),
+            ([open_button, detail, detail], None, False, 1),
+            ([('VB_ITEM_EMPTY',)], None, False, 0),
+            ([detail], None, False, 0),
+        )
+        for frames, current, expected, uses in cases:
+            with self.subTest(frames=frames, current=current):
+                ui = self._button_frames(frames)
+                with patch('module.resonance.island_volleyball.read_volleyball_attempts', return_value=current):
+                    self.assertEqual(use_volleyball_ball(ui, attempts_before=(1, 3)), expected)
+                clicks = [args[0].name for args, _ in ui.appear_then_click.call_args_list]
+                self.assertEqual(clicks.count('VB_ITEM_USE'), uses)
+                self.assertLessEqual(clicks.count('VB_REWARD_PLUS'), 1)
+
+    def test_island_exchange_requires_receipt_and_opens_only_one_purchase(self):
+        from module.resonance.island_exchange import run_island_exchange_ball_purchase
+
+        shop = ('ISLAND_EXCHANGE_CHECK', 'ISLAND_EXCHANGE_BALL_ROW', 'ISLAND_EXCHANGE_BUTTON')
+        modal = ('ISLAND_EXCHANGE_MODAL', 'ISLAND_EXCHANGE_CONFIRM', 'ISLAND_EXCHANGE_CANCEL')
+        cases = (
+            ([shop, modal, shop, ('reward',), shop], True,
+             ['ISLAND_EXCHANGE_BUTTON', 'ISLAND_EXCHANGE_CONFIRM']),
+            ([shop, modal, shop, shop], False, ['ISLAND_EXCHANGE_BUTTON', 'ISLAND_EXCHANGE_CONFIRM']),
+            ([shop, modal, modal, modal], False,
+             ['ISLAND_EXCHANGE_BUTTON', 'ISLAND_EXCHANGE_CONFIRM', 'ISLAND_EXCHANGE_CONFIRM', 'ISLAND_EXCHANGE_CANCEL']),
+            ([modal], False, ['ISLAND_EXCHANGE_CANCEL']),
+        )
+        for frames, expected, presses in cases:
+            with self.subTest(frames=frames):
+                ui = self._button_frames(frames)
+                with patch('module.resonance.island_exchange.Timer') as timer:
+                    timer.return_value.reached.return_value = True
+                    self.assertEqual(run_island_exchange_ball_purchase(ui), expected)
+                clicks = [args[0].name for args, _ in ui.appear_then_click.call_args_list]
+                self.assertEqual(clicks, presses)
+
+    def test_failed_island_exchange_skips_use_but_still_plays(self):
+        task = _new_island_task(promo_type='none', play_vb=True, buy_vb_ball=True,
+                                collect_income=False, friend_fight=False, friend_clean=False)
+        task.clean_train_garbage_once = Mock()
+        task.goto_island_hub = Mock()
+        with patch('module.resonance.island.run_island_exchange_ball_purchase', return_value=False) as buy, \
+                patch('module.resonance.island.run_beach_volleyball') as play:
+            task.run()
+        buy.assert_called_once_with(task)
+        play.assert_called_once_with(task)

@@ -31,6 +31,8 @@ SLIME_BET_TICKETS_AREA = (1050, 46, 1135, 80)
 SLIME_BET_ROW1_AMOUNT_AREA = (520, 222, 700, 260)
 SLIME_STATUS_AREA = (575, 20, 705, 58)
 SLIME_OCR_LETTER = (235, 230, 220)
+# The selected stake is drawn in gold, not the near-white of the ticket count.
+SLIME_BET_AMOUNT_LETTER = (229, 203, 96)
 SLIME_OCR_THRESHOLD = 128
 
 SLIME_OPEN_BET_TIMEOUT = 180
@@ -43,18 +45,18 @@ class LostswordSlime(LostswordUI):
     """Walk left to the slime race guide, bet cheer tickets, wait race end, exit to lobby."""
 
     @classmethod
-    def slime_ocr(cls, image, area, alphabet=None):
+    def slime_ocr(cls, image, area, alphabet=None, letter=None):
         """OCR one text/digit strip inside the slime stadium screens."""
-        ocr = Ocr([], lang='cnocr', letter=SLIME_OCR_LETTER,
+        ocr = Ocr([], lang='cnocr', letter=letter or SLIME_OCR_LETTER,
                   threshold=SLIME_OCR_THRESHOLD, alphabet=alphabet)
         ocr.SHOW_LOG = False
         res = ocr.ocr([crop(image, np.array(area))], direct_ocr=True)
         return res[0] if res else ''
 
     @classmethod
-    def slime_read_int(cls, image, area):
+    def slime_read_int(cls, image, area, letter=None):
         """Read integer ticket count or selected stake from `area`, or `None`."""
-        text = cls.slime_ocr(image, area, alphabet='0123456789')
+        text = cls.slime_ocr(image, area, alphabet='0123456789', letter=letter)
         digits = ''.join(ch for ch in (text or '') if ch.isdigit())
         return int(digits) if digits else None
 
@@ -196,7 +198,10 @@ class LostswordSlime(LostswordUI):
         timer = Timer(timeout).start()
         for _ in self.loop():
             self.device.stuck_record_clear()
-            amount = self.slime_read_int(self.device.image, SLIME_BET_ROW1_AMOUNT_AREA)
+            amount = self.slime_read_int(
+                self.device.image, SLIME_BET_ROW1_AMOUNT_AREA,
+                letter=SLIME_BET_AMOUNT_LETTER,
+            )
             if amount is not None and amount > 0:
                 return True
             if timer.reached():

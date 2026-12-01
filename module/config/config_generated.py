@@ -286,6 +286,7 @@ class GeneratedConfig:
     ResonanceIsland_PromotionType = 'promotion'  # promotion, theme, celebrity, none
     ResonanceIsland_PromotionMethod = 'flyer'  # flyer, ad_ticket
     ResonanceIsland_PlayVolleyball = True
+    ResonanceIsland_BuyVolleyballBall = False
     ResonanceIsland_CollectIncome = True
     ResonanceIsland_FriendFight = True
     ResonanceIsland_FriendArrest = False

@@ -51,7 +51,7 @@ class LostswordUI(BattleNav, LobbyHide, EventPassPopup, OfferPopup, SignIn, UI):
              page_slime_bet_confirm, page_slime_bet, page_slime_result,
              page_slime_exit_confirm, page_slime_race,
              page_lostsword_roulette, page_lostsword_activity,
-             page_village_menu, page_menu,
+             page_village_menu, page_friend, page_menu,
              page_pass, page_round,
              page_summon_confirm, page_summon_result, page_summon,
              page_village, page_main)

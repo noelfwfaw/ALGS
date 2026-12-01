@@ -41,6 +41,41 @@ def read_volleyball_attempts(image):
     return int(match.group(1)), int(match.group(2))
 
 
+def use_volleyball_ball(ui, attempts_before=None):
+    """Use at most one ball and confirm the result on the match mode overlay."""
+    plus_clicks = 0
+    use_clicked = False
+    confirmed = False
+    for _ in ui.loop(timeout=15):
+        if ui.appear(assets.VB_ITEM_EMPTY, offset=OFFSET):
+            logger.info('沙滩比赛用球不足，跳过使用')
+            return False
+        if use_clicked and ui.appear(assets.VB_ATTEMPT_ADDED, offset=OFFSET):
+            confirmed = True
+        if ui.appear(assets.VB_ITEM_DETAIL, offset=OFFSET):
+            if plus_clicks and not use_clicked:
+                use_clicked = ui.appear_then_click(assets.VB_ITEM_USE, offset=OFFSET, interval=2)
+            continue
+        if use_clicked:
+            if ui.appear(assets.VB_MODE_MATCH, offset=OFFSET):
+                if not confirmed and attempts_before is not None:
+                    attempts = read_volleyball_attempts(ui.device.image)
+                    confirmed = attempts is not None and attempts[0] > attempts_before[0]
+                if confirmed:
+                    logger.info('沙滩比赛用球已使用，比赛奖励次数增加')
+                    return True
+            # A missing toast is ambiguous. A second click could spend another ball.
+            continue
+        if ui.appear(assets.VB_REWARD_PLUS, offset=OFFSET):
+            if plus_clicks >= 2:
+                logger.warning('比赛奖励次数 + 未打开道具详情，跳过使用沙滩比赛用球')
+                return False
+            if ui.appear_then_click(assets.VB_REWARD_PLUS, offset=OFFSET, interval=2):
+                plus_clicks += 1
+    logger.warning('未能确认沙滩比赛用球使用结果')
+    return False
+
+
 def is_char_card_locked(image, idx):
     """Return True when volleyball character card `idx` already has LOCK overlay."""
     x1, y1, x2, y2 = CHAR_CARD_RECTS[idx]
@@ -270,16 +305,22 @@ def _close_volleyball_mode_select(ui):
     raise GameStuckError('Volleyball mode select did not close back to island hub')
 
 
-def run_beach_volleyball(ui):
+def run_beach_volleyball(ui, use_ball=False):
     """Play all remaining daily reward matches of Beach Volleyball.
 
     Pages:
         in: page_resonance_island_hub
         out: page_resonance_island_hub
     """
+    max_matches = 4 if use_ball else 3
     try:
-        for round_idx in range(3):
+        for round_idx in range(max_matches):
             attempts = _open_and_check_volleyball(ui)
+            if round_idx == 0 and use_ball:
+                if use_volleyball_ball(ui, attempts_before=attempts):
+                    attempts = read_volleyball_attempts(ui.device.image)
+                else:
+                    logger.info('沙滩比赛用球未使用，按原比赛奖励次数继续')
             if attempts is not None:
                 remaining, total = attempts
                 logger.info(f'Beach volleyball reward attempts: {remaining}/{total}')

@@ -35,6 +35,9 @@ from module.lostsword.assets import (ACTIVITY_TITLE,
                                      EVENT_BTN_START,
                                      EVENT_TAB,
                                      EVENT_TAB_SELECTED,
+                                     FRIEND_BTN_CLAIM,
+                                     FRIEND_BTN_CLOSE,
+                                     FRIEND_TITLE,
                                      GUILD_BTN_CLOSE,
                                      GUILD_BTN_DONATE,
                                      GUILD_BTN_INVEST_GOLD,
@@ -57,6 +60,7 @@ from module.lostsword.assets import (ACTIVITY_TITLE,
                                      MAIN_BTN_VILLAGE,
                                      MENU_BTN_ACTIVITY,
                                      MENU_BTN_CLOSE,
+                                     MENU_BTN_FRIEND,
                                      MENU_BTN_GUILD,
                                      MENU_BTN_LOBBY,
                                      MENU_BTN_MAIL,
@@ -208,6 +212,9 @@ page_guild_donate = Page(GUILD_DONATE_CLOSE)
 # row highlights whatever is selected, and the two bottom buttons and both
 # investment rows carry badges that come and go.
 page_guild = Page(GUILD_TITLE)
+# The friend list, opened from the menu's 好友 icon. The title text is the check
+# point; the count next to it changes with the friend list and is not included.
+page_friend = Page(FRIEND_TITLE)
 # The menu. Identified by the "任务" text of its icon grid: the icon itself
 # carries a red dot that disappears once the tasks are claimed, which drops the
 # match from 1.00 to 0.74, so only the text is used.
@@ -342,10 +349,12 @@ page_boss_ticket.link(button=BOSS_TICKET_CLOSE, destination=page_boss)
 page_menu.link(button=MENU_BTN_MAIL, destination=page_mail)
 page_menu.link(button=MENU_BTN_TASK, destination=page_task)
 page_menu.link(button=MENU_BTN_GUILD, destination=page_guild)
+page_menu.link(button=MENU_BTN_FRIEND, destination=page_friend)
 page_menu.link(button=MENU_BTN_ACTIVITY, destination=page_lostsword_activity)
 page_menu.link(button=MAIN_BTN_SHOP, destination=page_shop)
 page_menu.link(button=MENU_BTN_CLOSE, destination=page_main)
 page_menu.link(button=ROUND_BTN, destination=page_round)
+page_friend.link(button=FRIEND_BTN_CLOSE, destination=page_main)
 page_lostsword_activity.link(button=ROULETTE_TAB, destination=page_lostsword_roulette)
 page_lostsword_activity.link(button=ARENA_BTN_CLOSE, destination=page_menu)
 page_lostsword_roulette.link(button=ARENA_BTN_CLOSE, destination=page_menu)

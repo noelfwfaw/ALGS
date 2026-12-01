@@ -11,6 +11,7 @@ from module.exception import GameStuckError
 from module.logger import logger
 from module.ocr.ocr import Ocr
 from module.resonance import assets
+from module.resonance.island_exchange import run_island_exchange_ball_purchase
 from module.resonance.island_friends import TOAST_OCR, run_island_friends
 from module.resonance.island_invest import run_island_invest
 from module.resonance.island_volleyball import run_beach_volleyball
@@ -417,6 +418,7 @@ class ResonanceIsland(ResonanceUI):
     def run(self):
         promo_type = getattr(self.config, 'ResonanceIsland_PromotionType', 'promotion')
         play_vb = getattr(self.config, 'ResonanceIsland_PlayVolleyball', True)
+        buy_vb_ball = play_vb and getattr(self.config, 'ResonanceIsland_BuyVolleyballBall', False) is True
         collect_income = getattr(self.config, 'ResonanceIsland_CollectIncome', True)
         friend_fight = getattr(self.config, 'ResonanceIsland_FriendFight', True)
         friend_arrest = getattr(self.config, 'ResonanceIsland_FriendArrest', False)
@@ -438,7 +440,10 @@ class ResonanceIsland(ResonanceUI):
             if promo_type != 'none':
                 self.run_promotion()
             if play_vb:
-                run_beach_volleyball(self)
+                if buy_vb_ball and run_island_exchange_ball_purchase(self):
+                    run_beach_volleyball(self, use_ball=True)
+                else:
+                    run_beach_volleyball(self)
             if collect_income or friend_fight or friend_clean:
                 self.ui_ensure(page_resonance_island_beach, skip_first_screenshot=False)
                 if collect_income:

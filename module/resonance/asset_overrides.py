@@ -28,6 +28,20 @@ CLARITY_RECOVERY_CHECK = Button(area={'resonance': (170, 332, 540, 396)}, color=
 
 DISPATCH_REPORT = Button(area={'resonance': (555, 40, 730, 80)}, color={'resonance': (117, 132, 164)}, button={'resonance': (420, 626, 586, 658)}, file={'resonance': './assets/resonance/resonance/DISPATCH_REPORT.png'})
 
+ISLAND_EXCHANGE_ENTRY = Button(area={'resonance': (1040, 27, 1098, 70)}, color={'resonance': (184, 186, 210)}, button={'resonance': (1025, 20, 1210, 82)}, file={'resonance': './assets/resonance/resonance/ISLAND_EXCHANGE_ENTRY.png'})
+
+ISLAND_EXCHANGE_CHECK = Button(area={'resonance': (905, 72, 1015, 110)}, color={'resonance': (122, 182, 221)}, button=(), file={'resonance': './assets/resonance/resonance/ISLAND_EXCHANGE_CHECK.png'})
+
+ISLAND_EXCHANGE_BALL_ROW = Button(area={'resonance': (645, 240, 790, 268)}, color={'resonance': (87, 90, 92)}, button=(), file={'resonance': './assets/resonance/resonance/ISLAND_EXCHANGE_BALL_ROW.png'})
+
+ISLAND_EXCHANGE_BUTTON = Button(area={'resonance': (1120, 160, 1240, 235)}, color={'resonance': (189, 223, 244)}, button={'resonance': (1110, 150, 1240, 235)}, file={'resonance': './assets/resonance/resonance/ISLAND_EXCHANGE_BUTTON.png'})
+
+ISLAND_EXCHANGE_MODAL = Button(area={'resonance': (430, 430, 850, 465)}, color={'resonance': (67, 62, 57)}, button=(), file={'resonance': './assets/resonance/resonance/ISLAND_EXCHANGE_MODAL.png'})
+
+ISLAND_EXCHANGE_CANCEL = Button(area={'resonance': (275, 510, 380, 565)}, color={'resonance': (110, 110, 108)}, button={'resonance': (15, 495, 630, 575)}, file={'resonance': './assets/resonance/resonance/ISLAND_EXCHANGE_CANCEL.png'})
+
+ISLAND_EXCHANGE_CONFIRM = Button(area={'resonance': (895, 510, 1030, 565)}, color={'resonance': (87, 135, 229)}, button={'resonance': (650, 495, 1265, 575)}, file={'resonance': './assets/resonance/resonance/ISLAND_EXCHANGE_CONFIRM.png'})
+
 ISLAND_FRIEND_CHECK = Button(area={'resonance': (815, 56, 1028, 90)}, color={'resonance': (88, 175, 247)}, button={'resonance': (815, 56, 1028, 90)}, file={'resonance': './assets/resonance/resonance/ISLAND_FRIEND_CHECK.png'})
 
 ISLAND_FRIEND_CLEAN_RESULT = Button(area={'resonance': (720, 240, 925, 310)}, color={'resonance': (217, 213, 232)}, button={'resonance': (572, 668, 708, 698)}, file={'resonance': './assets/resonance/resonance/ISLAND_FRIEND_CLEAN_RESULT.png'})
@@ -39,5 +53,15 @@ OP_START_WIDE = Button(area={'resonance': (846, 476, 1018, 530)}, color={'resona
 OP_WIN_ARREST = Button(area={'resonance': (1080, 348, 1205, 390)}, color={'resonance': (89, 142, 243)}, button={'resonance': (1080, 348, 1205, 390)}, file={'resonance': './assets/resonance/resonance/OP_WIN_ARREST.png'})
 
 TAP_BLANK_EXIT = Button(area={'resonance': (574, 624, 708, 646)}, color={'resonance': (157, 194, 230)}, button={'resonance': (574, 624, 708, 646)}, file={'resonance': './assets/resonance/resonance/TAP_BLANK_EXIT.png'})
+
+VB_ATTEMPT_ADDED = Button(area={'resonance': (530, 335, 760, 368)}, color={'resonance': (72, 73, 73)}, button=(), file={'resonance': './assets/resonance/resonance/VB_ATTEMPT_ADDED.png'})
+
+VB_ITEM_DETAIL = Button(area={'resonance': (520, 215, 645, 242)}, color={'resonance': (101, 103, 107)}, button=(), file={'resonance': './assets/resonance/resonance/VB_ITEM_DETAIL.png'})
+
+VB_ITEM_EMPTY = Button(area={'resonance': (530, 335, 755, 368)}, color={'resonance': (38, 40, 39)}, button=(), file={'resonance': './assets/resonance/resonance/VB_ITEM_EMPTY.png'})
+
+VB_ITEM_USE = Button(area={'resonance': (895, 535, 1020, 570)}, color={'resonance': (84, 133, 229)}, button={'resonance': (650, 525, 1265, 580)}, file={'resonance': './assets/resonance/resonance/VB_ITEM_USE.png'})
+
+VB_REWARD_PLUS = Button(area={'resonance': (1070, 600, 1098, 626)}, color={'resonance': (136, 182, 218)}, button={'resonance': (1068, 598, 1100, 628)}, file={'resonance': './assets/resonance/resonance/VB_REWARD_PLUS.png'})
 
 VB_TRAINING_END = Button(area={'resonance': (880, 600, 1038, 642)}, color={'resonance': (231, 163, 196)}, button={'resonance': (880, 600, 1038, 642)}, file={'resonance': './assets/resonance/resonance/VB_TRAINING_END.png'})

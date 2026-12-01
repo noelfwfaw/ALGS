@@ -1,7 +1,10 @@
 """Offline regressions for Lost Sword battle carousel navigation."""
 
+from datetime import datetime, timedelta
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -12,7 +15,7 @@ set_server('lostsword')
 from module.exception import GameStuckError
 from module.lostsword.assets import (ARENA_CARD, BOSS_CARD, DUNGEON_CARD,
                                      MAZE_CARD, STAR_CARD)
-from module.lostsword.boss import LostswordBoss
+from module.lostsword.boss import LostswordBoss, boss_game_day
 from module.lostsword.maze import LostswordMaze
 from module.lostsword.page import page_battle, page_boss
 
@@ -51,6 +54,34 @@ class LostswordBossTest(unittest.TestCase):
         self.task.ui_page_appear = lambda page: page == (
             page_boss if self.task.device.adb_shell.called else page_battle)
         self.task.loop = lambda **kwargs: iter(range(2))
+
+    def test_boss_battle_ledger_is_per_scheduler_profile(self):
+        tasks = []
+        for name in ('first', 'second'):
+            task = LostswordBoss.__new__(LostswordBoss)
+            task.config = SimpleNamespace(config_name=name, Scheduler_ServerUpdate='23:00',
+                                          LostswordBoss_Sweep=False, task_delay=Mock())
+            task.boss_goto_page = Mock()
+            task.boss_dismiss_dialogs = Mock()
+            task.boss_battle = Mock(return_value=True)
+            task.ui_goto_main = Mock()
+            tasks.append(task)
+
+        with TemporaryDirectory() as folder, patch('module.lostsword.boss.BOSS_STATE_DIR', folder), \
+                patch('module.lostsword.boss.boss_game_day', return_value='2026-12-01'):
+            first, second = tasks
+            first.run()
+            first.run()
+            second.run()
+
+        first.boss_battle.assert_called_once_with()
+        second.boss_battle.assert_called_once_with()
+
+    def test_boss_game_day_respects_reset_minutes_and_midnight(self):
+        with patch('module.lostsword.boss.server_time_offset', return_value=timedelta(hours=1)):
+            self.assertEqual(boss_game_day('23:30', datetime(2026, 12, 2, 0, 29)), '2026-11-30')
+            self.assertEqual(boss_game_day('23:30', datetime(2026, 12, 2, 0, 30)), '2026-12-01')
+            self.assertEqual(boss_game_day('23:30', datetime(2026, 12, 2, 1, 0)), '2026-12-01')
 
     def test_taps_the_raid_card_at_its_shifted_position(self):
         self.prepare_battle_page()

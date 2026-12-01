@@ -5,7 +5,7 @@
 **单模拟器多游戏任务调度脚本**
 
 ![games](https://img.shields.io/badge/games-8-success?style=flat-square)
-![tasks](https://img.shields.io/badge/tasks-85-blue?style=flat-square)
+![tasks](https://img.shields.io/badge/tasks-86-blue?style=flat-square)
 ![release](https://img.shields.io/github/v/release/noelfwfaw/ALGS?style=flat-square)
 ![python](https://img.shields.io/badge/python-3.7.6-blue?style=flat-square&logo=python&logoColor=white)
 ![platform](https://img.shields.io/badge/platform-Windows-informational?style=flat-square&logo=windows&logoColor=white)
@@ -22,7 +22,7 @@
 
 AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript) 框架改造：在一个 Android 模拟器中运行多个游戏，按任务排期依次执行。每个任务独立记录下次运行时间，到期后自动启动模拟器完成对应操作，结束后关闭游戏。
 
-当前支持 8 个游戏、85 个任务，另有 2 个不参与排期的独立工具。各游戏的页面导航相互独立，切换游戏时不会误用其它游戏的页面路径。
+当前支持 8 个游戏、86 个任务，另有 2 个不参与排期的独立工具。各游戏的页面导航相互独立，切换游戏时不会误用其它游戏的页面路径。
 
 ## 📖 目录
 
@@ -43,7 +43,7 @@ AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)
 | 游戏 | 任务数 | 每日刷新 | 备注 |
 |:---|:---:|:---:|:---|
 | 苍雾世界 Hazeworld | 12 | 05:00 | 三个商店按周补货 |
-| 失落之剑 Lost Sword | 22 | 23:00 | 迷宫、星辰轮回、世界领主、阿瓦隆与史莱姆竞速为周常 |
+| 失落之剑 Lost Sword | 23 | 23:00 | 迷宫、星辰轮回、世界领主、阿瓦隆与史莱姆竞速为周常 |
 | 棕色尘埃2 Brown Dust II | 8 | 08:00 | 活动五步合并为一个任务 |
 | 卡厄思梦境 Chaos Zero Nightmare | 7 | 05:00 | 刷新时间暂定 |
 | 交错战线 Crosscore | 10 | 05:00 | 兑换码、邮箱、任务、通行证、每日探索、芯片分解、模拟军演、周本（碎星虚影）、基地；另有「交错跳过剧情」独立工具 |
@@ -80,12 +80,13 @@ AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)
 
 ### 失落之剑
 
-> 22 个任务 · 每天 23:00 刷新 · 迷宫、星辰轮回、世界领主、阿瓦隆与史莱姆竞速为周常
+> 23 个任务 · 每天 23:00 刷新 · 迷宫、星辰轮回、世界领主、阿瓦隆与史莱姆竞速为周常
 
 | 任务 | 说明 |
 |:---|:---|
 | 邮箱 | 出现红点时领取未读附件 |
 | 公会 | 入口出现红点时完成捐献、信物、签到与投资奖励领取 |
+| 好友 | 打开好友列表，用「一键收发」赠送并领取友情点 |
 | 阿瓦隆 | 进阿瓦隆公会战地图攻打指定城堡（最多 6 次机会，自动处理排行结算与战斗弹窗），周常 |
 | 推主线 | 按普通、困难、地狱顺序推进，失败后切换难度 |
 | 领主突袭 | 完成一场实战后扫荡剩余免费次数 |
@@ -219,7 +220,7 @@ AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)
 | 苍雾世界 | 演习 | 每天 05:00、17:00 | 演习券每小时恢复 1 张 |
 | 苍雾世界 | 指挥室 | 最早归队的远征队时间 +5 分钟 | 完成后提前触发任务与通行证 |
 | 苍雾世界 | 精英商店、后勤商店、荣誉凭证 | 每周一 05:00 | 按周补货；钱不够买下一件时第二天 05:00 补跑 |
-| 失落之剑 | 每日任务（14 项，含每日轮盘） | 每天 23:00 | 日刷新 |
+| 失落之剑 | 每日任务（15 项，含每日轮盘与好友） | 每天 23:00 | 日刷新 |
 | 失落之剑 | 星辰轮回、世界领主、迷宫、史莱姆竞速 | 每周一 00:00 | 周常内容 |
 | 失落之剑 | 阿瓦隆 | 按周重置 | 默认关闭，按配置挑战指定城堡 |
 | 失落之剑 | 任务奖励 | 会话结束前，另有 23:00 兜底 | 不阻塞其它任务 |
@@ -361,7 +362,7 @@ AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)
 - 派遣委托：`Task1` / `Task2` 分别配置最多两支队伍的委托类型（义务巡逻 `patrol` / 战斗演习 `drill` / 思维搜集 `collect` / 思维具现 `materialize` / 强化材料搜集 `enhance`），`Duration` 选择派遣时长（4 / 8 / 12 / 20 小时），自动收菜并选 5 名空闲乘员派出。
 - 行动汇总：`SiegeRuns` / `SupplyRuns` 分别设「利刃围剿」「全境特供」的每日次数，`WeeklyRuns` 设「私贩追缴」的每周次数，填 `0` 表示跳过该类别。`SiegeStage` / `SupplyStage` 选关卡偏好，`Auto` 表示自动挑当前开放的关卡。次数按游戏内本周期已用次数累计，手动打过的不会重复打。
 - 全域整备：`FightPurple` / `FightRainbow` / `FightWhite` / `FightRed` 分别勾选构析勘探的紫（桦树浮标）/ 彩（混响浮标）/ 白（异构厄枝）/ 红（乱序根须）树并自动讨伐至体力不足或无目标，随后自动领取「本周奖励」进度里程碑。
-- 海岛物语：可配置海岛宣传类型与宣传方式（`PromotionType` / `PromotionMethod`：传单或广告券）、沙滩排球（`PlayVolleyball`）、收取今日收益（`CollectIncome`），以及好友治安打怪（`FriendFight`）与清扫垃圾（`FriendClean`）。
+- 海岛物语：可配置海岛宣传类型与宣传方式（`PromotionType` / `PromotionMethod`：传单或广告券）、沙滩排球（`PlayVolleyball`）、购买沙滩比赛用球，确认兑换成功后在奖励次数右侧点＋使用（`BuyVolleyballBall`，默认关闭）、收取今日收益（`CollectIncome`），以及好友治安打怪（`FriendFight`）与清扫垃圾（`FriendClean`）。
 - 总部商店：`Include` 填只买哪些道具（留空＝全部金币商品），`Exclude` 填要跳过的道具，两者都按游戏内道具全名匹配，逗号、顿号或换行分隔，排除优先。逐件买到金币商品的可购上限。
 - 赴命商店：`Include` 填要兑换的道具全名，默认已含「进货采买书」「追加注资申请书」两件，留空则跳过这个任务。每种按单笔可兑上限兑换。
 - 本地黑月商店：开启任务后按周扫货。有货时核对金币余额和订单合计，并确认购买结果。需要重扫时，勾选 `Rescan` 并手动运行任务。任务开始时会清除本周城市记录并自动关闭该选项。

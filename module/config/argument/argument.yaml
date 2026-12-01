@@ -749,6 +749,7 @@ ResonanceIsland:
     value: flyer
     option: [ flyer, ad_ticket ]
   PlayVolleyball: true
+  BuyVolleyballBall: false
   CollectIncome: true
   FriendFight: true
   FriendArrest: false

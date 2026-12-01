@@ -333,6 +333,19 @@
       "Storage": {}
     }
   },
+  "LostswordFriend": {
+    "Scheduler": {
+      "Enable": false,
+      "NextRun": "2020-01-01 00:00:00",
+      "Command": "LostswordFriend",
+      "SuccessInterval": 0,
+      "FailureInterval": 120,
+      "ServerUpdate": "23:00"
+    },
+    "Storage": {
+      "Storage": {}
+    }
+  },
   "LostswordAvalon": {
     "Scheduler": {
       "Enable": false,
@@ -1320,6 +1333,7 @@
       "PromotionType": "promotion",
       "PromotionMethod": "flyer",
       "PlayVolleyball": true,
+      "BuyVolleyballBall": false,
       "CollectIncome": true,
       "FriendFight": true,
       "FriendArrest": false,

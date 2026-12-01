@@ -77,7 +77,15 @@ class LostswordCopy(LostswordUI):
         if not self.copy_goto_tab():
             logger.warning('Cannot open the 副本 tab')
         elif self.copy_open_stage():
-            self.copy_sweep_all()
+            if not self.copy_sweep_all():
+                # The select-all or sweep tap is occasionally swallowed while
+                # the panel repaints. The first attempt leaves the stage page,
+                # so reopen it and try the whole panel once more; if the sweeps
+                # were already spent, the second panel simply reports no tries.
+                logger.info('Copy sweep was not confirmed, retry once')
+                self.ui_ensure(page_battle)
+                if self.copy_goto_tab() and self.copy_open_stage():
+                    self.copy_sweep_all()
         else:
             logger.warning('No sweepable stage found')
 

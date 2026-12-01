@@ -118,6 +118,10 @@
       "name": "Lost Sword: Guild",
       "help": "Donate gold and spirit coins, sign in, and take both guild investments; skipped when the guild entry has no red dot"
     },
+    "LostswordFriend": {
+      "name": "Lost Sword: Friends",
+      "help": "Open the friend list and use One-click Send/Receive to give and collect friendship points"
+    },
     "LostswordAvalon": {
       "name": "Lostsword Guild War",
       "help": "Open Battle → Guild → Avalon and use the six challenges on the selected cities. Defer to next week when finished or when Avalon is closed."
@@ -2099,6 +2103,10 @@
     "PlayVolleyball": {
       "name": "Beach volleyball",
       "help": "Lock in the first two characters and play until daily match rewards are exhausted."
+    },
+    "BuyVolleyballBall": {
+      "name": "Buy Beach Volleyball Ball",
+      "help": "Exchange for one beach volleyball before the match. After confirming the exchange, use it with the + beside the reward attempts."
     },
     "CollectIncome": {
       "name": "Collect today's income",

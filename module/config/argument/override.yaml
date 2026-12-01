@@ -67,6 +67,9 @@ LostswordMail:
 LostswordGuild:
   Scheduler:
     ServerUpdate: '23:00'
+LostswordFriend:
+  Scheduler:
+    ServerUpdate: '23:00'
 LostswordShop:
   Scheduler:
     ServerUpdate: '23:00'

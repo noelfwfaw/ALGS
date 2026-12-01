@@ -52,10 +52,32 @@ GROUPS = {
     },
     'ResonanceIsland': {
         'zh-CN': {
+            'BuyVolleyballBall': {
+                'name': '购买沙滩比赛用球',
+                'help': '沙滩排球前先到海岛兑换处兑换沙滩比赛用球，确认兑换成功后再点比赛奖励次数旁的＋使用。',
+            },
             '_info': {
                 'help': '设置海岛日常执行项目及宣传偏好。列车垃圾的车厢付费清理与好友垃圾清扫默认在本任务执行；'
                         '若开启跑商设置中的「荒原站顺路免费回收垃圾」，'
                         '则改由跑商每次顺路荒原站时免费回收并顺带清扫海岛好友垃圾，这里跳过车厢付费清理和好友清扫。',
+            },
+        },
+        'zh-TW': {
+            'BuyVolleyballBall': {
+                'name': '購買沙灘比賽用球',
+                'help': '沙灘排球前先到海島兌換處兌換沙灘比賽用球，確認兌換成功後再點比賽獎勵次數旁的＋使用。',
+            },
+        },
+        'en-US': {
+            'BuyVolleyballBall': {
+                'name': 'Buy Beach Volleyball Ball',
+                'help': 'Exchange for one beach volleyball before the match. After confirming the exchange, use it with the + beside the reward attempts.',
+            },
+        },
+        'ja-JP': {
+            'BuyVolleyballBall': {
+                'name': 'ビーチバレーボールを購入',
+                'help': '試合前に海島交換所でビーチバレーボールを1個交換し、交換成功を確認してから報酬回数の横の＋で使います。',
             },
         },
     },

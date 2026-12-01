@@ -7,6 +7,24 @@ from dev_tools.fill_i18n_config import apply_config_text
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TASKS = {
+    'LostswordFriend': {
+        'zh-CN': {
+            'name': '失落好友',
+            'help': '打开好友列表，用「一键收发」赠送并领取友情点',
+        },
+        'zh-TW': {
+            'name': '失落好友',
+            'help': '開啟好友列表，用「一鍵收發」贈送並領取友情點',
+        },
+        'en-US': {
+            'name': 'Lost Sword: Friends',
+            'help': 'Open the friend list and use One-click Send/Receive to give and collect friendship points',
+        },
+        'ja-JP': {
+            'name': 'ロスト：フレンド',
+            'help': 'フレンド一覧を開き、「一括送受信」で友情ポイントを贈って受け取る',
+        },
+    },
     'LostswordRoulette': {
         'zh-CN': {
             'name': '失落之剑轮盘',

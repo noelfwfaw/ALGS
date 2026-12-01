@@ -18,6 +18,20 @@ DUNGEON_CARD = Button(area={'lostsword': (811, 557, 922, 588)}, color={'lostswor
 
 MAZE_CARD = Button(area={'lostsword': (1034, 553, 1121, 588)}, color={'lostsword': (43, 41, 36)}, button={'lostsword': (1034, 553, 1121, 588)}, file={'lostsword': './assets/lostsword/lostsword/MAZE_CARD.png'})
 
+# The generated asset was cut on the 好友 icon next to it, so `ui_goto` opened
+# the friend list and then waited 60s for an unknown page. 活动 is the gift icon
+# one column to the right; the area excludes its red dot so the template still
+# matches when the notification is gone.
+MENU_BTN_ACTIVITY = Button(area={'lostsword': (1095, 465, 1132, 500)}, color={'lostsword': (114, 106, 95)}, button={'lostsword': (1080, 450, 1160, 535)}, file={'lostsword': './assets/lostsword/lostsword/MENU_BTN_ACTIVITY.png'})
+
+MENU_BTN_FRIEND = Button(area={'lostsword': (1010, 462, 1032, 498)}, color={'lostsword': (105, 97, 88)}, button={'lostsword': (985, 440, 1060, 530)}, file={'lostsword': './assets/lostsword/lostsword/MENU_BTN_FRIEND.png'})
+
+FRIEND_TITLE = Button(area={'lostsword': (145, 38, 215, 70)}, color={'lostsword': (39, 33, 30)}, button={'lostsword': (145, 38, 215, 70)}, file={'lostsword': './assets/lostsword/lostsword/FRIEND_TITLE.png'})
+
+FRIEND_BTN_CLAIM = Button(area={'lostsword': (575, 662, 800, 700)}, color={'lostsword': (142, 134, 126)}, button={'lostsword': (560, 650, 840, 705)}, file={'lostsword': './assets/lostsword/lostsword/FRIEND_BTN_CLAIM.png'})
+
+FRIEND_BTN_CLOSE = Button(area={'lostsword': (785, 35, 825, 75)}, color={'lostsword': (53, 46, 44)}, button={'lostsword': (785, 35, 825, 75)}, file={'lostsword': './assets/lostsword/lostsword/FRIEND_BTN_CLOSE.png'})
+
 EVENT_PASS_CLOSE = Button(area={'lostsword': (1116, 104, 1156, 144)}, color={'lostsword': (109, 91, 75)}, button={'lostsword': (1116, 104, 1156, 144)}, file={'lostsword': './assets/lostsword/lostsword/EVENT_PASS_CLOSE.png'})
 
 LOBBY_HIDDEN = Button(area={'lostsword': (0, 0, 1280, 720)}, color={'lostsword': (57, 66, 92)}, button={'lostsword': (0, 0, 1280, 720)}, file={'lostsword': './assets/lostsword/lostsword/LOBBY_HIDDEN.png'})

@@ -100,7 +100,6 @@ MAZE_BTN_START = Button(area={'lostsword': (900, 640, 1180, 690)}, color={'losts
 MAZE_DONE = Button(area={'lostsword': (585, 25, 700, 68)}, color={'lostsword': (63, 56, 44)}, button={'lostsword': (585, 25, 700, 68)}, file={'lostsword': './assets/lostsword/lostsword/MAZE_DONE.png'})
 MAZE_START_CHECK = Button(area={'lostsword': (990, 77, 1043, 99)}, color={'lostsword': (105, 100, 95)}, button={'lostsword': (990, 77, 1043, 99)}, file={'lostsword': './assets/lostsword/lostsword/MAZE_START_CHECK.png'})
 MAZE_TITLE = Button(area={'lostsword': (583, 40, 636, 62)}, color={'lostsword': (105, 96, 83)}, button={'lostsword': (583, 40, 636, 62)}, file={'lostsword': './assets/lostsword/lostsword/MAZE_TITLE.png'})
-MENU_BTN_ACTIVITY = Button(area={'lostsword': (1018, 477, 1082, 507)}, color={'lostsword': (54, 45, 41)}, button={'lostsword': (1005, 414, 1140, 515)}, file={'lostsword': './assets/lostsword/lostsword/MENU_BTN_ACTIVITY.png'})
 MENU_BTN_CLOSE = Button(area={'lostsword': (1214, 15, 1261, 59)}, color={'lostsword': (57, 49, 43)}, button={'lostsword': (1214, 15, 1261, 59)}, file={'lostsword': './assets/lostsword/lostsword/MENU_BTN_CLOSE.png'})
 MENU_BTN_GUILD = Button(area={'lostsword': (881, 449, 945, 537)}, color={'lostsword': (69, 55, 48)}, button={'lostsword': (892, 466, 920, 492)}, file={'lostsword': './assets/lostsword/lostsword/MENU_BTN_GUILD.png'})
 MENU_BTN_LOBBY = Button(area={'lostsword': (860, 656, 1070, 694)}, color={'lostsword': (224, 219, 210)}, button={'lostsword': (860, 656, 1070, 694)}, file={'lostsword': './assets/lostsword/lostsword/MENU_BTN_LOBBY.png'})
@@ -202,9 +201,14 @@ from module.lostsword.asset_overrides import (
     BOSS_CARD,
     DUNGEON_CARD,
     EVENT_PASS_CLOSE,
+    FRIEND_BTN_CLAIM,
+    FRIEND_BTN_CLOSE,
+    FRIEND_TITLE,
     LOBBY_EYE,
     LOBBY_HIDDEN,
     LOBBY_REVEAL,
     MAZE_CARD,
+    MENU_BTN_ACTIVITY,
+    MENU_BTN_FRIEND,
     STAR_CARD,
 )

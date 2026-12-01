@@ -1,9 +1,16 @@
+import hashlib
+import json
+import os
+from datetime import datetime, timedelta
+
+from deploy.atomic import atomic_write
 from module.base.timer import Timer
+from module.config.utils import filepath_config, server_time_offset
 from module.exception import GameStuckError
 from module.logger import logger
-from module.lostsword.assets import (BOSS_BEST_SCORE, BOSS_BTN_ENTER,
-                                     BOSS_BTN_SWEEP, BOSS_BTN_SWEEP_CONFIRM,
-                                     BOSS_BTN_TEAM, BOSS_CARD, BOSS_DIALOG_CLOSE,
+from module.lostsword.assets import (BOSS_BTN_ENTER, BOSS_BTN_SWEEP,
+                                     BOSS_BTN_SWEEP_CONFIRM, BOSS_BTN_TEAM,
+                                     BOSS_CARD, BOSS_DIALOG_CLOSE,
                                      BOSS_DIALOG_TITLE, BOSS_TICKET_CLOSE,
                                      BOSS_TICKET_TITLE, BOSS_VICTORY,
                                      REWARD_POPUP_TITLE)
@@ -29,10 +36,11 @@ the counter on both buttons drops by one per run. The intended daily routine is
 one real battle (it is what feeds the damage ranking) and then sweep the rest, so
 this task fights once and sweeps until the free tries are gone.
 
-Whether today's battle is done is read from the "最高分数" row above the enemy
-panel: it does not exist before the first run of the day (similarity 0.11) and
-stays afterwards (1.00). The counter itself is a tiny "x/3" next to the button
-label, too small to OCR reliably, and the two buttons share it anyway.
+The "最高分数" row is **not** a daily flag: it is the historical high score and
+stays on the page after the first-ever run, so it cannot tell whether today's
+battle was fought. A small local ledger records the game day of the last real
+battle instead. The day key follows `Scheduler.ServerUpdate` (23:00 for this
+game), so a retry after midnight still belongs to the same game day.
 
 Once the free tries are used up the two buttons switch to a different layout (the
 ticket count moves to the left of the label), which drops the match of
@@ -45,6 +53,61 @@ it also means the task never spends the paid tickets.
 BOSS_BATTLE_TIMEOUT = 600
 # Three free tries a day, one of them is the battle itself.
 BOSS_SWEEP_TRIES = 4
+# The battle ledger lives under config/state/: config/*.json is treated as a
+# scheduler instance by `alas_instance()`.
+BOSS_STATE_DIR = os.path.join('config', 'state', 'lostsword_boss')
+
+
+def boss_game_day(server_update, now=None):
+    """
+    Return a date key that changes at the game's daily reset.
+
+    Args:
+        server_update (str): Such as `23:00` or `05:00, 18:00`.
+        now (datetime.datetime): Override for tests.
+
+    Returns:
+        str: `YYYY-MM-DD` of the current game day.
+    """
+    now = now or datetime.now()
+    reset = timedelta()
+    if isinstance(server_update, str):
+        first = server_update.replace(' ', '').split(',')[0]
+        try:
+            hour, minute = (int(part) for part in first.split(':'))
+            reset = timedelta(hours=hour, minutes=minute)
+        except (TypeError, ValueError):
+            pass
+    return (now - server_time_offset() - reset).date().isoformat()
+
+
+def load_boss_battle_day(path):
+    """
+    Read the game day of the last real boss battle.
+
+    Args:
+        path (str): Ledger path.
+
+    Returns:
+        str: `YYYY-MM-DD`, or an empty string when there is no readable ledger.
+    """
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        return str(data.get('battle_day', '')) if isinstance(data, dict) else ''
+    except (OSError, ValueError):
+        return ''
+
+
+def save_boss_battle_day(day, path):
+    """
+    Persist the game day of the last real boss battle.
+
+    Args:
+        day (str): `YYYY-MM-DD`.
+        path (str): Ledger path.
+    """
+    atomic_write(path, json.dumps({'battle_day': day}))
 
 
 class LostswordBoss(LostswordUI):
@@ -66,10 +129,12 @@ class LostswordBoss(LostswordUI):
         self.boss_goto_page()
         self.boss_dismiss_dialogs()
 
-        if self.boss_fought_today():
-            logger.info('Already fought today, skip the battle')
-        else:
-            self.boss_battle()
+        battle_day = boss_game_day(self.config.Scheduler_ServerUpdate)
+        ledger = self.boss_battle_ledger()
+        if load_boss_battle_day(ledger) == battle_day:
+            logger.info('Boss battle already done today, skip the battle')
+        elif self.boss_battle():
+            save_boss_battle_day(battle_day, ledger)
 
         if self.config.LostswordBoss_Sweep:
             swept = self.boss_sweep_all()
@@ -80,8 +145,7 @@ class LostswordBoss(LostswordUI):
         self.boss_goto_page()
         self.boss_dismiss_dialogs()
         self.ui_goto_main()
-        # One pass a day, at the daily reset of this game (00:00, pinned in
-        # argument/override.yaml).
+        # Run again at the configured daily reset.
         self.config.task_delay(server_update=True)
 
     def boss_goto_page(self, timeout=12):
@@ -100,21 +164,10 @@ class LostswordBoss(LostswordUI):
             label='Boss raid',
         )
 
-    def boss_fought_today(self):
-        """
-        Whether today's battle is already fought.
-
-        Read from the "最高分数" row, which does not exist before the first run
-        of the day and stays afterwards. The page is still sliding in when
-        navigation returns, and on that frame the row has not been drawn yet
-        (measured: absent 10ms after the page arrived, present a second later),
-        so the absence is only believed after a bounded wait instead of on the
-        first frame.
-
-        Returns:
-            bool: If the battle was already fought.
-        """
-        return self.wait_until_appear(BOSS_BEST_SCORE, offset=30, timeout=2)
+    def boss_battle_ledger(self):
+        profile = os.path.normcase(os.path.normpath(filepath_config(self.config.config_name)))
+        key = hashlib.sha256(profile.encode('utf-8')).hexdigest()
+        return os.path.join(BOSS_STATE_DIR, f'{key}.json')
 
     def boss_battle(self, timeout=BOSS_BATTLE_TIMEOUT):
         """
@@ -131,6 +184,9 @@ class LostswordBoss(LostswordUI):
         Args:
             timeout (int, float): Seconds to wait for the battle to end.
 
+        Returns:
+            bool: True if the battle was actually started and finished.
+
         Raises:
             GameStuckError: If the battle does not end in time.
         """
@@ -144,7 +200,7 @@ class LostswordBoss(LostswordUI):
         entered = self.appear_then_click(BOSS_BTN_ENTER, offset=30, interval=3)
         if not entered:
             logger.info('No free try left, skip the battle')
-            return
+            return False
 
         # The client loading page and the battle itself both cover the
         # 「队伍编排」 button, so the page going away is the start of the battle.
@@ -164,7 +220,7 @@ class LostswordBoss(LostswordUI):
             # after a run that ended without one (defeat).
             if self.appear(BOSS_BTN_TEAM, offset=30):
                 logger.info('Battle finished, back at the boss raid page')
-                return
+                return True
             if timeout.reached():
                 logger.warning('Boss battle did not reach the victory page')
                 raise GameStuckError('Boss battle did not end in time')
@@ -263,23 +319,33 @@ class LostswordBoss(LostswordUI):
         if not self.wait_overlay_settle(BOSS_DIALOG_TITLE, timeout=6):
             logger.warning('Sweep dialog did not open')
             return False
-        self.interval_clear(BOSS_BTN_SWEEP_CONFIRM)
-        confirmed = self.appear_then_click(BOSS_BTN_SWEEP_CONFIRM, offset=30, interval=3)
-        if not confirmed:
-            logger.warning('Sweep confirm button not found')
-            self.boss_close_dialog()
-            return False
+        for attempt in range(3):
+            self.interval_clear(BOSS_BTN_SWEEP_CONFIRM)
+            confirmed = self.appear_then_click(BOSS_BTN_SWEEP_CONFIRM, offset=30, interval=3)
+            if not confirmed:
+                logger.warning('Sweep confirm button not found')
+                self.boss_close_dialog()
+                return False
 
-        if self.wait_until_appear(REWARD_POPUP_TITLE, offset=30, timeout=10):
-            # The popup is dismissed on the blank part of its own panel: the
-            # shared close point sits on the 扫荡 button of this page, and the
-            # tap would be taken by it as well.
-            self.handle_reward_popup(button=BOSS_RESULT_TAP)
-            return True
+            if self.wait_until_appear(REWARD_POPUP_TITLE, offset=30, timeout=10):
+                # The popup is dismissed on the blank part of its own panel: the
+                # shared close point sits on the 扫荡 button of this page, and the
+                # tap would be taken by it as well.
+                self.handle_reward_popup(button=BOSS_RESULT_TAP)
+                return True
+
+            # A swallowed confirm tap leaves the dialog on screen; pressing the
+            # same button again is safe. If the dialog is gone, the sweep was
+            # accepted and only the popup detection failed, so do not spend a
+            # second try by pressing confirm again.
+            if self.appear(BOSS_DIALOG_TITLE, offset=30):
+                logger.info(f'Sweep confirm not registered, retry ({attempt + 1}/3)')
+            else:
+                logger.warning('No reward popup after confirming the sweep')
+                return False
 
         logger.warning('No reward popup after confirming the sweep')
-        # Either the confirm tap was swallowed or the tries ran out (the game
-        # just ignores the tap). A dialog left open would eat every later click.
+        # A dialog left open would eat every later click.
         self.boss_close_dialog()
         return False
 

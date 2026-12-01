@@ -114,6 +114,10 @@ class AlGS(GameScheduler):
         from module.lostsword.guild import LostswordGuild
         LostswordGuild(config=self.config, device=self.device).run()
 
+    def lostsword_friend(self):
+        from module.lostsword.friend import LostswordFriend
+        LostswordFriend(config=self.config, device=self.device).run()
+
     def lostsword_avalon(self):
         from module.lostsword.avalon import LostswordAvalon
         LostswordAvalon(config=self.config, device=self.device).run()
