@@ -277,7 +277,7 @@ AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)
 - 维护者发版：推一个 `v*` tag 就会触发 `.github/workflows/release-assets.yml`，由 GitHub Actions 在云端提取 `toolkit/`、打包并上传完整包与环境包，本机不用传大文件；也可以手动 `workflow_dispatch` 指定 tag 给已发的版本补打包。`toolkit/` 不在 git 里，CI 从上游 ALAS 的完整安装包取同一套 Python 3.7 环境（两边 `requirements.txt` 一致，`mxnet==1.6.0` 没有 Windows wheel，重装不出来）。`toolkit\python.exe -m dev_tools.make_full_package --tag vX.Y.Z` 仍可本地兜底生成完整包与环境包。发版只影响下载完整包的人，日常修复推 `master` 即可到达所有安装。
 - **内置更新器只有一条路径**：`git fetch origin master` + `git reset --hard origin/master`，`GitExecutable` 指向随包附带的 `toolkit/Git/mingw64/bin/git.exe`（没有时回退 PATH 里的 `git`）。完整包安装第一次更新会就地 `git init`，之后与 `git clone` 出来的目录完全一致。没有 `.git/` 也没有 `.algs-version` 的 `Source code (zip)` 不启用自动更新，请手动覆盖安装或 `git clone`。
 - 默认 `AutoUpdate: true`、`CheckUpdateInterval: 0`、`AutoRestartTime: null`：启动时检查一次 `master`，有更新就更新并重启；`CheckUpdateInterval` 设成分钟数可做定时检查，`AutoRestartTime` 可指定每天重启时间。WebUI「更新」页手动点击更新不受该开关限制。
-- 更新源固定为 AlGS 仓库；早期配置里指向上游 ALAS / StarRailCopilot 的地址（`global`、`cn`、lyoko / gitee 镜像等）会自动纠正，避免更新时把目录换成别的项目的代码。`GitOverCdn` 默认开启：先应用 Release 附带的 git pack（新装只下一次小包就有历史），随后**仍会** `git fetch origin master` 补齐 release 之后的提交，因为 tag 永远落后于 `master`；pack 缺失或失败时只走 fetch，不会阻断更新。
+- 更新源固定为 AlGS 仓库；早期配置里指向上游 ALAS / StarRailCopilot 的地址（`global`、`cn`、lyoko / gitee 镜像等）会自动纠正，避免更新时把目录换成别的项目的代码。`GitOverCdn` 默认开启：先应用 Release 附带的 git pack，随后**仍会** `git fetch origin master` 补齐 release 之后的提交，因为 tag 永远落后于 `master`；pack 缺失或失败时只走 fetch，不会阻断更新。完整包解压出来的目录还没有 `.git/`，第一次更新只能靠 fetch 拉全历史（之后都是增量）。
 - 版本号与变更内容见 [Releases](https://github.com/noelfwfaw/ALGS/releases)。
 
 <a name="config"></a>

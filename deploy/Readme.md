@@ -30,11 +30,11 @@ commit of `master`, so a fix reaches installs without a new release or tag.
   `AutoRestartTime` to a daily restart time. The manual update button in the
   WebUI runs the update even while `AutoUpdate` is `false`.
 - `GitOverCdn` defaults to `true`. Each release ships a git pack built by
-  `dev_tools/build_git_over_cdn.py` with the objects up to that tag; the updater
-  applies it first (a fresh install then skips most of the history) and still
-  runs `git fetch origin master`, because a release never contains the latest
-  commits. When the pack is missing or fails, only the fetch runs. Set it to
-  `false` to skip the pack.
+  `dev_tools/build_git_over_cdn.py` with the objects up to that tag; a checkout
+  applies it first and then still runs `git fetch origin master`, because a
+  release never contains the latest commits. When the pack is missing or fails,
+  only the fetch runs. Set it to `false` to skip the pack. A release package has
+  no `.git/` yet, so its first update downloads the history with that fetch.
 - All upstream ALAS / StarRailCopilot repository aliases and mirrors are
   redirected to AlGS in `DeployConfig.config_redirect()`.
 
