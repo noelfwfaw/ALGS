@@ -16,8 +16,8 @@ class Installer(GitManager, PipManager, AdbManager, AppManager, AlasManager):
         atomic_failure_cleanup('./config')
         try:
             # The installer is an explicit user action: it must initialise the
-            # git checkout even when AutoUpdate is off (the default for release
-            # archives). `git_install()` short-circuits on that flag.
+            # git checkout even when AutoUpdate is off, which makes
+            # `git_install()` short-circuit.
             self.git_repository_init(
                 repo=self.Repository,
                 source='origin',

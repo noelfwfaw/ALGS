@@ -41,9 +41,9 @@ class ConfigModel:
     GitExecutable: str = "./toolkit/Git/mingw64/bin/git.exe"
     GitProxy: Optional[str] = None
     SSLVerify: bool = False
-    # GitHub release archives have no `.git/`. Keep the destructive git updater
-    # off by default so it never rewrites a freshly unpacked installation.
-    AutoUpdate: bool = False
+    # 与上游 ALAS 一致：自动跟随 master 的最新提交。release 包没有 `.git/`，
+    # 第一次更新会就地 `git init`，之后就是普通的 `git pull`。
+    AutoUpdate: bool = True
 
     # Python
     PythonExecutable: str = "./toolkit/python.exe"

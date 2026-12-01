@@ -19,10 +19,8 @@ Deploy:
     # [In most cases] Use true
     # [Other] Use false to when connected to an untrusted network
     SSLVerify: true
-    # Update at startup. GitHub release archives have no `.git/`, and the
-    # builtin updater would run `git init` + `reset --hard` on such an install.
-    # Keep false unless this directory is a real AlGS git checkout.
-    AutoUpdate: false
+    # Update at startup: follow the latest commit of `master`.
+    AutoUpdate: true
 
   Python:
     # Filepath of python executable `python.exe`

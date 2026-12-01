@@ -81,10 +81,10 @@ jobs:
       - name: Trim upstream-only extras from toolkit
         shell: pwsh
         run: |
-          # The upstream full .7z also ships a portable Git, a webapp launcher
-          # and Python caches. AlGS does not use them (the builtin updater is
-          # disabled for zip installs), and they add roughly 200 MB compressed.
-          foreach ($dir in @('toolkit/Git', 'toolkit/webapp', 'toolkit/Doc')) {
+          # The upstream full .7z also ships a webapp launcher and Python
+          # caches. `toolkit/Git` stays: the updater is a git checkout, and
+          # `GitExecutable` points at `toolkit/Git/mingw64/bin/git.exe`.
+          foreach ($dir in @('toolkit/webapp', 'toolkit/Doc')) {
             if (Test-Path $dir) {
               Write-Host "Removing $dir"
               Remove-Item -Recurse -Force $dir

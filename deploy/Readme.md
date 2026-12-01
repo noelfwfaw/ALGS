@@ -12,18 +12,23 @@ AzurLaneAutoScript installation before running `start_algs.bat`.
 ## Built-in updater
 
 The updater is a **git** updater: it runs `git fetch` / `git log` and, when
-applying an update, `git reset --hard origin/master`. Therefore it only works
-if the install directory is a git checkout of
-`https://github.com/noelfwfaw/ALGS` with a `.git/` directory.
+applying an update, `git reset --hard origin/master`. It follows the latest
+commit of `master`, so a fix reaches installs without a new release or tag.
 
-- GitHub release archives have no `.git/`. `Updater.updater_available()` detects
-  this and refuses to check or apply updates, so the archive is never rewritten
-  by an accidental `git init` + `reset --hard`. Update by downloading the newest
-  release and overwriting the files (keep `config/` and `toolkit/`).
+- A `git clone` of `https://github.com/noelfwfaw/ALGS` updates directly.
+- The full release package (`AlGS-<tag>-full.zip`) has no `.git/` but ships
+  `.algs-version`. Its first update runs `git init` + `fetch origin master` +
+  `reset --hard origin/master`, converting the folder in place; tracked code
+  is replaced and `.gitignore`d files (`config/` user configs, `toolkit/`, `log/`,
+  `screenshots/`) are kept. Later updates are plain `git pull`.
+- A GitHub "Source code (zip)" has neither `.git/` nor `.algs-version`.
+  `Updater.updater_available()` keeps the destructive conversion off for it, so
+  it must be replaced manually.
 - `AutoUpdate`, `CheckUpdateInterval` and `AutoRestartTime` default to
-  `false` / `0` / `null`. To enable the scheduled updater on a git checkout, set
-  them in `config/deploy.yaml` to `true` / `5` / `'03:50'`. The manual update
-  button in the WebUI runs the update even while `AutoUpdate` is `false`.
+  `true` / `0` / `null`: update once at startup, then only when triggered. Set
+  `CheckUpdateInterval` to a minute count for periodic checks and
+  `AutoRestartTime` to a daily restart time. The manual update button in the
+  WebUI runs the update even while `AutoUpdate` is `false`.
 - `GitOverCdn` defaults to `true`. Each release may ship an incremental git pack
   built by `dev_tools/build_git_over_cdn.py`; when a release has no pack (or the
   download fails) the updater falls back to the plain `git fetch`, so a missing

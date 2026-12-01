@@ -1752,14 +1752,6 @@ class AlasGUI(Frame):
                 )
             elif state == "unavailable":
                 put_text(t("Gui.Update.NoGitRepo"), scope="updater_state")
-            elif state == "manual":
-                # i18n keys are generated from fill_i18n_*.py and are out of
-                # this change's scope; keep the broken-chain hint explicit.
-                put_text(
-                    "增量更新链中断，请手动下载最新 Release 覆盖安装"
-                    "（保留 config/ 与 toolkit/）。",
-                    scope="updater_state",
-                )
             else:
                 put_text(
                     "Something went wrong, please contact develops",
