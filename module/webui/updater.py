@@ -149,13 +149,22 @@ class Updater(DeployConfig, GitManager, PipManager):
             return False
 
         source = "origin"
+        # Pass the configured setting instead of relying on the local git config
+        # written earlier: a checkout made by an older package still has
+        # sslVerify=true in .git/config, and fetch would keep failing.
+        verify = "true" if self.SSLVerify else "false"
         for _ in range(3):
             if self.execute(
-                f'"{self.git}" fetch {source} {self.Branch}', allow_failure=True
+                f'"{self.git}" -c http.sslVerify={verify} fetch {source} {self.Branch}',
+                allow_failure=True,
             ):
                 break
         else:
-            logger.warning("Git fetch failed")
+            logger.warning(
+                "Git fetch failed. If it says 'unable to get local issuer "
+                "certificate', set SSLVerify: false in config/deploy.yaml "
+                "(or config/deploy.template.yaml) and restart."
+            )
             return False
 
         log = self.execute_output(
