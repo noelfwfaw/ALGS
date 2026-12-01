@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import tempfile
 import threading
@@ -38,6 +39,30 @@ CONFIG_PREFIX = 'config/'
 CONFIG_TEMPLATES = ('config/template.json',)
 CONNECT_TIMEOUT = 10
 READ_TIMEOUT = 60
+
+# toolkit 里的 certifi 很旧，且杀毒/代理做 HTTPS 拦截时，requests 会
+# CERTIFICATE_VERIFY_FAILED，更新检查就整个用不了。Windows 根证书导出成 PEM
+# 给 requests 用，正好是浏览器信任的那一份；非 Windows 或导出失败回落 certifi。
+_ca_bundle = None
+
+
+def system_ca_bundle():
+    global _ca_bundle
+    if _ca_bundle is None:
+        try:
+            pems = []
+            for store in ('ROOT', 'CA'):
+                for der, encoding, _ in ssl.enum_certificates(store):
+                    if encoding == 'x509_asn':
+                        pems.append(ssl.DER_cert_to_PEM_cert(der))
+            path = os.path.join(tempfile.gettempdir(), 'algs-system-ca.pem')
+            with open(path, 'w') as f:
+                f.write(''.join(pems))
+            _ca_bundle = path if pems else ''
+        except Exception:
+            # 非 Windows 没有 enum_certificates，或根证书库读不出来
+            _ca_bundle = ''
+    return _ca_bundle or None
 
 
 class UpdateError(Exception):
@@ -383,6 +408,7 @@ class Updater(DeployConfig, GitManager, PipManager):
                 url + '&page=%d' % page,
                 headers=headers,
                 timeout=(CONNECT_TIMEOUT, READ_TIMEOUT),
+                verify=system_ca_bundle() or True,
             )
             try:
                 if resp.status_code != 200:
@@ -409,7 +435,8 @@ class Updater(DeployConfig, GitManager, PipManager):
         resp = None
         try:
             resp = requests.get(
-                url, stream=True, timeout=(CONNECT_TIMEOUT, READ_TIMEOUT)
+                url, stream=True, timeout=(CONNECT_TIMEOUT, READ_TIMEOUT),
+                verify=system_ca_bundle() or True,
             )
             if resp.status_code != 200:
                 raise UpdateError('download failed, code %s: %s' % (resp.status_code, url))

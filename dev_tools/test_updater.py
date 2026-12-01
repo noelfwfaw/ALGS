@@ -36,6 +36,15 @@ def write_package(path, manifest, payload, extra=None):
 
 
 class UpdaterHelpersTest(unittest.TestCase):
+    def test_system_ca_bundle(self):
+        if os.name != 'nt':
+            self.assertIsNone(updater.system_ca_bundle())
+            return
+        path = updater.system_ca_bundle()
+        self.assertTrue(path and os.path.exists(path))
+        with open(path) as f:
+            self.assertGreaterEqual(f.read().count('BEGIN CERTIFICATE'), 10)
+
     def test_parse_version(self):
         self.assertLess(updater.parse_version('v1.7.0'),
                         updater.parse_version('v1.10.0'))
