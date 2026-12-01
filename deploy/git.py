@@ -88,14 +88,15 @@ class GitManager(DeployConfig):
             logger.info('AutoUpdate is disabled, skip')
             return
 
-        # AlGS GitOverCdn packs (dev_tools/build_git_over_cdn.py) carry only
-        # the git objects added since the previous tag. A release without a
-        # pack fails here and falls back to the plain git fetch below, so it
-        # can never block an update.
+        # AlGS GitOverCdn packs (dev_tools/build_git_over_cdn.py) carry the git
+        # objects added up to the last release, so a fresh install gets the
+        # history without downloading it from GitHub. The fetch below still
+        # runs: it follows `master`, which a release never does.
         if self.GitOverCdn:
             if self.goc_client.update():
-                return
-            logger.warning('GitOverCdn update failed, falling back to git fetch')
+                logger.info('GitOverCdn pack applied, fetching the rest from origin')
+            else:
+                logger.warning('GitOverCdn update failed, falling back to git fetch')
 
         self.git_repository_init(
             repo=self.Repository,

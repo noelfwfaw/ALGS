@@ -381,6 +381,11 @@ class GitOverCdnClient:
         code, _ = self.git_command('cat-file', '-e', '%s^{commit}' % commit)
         return code == 0
 
+    def contains(self, commit):
+        """True when `commit` is an ancestor of HEAD, i.e. the checkout is at or past it."""
+        code, _ = self.git_command('merge-base', '--is-ancestor', commit, 'HEAD')
+        return code == 0
+
     def update_refs(self, commit):
         """Point refs/remotes/<remote>/<branch> at `commit` atomically."""
         path = self.filepath('./refs/remotes/%s/%s' % (self.remote, self.branch))
@@ -480,9 +485,12 @@ class GitOverCdnClient:
             self.logger.error('Failed to get latest commit')
             return False
 
-        if info.commit == current:
-            self.logger.info('Already up to date')
-            return self.git_reset(current)
+        # A checkout at or past the pack commit needs nothing from the pack.
+        # `master` moves on between releases, and the remote-tracking ref can
+        # lag behind HEAD, so resetting here would roll the tree backwards.
+        if self.contains(info.commit):
+            self.logger.info('Already contains the pack commit')
+            return True
 
         if self.has_commit(info.commit):
             self.logger.info('Commit is already present locally, skipping download')

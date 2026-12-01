@@ -231,6 +231,18 @@ class UpdateTest(unittest.TestCase):
             self.assertTrue(client.update())
         self.assertEqual(git_out(self.dest, 'rev-parse', 'HEAD'), self.new)
 
+    def test_checkout_past_pack_is_not_rewound(self):
+        """`master` keeps moving after the release; the pack must not roll it back."""
+        with serve(self.dist) as base:
+            self.assertTrue(self.client(base).update())
+            write(self.dest, 'later.txt', b'later')
+            git(self.dest, 'add', '.')
+            git(self.dest, 'commit', '-qm', 'after release')
+            head = git_out(self.dest, 'rev-parse', 'HEAD')
+            self.assertTrue(self.client(base).update())
+        self.assertEqual(git_out(self.dest, 'rev-parse', 'HEAD'), head)
+        self.assertTrue(os.path.isfile(os.path.join(self.dest, 'later.txt')))
+
     def test_missing_manifest_keeps_repo(self):
         empty = os.path.join(self.tmp, 'empty')
         os.makedirs(empty)
@@ -417,11 +429,13 @@ class ConfigDefaultTest(unittest.TestCase):
 class FallbackTest(unittest.TestCase):
     """`git_install` must keep the plain git updater as the safe path."""
 
-    def test_success_skips_git(self):
+    def test_pack_success_still_follows_master(self):
+        # The pack only reaches the last release; the fetch after it is what
+        # follows master.
         manager = _FakeManager(True)
         GitManager.git_install(manager)
         self.assertEqual(manager._goc.calls, 1)
-        self.assertEqual(manager.git_init_calls, 0)
+        self.assertEqual(manager.git_init_calls, 1)
 
     def test_failure_falls_back_to_git(self):
         manager = _FakeManager(False)
