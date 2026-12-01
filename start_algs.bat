@@ -10,9 +10,11 @@ set "RELEASES=https://github.com/noelfwfaw/ALGS/releases/latest"
 
 rem Trust the local CA bundle (only needed behind a TLS-inspecting proxy)
 if exist "%~dp0toolkit\ca-bundle.pem" set "REQUESTS_CA_BUNDLE=%~dp0toolkit\ca-bundle.pem"
+if exist "%~dp0toolkit\ca-bundle.pem" set "GIT_SSL_CAINFO=%~dp0toolkit\ca-bundle.pem"
 
 if not exist "%PY%" call :install_toolkit
 if exist "%~dp0toolkit\ca-bundle.pem" set "REQUESTS_CA_BUNDLE=%~dp0toolkit\ca-bundle.pem"
+if exist "%~dp0toolkit\ca-bundle.pem" set "GIT_SSL_CAINFO=%~dp0toolkit\ca-bundle.pem"
 if not exist "%PY%" (
   echo [ERROR] toolkit\python.exe still not found.
   echo         Download the full package instead: %RELEASES%

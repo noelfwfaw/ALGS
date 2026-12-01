@@ -1,3 +1,4 @@
+import json
 import unittest
 from unittest.mock import Mock, patch
 
@@ -474,6 +475,11 @@ class TestResonanceRoute(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             profile_path = os.path.join(tmp, 'missing-profile.json')
             status_path = os.path.join(tmp, 'market-status.json')
+            # This case is about the overflow gate, not the soda boot: record
+            # today's rest-area drink so the market deferral is what decides.
+            daily_path = os.path.join(tmp, 'daily-state.json')
+            with open(daily_path, 'w', encoding='utf-8') as f:
+                json.dump({'rest_area_date': '2026-11-28'}, f)
             # 1. Fresh snapshot (780 at 11:00) -> 770 at 12:00 (> 70) -> defers offline without booting game
             record_live_fatigue('TEST', 780, path=status_path, now=datetime(2026, 11, 28, 11, 0, 0))
             with patch('module.resonance.market.load_columba_data', return_value=data), \
@@ -485,12 +491,14 @@ class TestResonanceRoute(unittest.TestCase):
                     estimate_offline_fatigue('TEST', path=status_path, now=datetime(2026, 11, 28, 12, 0, 0)),
                     770,
                 )
-                nxt = precheck_resonance_market(config, profile_path=profile_path, status_path=status_path)
+                nxt = precheck_resonance_market(
+                    config, profile_path=profile_path, status_path=status_path, daily_state_path=daily_path)
                 waited = load_market_status('TEST', path=status_path)
                 # Manual refresh with fatigue=None must preserve the snapshot untouched.
                 save_market_status('TEST', {'status': 'wait', 'source': 'manual', 'fatigue': None}, path=status_path)
                 after_manual = load_market_status('TEST', path=status_path)
-                passed = precheck_resonance_market(config, profile_path=profile_path, status_path=status_path)
+                passed = precheck_resonance_market(
+                    config, profile_path=profile_path, status_path=status_path, daily_state_path=daily_path)
 
             self.assertEqual(nxt, datetime(2026, 11, 28, 12, 10, 0))
             self.assertEqual(waited['status'], 'wait')
@@ -513,7 +521,8 @@ class TestResonanceRoute(unittest.TestCase):
                     patch('module.resonance.market.datetime') as clock:
                 clock.now.return_value = datetime(2026, 11, 28, 12, 0, 0)
                 clock.strptime.side_effect = datetime.strptime
-                capped_next = precheck_resonance_market(cap_cfg, profile_path=profile_path, status_path=status_path)
+                capped_next = precheck_resonance_market(
+                    cap_cfg, profile_path=profile_path, status_path=status_path, daily_state_path=daily_path)
             self.assertEqual(capped_next, datetime(2026, 11, 28, 13, 30, 0))
 
             # 3. Decayed snapshot (120 at 07:00 -> 70 at 12:00 <= 70) -> boots game without HTTP check
@@ -522,7 +531,8 @@ class TestResonanceRoute(unittest.TestCase):
                     patch('module.resonance.market.datetime') as clock:
                 clock.now.return_value = datetime(2026, 11, 28, 12, 0, 0)
                 clock.strptime.side_effect = datetime.strptime
-                self.assertIsNone(precheck_resonance_market(config, profile_path=profile_path, status_path=status_path))
+                self.assertIsNone(precheck_resonance_market(
+                    config, profile_path=profile_path, status_path=status_path, daily_state_path=daily_path))
             fetch.assert_not_called()
 
             # 4. Stale (>48h) and cleared snapshots return None
@@ -533,6 +543,62 @@ class TestResonanceRoute(unittest.TestCase):
             self.assertIsNone(
                 estimate_offline_fatigue('TEST', path=status_path, now=datetime(2026, 11, 28, 12, 0, 0))
             )
+
+    def test_scheduler_precheck_boots_for_rest_area_soda_when_market_fails(self):
+        """A market below the filter must not hold back the daily rest-area soda."""
+        import os
+        import tempfile
+        from datetime import datetime
+        from types import SimpleNamespace
+        from module.resonance.market import (
+            load_market_status, precheck_resonance_market, record_live_fatigue, rest_area_done_today,
+            rest_area_soda_due,
+        )
+
+        data = _sample_data()
+        parity = {'高利特产': {
+            'buy': {'修格里城': {'price': 1000, 'variation': 100}},
+            'sell': {'七号自由港': {'price': 2000, 'variation': 100}},
+        }}
+        config = SimpleNamespace(
+            config_name='TEST', ResonanceTrade_MarketFilter='great',
+            ResonanceTrade_MarketWaitMinutes=10, ResonanceTrade_RefreshProfile=False,
+            ResonanceTrade_MarketOverflowProtect=True,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            profile_path = os.path.join(tmp, 'missing-profile.json')
+            status_path = os.path.join(tmp, 'market-status.json')
+            daily_path = os.path.join(tmp, 'daily-state.json')
+            record_live_fatigue('TEST', 890, path=status_path, now=datetime(2026, 12, 1, 12, 0, 0))
+
+            # Fatigue 890 >= 300 and today's soda is untouched: boot instead of deferring.
+            with patch('module.resonance.market.load_columba_data', return_value=data), \
+                    patch('module.resonance.market.fetch_prices', return_value=parity), \
+                    patch('module.resonance.market.datetime') as clock:
+                clock.now.return_value = datetime(2026, 12, 1, 12, 0, 0)
+                clock.strptime.side_effect = datetime.strptime
+                self.assertFalse(rest_area_done_today(path=daily_path))
+                self.assertTrue(rest_area_soda_due(890, path=daily_path))
+                booted = precheck_resonance_market(
+                    config, profile_path=profile_path, status_path=status_path, daily_state_path=daily_path)
+                record = load_market_status('TEST', path=status_path)
+            self.assertIsNone(booted)
+            self.assertEqual(record['status'], 'rest')
+
+            # Once the drink is recorded for the day, the same market defers again.
+            with open(daily_path, 'w', encoding='utf-8') as f:
+                json.dump({'rest_area_date': '2026-12-01'}, f)
+            with patch('module.resonance.market.load_columba_data', return_value=data), \
+                    patch('module.resonance.market.fetch_prices', return_value=parity), \
+                    patch('module.resonance.market.datetime') as clock:
+                clock.now.return_value = datetime(2026, 12, 1, 12, 0, 0)
+                clock.strptime.side_effect = datetime.strptime
+                self.assertFalse(rest_area_soda_due(890, path=daily_path))
+                deferred = precheck_resonance_market(
+                    config, profile_path=profile_path, status_path=status_path, daily_state_path=daily_path)
+                record = load_market_status('TEST', path=status_path)
+            self.assertEqual(deferred, datetime(2026, 12, 1, 12, 10, 0))
+            self.assertEqual(record['status'], 'wait')
 
     def test_market_status_persistence_webui_refresh_and_formatting(self):
         self.addCleanup(server.set_server, server.server)

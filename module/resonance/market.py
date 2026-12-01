@@ -45,6 +45,12 @@ FATIGUE_RECOVERY_MINUTES_PER_POINT = 6
 MARKET_OFFLINE_OVERFLOW_BUFFER = 10
 FATIGUE_SNAPSHOT_MAX_AGE_SECONDS = 48 * 3600
 
+# Mirrors `module.resonance.fatigue`. Imported as a copy on purpose: that module
+# pulls in `assets`/cv2, and this one is imported by the WebUI to draw the market
+# card, which must stay free of the game asset namespaces.
+REST_AREA_MIN_FATIGUE = 300
+DAILY_STATE_PATH = os.path.join('config', 'state', 'resonance_daily_state.json')
+
 MARKET_STATUS_PATH = os.path.join('config', 'state', 'resonance_market_status.json')
 PROFILE_CACHE_PATH = os.path.join('config', 'state', 'resonance_profile.json')
 
@@ -450,7 +456,46 @@ def resonance_market_wait_required(config):
     return True
 
 
-def precheck_resonance_market(config, profile_path=PROFILE_CACHE_PATH, status_path=MARKET_STATUS_PATH):
+def rest_area_done_today(path=DAILY_STATE_PATH, now=None):
+    """Whether today's rest-area soda quota is already recorded as done.
+
+    Same record `module.resonance.fatigue.mark_rest_area_done()` writes: one
+    date key, shifted by the 05:00 reset so a 04:00 visit still belongs to the
+    previous game day.
+    """
+    if not os.path.exists(path):
+        return False
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        day = (now or datetime.now()) - timedelta(hours=5)
+        return isinstance(data, dict) and data.get('rest_area_date') == day.strftime('%Y-%m-%d')
+    except (OSError, ValueError):
+        return False
+
+
+def rest_area_soda_due(est_fatigue, path=DAILY_STATE_PATH):
+    """Whether the daily rest-area soda is worth booting the game for.
+
+    Soda is drunk inside `ResonanceTrade.run()`, *before* the market gate, so a
+    boot is all it takes - but the scheduler precheck below skips the boot
+    entirely while the market is below the threshold. With a high filter
+    (`great` = 40) that can go days: fatigue never drops, and the only fast way
+    to drop it is the soda the gate is holding back.
+
+    Args:
+        est_fatigue (int): Fatigue estimated from the last in-game snapshot.
+
+    Returns:
+        bool: True when there is fatigue to burn and today's quota is untouched.
+    """
+    if est_fatigue is None or est_fatigue < REST_AREA_MIN_FATIGUE:
+        return False
+    return not rest_area_done_today(path=path)
+
+
+def precheck_resonance_market(config, profile_path=PROFILE_CACHE_PATH, status_path=MARKET_STATUS_PATH,
+                              daily_state_path=DAILY_STATE_PATH):
     """Return the next market check time, or None when trading may boot.
 
     The cached profile is an estimate, not a permit: a missing or partial
@@ -463,9 +508,10 @@ def precheck_resonance_market(config, profile_path=PROFILE_CACHE_PATH, status_pa
     if not resonance_market_wait_required(config):
         return None
     overflow_protect = bool(getattr(config, 'ResonanceTrade_MarketOverflowProtect', True))
-    est_fatigue = None
+    # Read once: the overflow gate below and the soda decision further down both
+    # need it, and it is a plain JSON read.
+    est_fatigue = estimate_offline_fatigue(config.config_name, path=status_path)
     if overflow_protect:
-        est_fatigue = estimate_offline_fatigue(config.config_name, path=status_path)
         if est_fatigue is None:
             logger.info('防疲劳溢出保护已开启且无近期疲劳快照，交由实时疲劳门控')
             return None
@@ -518,6 +564,21 @@ def precheck_resonance_market(config, profile_path=PROFILE_CACHE_PATH, status_pa
     threshold = MARKET_FILTER_THRESHOLDS[trade_cfg['MarketFilter']]
     if mq['index'] >= threshold:
         record = build_market_status_record(mq, 'pass', trade_cfg['MarketFilter'], fatigue=est_fatigue, source='scheduler')
+    elif rest_area_soda_due(est_fatigue, path=daily_state_path):
+        # The market is not worth trading, but the daily soda is. Let the task
+        # boot: `ResonanceTrade.run()` drinks at the rest area before it looks
+        # at the market, so one boot buys the soda and the in-game gate below
+        # still refuses the legs. `is_rest_area_done_today()` bounds this to
+        # once per 05:00 reset, so it cannot become a boot loop.
+        logger.info(
+            '行情指数 %.1f < 门槛 %.0f，但今日休息区汽水未喝（推算疲劳 %d >= %d），先启动游戏喝汽水',
+            mq['index'], threshold, est_fatigue, REST_AREA_MIN_FATIGUE,
+        )
+        record = build_market_status_record(
+            mq, 'rest', trade_cfg['MarketFilter'], fatigue=est_fatigue, source='scheduler',
+        )
+        save_market_status(config.config_name, record, path=status_path)
+        return None
     else:
         record = build_market_status_record(
             mq, 'wait', trade_cfg['MarketFilter'], fatigue=est_fatigue,
@@ -546,6 +607,10 @@ def format_market_summary(record):
         badge = '行情不足，等待复查'
         color = '#e67e22'
         overview = '等待好行情｜指数 %.1f < %d（%s）' % (index, thresh_num, route)
+    elif status == 'rest':
+        badge = '行情不足，先喝汽水'
+        color = '#0d6efd'
+        overview = '先喝汽水｜指数 %.1f < %d（%s）' % (index, thresh_num, route)
     elif status == 'overflow':
         badge = '防疲劳溢出放行'
         color = '#17a2b8'

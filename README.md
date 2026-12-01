@@ -277,7 +277,7 @@ AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)
 - 维护者发版：推一个 `v*` tag 就会触发 `.github/workflows/release-assets.yml`，由 GitHub Actions 在云端提取 `toolkit/`、打包并上传完整包与环境包，本机不用传大文件；也可以手动 `workflow_dispatch` 指定 tag 给已发的版本补打包。`toolkit/` 不在 git 里，CI 从上游 ALAS 的完整安装包取同一套 Python 3.7 环境（两边 `requirements.txt` 一致，`mxnet==1.6.0` 没有 Windows wheel，重装不出来）。`toolkit\python.exe -m dev_tools.make_full_package --tag vX.Y.Z` 仍可本地兜底生成完整包与环境包。发版只影响下载完整包的人，日常修复推 `master` 即可到达所有安装。
 - **内置更新器只有一条路径**：`git fetch origin master` + `git reset --hard origin/master`，`GitExecutable` 指向随包附带的 `toolkit/Git/mingw64/bin/git.exe`（没有时回退 PATH 里的 `git`）。完整包安装第一次更新会就地 `git init`，之后与 `git clone` 出来的目录完全一致。没有 `.git/` 也没有 `.algs-version` 的 `Source code (zip)` 不启用自动更新，请手动覆盖安装或 `git clone`。
 - 默认 `AutoUpdate: true`、`CheckUpdateInterval: 0`、`AutoRestartTime: null`：启动时检查一次 `master`，有更新就更新并重启；`CheckUpdateInterval` 设成分钟数可做定时检查，`AutoRestartTime` 可指定每天重启时间。WebUI「更新」页手动点击更新不受该开关限制。
-- Git 和 pip 默认校验 HTTPS 证书。使用 TLS 检查代理时，可在启动前设置 `GIT_SSL_CAINFO`（Git）和 `PIP_CERT`（pip），指向包含受信任代理根证书的 PEM 证书包。旧版如已在 `config/deploy.yaml` 写入 `SSLVerify: false`，请改回 `true`。
+- Git 和 pip 默认校验 HTTPS 证书。使用 TLS 检查代理（杀毒软件、公司网关）时，`git fetch` 会报 `unable to get local issuer certificate`：把包含该代理根证书的 PEM 存成 `toolkit\ca-bundle.pem`，`start_algs.bat` 会自动把它导出为 `REQUESTS_CA_BUNDLE` 和 `GIT_SSL_CAINFO`，重启即可。也可以启动前手动设置 `GIT_SSL_CAINFO`（Git）与 `PIP_CERT`（pip）。实在不方便时，可在 `config/deploy.yaml` 写 `SSLVerify: false` 跳过校验（不推荐）。
 - 更新源固定为 AlGS 仓库；早期配置里指向上游 ALAS / StarRailCopilot 的地址（`global`、`cn`、lyoko / gitee 镜像等）会自动纠正，避免更新时把目录换成别的项目的代码。`GitOverCdn` 默认开启：先应用 Release 附带的 git pack，随后**仍会** `git fetch origin master` 补齐 release 之后的提交，因为 tag 永远落后于 `master`；pack 缺失或失败时只走 fetch，不会阻断更新。完整包解压出来的目录还没有 `.git/`，第一次更新只能靠 fetch 拉全历史（之后都是增量）。
 - 版本号与变更内容见 [Releases](https://github.com/noelfwfaw/ALGS/releases)。
 
@@ -370,7 +370,7 @@ AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)
   - **列车垃圾清理**：`RecycleAtWilderness` 默认关闭，由海岛物语在车厢付费清理。开启后，海岛跳过付费步骤；跑商确认路线经过荒原站时先停靠回收，再驶往原终点。已停在荒原站时，先回收再出发。两种方式共用每日一次的记录，05:00 重置。
   - **路线与档案**：首次运行自动读取货舱上限、所有城市声望及乘员共振并缓存（勾选 `RefreshProfile` 可下次强制重扫）；支持 `RouteMode` 在「自动最优」与「手动双城往返（`ManualCityA` ↔ `ManualCityB`）」间切换。自动模式接入实时物价后按 `SortBy` 选择全局最优路线（当前城市非最佳起点时使用 0 本进货书接驳过去），可配置 `RoundTrip`、`RestockBooks`、`ExcludedCities`、`BargainPercent`、`RaisePercent`、`ReturnBargain`、到达顺便投资交易品（`AutoInvest`），以及护卫迎击是否使用撞击武器（`UseRamming`）。
   - **疲劳恢复**：支持到达城市且当前疲劳 ≥ 300 时前往休息区喝汽水并自动确认「再喝一杯」弹窗（`UseRestArea`）、使用便当盒（`UseBento`），以及按 `UseFatigueItem` 分档消耗棒棒糖/口香糖/全提神道具（绝不动用桦石）；疲劳仍不足时按 6 分钟/点恢复时间自动排入调度。
-  - **行情过滤与实时监控**：`MarketFilter` 按当前玩家档案与配置的同口径做配置自适应评分（0~100 相对参考基准）：`不限` / `常规 ≥ 15` / `较好 ≥ 25` / `极佳 ≥ 40`；开启 `MarketOverflowProtect` 后当距离上限仅剩 ≤ 60 疲劳时放行防溢出。行情未达标时直接按 `MarketWaitMinutes` 排期复查，无需启动游戏或模拟器。勾选「重新扫描声望与乘员共振」时会进入游戏完成扫描。WebUI 总览页与 `ResonanceTrade` 配置页会实时展示当前行情状态并支持手动点击「立即检测行情」。
+  - **行情过滤与实时监控**：`MarketFilter` 按当前玩家档案与配置的同口径做配置自适应评分（0~100 相对参考基准）：`不限` / `常规 ≥ 15` / `较好 ≥ 25` / `极佳 ≥ 40`；开启 `MarketOverflowProtect` 后当距离上限仅剩 ≤ 60 疲劳时放行防溢出。行情未达标时直接按 `MarketWaitMinutes` 排期复查，无需启动游戏或模拟器；**但今日休息区汽水还没喝、且推算疲劳 ≥ 300 时例外**：会启动游戏把汽水喝掉再退出（只喝汽水、不跑商），避免高门槛长期把疲劳恢复一起卡住。勾选「重新扫描声望与乘员共振」时会进入游戏完成扫描。WebUI 总览页与 `ResonanceTrade` 配置页会实时展示当前行情状态并支持手动点击「立即检测行情」。
   - **30 天跑商利润记录**：按每日 05:00 日结，自动识别卖出结算净收益（识别失败时回退预估利润并标注预估），在 WebUI 总览页与 `ResonanceTrade` 页展示今日利润、逐笔交易明细及近 30 天每日涨跌。交易明细记录每笔实际消耗的进货采买书，并显示今日和近 30 天用量合计。旧记录缺少用量时标为未知，合计仅统计已记录的用量。
 
 ### 星之救援者（工具）
