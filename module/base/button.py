@@ -175,6 +175,11 @@ class Button(Resource):
                     self.image.append(image)
             else:
                 self.image = load_image(self.file, self.area)
+                if not self.image.std():
+                    # A flat template scores 1.0 everywhere, so every appear() would be true.
+                    logger.warning(
+                        f'{self.name} template is a single color, area {self.area} is outside '
+                        f'the image content of {self.file}')
             self._match_init = True
 
     def ensure_binary_template(self):

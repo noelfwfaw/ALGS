@@ -5,6 +5,7 @@ import os
 import unittest
 from unittest.mock import Mock, patch
 
+import cv2
 import numpy as np
 from PIL import Image
 
@@ -13,8 +14,13 @@ from module.config import server
 
 server.set_server('crosscore')
 
-from module.crosscore.assets import E_5_1, EXERCISE_BUY, EXERCISE_MAX, EXERCISE_SHOP_PAGE  # noqa: E402
+from module.crosscore.assets import (  # noqa: E402
+    E_5_1, EXERCISE_BUY, EXERCISE_MAX, EXERCISE_MIRROR, EXERCISE_SHOP_PAGE)
 from module.crosscore.exercise import CrosscoreExercise  # noqa: E402
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+EXERCISE_STUCK_SHOT = os.path.join(
+    REPO_ROOT, 'screenshots', 'crosscore', 'exercise_stuck_20261201_120657.png')
 
 
 def _frame_with(*buttons, with_toast=False):
@@ -117,6 +123,35 @@ class TestCrosscoreExerciseShop(unittest.TestCase):
         task_run.run()
         task_run.back_to_main.assert_called_once_with()
         task_run.config.task_delay.assert_called_once_with(server_update=True)
+
+
+class TestCrosscoreExerciseMirrorCard(unittest.TestCase):
+    """EXERCISE_MIRROR must point at the left 镜像竞技 card, not the mech art."""
+
+    def _real_frame(self):
+        if not os.path.exists(EXERCISE_STUCK_SHOT):
+            self.skipTest('crosscore exercise screenshot not archived')
+        return np.array(Image.open(EXERCISE_STUCK_SHOT).convert('RGB'))
+
+    def test_real_stuck_frame_matches_mirror_card(self):
+        frame = self._real_frame()
+
+        self.assertEqual(EXERCISE_MIRROR.area, (153, 397, 374, 464))
+        self.assertTrue(EXERCISE_MIRROR.match(frame, offset=(20, 20), similarity=0.85))
+
+        # 右侧「军演竞技」残影只有 0.75，且在 offset 搜索窗之外（x >= 378）。
+        EXERCISE_MIRROR.ensure_template()
+        res = cv2.matchTemplate(frame, EXERCISE_MIRROR.image, cv2.TM_CCOEFF_NORMED)
+        self.assertLess(cv2.minMaxLoc(res[:, 378:])[1], 0.85)
+
+    def test_old_mech_art_area_does_not_false_positive(self):
+        frame = self._real_frame()
+        old_area = (405, 397, 626, 464)
+        old_frame = np.zeros_like(frame)
+        old_frame[old_area[1]:old_area[3], old_area[0]:old_area[2]] = \
+            frame[old_area[1]:old_area[3], old_area[0]:old_area[2]]
+
+        self.assertFalse(EXERCISE_MIRROR.match(old_frame, offset=(20, 20), similarity=0.85))
 
 
 if __name__ == '__main__':

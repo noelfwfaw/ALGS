@@ -194,7 +194,7 @@ EXPLORE_DIALOG_OUTSIDE = Button(area={'crosscore': (1100, 620, 1220, 700)}, colo
 
 # 入口链：出击页「模拟军演」→ 模拟军演页「镜像竞技」→ 选对手页。
 EXERCISE_ENTRY = Button(area={'crosscore': (251, 335, 361, 391)}, color={'crosscore': (60, 64, 73)}, button={'crosscore': (251, 335, 361, 391)}, file={'crosscore': './assets/crosscore/crosscore/EXERCISE_ENTRY.png'}, name='EXERCISE_ENTRY')
-EXERCISE_MIRROR = Button(area={'crosscore': (405, 397, 626, 464)}, color={'crosscore': (111, 113, 118)}, button={'crosscore': (405, 397, 626, 464)}, file={'crosscore': './assets/crosscore/crosscore/EXERCISE_MIRROR.png'}, name='EXERCISE_MIRROR')
+EXERCISE_MIRROR = Button(area={'crosscore': (153, 397, 374, 464)}, color={'crosscore': (112, 114, 118)}, button={'crosscore': (153, 397, 374, 464)}, file={'crosscore': './assets/crosscore/crosscore/EXERCISE_MIRROR.png'}, name='EXERCISE_MIRROR')
 
 # 选对手页的判据：第一行「排名」小牌子。三行对手都有，但结算页的「排名:」没有这块底板，
 # 实测跨页最高 0.669。
