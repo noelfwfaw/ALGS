@@ -81,6 +81,8 @@ from module.ui.page import Page
 from module.ui.ui import UI
 
 OFFSET = (20, 20)
+# 「一键领取」点亮和置灰后的形状一模一样，luma 模板分不开，用按钮底色再判一次。
+SIGN_IN_COLOR_THRESHOLD = 40
 HOME_OFFSET = (20, 20)
 HOME_INTERVAL = 3
 UI_GOTO_MAIN_TIMEOUT = 60
@@ -362,12 +364,14 @@ class TrickcalUI(RewardPopup, UI):
         Claim the daily sign-in reward.
 
         `E_4_1` (reward popup) is checked before this in the boot loop, so the
-        0.99 hit on the popup frame cannot repeat the claim.
+        0.99 hit on the popup frame cannot repeat the claim. The lit and the
+        greyed button have the same shape, so the button colour decides.
 
         Returns:
             bool: If the claim button was pressed.
         """
-        if self.appear(E_3_1, offset=OFFSET, interval=2):
+        if self.match_template_color(E_3_1, offset=OFFSET, interval=2,
+                                     threshold=SIGN_IN_COLOR_THRESHOLD):
             logger.info('Sign-in page, claim')
             self.device.click(E_3_1)
             return True
@@ -377,14 +381,16 @@ class TrickcalUI(RewardPopup, UI):
         """
         Leave the sign-in page after claiming.
 
-        `E_5_2` (page X) scores 1.00 on three frames and is a resident key;
-        only `E_5_1` (greyed-out button) proves the claim is done (183).
+        `E_5_2` (page X) is redrawn in the event palette every season, so its
+        shape is matched by luma; only `E_5_1` (greyed-out button) proves the
+        claim is done (183).
 
         Returns:
             bool: If the page was closed.
         """
-        if self.appear(E_5_1, offset=OFFSET) \
-                and self.appear(E_5_2, offset=OFFSET, interval=2):
+        if self.match_template_color(E_5_1, offset=OFFSET,
+                                     threshold=SIGN_IN_COLOR_THRESHOLD) \
+                and self._appear_luma(E_5_2, offset=OFFSET, interval=2):
             logger.info('Sign-in finished, close the page')
             self.device.click(E_5_2)
             return True
