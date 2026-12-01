@@ -416,6 +416,11 @@ class _FakeManager(object):
     def goc_client(self):
         return self._goc
 
+    def ensure_git_ca_bundle(self):
+        # Production `git_install()` sets GIT_SSL_CAINFO before touching the
+        # network; the fake manager has no toolkit to inspect.
+        pass
+
     def git_repository_init(self, **kwargs):
         self.git_init_calls += 1
 
