@@ -14,7 +14,8 @@ from module.config import server
 server.set_server('starsavior')
 
 from module.starsavior.assets import E_1_1, E_206_2, E_207_1  # noqa: E402
-from module.starsavior.starsavior2 import RESET_WORD, Starsavior2  # noqa: E402
+from module.starsavior.reroll.account_reset import RESET_WORD  # noqa: E402
+from module.starsavior.reroll.task import Starsavior2  # noqa: E402
 
 
 def _make_reset_input_modal():
@@ -69,7 +70,7 @@ class StarsaviorResetNoticeTest(unittest.TestCase):
         self.assertFalse(Starsavior2.reset_input_ready(dark_bg))
         self.assertFalse(Starsavior2.reset_input_ready(notice))
 
-        real_notice = r'C:\Users\14494\Documents\MuMu共享文件夹\Screenshots\MuMu-20261130-112222-482.png'
+        real_notice = 'screenshots/starsavior/replays/MuMu-20261130-112222-482.png'
         if os.path.exists(real_notice):
             arr = np.array(Image.open(real_notice).convert('RGB'))
             self.assertFalse(Starsavior2.reset_input_ready(arr))
@@ -94,7 +95,7 @@ class StarsaviorResetNoticeTest(unittest.TestCase):
         ])
         task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
 
-        with patch('module.starsavior.starsavior2.read_reset_input', return_value=RESET_WORD), \
+        with patch('module.starsavior.reroll.account_reset.read_reset_input', return_value=RESET_WORD), \
              patch('module.base.timer.time', side_effect=count(100, 2.5)):
             self.assertTrue(task.finish_reset_input())
 
@@ -121,7 +122,7 @@ class StarsaviorResetNoticeTest(unittest.TestCase):
         task2.device.image = reset_modal
         frames2 = iter([notice, title, title])
         task2.device.screenshot.side_effect = lambda: setattr(task2.device, 'image', next(frames2))
-        with patch('module.starsavior.starsavior2.read_reset_input', return_value=''), \
+        with patch('module.starsavior.reroll.account_reset.read_reset_input', return_value=''), \
              patch('module.base.timer.time', side_effect=count(200, 1.0)):
             self.assertTrue(task2.finish_reset_input())
         task2.type_text.assert_called_once_with(RESET_WORD)

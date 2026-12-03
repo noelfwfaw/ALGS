@@ -4,7 +4,6 @@ import gzip
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 import numpy as np
 import requests
@@ -13,7 +12,7 @@ from dev_tools.gen_chaoszero_rogue_cards import load_custom_characters
 from dev_tools.gen_chaoszero_rogue_db import get
 
 
-ROOT = Path('module/chaoszero')
+from module.chaoszero.rogue import DATA_DIR
 TYPES = {'EQUIP_WEAPON': 0, 'EQUIP_ARMOR': 1, 'EQUIP_ACC': 2}
 RARITIES = ('RARITY_COMMON', 'RARITY_RARE', 'RARITY_LEGEND', 'RARITY_UNIQUE')
 # 实机旧截图为“禍之聖袍”，Wiki 当前误写成“禍之聖砲”；保留两个名称。
@@ -104,13 +103,13 @@ def main():
     merged_chars, custom_faces = merge_custom_characters(upstream_chars)
     data['characters'] = merged_chars
     faces.update(custom_faces)
-    face_path = ROOT / 'rogue_equipment_faces.npz'
+    face_path = DATA_DIR / 'rogue_equipment_faces.npz'
     with open(str(face_path) + '.tmp', 'wb') as stream:
         np.savez_compressed(stream, **faces)
-    art_path = ROOT / 'rogue_equipment_icons.npz'
+    art_path = DATA_DIR / 'rogue_equipment_icons.npz'
     with open(str(art_path) + '.tmp', 'wb') as stream:
         np.savez_compressed(stream, **art)
-    path = ROOT / 'rogue_relics.json.gz'
+    path = DATA_DIR / 'rogue_relics.json.gz'
     with gzip.GzipFile(str(path) + '.tmp', 'wb', mtime=0) as stream:
         stream.write(json.dumps(data, ensure_ascii=False, sort_keys=True).encode('utf-8'))
     os.replace(str(face_path) + '.tmp', str(face_path))

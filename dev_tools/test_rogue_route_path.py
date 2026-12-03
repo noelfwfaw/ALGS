@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from module.chaoszero import rogue_route as route  # noqa: E402
+from module.chaoszero.rogue import route  # noqa: E402
 
 
 def build(layers):

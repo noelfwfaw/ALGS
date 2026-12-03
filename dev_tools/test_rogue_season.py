@@ -1,6 +1,7 @@
 """Offline unit tests for Season Chaos (賽季卡厄思) configuration and entry flow."""
 
 import unittest
+from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -12,78 +13,41 @@ from module.config.server import set_server
 
 set_server('chaoszero')
 
-from module.chaoszero import rogue_events, rogue_route
-from module.chaoszero.rogue import (
+from module.chaoszero.rogue import events as rogue_events, route as rogue_route
+from module.chaoszero.rogue.task import (
     ChaoszeroRogue,
     SCULPT_BTN_POINT,
     SCULPT_CARD_POINT,
     SCULPT_CONFIRM_POINT,
     SCULPT_EXIT_CARD_POINT,
     SCULPT_LEAVE_POINT,
-    SEASON_DIFF_ENTER,
-    SEASON_LOCKED_AREA,
     SEASON_POPUP_CLOSE,
-    SEASON_TIER_Y,
 )
+from module.chaoszero.rogue.entry import SEASON_DIFF_ENTER, SEASON_LOCKED_AREA, SEASON_TIER_Y
 from module.exception import RequestHumanTakeover
 
 
-UPLOADED = Path(
-    'C:/Users/14494/.gemini/antigravity/brain/13f03cda-c1d1-419a-8ba6-f6233f3d96d8/.user_uploaded'
-)
-FILES = {
-    'lobby': 'media_1795348115545_991804fb.jpg',
-    'season_hub': 'media_1795348115495_906d8a23.jpg',
-    'season_diff': 'media_1795348115539_72ad32d3.jpg',
-    'team_on': 'media_1795348115507_608b3b0a.jpg',
-    'team_off': 'media_1795348115541_2a950c5c.jpg',
-    'locked': 'media_1795350552404_418c83a4.jpg',
-    'pure_white_mem': 'media_1795353466079_3bd61e99.jpg',
-    'reward_list': 'media_1795353550288_f84d7c13.jpg',
-    'get_card_popup': 'media_1795353590704_e9148a86.jpg',
-    'get_buff_popup': 'media_1795353626393_c47eb6e6.jpg',
-    'season_map': 'media_1795353648432_3e1f3dde.jpg',
-    'engrave_collapsed': 'media_1795353798656_4f7d2663.jpg',
-    'engrave_expanded': 'media_1795353802660_e7fd2c09.jpg',
-    'mem_choose_1': 'media_1795354198003_05059fc1.jpg',
-    'mem_choose_2': 'media_1795354198004_cb4bc887.jpg',
-    'mem_choose_3': 'media_1795354198026_17a87da3.jpg',
-    'mem_choose_4_sel': 'media_1795354198073_e68e4a61.jpg',
-    'mem_choose_5': 'media_1795354833757_d136f677.jpg',
-    'mem_assign_member': 'media_1795354845469_f3d52297.jpg',
-    'oath_two_cards': 'media_1795355008622_6696db35.jpg',
-    'corridor_continue': 'media_1795355017699_edbb6e6c.jpg',
-    'sculpt_1_entry': 'media_1795355187108_011f1e12.jpg',
-    'sculpt_2_workshop': 'media_1795355187230_be821620.jpg',
-    'sculpt_3_compare': 'media_1795355187285_7b4630f6.jpg',
-    'sculpt_4_popup': 'media_1795355187329_b1ad9552.jpg',
-    'sculpt_5_corridor': 'media_1795355187367_d89eced7.jpg',
-    'checkpoint_continue': 'media_1795355187415_eae42c46.jpg',
-    'floor2_end_memory_end': 'media_1795355187491_979b8e2d.jpg',
-    'floor2_end_map': 'media_1795355995988_f6663a5b.jpg',
-    'season_rest': 'media_1795358431691_86cf792e.jpg',
-    'season_rest_shop_1': 'media_1795359677290_2088b493.jpg',
-    'season_rest_shop_2': 'media_1795359701943_cfcca755.jpg',
-    'season_rest_shop_3': 'media_1795359701979_8aec080a.jpg',
-    'season_rest_shop_4': 'media_1795359702026_eb4cfc3f.jpg',
-    'season_rest_shop_5': 'media_1795359702083_a42db1b2.jpg',
-    'season_rest_shop_6': 'media_1795359702120_3a7a051b.jpg',
-    'flash_card_rows': 'media_1795361450176_f95d0c87.png',
-}
+FIXTURES = Path(__file__).parent / 'fixtures' / 'chaoszero'
+LOCAL_FRAMES = Path(__file__).resolve().parents[1] / 'screenshots' / 'chaoszero' / 'season'
+ENTRY_FRAMES = {'lobby', 'season_hub', 'season_diff', 'team_on', 'team_off', 'locked', 'save_130'}
 
 
-def load_frames():
-    frames = {}
-    for key, filename in FILES.items():
-        path = UPLOADED / filename
-        if not path.exists():
-            return None
-        im = cv2.resize(cv2.imread(str(path)), (1280, 720), interpolation=cv2.INTER_CUBIC)
-        frames[key] = cv2.cvtColor(im, cv2.COLOR_BGR2RGB)
-    return frames
-
-
-FRAMES = load_frames()
+@lru_cache(maxsize=8)
+def frame(name):
+    if name in ENTRY_FRAMES:
+        path = FIXTURES / 'season_entry' / (name + '.png')
+    else:
+        path = LOCAL_FRAMES / (name + '.jpg')
+        if not path.is_file():
+            path = path.with_suffix('.png')
+        if not path.is_file():
+            raise unittest.SkipTest('Optional replay missing: %s' % path)
+    image = cv2.imread(str(path))
+    if image is None:
+        raise ValueError('Cannot read replay frame: %s' % path)
+    if image.shape[:2] != (720, 1280):
+        image = cv2.resize(image, (1280, 720), interpolation=cv2.INTER_CUBIC)
+    return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
 
 
 class DummyDevice:
@@ -133,7 +97,7 @@ def paint_glow_at(image, yc):
 
 def make_task(frame_key='season_diff', **cfg_overrides):
     task = ChaoszeroRogue.__new__(ChaoszeroRogue)
-    task.device = DummyDevice(FRAMES[frame_key])
+    task.device = DummyDevice(frame(frame_key))
     defaults = dict(
         ChaoszeroRogue_RogueWorld='賽季卡厄思',
         ChaoszeroRogue_RogueSeasonDifficulty=8,
@@ -150,8 +114,7 @@ def make_task(frame_key='season_diff', **cfg_overrides):
     return task
 
 
-@unittest.skipIf(FRAMES is None, 'User Season Chaos screenshots not present')
-class SeasonChaosTest(unittest.TestCase):
+class SeasonEntryTest(unittest.TestCase):
     def test_page_detection_across_all_screenshots(self):
         expected = {
             'lobby': ('lobby', False, False, False, False),
@@ -181,7 +144,7 @@ class SeasonChaosTest(unittest.TestCase):
 
         task = make_task('team_off', ChaoszeroRogue_RogueDistortionAdapt=True)
         task.device.on_click = (
-            lambda btn: setattr(task.device, 'image', FRAMES['team_on'].copy())
+            lambda btn: setattr(task.device, 'image', frame('team_on').copy())
             if btn.name == 'ROGUE_DISTORTION' else None
         )
         self.assertTrue(task.rogue_distortion_set(True))
@@ -192,27 +155,7 @@ class SeasonChaosTest(unittest.TestCase):
         self.assertTrue(task_on.rogue_distortion_set(True))
         self.assertEqual(len(task_on.device.clicks), 0)
 
-    def test_save_pt_ocr_and_reroll(self):
-        task = make_task('season_diff')
-        self.assertEqual(task.rogue_season_read_save_pt(), 170)
-
-        f130 = Path(__file__).parent / 'fixtures' / 'chaoszero' / 'rogue_season_save_130pt.png'
-        task_130 = make_task('season_diff')
-        task_130.device.image = cv2.cvtColor(cv2.imread(str(f130)), cv2.COLOR_BGR2RGB)
-        self.assertEqual(task_130.rogue_season_read_save_pt(), 130)
-
-        # Team page bottom-right save cap OCR
-        self.assertEqual(make_task('team_on').rogue_season_read_team_save_pt(), 110)
-        self.assertEqual(make_task('team_off').rogue_season_read_team_save_pt(), 110)
-
-        # Dissenting tight outlier without cht agreement must return None (not blindly override)
-        stub = Mock()
-        stub._get_cht.return_value = None
-        stub.read_name.side_effect = ['·存檔資料儲存上限130pt', '180pt']
-        task_130.card_reader = stub
-        self.assertIsNone(task_130._read_save_pt_row(
-            task_130.device.image, task_130.device.image.copy(), (885, 274, 1200, 310)))
-
+    def test_reroll_requires_confirmed_save_cap(self):
         task_off = make_task('season_diff', ChaoszeroRogue_RogueSeasonSavePt='關閉')
         self.assertEqual(task_off.rogue_season_parse_target_pt(), 0)
         self.assertTrue(task_off.rogue_season_reroll_pt(0))
@@ -256,18 +199,18 @@ class SeasonChaosTest(unittest.TestCase):
         task = make_task('season_diff')
         task.wait_until_still = Mock(return_value=True)
         # Clear glow first so tapping (88, y) is exercised
-        task.device.image = paint_glow_at(FRAMES['season_diff'], 369)
+        task.device.image = paint_glow_at(frame('season_diff'), 369)
         self.assertEqual(task._season_glow_y(), 369)
 
         def on_click(btn):
             if btn.name == 'ROGUE_SEASON_DIFF':
                 cy = (btn.button[1] + btn.button[3]) // 2
                 if cy >= SEASON_TIER_Y[10] - 10:
-                    task.device.image = FRAMES['locked'].copy()
+                    task.device.image = frame('locked').copy()
                 else:
-                    task.device.image = paint_glow_at(FRAMES['season_diff'], cy)
+                    task.device.image = paint_glow_at(frame('season_diff'), cy)
             elif btn.name == 'ROGUE_SEASON_LOCKED_CLOSE':
-                task.device.image = paint_glow_at(FRAMES['season_diff'], 369)
+                task.device.image = paint_glow_at(frame('season_diff'), 369)
 
         task.device.on_click = on_click
         self.assertTrue(task.rogue_season_difficulty_set(8))
@@ -290,6 +233,90 @@ class SeasonChaosTest(unittest.TestCase):
             task.rogue_season_difficulty_set(10)
         self.assertFalse(task._season_locked_popup_appear())
 
+    def test_team_page_save_pt_second_check(self):
+        # Dream Mode ON (+10pt): target 160pt requires team_pt >= 170pt;
+        # reading 140pt bounces back to season-diff, rerolls, then passes at 170pt.
+        task = make_task(
+            'season_diff',
+            ChaoszeroRogue_RogueWorld='賽季卡厄思',
+            ChaoszeroRogue_RogueSeasonDifficulty=8,
+            ChaoszeroRogue_RogueSeasonSavePt='160pt',
+            ChaoszeroRogue_RogueDreamMode='開啟',
+            ChaoszeroRogue_RogueDistortionAdapt=False,
+        )
+        task.device.image = paint_glow_at(frame('season_diff'), SEASON_TIER_Y[8])
+        task.wait_until_still = Mock(return_value=True)
+        sim = {'entries': 0, 'backs': 0, 'rerolls': 0}
+        task.rogue_season_read_save_pt = lambda: 170
+        task.rogue_season_read_team_save_pt = lambda: 140 if sim['entries'] == 1 else 170
+
+        def on_click(btn):
+            if btn.name == 'ROGUE_SEASON_ENTER':
+                sim['entries'] += 1
+                task.device.image = frame('team_off').copy()
+            elif btn.name == 'ROGUE_WORLD_BACK':
+                sim['backs'] += 1
+                task.device.image = paint_glow_at(frame('season_diff'), SEASON_TIER_Y[8])
+            elif btn.name == 'ROGUE_SEASON_REROLL':
+                sim['rerolls'] += 1
+                task.device.image[300:340, 900:1100] ^= 40
+
+        task.device.on_click = on_click
+        self.assertTrue(task.rogue_enter_team(reselect_world=True))
+        self.assertEqual(sim['entries'], 2)
+        self.assertEqual(sim['backs'], 1)
+        self.assertEqual(sim['rerolls'], 1)
+
+        # Dream Mode OFF (+0pt): target 160pt accepts team_pt == 160pt directly
+        task_off = make_task(
+            'season_diff',
+            ChaoszeroRogue_RogueWorld='賽季卡厄思',
+            ChaoszeroRogue_RogueSeasonSavePt='160pt',
+            ChaoszeroRogue_RogueDreamMode='關閉',
+            ChaoszeroRogue_RogueDistortionAdapt=False,
+        )
+        task_off.device.image = paint_glow_at(frame('season_diff'), SEASON_TIER_Y[8])
+        task_off.wait_until_still = Mock(return_value=True)
+        task_off.rogue_season_read_save_pt = lambda: 160
+        task_off.rogue_season_read_team_save_pt = Mock(return_value=160)
+        task_off.rogue_dream_set = Mock(return_value=True)
+        task_off.rogue_dream_state = Mock(return_value=False)
+        task_off.device.on_click = (
+            lambda btn: setattr(task_off.device, 'image', frame('team_off').copy())
+            if btn.name == 'ROGUE_SEASON_ENTER' else None
+        )
+        self.assertTrue(task_off.rogue_enter_team(reselect_world=False))
+
+    def test_unknown_entry_frame_is_recorded_before_run_initialization(self):
+        from module.base.timer import Timer
+
+        task = ChaoszeroRogue.__new__(ChaoszeroRogue)
+        task.device = DummyDevice(frame('team_off'))
+        task.unknown_save = Timer(60).start()
+        task.rogue_dump_unknown()
+        self.assertEqual(len(task.unknown_frames), 1)
+
+
+class SeasonEntryOcrTest(unittest.TestCase):
+    def test_save_cap_ocr(self):
+        task = make_task('season_diff')
+        self.assertEqual(task.rogue_season_read_save_pt(), 170)
+
+        task_130 = make_task('save_130')
+        self.assertEqual(task_130.rogue_season_read_save_pt(), 130)
+
+        # Team page bottom-right save cap OCR
+        self.assertEqual(make_task('team_on').rogue_season_read_team_save_pt(), 110)
+        self.assertEqual(make_task('team_off').rogue_season_read_team_save_pt(), 110)
+
+        # Dissenting tight outlier without cht agreement must return None (not blindly override)
+        stub = Mock()
+        stub._get_cht.return_value = None
+        stub.read_name.side_effect = ['·存檔資料儲存上限130pt', '180pt']
+        task_130.card_reader = stub
+        self.assertIsNone(task_130._read_save_pt_row(
+            task_130.device.image, task_130.device.image.copy(), (885, 274, 1200, 310)))
+
     def test_full_entry_chain_simulation_and_event_packs(self):
         self.assertIn('uk_404_s01', rogue_events.packs_for_world('賽季卡厄思'))
         task = make_task(
@@ -308,85 +335,27 @@ class SeasonChaosTest(unittest.TestCase):
             p = stage['page']
             if p == 'lobby':
                 stage['page'] = 'season_hub'
-                task.device.image = FRAMES['season_hub'].copy()
+                task.device.image = frame('season_hub').copy()
             elif p == 'season_hub':
                 stage['page'] = 'season_diff'
-                task.device.image = FRAMES['season_diff'].copy()
+                task.device.image = frame('season_diff').copy()
             elif p == 'season_diff':
                 cx, cy = (btn.button[0] + btn.button[2]) // 2, (btn.button[1] + btn.button[3]) // 2
                 if (cx, cy) == SEASON_DIFF_ENTER:
                     stage['page'] = 'team_on'
-                    task.device.image = FRAMES['team_on'].copy()
+                    task.device.image = frame('team_on').copy()
                 elif btn.name == 'ROGUE_SEASON_DIFF':
-                    task.device.image = paint_glow_at(FRAMES['season_diff'], cy)
+                    task.device.image = paint_glow_at(frame('season_diff'), cy)
             elif p == 'team_on' and btn.name == 'ROGUE_DISTORTION':
                 stage['page'] = 'team_off'
-                task.device.image = FRAMES['team_off'].copy()
+                task.device.image = frame('team_off').copy()
 
         task.device.on_click = sim_click
         self.assertTrue(task.rogue_enter_team(reselect_world=True))
         self.assertEqual(stage['page'], 'team_off')
 
-    def test_team_page_save_pt_second_check(self):
-        # Dream Mode ON (+10pt): target 160pt requires team_pt >= 170pt;
-        # reading 140pt bounces back to season-diff, rerolls, then passes at 170pt.
-        task = make_task(
-            'season_diff',
-            ChaoszeroRogue_RogueWorld='賽季卡厄思',
-            ChaoszeroRogue_RogueSeasonDifficulty=8,
-            ChaoszeroRogue_RogueSeasonSavePt='160pt',
-            ChaoszeroRogue_RogueDreamMode='開啟',
-            ChaoszeroRogue_RogueDistortionAdapt=False,
-        )
-        task.device.image = paint_glow_at(FRAMES['season_diff'], SEASON_TIER_Y[8])
-        task.wait_until_still = Mock(return_value=True)
-        sim = {'entries': 0, 'backs': 0, 'rerolls': 0}
-        task.rogue_season_read_save_pt = lambda: 170
-        task.rogue_season_read_team_save_pt = lambda: 140 if sim['entries'] == 1 else 170
 
-        def on_click(btn):
-            if btn.name == 'ROGUE_SEASON_ENTER':
-                sim['entries'] += 1
-                task.device.image = FRAMES['team_off'].copy()
-            elif btn.name == 'ROGUE_WORLD_BACK':
-                sim['backs'] += 1
-                task.device.image = paint_glow_at(FRAMES['season_diff'], SEASON_TIER_Y[8])
-            elif btn.name == 'ROGUE_SEASON_REROLL':
-                sim['rerolls'] += 1
-                task.device.image[300:340, 900:1100] ^= 40
-
-        task.device.on_click = on_click
-        self.assertTrue(task.rogue_enter_team(reselect_world=True))
-        self.assertEqual(sim['entries'], 2)
-        self.assertEqual(sim['backs'], 1)
-        self.assertEqual(sim['rerolls'], 1)
-
-        # rogue_dump_unknown must work before rogue_run initializes unknown_frames
-        fresh_task = make_task('team_off')
-        if hasattr(fresh_task, 'unknown_frames'):
-            delattr(fresh_task, 'unknown_frames')
-        fresh_task.rogue_dump_unknown()
-
-        # Dream Mode OFF (+0pt): target 160pt accepts team_pt == 160pt directly
-        task_off = make_task(
-            'season_diff',
-            ChaoszeroRogue_RogueWorld='賽季卡厄思',
-            ChaoszeroRogue_RogueSeasonSavePt='160pt',
-            ChaoszeroRogue_RogueDreamMode='關閉',
-            ChaoszeroRogue_RogueDistortionAdapt=False,
-        )
-        task_off.device.image = paint_glow_at(FRAMES['season_diff'], SEASON_TIER_Y[8])
-        task_off.wait_until_still = Mock(return_value=True)
-        task_off.rogue_season_read_save_pt = lambda: 160
-        task_off.rogue_season_read_team_save_pt = Mock(return_value=160)
-        task_off.rogue_dream_set = Mock(return_value=True)
-        task_off.rogue_dream_state = Mock(return_value=False)
-        task_off.device.on_click = (
-            lambda btn: setattr(task_off.device, 'image', FRAMES['team_off'].copy())
-            if btn.name == 'ROGUE_SEASON_ENTER' else None
-        )
-        self.assertTrue(task_off.rogue_enter_team(reselect_world=False))
-
+class SeasonRunReplayTest(unittest.TestCase):
     def test_season_popups_and_reward_list(self):
         for key in ('pure_white_mem', 'get_card_popup', 'get_buff_popup'):
             task = make_task(key)
@@ -401,7 +370,7 @@ class SeasonChaosTest(unittest.TestCase):
         self.assertGreater(primary[0], 1000)
 
     def test_season_map_with_purple_enhancement_badges(self):
-        image = FRAMES['season_map']
+        image = frame('season_map')
         nodes = rogue_route.read_nodes(image)
         edges = rogue_route.read_edges(image, nodes)
         self.assertEqual(len(nodes), 13)
@@ -414,8 +383,7 @@ class SeasonChaosTest(unittest.TestCase):
         self.assertEqual(len(plan), 6)
 
         # Ensure a merged purple badge on an elite diamond is trimmed cleanly.
-        glow_path = Path(__file__).parent / 'fixtures' / 'chaoszero' / 'rogue_route_glowing_preview.png'
-        glow = cv2.cvtColor(cv2.imread(str(glow_path)), cv2.COLOR_BGR2RGB)
+        glow = frame('route_glowing_preview').copy()
         badge = image[368 - 55:368 - 10, 341 + 18:341 + 49]
         bhsv = cv2.cvtColor(badge, cv2.COLOR_RGB2HSV).astype(np.int32)
         bmask = (bhsv[:, :, 2] > 60) & (bhsv[:, :, 1] > 40)
@@ -571,8 +539,8 @@ class SeasonChaosTest(unittest.TestCase):
         self.assertEqual(center(t_entry.device.clicks[-1][1]), SCULPT_EXIT_CARD_POINT)
 
         # Synthetic expanded left card (-44px) + white confirmation checkmark
-        expanded_img = FRAMES['sculpt_1_entry'].copy()
-        expanded_img[510:555, 320:430] = FRAMES['sculpt_1_entry'][554:599, 320:430]
+        expanded_img = frame('sculpt_1_entry').copy()
+        expanded_img[510:555, 320:430] = frame('sculpt_1_entry')[554:599, 320:430]
         expanded_img[555:605, 320:430] = 0
         expanded_img[678:698, 458:486] = 245
         t_exp = make_task('sculpt_1_entry')
@@ -592,8 +560,8 @@ class SeasonChaosTest(unittest.TestCase):
         self.assertEqual(t_work.device.clicks[-1][0], 'ROGUE_SCULPT_ACTION')
         self.assertEqual(center(t_work.device.clicks[-1][1]), SCULPT_BTN_POINT)
 
-        zero_shard_img = FRAMES['sculpt_2_workshop'].copy()
-        zero_shard_img[24:56, 740:795] = FRAMES['sculpt_5_corridor'][24:56, 740:795]
+        zero_shard_img = frame('sculpt_2_workshop').copy()
+        zero_shard_img[24:56, 740:795] = frame('sculpt_5_corridor')[24:56, 740:795]
         t_empty = make_task('sculpt_2_workshop')
         t_empty.device.image = zero_shard_img
         t_empty.card_reader = None
@@ -610,7 +578,7 @@ class SeasonChaosTest(unittest.TestCase):
             self.assertTrue(task.rogue_season_popup_appear(), key)
         cx, cy = SEASON_POPUP_CLOSE
         self.assertTrue(475 <= cx <= 804 and 640 <= cy <= 694)
-        btn_patch = FRAMES['sculpt_3_compare'][cy - 20:cy + 20, cx - 80:cx + 80].astype(int)
+        btn_patch = frame('sculpt_3_compare')[cy - 20:cy + 20, cx - 80:cx + 80].astype(int)
         orange_ratio = ((btn_patch[:, :, 0] > 200) & (btn_patch[:, :, 1] > 110)
                         & (btn_patch[:, :, 1] < 185) & (btn_patch[:, :, 2] < 80)).mean()
         self.assertGreater(orange_ratio, 0.5)
@@ -629,7 +597,7 @@ class SeasonChaosTest(unittest.TestCase):
             self.assertFalse(make_task(key).rogue_memory_end_appear(), key)
 
         # 6. `floor2_end_map`: 2D preview diamonds stay classified without errors
-        map_img = FRAMES['floor2_end_map']
+        map_img = frame('floor2_end_map')
         self.assertEqual(rogue_route.icon_kind(map_img, 477, 260), rogue_route.KIND_REST)
         self.assertEqual(rogue_route.icon_kind(map_img, 641, 476), rogue_route.KIND_BEACON)
 
@@ -713,10 +681,7 @@ class SeasonChaosTest(unittest.TestCase):
     def test_neutral_choose_card_reward_skips(self):
         from module.base.timer import Timer
 
-        fixture = Path(__file__).parent / 'fixtures' / 'chaoszero' / 'rogue_card_reward_choose.png'
-        im = cv2.cvtColor(cv2.imread(str(fixture)), cv2.COLOR_BGR2RGB)
-        task = make_task('season_rest')
-        task.device.image = im
+        task = make_task('card_reward_choose')
         task.rogue_card_page_record = Mock()
         task.tap_point = Mock()
         press = Timer(0)
@@ -725,22 +690,16 @@ class SeasonChaosTest(unittest.TestCase):
         task.tap_point.assert_called_once_with(1131, 669, name='ROGUE_SECONDARY')
 
     def test_memory_evolve_popup_confirmed(self):
-        from module.chaoszero.rogue import ROGUE_MEMORY_EVOLVE, SEASON_POPUP_CLOSE
+        from module.chaoszero.rogue.task import ROGUE_MEMORY_EVOLVE, SEASON_POPUP_CLOSE
 
-        fixture = Path(__file__).parent / 'fixtures' / 'chaoszero' / 'rogue_memory_evolve.png'
-        im = cv2.cvtColor(cv2.imread(str(fixture)), cv2.COLOR_BGR2RGB)
-        task = make_task('season_rest')
-        task.device.image = im
+        task = make_task('memory_evolve')
         self.assertTrue(task.rogue_season_popup_appear())
         x1, y1, x2, y2 = ROGUE_MEMORY_EVOLVE.button
         cx, cy = SEASON_POPUP_CLOSE
         self.assertTrue(x1 <= cx <= x2 and y1 <= cy <= y2)
 
     def test_defeat_tip_settlement_page_detected_and_advances(self):
-        fixture = Path(__file__).parent / 'fixtures' / 'chaoszero' / 'rogue_defeat_tip.png'
-        im = cv2.cvtColor(cv2.imread(str(fixture)), cv2.COLOR_BGR2RGB)
-        task = make_task('season_rest')
-        task.device.image = im
+        task = make_task('defeat_tip')
         point = task.rogue_purple_point()
         self.assertIsNotNone(point)
         self.assertEqual(task.rogue_settlement_page(), 'result')

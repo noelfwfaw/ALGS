@@ -283,6 +283,9 @@ Resonance:
     ResonanceIsland:
       - Scheduler
       - ResonanceIsland
+    ResonancePrison:
+      - Scheduler
+      - ResonancePrison
     ResonanceBookMaze:
       - Scheduler
       - ResonanceBookMaze

@@ -104,6 +104,7 @@ def _new_island_task(
     promo_method='flyer',
     play_vb=True,
     buy_vb_ball=False,
+    collect_own=True,
     collect_income=True,
     friend_fight=True,
     friend_arrest=False,
@@ -113,6 +114,7 @@ def _new_island_task(
 
     task = ResonanceIsland.__new__(ResonanceIsland)
     task.device = Mock()
+    task.device.image = None
     task.config = Mock()
     task.config.config_name = 'island_test'
     # Mock() would answer truthy on its own; the switch is read through
@@ -122,6 +124,7 @@ def _new_island_task(
     task.config.ResonanceIsland_PromotionMethod = promo_method
     task.config.ResonanceIsland_PlayVolleyball = play_vb
     task.config.ResonanceIsland_BuyVolleyballBall = buy_vb_ball
+    task.config.ResonanceIsland_CollectOwnGarbage = collect_own
     task.config.ResonanceIsland_CollectIncome = collect_income
     task.config.ResonanceIsland_FriendFight = friend_fight
     task.config.ResonanceIsland_FriendArrest = friend_arrest
@@ -140,8 +143,9 @@ class TestResonanceIsland(unittest.TestCase):
     def test_island_assets_and_vision_on_real_screenshots(self):
         from module.resonance import assets
         from module.resonance.island import (
-            PROMO_TOURIST_OCR, find_sidebar_template, is_promo_method_selected, is_promo_park_full,
-            is_promo_park_full_toast, read_beach_income, read_promo_stock, ISLAND_CARD_ROI, SIDEBAR_ROI,
+            PROMO_TOURIST_OCR, find_sidebar_template, is_promo_method_selected,
+            is_promo_park_full_toast, read_beach_income, read_promo_stock, read_promo_tourists,
+            ISLAND_CARD_ROI, SIDEBAR_ROI,
         )
         from module.resonance.island_friends import (
             detect_friend_monsters, find_friend_list_clean_row, has_friend_clean_coin,
@@ -155,7 +159,7 @@ class TestResonanceIsland(unittest.TestCase):
             is_timing_bar_resolved, read_volleyball_attempts,
         )
 
-        base = 'C:/Users/14494/Documents/MuMu共享文件夹/Screenshots/'
+        base = 'screenshots/resonance/replays/'
         files = {
             'main': base + 'MuMu-20261126-003348-355.png',
             'maint': base + 'MuMu-20261126-003413-156.png',
@@ -263,7 +267,8 @@ class TestResonanceIsland(unittest.TestCase):
         # Promotion vision & OCR
         self.assertTrue(is_promo_method_selected(imgs['promo_modal'], 'flyer'))
         self.assertFalse(is_promo_method_selected(imgs['promo_modal'], 'ad_ticket'))
-        self.assertFalse(is_promo_park_full(imgs['promo']))
+        tourists = read_promo_tourists(imgs['promo'])
+        self.assertLess(tourists[0], tourists[1])
         self.assertFalse(is_promo_park_full_toast(imgs['promo']))
         self.assertFalse(is_promo_park_full_toast(imgs['promo_modal']))
         sim_full_bar = imgs['promo'].copy()
@@ -431,7 +436,7 @@ class TestResonanceIsland(unittest.TestCase):
         frames = iter([modal_flyer, modal_ad, modal_ad, result, promo])
         task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
 
-        with patch('module.resonance.island.is_promo_park_full', return_value=False), \
+        with patch('module.resonance.island.read_promo_tourists', return_value=(50, 100)), \
              patch('module.resonance.island.read_promo_stock', return_value=120), \
              patch('module.base.timer.time', side_effect=count(100, 3.0)):
             task.run_promotion()
@@ -445,7 +450,7 @@ class TestResonanceIsland(unittest.TestCase):
         # Skip when park is full
         task2 = _new_island_task()
         task2.device.image = promo
-        with patch('module.resonance.island.is_promo_park_full', return_value=True):
+        with patch('module.resonance.island.read_promo_tourists', return_value=(100, 100)):
             task2.run_promotion()
         task2.device.click.assert_not_called()
         _ = hub
@@ -462,7 +467,7 @@ class TestResonanceIsland(unittest.TestCase):
         task1.device.image = promo
         frames1 = iter([modal_flyer, modal_flyer, modal_toast, promo])
         task1.device.screenshot.side_effect = lambda: setattr(task1.device, 'image', next(frames1))
-        with patch('module.resonance.island.is_promo_park_full', return_value=False), \
+        with patch('module.resonance.island.read_promo_tourists', return_value=(50, 100)), \
              patch('module.resonance.island.read_promo_stock', return_value=120), \
              patch('module.resonance.island_friends.TOAST_OCR.ocr', return_value='游客已满!'), \
              patch('module.base.timer.time', side_effect=count(100, 3.0)):
@@ -474,12 +479,12 @@ class TestResonanceIsland(unittest.TestCase):
             ['PROMO_CARD_promotion', 'ISLAND_PROMO_MAX', 'ISLAND_PROMO_CONFIRM', 'ISLAND_PROMO_CANCEL'],
         )
 
-        # Case 2: confirm stall fallback cancels after 2 unresponsive confirm clicks
+        # An unconfirmed submission is cancelled instead of being sent again.
         task2 = _new_island_task(promo_type='promotion', promo_method='flyer')
         task2.device.image = promo
         frames2 = iter([modal_flyer, modal_flyer, modal_flyer, modal_flyer, promo])
         task2.device.screenshot.side_effect = lambda: setattr(task2.device, 'image', next(frames2))
-        with patch('module.resonance.island.is_promo_park_full', return_value=False), \
+        with patch('module.resonance.island.read_promo_tourists', return_value=(50, 100)), \
              patch('module.resonance.island.read_promo_stock', return_value=120), \
              patch('module.base.timer.time', side_effect=count(100, 3.0)):
             task2.run_promotion()
@@ -491,7 +496,6 @@ class TestResonanceIsland(unittest.TestCase):
                 'PROMO_CARD_promotion',
                 'ISLAND_PROMO_MAX',
                 'ISLAND_PROMO_CONFIRM',
-                'ISLAND_PROMO_CONFIRM',
                 'ISLAND_PROMO_CANCEL',
             ],
         )
@@ -500,12 +504,39 @@ class TestResonanceIsland(unittest.TestCase):
         task3 = _new_island_task(promo_type='promotion', promo_method='flyer')
         task3.device.image = promo
         task3.device.screenshot.side_effect = lambda: setattr(task3.device, 'image', promo)
-        with patch('module.resonance.island.is_promo_park_full', side_effect=[False, True]), \
+        with patch('module.resonance.island.read_promo_tourists', side_effect=[(50, 100), (100, 100)]), \
              patch('module.resonance.island.read_promo_stock', return_value=120), \
              patch('module.base.timer.time', side_effect=count(100, 3.0)):
             task3.run_promotion()
 
         task3.device.click.assert_not_called()
+
+    def test_promotion_waits_for_passengers_and_requires_readable_counters(self):
+        from module.resonance import assets
+        from module.resonance.profit_log import profit_day_key
+
+        task = _new_island_task()
+        task.device.image = _blank_with(assets.ISLAND_PROMO_CHECK)
+        task.config.cross_get.side_effect = lambda key, default: key in (
+            'ResonanceTrade.Scheduler.Enable', 'ResonanceTrade.ResonanceTrade.Passenger',
+        )
+        checkpoint = {'day': profit_day_key(), 'leg': 1}
+        with patch('module.resonance.passenger_state.passenger_state', return_value=checkpoint), \
+             patch('module.resonance.island.read_promo_tourists', return_value=None) as read_tourists:
+            task.run_promotion()
+            task.ui_ensure.assert_not_called()
+            read_tourists.assert_not_called()
+
+            checkpoint['leg'] = 2
+            task.run_promotion()
+            read_tourists.assert_called_once_with(task.device.image)
+            task.device.click.assert_not_called()
+
+        with patch('module.resonance.passenger_state.passenger_state', return_value=checkpoint), \
+             patch('module.resonance.island.read_promo_tourists', return_value=(50, 100)), \
+             patch('module.resonance.island.read_promo_stock', return_value=None):
+            task.run_promotion()
+        task.device.click.assert_not_called()
 
     def test_volleyball_full_match_and_interval_restore(self):
         from module.resonance import assets
@@ -957,6 +988,7 @@ class TestResonanceIsland(unittest.TestCase):
         task.goto_island_hub = Mock()
         task.run_promotion = Mock()
         task.collect_daily_income = Mock()
+        task.collect_own_island_garbage = Mock()
         mark_cleaned = Mock()
 
         with patch('module.resonance.island.load_garbage_clean_record',
@@ -971,6 +1003,7 @@ class TestResonanceIsland(unittest.TestCase):
         task.run_promotion.assert_called_once()
         m_vb.assert_called_once_with(task)
         task.ui_ensure.assert_called_once_with(page_resonance_island_beach, skip_first_screenshot=False)
+        task.collect_own_island_garbage.assert_called_once_with()
         task.collect_daily_income.assert_called_once()
         m_fr.assert_called_once_with(task, fight=True, clean=False, arrest=True)
         task.ui_goto_main.assert_called_once()
@@ -1073,7 +1106,7 @@ class TestResonanceIsland(unittest.TestCase):
         task.ui_goto_main.assert_called_once()
         task.config.task_delay.assert_called_once_with(server_update=True)
 
-        # When only friend_clean is enabled while the free pass already ran, island hub is not entered
+        # A finished free pass gates friend cleaning, and own garbage is still checked.
         task_only_clean = _new_island_task(
             recycle_at_wilderness=True,
             promo_type='none',
@@ -1083,11 +1116,13 @@ class TestResonanceIsland(unittest.TestCase):
             friend_clean=True,
         )
         task_only_clean.goto_island_hub = Mock()
+        task_only_clean.collect_own_island_garbage = Mock()
         with patch('module.resonance.island.load_garbage_clean_record',
                    return_value=(Mock(return_value=True), Mock())), \
              patch('module.resonance.island.run_island_friends') as m_fr_skip:
             task_only_clean.run()
-        task_only_clean.goto_island_hub.assert_not_called()
+        task_only_clean.goto_island_hub.assert_called_once_with()
+        task_only_clean.collect_own_island_garbage.assert_called_once_with()
         m_fr_skip.assert_not_called()
 
     def test_island_paid_clean_skipped_when_wilderness_on_and_free_pass_pending(self):
@@ -1127,12 +1162,14 @@ class TestResonanceIsland(unittest.TestCase):
         )
         task_no_friend_clean.clean_train_garbage = Mock()
         task_no_friend_clean.goto_island_hub = Mock()
+        task_no_friend_clean.collect_own_island_garbage = Mock()
         with patch('module.resonance.island.load_garbage_clean_record',
                    return_value=(Mock(return_value=False), Mock())), \
              patch('module.resonance.island.run_island_friends') as m_fr_off:
             task_no_friend_clean.run()
         task_no_friend_clean.clean_train_garbage.assert_not_called()
-        task_no_friend_clean.goto_island_hub.assert_not_called()
+        task_no_friend_clean.goto_island_hub.assert_called_once_with()
+        task_no_friend_clean.collect_own_island_garbage.assert_called_once_with()
         m_fr_off.assert_not_called()
 
     def test_clean_friend_islands_only_and_return_counts(self):
@@ -1171,6 +1208,7 @@ class TestResonanceIsland(unittest.TestCase):
             friend_fight=False,
             friend_clean=False,
         )
+        task.goto_island_hub = Mock()
         task.clean_train_garbage = Mock()
         mark_cleaned = Mock()
 
@@ -1220,6 +1258,8 @@ class TestResonanceIsland(unittest.TestCase):
         )
         task.device.image = garb_empty
         task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', garb_empty)
+        task.goto_island_hub = Mock()
+        task.collect_own_island_garbage = Mock()
         mark_cleaned = Mock()
 
         with patch('module.resonance.island.load_garbage_clean_record',
@@ -1398,7 +1438,7 @@ class TestResonanceIsland(unittest.TestCase):
         frames = iter([overview_frame, overview_frame])
         t_own.device.screenshot.side_effect = lambda: setattr(t_own.device, 'image', next(frames))
         with patch('module.resonance.island.read_own_garbage_storage',
-                   side_effect=[(173, 230), (173, 230), (0, 230)]), \
+                   side_effect=[(173, 230), (0, 230)]), \
                 patch('module.base.timer.time', side_effect=count(100, 1.0)):
             self.assertTrue(t_own.collect_own_island_garbage())
         self.assertEqual(
@@ -1417,6 +1457,16 @@ class TestResonanceIsland(unittest.TestCase):
             total = t_order.clean_friend_islands_only()
         self.assertEqual(events, ['own', 'friends'])
         self.assertEqual(total, 1)
+
+    def test_own_garbage_unchanged_is_not_reported_as_collected(self):
+        from module.resonance import assets
+
+        task = _new_island_task()
+        task.device.image = _blank_with(assets.ISLAND_GARBAGE_OVERVIEW_CHECK, assets.ISLAND_GARBAGE_COLLECT)
+        task.loop = Mock(side_effect=[iter([None]), iter([None, None, None])])
+        with patch('module.resonance.island.read_own_garbage_storage', return_value=(173, 230)):
+            self.assertFalse(task.collect_own_island_garbage())
+        task.device.click.assert_called_once_with(assets.ISLAND_GARBAGE_COLLECT)
 
     @staticmethod
     def _button_frames(frames):
@@ -1487,3 +1537,26 @@ class TestResonanceIsland(unittest.TestCase):
             task.run()
         buy.assert_called_once_with(task)
         play.assert_called_once_with(task)
+
+    def test_collect_own_garbage_respects_config_flag(self):
+        task_off = _new_island_task(
+            promo_type='none', play_vb=False, collect_own=False,
+            collect_income=False, friend_fight=False, friend_clean=False,
+        )
+        task_off.clean_train_garbage_once = Mock()
+        task_off.goto_island_hub = Mock()
+        task_off.collect_own_island_garbage = Mock()
+        task_off.run()
+        task_off.goto_island_hub.assert_not_called()
+        task_off.collect_own_island_garbage.assert_not_called()
+
+        task_on = _new_island_task(
+            promo_type='none', play_vb=False, collect_own=True,
+            collect_income=False, friend_fight=False, friend_clean=False,
+        )
+        task_on.clean_train_garbage_once = Mock()
+        task_on.goto_island_hub = Mock()
+        task_on.collect_own_island_garbage = Mock()
+        task_on.run()
+        task_on.goto_island_hub.assert_called_once_with()
+        task_on.collect_own_island_garbage.assert_called_once_with()

@@ -70,7 +70,7 @@ class TestResonanceClarity(unittest.TestCase):
         from module.resonance.clarity import CLARITY_ITEMS, parse_clarity_items, read_clarity_fraction
         from module.resonance.fatigue import FATIGUE_CONFIRM_QTY_OCR
 
-        base = 'C:/Users/14494/Documents/MuMu共享文件夹/Screenshots/'
+        base = 'screenshots/resonance/replays/'
         files = {
             'prompt': base + 'MuMu-20261126-142401-794.png',
             'page': base + 'MuMu-20261126-142417-540.png',

@@ -100,10 +100,10 @@ class TestTrickcalClass(unittest.TestCase):
         self.assertFalse(class_sweep_lit(img_dim))
 
     def test_real_screenshots_when_present(self):
-        hub_path = r'C:\Users\14494\.gemini\antigravity\brain\13f03cda-c1d1-419a-8ba6-f6233f3d96d8\.user_uploaded\media_1795534720672_f3a606a5.png'
-        stg_path = r'C:\Users\14494\.gemini\antigravity\brain\13f03cda-c1d1-419a-8ba6-f6233f3d96d8\.user_uploaded\media_1795534720671_90da1c6b.png'
+        hub_path = 'screenshots/trickcal/replays/media_1795534720672_f3a606a5.png'
+        stg_path = 'screenshots/trickcal/replays/media_1795534720671_90da1c6b.png'
         if not (os.path.exists(hub_path) and os.path.exists(stg_path)):
-            return
+            self.skipTest('Optional replay missing from screenshots/trickcal/replays')
         hub = cv2.resize(
             cv2.cvtColor(cv2.imdecode(np.fromfile(hub_path, dtype=np.uint8), cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB),
             (1280, 720),

@@ -34,7 +34,7 @@ from module.hazeworld.assets import (CORE_RAID_POPUP, E_1_1, E_2_1, E_3_1,
                                      E_4_1, E_5_1, E_5_2, E_6_1, E_6_2,
                                      E_7_1)
 from module.base.timer import Timer
-from module.hazeworld.hazeworld_ui import HazeworldUI
+from module.hazeworld.hazeworld_ui import HazeworldUI, SIDEBAR_OFFSET
 from module.logger import logger
 
 
@@ -48,6 +48,7 @@ CHAIN_OFFSET = 60
 # （文字实测 y 357-375，累计下移 87px）。纵向给 260 覆盖整条竖列，横向收紧到 24，
 # 免得扫到页面中部的同名文字。
 CHAIN_OFFSETS = {
+    E_1_1: SIDEBAR_OFFSET,
     E_2_1: (24, 260),
 }
 

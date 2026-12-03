@@ -75,7 +75,7 @@ class TestTrickcalOrder(unittest.TestCase):
         self.assertTrue(ORDER_RELIC_CLAIM.match_luma(img_grey, offset=(20, 20)))
         self.assertFalse(order_relic_claim_lit(img_grey))
 
-        u_dir = r'C:\Users\14494\.gemini\antigravity\brain\13f03cda-c1d1-419a-8ba6-f6233f3d96d8\.user_uploaded'
+        u_dir = 'screenshots/trickcal/replays'
         paths = {
             'main': os.path.join(u_dir, 'media_1795580306731_2666bb61.jpg'),
             'ord': os.path.join(u_dir, 'media_1795580310515_6492dacd.jpg'),

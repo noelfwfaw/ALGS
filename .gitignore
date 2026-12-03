@@ -276,15 +276,21 @@ pyrightconfig.json
 # 真机整屏样本默认不进库；仅放行离线测试所需的可共享样本
 dev_tools/samples/
 dev_tools/fixtures/*
+!dev_tools/fixtures/hazeworld/
+dev_tools/fixtures/hazeworld/*
+!dev_tools/fixtures/hazeworld/lobby_between_passes.png
 !dev_tools/fixtures/promilia/
 !dev_tools/fixtures/promilia/*.png
 !dev_tools/fixtures/chaoszero/
 dev_tools/fixtures/chaoszero/*
 !dev_tools/fixtures/chaoszero/rogue_residue.json
+!dev_tools/fixtures/chaoszero/season_entry/
 !dev_tools/fixtures/resonance/
 dev_tools/fixtures/resonance/*
+!dev_tools/fixtures/resonance/prison_*.png
 !dev_tools/fixtures/resonance/trade_city.png
 !dev_tools/fixtures/resonance/trade_hub.png
+!dev_tools/fixtures/resonance/formation_tail.png
 # 本机目录联接脚本：把 .codebuddy / .trae 的 skills 指到 .workbuddy，只在开发机用
 dev_tools/link_*_skills.bat
 # IDE / agent screenshot scratch, never part of the project

@@ -44,7 +44,7 @@ def _make_ui():
 
 class TestTrickcalUiHome(unittest.TestCase):
     def test_home_template_on_real_screenshots(self):
-        u_dir = r'C:\Users\14494\.gemini\antigravity\brain\13f03cda-c1d1-419a-8ba6-f6233f3d96d8\.user_uploaded'
+        u_dir = 'screenshots/trickcal/replays'
         pos_paths = [
             os.path.join(u_dir, 'media_1795580310515_6492dacd.jpg'),  # page_order
             os.path.join(u_dir, 'media_1795576723965_d73212fa.jpg'),  # page_adventure

@@ -3,7 +3,7 @@
 
 从 E7BOT wiki 拉一遍卡牌表（接口是 AES-CBC 加密的，key 在网页 bundle 里），
 抽出每个角色自己的卡：基础卡、紫卡、以及可灵闪卡的 5 种灵闪形态，写成 gzip JSON
-放到 `module/chaoszero/rogue_cards.json.gz`，运行时只读本地文件。
+放到 `module/chaoszero/rogue/data/rogue_cards.json.gz`，运行时只读本地文件。
 
 用法：
     toolkit\\python.exe -m dev_tools.gen_chaoszero_rogue_cards
@@ -20,7 +20,10 @@ import requests
 
 URL = 'https://wiki.e7bot.top/api/czn/cards/list'
 KEY = b'2egkWEkLvR9idARLvjqfJdWKfR24HJgY'
-OUT = 'module/chaoszero/rogue_cards.json.gz'
+from module.chaoszero.rogue import DATA_DIR
+
+
+OUT = str(DATA_DIR / 'rogue_cards.json.gz')
 CUSTOM_FILE = os.path.join(os.path.dirname(__file__), 'chaoszero_custom_characters.json')
 
 FORM_SUFFIX = re.compile(r'_(rsp\d+|mut\d*|lbk|pot)$')

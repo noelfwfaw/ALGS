@@ -29,7 +29,7 @@ class TestResonanceInvest(unittest.TestCase):
         self.assertIsNone(parse_invest_level('LV.25'))
         self.assertIsNone(parse_invest_level(''))
 
-        base = 'C:/Users/14494/Documents/MuMu共享文件夹/Screenshots/'
+        base = 'screenshots/resonance/replays/'
         f1 = base + 'MuMu-20261125-212543-636.png'
         f2 = base + 'MuMu-20261125-212629-131.png'
         if not (os.path.exists(f1) and os.path.exists(f2)):
@@ -220,10 +220,7 @@ class TestResonanceInvest(unittest.TestCase):
         self.assertEqual(clicked, ['INVEST_SLOT_0_1', 'INVEST_MAX', 'INVEST_CONFIRM'])
 
         # Real LV.20 screenshot check if present
-        real_lv20 = (
-            'C:/Users/14494/.gemini/antigravity/brain/'
-            'd55a543a-0e07-40cd-8969-2f09462460b5/.user_uploaded/media_1795631021209_6957097c.jpg'
-        )
+        real_lv20 = 'screenshots/resonance/replays/media_1795631021209_6957097c.jpg'
         if os.path.exists(real_lv20):
             from module.resonance.invest import is_invest_panel_maxed
 

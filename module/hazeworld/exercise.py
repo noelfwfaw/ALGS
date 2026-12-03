@@ -313,6 +313,9 @@ class HazeworldExercise(HazeworldUI):
                 return False
 
             if self.appear_then_click(EX_BTN_BATTLE_DONE, offset=(20, 20), interval=3):
+                # 有的战果页没有结算弹窗，点完「战斗结束」自己回大厅；
+                # 一并记成已确认，否则 confirmed 永远 False、干等到看门狗。
+                confirmed = True
                 continue
 
             # 「扫荡结算」弹窗。**橙色「确认」自己认，不靠 EX_PROXY_SETTLE 把门**：

@@ -82,6 +82,13 @@ def plan_sweep_trade(stops, matrix):
 
 class ResonanceLocalShop(ResonanceProfile):
     def run(self):
+        from module.resonance.passenger_state import passenger_state
+
+        passenger = passenger_state(self.config.config_name)
+        if passenger.get('target') or passenger.get('formation'):
+            logger.info('客运行程或编组仍待恢复，本地黑月商店稍后执行')
+            self.config.task_delay(minute=15)
+            return
         reset = week_reset()
         week = reset.date().isoformat()
         next_week = (reset + timedelta(days=7)).astimezone().replace(tzinfo=None)

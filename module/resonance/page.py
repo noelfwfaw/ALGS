@@ -18,9 +18,10 @@ from module.resonance.assets import (
     PREP_SURVEY_ENTRY, PREP_TAB, REST_AREA_DRINK_BUY, REST_AREA_DRINK_ENTRY, SHOP_ENTRY, SHOP_HQ, SHOP_HQ_TAB,
     SURVEY_SETTING, TERMINAL_CHECK, TERMINAL_DISPATCH_ENTRY, TRADE_BUY_CHECK, TRADE_BUY_TAB, TRADE_HUB_BUY,
     TRADE_HUB_CHECK, TRADE_HUB_INVEST, TRADE_HUB_SELL, TRADE_SELL_CHECK, TRADE_SELL_TAB, TRAIN_GARBAGE_ENTRY,
-    TRAIN_MAINT_CHECK,
+    TRAIN_FORMATION_CHECK, TRAIN_FORMATION_TAB, TRAIN_MAINT_CHECK,
 )
 from module.ui.page import Page
+from module.resonance import assets
 
 
 # Page's registry is shared across games.
@@ -53,6 +54,17 @@ page_resonance_trade_invest = Page(INVEST_CHECK)
 page_resonance_trade_buy = Page(TRADE_BUY_CHECK)
 page_resonance_trade_sell = Page(TRADE_SELL_CHECK)
 page_resonance_train_maint = Page(TRAIN_MAINT_CHECK)
+page_resonance_train_formation = Page(TRAIN_FORMATION_CHECK)
+page_resonance_passenger_manage = Page(assets.PASSENGER_MANAGE)
+page_resonance_passenger_hub = Page(assets.PASSENGER_HUB)
+page_resonance_passenger_destination = Page((
+    assets.PASSENGER_AD_DEST, assets.PASSENGER_LEAFLET_DEST,
+))
+page_resonance_passenger_offer = Page((
+    assets.PASSENGER_AD_CHANNEL, assets.PASSENGER_AD_MAGAZINE, assets.PASSENGER_LEAFLET_PLACE,
+))
+page_resonance_passenger_leaflet_quantity = Page(assets.PASSENGER_LEAFLET_CANCEL)
+page_resonance_passenger_print_quantity = Page(assets.PASSENGER_PRINT_CANCEL)
 page_resonance_garbage = Page(GARBAGE_CHECK)
 page_resonance_island_hub = Page(ISLAND_HUB_CHECK)
 page_resonance_island_promo = Page(ISLAND_PROMO_CHECK)
@@ -61,8 +73,55 @@ page_resonance_island_beach = Page(ISLAND_BEACH_CHECK)
 page_resonance_island_revenue = Page((ISLAND_REVENUE_CHECK, ISLAND_INVEST_TAB_CHECK))
 page_resonance_island_friend = Page(ISLAND_FRIEND_CHECK)
 page_resonance_island_garbage = Page(ISLAND_GARBAGE_OVERVIEW_CHECK)
+page_resonance_prison_hub = Page(assets.PRISON_HUB)
+page_resonance_prison = Page(assets.PRISON_CENTER)
+page_resonance_prison_orders = Page(assets.PRISON_ORDER)
+page_resonance_prison_daily = Page(assets.PRISON_DAILY)
+page_resonance_prison_weekly = Page(assets.PRISON_WEEKLY)
+page_resonance_prison_weekly_amount = Page(assets.PRISON_WEEKLY_AMOUNT)
+page_resonance_prison_procure = Page(assets.PRISON_PROCURE)
+page_resonance_prison_warehouse = Page(assets.PRISON_WAREHOUSE)
+page_resonance_prison_roster = Page(assets.PRISON_ROSTER)
+page_resonance_prison_admission = Page(assets.PRISON_ADMISSION)
+page_resonance_prison_workshop = Page((assets.PRISON_WORKSHOP, assets.PRISON_WORKSHOP_ACTIVE))
+page_resonance_prison_production = Page(assets.PRISON_PRODUCTION)
+page_resonance_prison_raw = Page(assets.PRISON_RAW)
+page_resonance_prison_editor = Page(assets.PRISON_EDITOR)
+page_resonance_prison_team = Page(assets.PRISON_TEAM_SELECT)
+page_resonance_prison_transfer = Page(assets.PRISON_TRANSFER)
 
 page_main.link(DAILY_ENTRY, page_daily)
+page_resonance_prison_hub.link(assets.PRISON_ENTER, page_resonance_prison)
+page_resonance_prison.link(assets.PRISON_ORDER_ENTRY, page_resonance_prison_orders)
+page_resonance_prison.link(assets.PRISON_WAREHOUSE_ENTRY, page_resonance_prison_warehouse)
+page_resonance_prison.link(assets.PRISON_PRISONERS, page_resonance_prison_roster)
+page_resonance_prison_roster.link(assets.PRISON_ADMISSION_ENTRY, page_resonance_prison_admission)
+page_resonance_prison_orders.link(assets.PRISON_DAILY_ENTRY, page_resonance_prison_daily)
+page_resonance_prison_orders.link(assets.PRISON_WEEKLY_ENTRY, page_resonance_prison_weekly)
+page_resonance_prison.link(assets.PRISON_PROCURE_ENTRY, page_resonance_prison_procure)
+page_resonance_prison_weekly_amount.link(assets.PRISON_WEEKLY_CANCEL, page_resonance_prison_weekly)
+page_resonance_prison_workshop.link(assets.PRISON_PRODUCTION_ENTRY, page_resonance_prison_production)
+page_resonance_prison_workshop.link(assets.PRISON_WORKSHOP_EDIT, page_resonance_prison_editor)
+for prison_page, previous in (
+    (page_resonance_prison, page_resonance_prison_hub),
+    (page_resonance_prison_orders, page_resonance_prison),
+    (page_resonance_prison_daily, page_resonance_prison_orders),
+    (page_resonance_prison_weekly, page_resonance_prison_orders),
+    (page_resonance_prison_procure, page_resonance_prison),
+    (page_resonance_prison_warehouse, page_resonance_prison),
+    (page_resonance_prison_roster, page_resonance_prison),
+    (page_resonance_prison_admission, page_resonance_prison_roster),
+    (page_resonance_prison_workshop, page_resonance_prison),
+    (page_resonance_prison_production, page_resonance_prison_workshop),
+    (page_resonance_prison_raw, page_resonance_prison),
+    (page_resonance_prison_editor, page_resonance_prison_workshop),
+    (page_resonance_prison_team, page_resonance_prison_editor),
+    (page_resonance_prison_transfer, page_resonance_prison),
+):
+    prison_page.link(OP_BACK, previous)
+    prison_page.link(DAILY_HOME, page_main)
+page_resonance_prison_hub.link(OP_BACK, page_resonance_terminal)
+page_resonance_prison_hub.link(DAILY_HOME, page_main)
 page_main.link(MAIN_TERMINAL, page_resonance_terminal)
 page_main.link(MAIN_VISIT_CITY, page_resonance_city)
 page_main.link(MAIN_START_ENGINE, page_resonance_world_map)
@@ -125,6 +184,16 @@ page_resonance_trade_sell.link(TRADE_BUY_TAB, page_resonance_trade_buy)
 page_resonance_trade_sell.link(OP_BACK, page_resonance_trade_hub)
 page_resonance_trade_sell.link(DAILY_HOME, page_main)
 page_main.link(MAIN_TRAIN_PREP, page_resonance_train_maint)
+page_resonance_train_maint.link(TRAIN_FORMATION_TAB, page_resonance_train_formation)
+page_resonance_train_formation.link(DAILY_HOME, page_main)
+page_main.link(assets.PASSENGER_ENTRY, page_resonance_passenger_manage)
+page_resonance_passenger_manage.link(assets.PASSENGER_MANAGE, page_main)
+page_resonance_passenger_manage.link(assets.PASSENGER_RECRUIT, page_resonance_passenger_hub)
+page_resonance_passenger_hub.link(OP_BACK, page_resonance_passenger_manage)
+page_resonance_passenger_destination.link(DAILY_HOME, page_main)
+page_resonance_passenger_offer.link(DAILY_HOME, page_main)
+page_resonance_passenger_leaflet_quantity.link(assets.PASSENGER_LEAFLET_CANCEL, page_resonance_passenger_offer)
+page_resonance_passenger_print_quantity.link(assets.PASSENGER_PRINT_CANCEL, page_resonance_passenger_destination)
 page_resonance_train_maint.link(TRAIN_GARBAGE_ENTRY, page_resonance_garbage)
 page_resonance_train_maint.link(DAILY_HOME, page_main)
 page_resonance_train_maint.link(OP_BACK, page_main)

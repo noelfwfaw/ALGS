@@ -5,21 +5,65 @@ import io
 import json
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+
+import inflection
+import yaml
+
+from algs import AlGS
 
 from deploy.Windows.config import ConfigModel as WindowsDeployConfig
 from deploy.Windows.pip import PipManager as WindowsPipManager
 from deploy.config import ConfigModel as DeployConfig
 from deploy.pip import PipManager
-from dev_tools import check_fork_integrity
+from dev_tools import check_fork_integrity, spec_build
 from dev_tools.button_extract import ModuleExtractor
+from module.config.config_manual import ManualConfig
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class AuditRegressionTest(unittest.TestCase):
+    def test_game_tasks_have_entry_points_and_one_launch_mode(self):
+        groups = yaml.safe_load((ROOT / 'module/config/argument/task.yaml').read_text('utf-8'))
+        scheduled, tools = [], []
+        for group in groups.values():
+            for name, args in group['tasks'].items():
+                if name == 'Alas':  # Framework settings page.
+                    continue
+                with self.subTest(task=name):
+                    self.assertTrue(callable(getattr(AlGS, inflection.underscore(name), None)))
+                (scheduled if 'Scheduler' in args else tools).append(name)
+
+        priority = [name.strip() for name in ManualConfig.SCHEDULER_PRIORITY.split('>')]
+        self.assertCountEqual(scheduled, priority)
+        self.assertCountEqual(tools, ManualConfig.TOOL_TASKS.split())
+        self.assertEqual(len(set(scheduled + tools)), len(scheduled) + len(tools))
+
+    def test_spec_generator_keeps_registered_task_package_and_launch_mode(self):
+        for game, name, folder in (
+            ('chaoszero', 'ChaoszeroRogue', 'rogue'),
+            ('starsavior', 'Starsavior2', 'reroll'),
+        ):
+            with self.subTest(task=name):
+                expected = ROOT / 'module' / game / folder / 'task.py'
+                self.assertEqual(Path(spec_build.task_source_path(str(ROOT), game, name)), expected)
+                self.assertTrue(expected.is_file())
+
+        with TemporaryDirectory() as scratch:
+            for path in ('algs.py', 'module/config/config_manual.py', 'module/config/argument/task.yaml'):
+                target = Path(scratch) / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((ROOT / path).read_bytes())
+            manual = Path(scratch) / 'module/config/config_manual.py'
+            before = manual.read_bytes()
+            spec_build.add_entry({'game': 'chaoszero', 'task': 'ChaoszeroRogue'}, scratch)
+            spec_build.add_entry({'game': 'starsavior', 'task': 'Starsavior2'}, scratch)
+            self.assertEqual(manual.read_bytes(), before)
+
     def test_git_default_and_pip_https_verification_are_independent(self):
         self.assertTrue(DeployConfig.SSLVerify)
         self.assertTrue(WindowsDeployConfig.SSLVerify)

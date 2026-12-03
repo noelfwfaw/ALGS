@@ -14,7 +14,7 @@ from module.config.server import set_server
 
 set_server('chaoszero')
 
-from module.chaoszero.rogue import FATE_OK_POINT, TAROT_POINTS, ChaoszeroRogue, rogue_fate
+from module.chaoszero.rogue.task import FATE_OK_POINT, TAROT_POINTS, ChaoszeroRogue, rogue_fate
 
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'chaoszero'

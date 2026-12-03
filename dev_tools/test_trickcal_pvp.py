@@ -70,7 +70,7 @@ class TestTrickcalPvp(unittest.TestCase):
         self.assertTrue(PVP_CLAIM_REWARD.match_luma(img_dim, offset=(20, 20)))
         self.assertFalse(pvp_claim_lit(img_dim))
 
-        u_dir = r'C:\Users\14494\.gemini\antigravity\brain\13f03cda-c1d1-419a-8ba6-f6233f3d96d8\.user_uploaded'
+        u_dir = 'screenshots/trickcal/replays'
         paths = {
             'adv': os.path.join(u_dir, 'media_1795576723965_d73212fa.jpg'),
             'hub': os.path.join(u_dir, 'media_1795576729079_d981570e.jpg'),

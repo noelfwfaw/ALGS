@@ -31,6 +31,91 @@ class TestResonanceTrade(unittest.TestCase):
         self.assertTrue(task.ui_page_appear(page_resonance_trade_hub, offset=OFFSET))
         self.assertFalse(task.ui_page_appear(page_resonance_city, offset=OFFSET))
 
+    def test_formation_tail_and_garage_are_read_from_the_edit_frame(self):
+        from module.resonance.train_formation import (
+            GARAGE_OCR, NAME_OCR, SLOT_OCR, read_formation_cars, read_formation_garage,
+        )
+
+        image = load_image(FIXTURES / 'formation_tail.png')
+        with patch.object(SLOT_OCR, 'ocr', return_value=['10', '09', '08']), \
+                patch.object(NAME_OCR, 'ocr', return_value=['标准客厢', '标准客厢', '标准货厢']):
+            cars = read_formation_cars(image)
+        self.assertEqual({slot: name for slot, (name, _) in cars.items()}, {
+            8: '标准货厢', 9: '标准客厢', 10: '标准客厢',
+        })
+        self.assertLess(cars[10][1].button[0], cars[9][1].button[0])
+
+        with patch.object(GARAGE_OCR, 'ocr', return_value='06/10'), \
+                patch.object(NAME_OCR, 'ocr', return_value=['重型货厢'] * 4 + ['标准货厢'] * 2):
+            garage = read_formation_garage(image)
+        self.assertEqual([name for name, _ in garage].count('标准货厢'), 2)
+
+    def test_incomplete_garage_and_invalid_train_totals_are_rejected(self):
+        from module.resonance import assets
+        from module.resonance.train_formation import GARAGE_OCR, OVERVIEW_OCR, read_formation_garage, read_formation_overview
+
+        with patch.object(GARAGE_OCR, 'ocr', return_value='08/10'):
+            self.assertIsNone(read_formation_garage(load_image(FIXTURES / 'formation_tail.png')))
+        image = load_image(assets.TRAIN_FORMATION_STATS.file)
+        with patch.object(OVERVIEW_OCR, 'ocr', return_value=['34500/39060', '0/192', '31/839']):
+            self.assertEqual(read_formation_overview(image), ((34500, 39060), (0, 192), (31, 839)))
+        with patch.object(OVERVIEW_OCR, 'ocr', return_value=['34500/39060', '0/192', '931/839']):
+            self.assertIsNone(read_formation_overview(image))
+
+    def test_passenger_ad_prefers_most_expensive_affordable_offer(self):
+        from module.resonance.passenger import choose_offer
+
+        self.assertEqual(choose_offer([5, 6, 6], 6), 1)
+        self.assertEqual(choose_offer([5, 6, 6], 5), 0)
+        self.assertIsNone(choose_offer([5, None, 3], 9))
+        self.assertIsNone(choose_offer([5, 6, 3], 1))
+
+    def test_restart_does_not_repost_consumed_passenger_ad(self):
+        from module.resonance.fatigue import server_day_key
+        from module.resonance.passenger import AD_NUMBERS, ResonancePassenger
+
+        task = ResonancePassenger.__new__(ResonancePassenger)
+        task.device = Mock()
+        task.passenger_mode = Mock(return_value=True)
+        task.passenger_select_destination = Mock()
+        task.save_passenger = Mock()
+        journal = {'day': server_day_key(), 'action': {'kind': 'channel', 'seats': 0, 'stock': 50, 'remaining': 1}}
+        with patch.object(AD_NUMBERS, 'ocr', return_value=['0/1', '44', '192/192']):
+            task.passenger_ad('channel', '贡露城', journal)
+        self.assertTrue(journal['ad_done'])
+        self.assertNotIn('action', journal)
+        task.passenger_select_destination.assert_not_called()
+        task.device.click.assert_not_called()
+
+    def test_full_passenger_train_preserves_refunded_leaflets(self):
+        from module.resonance.passenger import ResonancePassenger
+
+        task = ResonancePassenger.__new__(ResonancePassenger)
+        task.passenger_mode = Mock(return_value=True)
+        task.passenger_leaflet_numbers = Mock(return_value=((90, 500), (192, 192), 249))
+        task.passenger_print = Mock()
+        task.passenger_select_destination = Mock()
+        task.save_passenger = Mock()
+        journal = {'action': {'kind': 'leaflet', 'stock': 198, 'seats': 75}}
+        self.assertTrue(task.passenger_leaflets('远星大桥', journal))
+        self.assertNotIn('action', journal)
+        task.passenger_print.assert_not_called()
+        task.passenger_select_destination.assert_not_called()
+
+    def test_confirmed_print_is_not_purchased_again_after_restart(self):
+        from module.resonance.passenger import ResonancePassenger
+
+        task = ResonancePassenger.__new__(ResonancePassenger)
+        task.passenger_mode = Mock(return_value=True)
+        task.passenger_leaflet_numbers = Mock(return_value=((12, 500), (180, 192), 238))
+        task.passenger_print = Mock()
+        task.passenger_select_destination = Mock(return_value=False)
+        task.save_passenger = Mock()
+        journal = {'action': {'kind': 'print', 'stock': 0, 'quota': 250}}
+        self.assertTrue(task.passenger_leaflets('远星大桥', journal))
+        self.assertNotIn('action', journal)
+        task.passenger_print.assert_not_called()
+
     def test_gronru_city_uses_fixed_city_marker_once(self):
         from module.resonance.page import page_main, page_resonance_city, page_resonance_trade_buy, page_resonance_trade_hub
         from module.resonance.trade import GRONRU_CITY_EXCHANGE, ResonanceTrade

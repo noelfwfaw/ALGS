@@ -151,8 +151,8 @@ class HazeworldTask(HazeworldUI):
         """
         from module.config.deep import deep_get
 
-        self.ui_ensure(page_task)
-        # The task page fades in, and ui_ensure() returns on that half drawn
+        self.open_sidebar_page(page_task)
+        # The task page fades in, and navigation returns on that half drawn
         # frame. Settle it before clicking a tab, or the click may be handled by
         # a page that is not drawn yet and the wrong tab gets claimed.
         self.wait_until_settled(TASK_POINT_LABEL, timeout=5)

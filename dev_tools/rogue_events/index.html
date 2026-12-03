@@ -150,7 +150,7 @@
 </main>
 <footer>
   <span class="hint" id="hint">
-    已内置默认配置 <code>module/chaoszero/rogue_event_picks.json</code>；如需微调，可先「导入」它修改后再导出到
+    已内置默认配置 <code>module/chaoszero/rogue/data/rogue_event_picks.json</code>；如需微调，可先「导入」它修改后再导出到
     <code>config/rogue/rogue_event_picks.json</code> 覆盖。
   </span>
   <div class="hint" id="status" role="status"></div>
@@ -163,7 +163,7 @@ let PICKS = {};
 let ACTIVE = null;
 let MAP_GROUPS = [];
 // 标签与列表按游戏地图分组，而不是按数据包名。这里和运行时
-// module/chaoszero/rogue_events.py 的 PACK_WORLD / COMMON_PACKS 保持一致。
+// module/chaoszero/rogue/events.py 的 PACK_WORLD / COMMON_PACKS 保持一致。
 const MAP_WORLDS = [
   ['藍壺', ['uk_300_s02']],
   ['雙星之影', ['uk_302_s02']],

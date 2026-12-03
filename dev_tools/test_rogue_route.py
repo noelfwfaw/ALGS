@@ -11,9 +11,10 @@ from module.config.server import set_server
 
 set_server('chaoszero')
 from module.chaoszero import chaoszero_ui as ui
-from module.chaoszero import rogue
-from module.chaoszero import rogue_route as route
-from module.chaoszero.rogue import ChaoszeroRogue
+from module.chaoszero import assets
+from module.chaoszero.rogue import task as rogue, entry as rogue_entry
+from module.chaoszero.rogue import route
+from module.chaoszero.rogue.task import ChaoszeroRogue
 
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'chaoszero'
@@ -33,7 +34,7 @@ class TestRogueEntry(unittest.TestCase):
         return task
 
     def test_rogue_boot_hands_off_both_entry_pages_without_back_or_wake(self):
-        for button in (rogue.ROGUE_TEAM_ENTER, ui.ROGUE_MODE_ENTRY):
+        for button in (assets.ROGUE_TEAM_ENTER, ui.ROGUE_MODE_ENTRY):
             with self.subTest(page=button.name):
                 frame = cv2.cvtColor(cv2.imread(button.file), cv2.COLOR_BGR2RGB)
                 task = self.boot_task('ChaoszeroRogue', frame)
@@ -74,7 +75,7 @@ class TestRogueEntry(unittest.TestCase):
     def test_same_entry_pages_finish_retreat_and_normal_run(self):
         for button, expected in (
             (ui.page_main.check_button, True), (ui.ROGUE_MODE_ENTRY, True),
-            (rogue.ROGUE_TEAM_ENTER, True), (ui.TEAM_TITLE, False),
+            (assets.ROGUE_TEAM_ENTER, True), (ui.TEAM_TITLE, False),
         ):
             with self.subTest(page=button.name):
                 frame = cv2.cvtColor(cv2.imread(button.file), cv2.COLOR_BGR2RGB)
@@ -113,7 +114,7 @@ class TestRogueEntry(unittest.TestCase):
 
     def test_rogue_navigation_clicks_left_mode_card_then_enters_from_team(self):
         mode = cv2.cvtColor(cv2.imread(ui.ROGUE_MODE_ENTRY.file), cv2.COLOR_BGR2RGB)
-        team = cv2.cvtColor(cv2.imread(rogue.ROGUE_TEAM_ENTER.file), cv2.COLOR_BGR2RGB)
+        team = cv2.cvtColor(cv2.imread(assets.ROGUE_TEAM_ENTER.file), cv2.COLOR_BGR2RGB)
         task = ChaoszeroRogue.__new__(ChaoszeroRogue)
         task.config = SimpleNamespace(ChaoszeroRogue_RogueWorld='', ChaoszeroRogue_RogueDreamMode='')
         task.device = Mock()
@@ -136,16 +137,16 @@ class TestRogueEntry(unittest.TestCase):
             with self.subTest(from_mode=len(entry) > 1):
                 task.tap_point.reset_mock()
                 task.loop = Mock(side_effect=[replay(entry), replay([team, in_run])])
-                with patch.object(rogue, 'Timer'):
+                with patch.object(rogue_entry, 'Timer'):
                     self.assertTrue(task.rogue_enter())
                 names = [call[1]['name'] for call in task.tap_point.call_args_list]
                 self.assertEqual(names, ['ROGUE_MODE', 'ROGUE_TEAM_ENTER']
                                  if len(entry) > 1 else ['ROGUE_TEAM_ENTER'])
 
     def test_rogue_reselects_configured_world_before_accepting_team_page(self):
-        team = capture(Path(rogue.ROGUE_TEAM_ENTER.file).resolve())
-        detail = capture(Path(rogue.ROGUE_WORLD_ENTER.file).resolve())
-        world_list = capture(Path(rogue.ROGUE_WORLD_LANHU.file).resolve())
+        team = capture(Path(assets.ROGUE_TEAM_ENTER.file).resolve())
+        detail = capture(Path(assets.ROGUE_WORLD_ENTER.file).resolve())
+        world_list = capture(Path(assets.ROGUE_WORLD_LANHU.file).resolve())
         task = ChaoszeroRogue.__new__(ChaoszeroRogue)
         task.config = SimpleNamespace(ChaoszeroRogue_RogueWorld='藍壺', ChaoszeroRogue_RogueDreamMode='開啟')
         task.device = Mock()
@@ -163,19 +164,19 @@ class TestRogueEntry(unittest.TestCase):
 
         task.loop = Mock(side_effect=[replay((team, detail, world_list, detail, team)),
                                      replay((world_list, detail))])
-        with patch.object(rogue, 'Timer'):
+        with patch.object(rogue_entry, 'Timer'):
             self.assertTrue(task.rogue_enter_team())
         self.assertEqual(actions.mock_calls, [
-            call.tap(*rogue.WORLD_BACK_POINT, name='ROGUE_WORLD_BACK'),
-            call.tap(*rogue.WORLD_BACK_POINT, name='ROGUE_WORLD_BACK'),
+            call.tap(*rogue_entry.WORLD_BACK_POINT, name='ROGUE_WORLD_BACK'),
+            call.tap(*rogue_entry.WORLD_BACK_POINT, name='ROGUE_WORLD_BACK'),
             call.tap(147, 485, name='ROGUE_WORLD_PICK'),
-            call.click(rogue.ROGUE_WORLD_ENTER),
+            call.click(assets.ROGUE_WORLD_ENTER),
             call.dream(True),
         ])
 
     def test_next_run_keeps_the_world_the_game_remembers(self):
-        team = capture(Path(rogue.ROGUE_TEAM_ENTER.file).resolve())
-        detail = capture(Path(rogue.ROGUE_WORLD_ENTER.file).resolve())
+        team = capture(Path(assets.ROGUE_TEAM_ENTER.file).resolve())
+        detail = capture(Path(assets.ROGUE_WORLD_ENTER.file).resolve())
         task = ChaoszeroRogue.__new__(ChaoszeroRogue)
         task.config = SimpleNamespace(ChaoszeroRogue_RogueWorld='藍壺', ChaoszeroRogue_RogueDreamMode='開啟')
         task.device = Mock()
@@ -194,12 +195,12 @@ class TestRogueEntry(unittest.TestCase):
         # 刚打完一局的下一轮：队伍页 / 世界详情页都直接沿用，不退回列表重选。
         for frames, expected in (
             ((team,), [call.dream(True)]),
-            ((detail, team), [call.click(rogue.ROGUE_WORLD_ENTER), call.dream(True)]),
+            ((detail, team), [call.click(assets.ROGUE_WORLD_ENTER), call.dream(True)]),
         ):
             with self.subTest(frames=len(frames)):
                 actions.reset_mock()
                 task.loop = Mock(side_effect=[replay(frames)])
-                with patch.object(rogue, 'Timer'):
+                with patch.object(rogue_entry, 'Timer'):
                     self.assertTrue(task.rogue_enter_team(reselect_world=False))
                 self.assertEqual(actions.mock_calls, expected)
 
@@ -380,7 +381,7 @@ class TestRoute(unittest.TestCase):
 
     def test_dream_notice_ticks_hide_box_before_confirm(self):
         task = ChaoszeroRogue.__new__(ChaoszeroRogue)
-        task.appear = Mock(side_effect=lambda btn, **_: btn is rogue.ROGUE_DREAM_NOTICE)
+        task.appear = Mock(side_effect=lambda btn, **_: btn is assets.ROGUE_DREAM_NOTICE)
         task.tap_point = Mock()
         task.device = SimpleNamespace(image=np.zeros((720, 1280, 3), dtype=np.uint8), click=Mock())
         press = Mock()
@@ -388,16 +389,16 @@ class TestRoute(unittest.TestCase):
 
         # Unchecked: ticks 一週內不再顯示 before clicking confirm
         self.assertTrue(task.rogue_handle_dream_notice(press))
-        task.tap_point.assert_called_once_with(*rogue.DREAM_HIDE_POINT, name='ROGUE_DREAM_HIDE')
+        task.tap_point.assert_called_once_with(*rogue_entry.DREAM_HIDE_POINT, name='ROGUE_DREAM_HIDE')
         task.device.click.assert_not_called()
 
         # Checked (orange box): closes with ROGUE_DREAM_OK
         task.tap_point.reset_mock()
-        x1, y1, x2, y2 = rogue.DREAM_HIDE_BOX
+        x1, y1, x2, y2 = rogue_entry.DREAM_HIDE_BOX
         task.device.image[y1:y2, x1:x2] = (239, 130, 50)
         self.assertTrue(task.rogue_handle_dream_notice(press))
         task.tap_point.assert_not_called()
-        task.device.click.assert_called_once_with(rogue.ROGUE_DREAM_OK)
+        task.device.click.assert_called_once_with(assets.ROGUE_DREAM_OK)
 
     def test_dialog_confirm_ticks_hide_checkbox_once_before_confirming(self):
         for confirm_y in (454, 481, 488):

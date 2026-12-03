@@ -19,7 +19,7 @@ class HazeworldFriend(HazeworldUI):
             out: page_main
         """
         logger.hr('Friend like', level=1)
-        self.ui_ensure(page_friend)
+        self.open_sidebar_page(page_friend)
 
         if self.config.HazeworldFriend_LikeAll:
             self.friend_like_all()

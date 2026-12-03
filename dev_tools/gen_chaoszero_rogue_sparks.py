@@ -2,7 +2,7 @@
 """chaoszero 神闪 / 灵光词条库生成器。
 
 从 E7BOT wiki 拉取 `/api/czn/r-sparks/list`（含神闪与通用灵光词条），
-整理后写成 gzip JSON 放到 `module/chaoszero/rogue_sparks.json.gz`。
+整理后写成 gzip JSON 放到 `module/chaoszero/rogue/data/rogue_sparks.json.gz`。
 
 用法：
     toolkit\\python.exe -m dev_tools.gen_chaoszero_rogue_sparks
@@ -15,7 +15,10 @@ from collections import Counter
 
 from dev_tools.gen_chaoszero_rogue_db import get
 
-OUT = 'module/chaoszero/rogue_sparks.json.gz'
+from module.chaoszero.rogue import DATA_DIR
+
+
+OUT = str(DATA_DIR / 'rogue_sparks.json.gz')
 TAG = re.compile(r'<[^>]*>')
 BR = re.compile(r'<br\s*/?>', re.IGNORECASE)
 

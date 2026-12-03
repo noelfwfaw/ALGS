@@ -286,8 +286,8 @@ class TestResonanceProfile(unittest.TestCase):
             ['REST_AREA_DRINK_BUY', 'REST_AREA_DRINK_AGAIN', 'REST_AREA_SKIP'],
         )
 
-        m_again = 'C:/Users/14494/Documents/MuMu共享文件夹/Screenshots/MuMu-20261126-084210-823.png'
-        m_bar = 'C:/Users/14494/Documents/MuMu共享文件夹/Screenshots/MuMu-20261126-084229-879.png'
+        m_again = 'screenshots/resonance/replays/MuMu-20261126-084210-823.png'
+        m_bar = 'screenshots/resonance/replays/MuMu-20261126-084229-879.png'
         if os.path.exists(m_again) and os.path.exists(m_bar):
             self.assertTrue(assets.REST_AREA_DRINK_AGAIN.match(load_image(m_again), offset=(5, 5)))
             self.assertFalse(assets.REST_AREA_DRINK_AGAIN.match(load_image(m_bar), offset=(5, 5)))
@@ -322,10 +322,7 @@ class TestResonanceProfile(unittest.TestCase):
             ui.device.image = bar_img
             self.assertIs(ui.ui_get_current_page(skip_first_screenshot=True), page_resonance_rest_drink)
 
-        live_rest = (
-            'C:/Users/14494/.gemini/antigravity/brain/'
-            'd55a543a-0e07-40cd-8969-2f09462460b5/scratch/live_rest_check.png'
-        )
+        live_rest = 'screenshots/resonance/replays/live_rest_check.png'
         if os.path.exists(live_rest):
             rest_img = load_image(live_rest)
             self.assertFalse(assets.CITY_CHECK.match(rest_img, offset=(30, 30)))

@@ -55,8 +55,8 @@ class TestCrosscoreExerciseShop(unittest.TestCase):
         server.set_server('crosscore')
 
     def test_real_screenshots_insufficient_medals_gate(self):
-        shop_path = r'C:\Users\14494\Documents\MuMu共享文件夹\Screenshots\MuMu-20261130-114637-800.png'
-        toast_path = r'C:\Users\14494\Documents\MuMu共享文件夹\Screenshots\MuMu-20261130-114713-666.png'
+        shop_path = 'screenshots/crosscore/replays/MuMu-20261130-114637-800.png'
+        toast_path = 'screenshots/crosscore/replays/MuMu-20261130-114713-666.png'
         if not (os.path.exists(shop_path) and os.path.exists(toast_path)):
             self.skipTest('MuMu crosscore screenshots not present')
         task = _new_exercise_task()

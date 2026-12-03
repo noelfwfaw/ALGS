@@ -7,7 +7,7 @@ import cv2
 from module.base.button import Button
 from module.base.timer import Timer
 from module.base.utils import load_image
-from module.exception import GameStuckError
+from module.exception import GamePageUnknownError, GameStuckError
 from module.logger import logger
 from module.ocr.ocr import Ocr
 from module.resonance import assets
@@ -19,6 +19,7 @@ from module.resonance.page import (
     page_resonance_garbage, page_resonance_island_beach, page_resonance_island_garbage,
     page_resonance_island_hub, page_resonance_island_promo, page_resonance_island_revenue, page_resonance_terminal,
 )
+from module.resonance.passenger_state import passenger_due
 from module.resonance.resonance_ui import ResonanceUI
 from module.resonance.trade_parse import parse_fraction_text
 
@@ -57,14 +58,10 @@ def is_promo_method_selected(image, method):
     return float(image[y1:y2, x1:x2].mean()) > 215.0
 
 
-def is_promo_park_full(image):
-    """Return True when promotion top-right tourist capacity `cur/max` is full."""
-    text = str(PROMO_TOURIST_OCR.ocr(image))
-    match = re.search(r'(\d+)\s*/\s*(\d+)', text)
-    if not match:
-        return False
-    cur, cap = int(match.group(1)), int(match.group(2))
-    return cap > 0 and cur >= cap
+def read_promo_tourists(image):
+    """Read the tourist count and capacity from the promotion page."""
+    count = parse_fraction_text(PROMO_TOURIST_OCR.ocr(image))
+    return count if count and 0 <= count[0] <= count[1] and count[1] > 0 else None
 
 
 def is_promo_park_full_toast(image):
@@ -239,15 +236,32 @@ class ResonanceIsland(ResonanceUI):
         raise GameStuckError('Did not enter 海岛物语 hub')
 
     def _should_skip_promotion(self, method):
-        """Return True and log if tourist capacity is full or configured promo stock is 0."""
-        if is_promo_park_full(self.device.image):
+        """Only spend when both available space and stock can be confirmed."""
+        count = read_promo_tourists(self.device.image)
+        if count is None:
+            logger.warning('未能识别海岛游客人数，跳过海岛宣传')
+            return True
+        if count[0] == count[1]:
             logger.info('海岛游客已满，跳过海岛宣传')
             return True
         stock = read_promo_stock(self.device.image, method)
-        if stock is not None and stock <= 0:
-            logger.info(f'海岛宣传道具 ({method}) 为 0，跳过海岛宣传')
+        if not stock:
+            logger.info('海岛宣传道具 (%s) 无库存或无法确认，跳过海岛宣传', method)
             return True
         return False
+
+    def has_tourist_space(self):
+        """Check current tourist space for passenger routing and return to the train."""
+        try:
+            self.goto_island_hub()
+            self.ui_ensure(page_resonance_island_promo, skip_first_screenshot=False)
+            count = read_promo_tourists(self.device.image)
+            return count is not None and count[0] < count[1]
+        except (GameStuckError, GamePageUnknownError):
+            logger.info('未能查看海岛游客人数，保留原客运路线')
+            return False
+        finally:
+            self.ui_goto_main()
 
     def run_promotion(self):
         """Execute 海岛宣传 with configured promotion card, method tab, and MAX quantity.
@@ -260,6 +274,11 @@ class ResonanceIsland(ResonanceUI):
         method = getattr(self.config, 'ResonanceIsland_PromotionMethod', 'flyer')
         if promo_type == 'none':
             return
+        cross_get = getattr(self.config, 'cross_get', None)
+        if (callable(cross_get) and cross_get('ResonanceTrade.Scheduler.Enable', False)
+                and passenger_due(self.config, enabled=cross_get('ResonanceTrade.ResonanceTrade.Passenger', False))):
+            logger.info('客运仍有未完成行程，海岛暂缓使用传单和广告投放券')
+            return
         self.ui_ensure(page_resonance_island_promo, skip_first_screenshot=False)
         if self._should_skip_promotion(method):
             self.ui_ensure(page_resonance_island_hub, skip_first_screenshot=False)
@@ -269,8 +288,7 @@ class ResonanceIsland(ResonanceUI):
         aborted = False
         max_clicked = False
         result_clicks = 0
-        confirm_clicks = 0
-        confirm_timer = Timer(2.0)
+        confirm_timer = Timer(5.0)
         card_timer = Timer(1.5).start()
         for _ in self.loop(timeout=30):
             if self.handle_reward_popup():
@@ -293,21 +311,23 @@ class ResonanceIsland(ResonanceUI):
                 if not aborted and is_promo_park_full_toast(self.device.image):
                     logger.info('海岛宣传提示游客已满，取消并跳过海岛宣传')
                     aborted = True
-                if aborted or (confirm_clicks >= 2 and confirm_timer.reached()):
+                if aborted or (submitted and confirm_timer.reached()):
                     if not aborted:
                         logger.warning('海岛宣传确认未生效，取消并跳过海岛宣传')
                         aborted = True
                     self.appear_then_click(assets.ISLAND_PROMO_CANCEL, offset=OFFSET, interval=1.5)
                     continue
+                if submitted:
+                    continue
                 if not is_promo_method_selected(self.device.image, method):
                     self.device.click(_box_button(PROMO_METHOD_TABS[method], f'PROMO_TAB_{method}'))
                     continue
-                if not max_clicked and self.appear_then_click(assets.ISLAND_PROMO_MAX, offset=OFFSET, interval=1):
-                    max_clicked = True
+                if not max_clicked:
+                    # The game returns surplus items after the island fills.
+                    max_clicked = self.appear_then_click(assets.ISLAND_PROMO_MAX, offset=OFFSET, interval=1)
                     continue
                 if self.appear_then_click(assets.ISLAND_PROMO_CONFIRM, offset=OFFSET, interval=2):
                     submitted = True
-                    confirm_clicks += 1
                     confirm_timer.reset()
                 continue
             if (
@@ -377,25 +397,24 @@ class ResonanceIsland(ResonanceUI):
             logger.warning('未能打开自己海岛垃圾产出总览界面')
             return False
 
-        initial = read_own_garbage_storage(self.device.image)
-        if initial is not None and initial[0] == 0:
-            logger.info('自己海岛垃圾暂存区为空，跳过收取')
-            self.ui_ensure(page_resonance_island_beach, skip_first_screenshot=False)
-            return False
-
         collected = False
-        settle = Timer(1.5)
+        before = None
         for _ in self.loop(timeout=10):
-            cur = read_own_garbage_storage(self.device.image)
-            if cur is not None and (cur[0] == 0 or (initial is not None and cur[0] < initial[0])):
-                collected = True
-                break
-            if collected and settle.reached():
-                break
-            if not collected and self.appear_then_click(assets.ISLAND_GARBAGE_COLLECT, offset=OFFSET, interval=2):
-                collected = True
-                settle.reset()
+            current = (read_own_garbage_storage(self.device.image)
+                       if self.appear(assets.ISLAND_GARBAGE_OVERVIEW_CHECK, offset=OFFSET) else None)
+            if current is None:
                 continue
+            if before is not None:
+                if current[1] == before[1] and current[0] < before[0]:
+                    collected = True
+                    break
+            elif current[0] == 0:
+                logger.info('自己海岛垃圾暂存区为空，跳过收取')
+                break
+            elif self.appear_then_click(assets.ISLAND_GARBAGE_COLLECT, offset=OFFSET, interval=2):
+                before = current
+        else:
+            logger.warning('未能确认自己海岛垃圾收取，返回沙滩')
 
         if collected:
             logger.info('自己海岛垃圾一键收取完成')
@@ -419,6 +438,7 @@ class ResonanceIsland(ResonanceUI):
         promo_type = getattr(self.config, 'ResonanceIsland_PromotionType', 'promotion')
         play_vb = getattr(self.config, 'ResonanceIsland_PlayVolleyball', True)
         buy_vb_ball = play_vb and getattr(self.config, 'ResonanceIsland_BuyVolleyballBall', False) is True
+        collect_own = getattr(self.config, 'ResonanceIsland_CollectOwnGarbage', True)
         collect_income = getattr(self.config, 'ResonanceIsland_CollectIncome', True)
         friend_fight = getattr(self.config, 'ResonanceIsland_FriendFight', True)
         friend_arrest = getattr(self.config, 'ResonanceIsland_FriendArrest', False)
@@ -435,7 +455,7 @@ class ResonanceIsland(ResonanceUI):
         else:
             self.clean_train_garbage_once()
 
-        if promo_type != 'none' or play_vb or collect_income or friend_fight or friend_clean:
+        if promo_type != 'none' or play_vb or collect_own or collect_income or friend_fight or friend_clean:
             self.goto_island_hub()
             if promo_type != 'none':
                 self.run_promotion()
@@ -444,8 +464,10 @@ class ResonanceIsland(ResonanceUI):
                     run_beach_volleyball(self, use_ball=True)
                 else:
                     run_beach_volleyball(self)
-            if collect_income or friend_fight or friend_clean:
+            if collect_own or collect_income or friend_fight or friend_clean:
                 self.ui_ensure(page_resonance_island_beach, skip_first_screenshot=False)
+                if collect_own:
+                    self.collect_own_island_garbage()
                 if collect_income:
                     self.collect_daily_income()
                 if friend_fight or friend_clean:

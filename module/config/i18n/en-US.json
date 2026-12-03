@@ -372,7 +372,11 @@
     },
     "ResonanceIsland": {
       "name": "Resonance Island Story",
-      "help": "Handle train waste, then run island promotion, volleyball, income collection, and friends' combat and cleanup."
+      "help": "Handle train waste, then collect own island garbage and run promotion, volleyball, income collection, and friends' combat/cleanup; promotion waits until today's two passenger legs finish if Passenger is enabled."
+    },
+    "ResonancePrison": {
+      "name": "Resonance Reforming Center",
+      "help": "Open Reforming Center via Terminal to collect/transfer raw goods, deliver weekly/daily orders, staff workshops and start batches, procure/produce raw lines, and admit prisoners at Base; defers for trade/shop cargo or active passenger checkpoints."
     },
     "ResonanceBookMaze": {
       "name": "Resonance Book Maze",
@@ -396,7 +400,7 @@
     },
     "ResonanceTrade": {
       "name": "Resonance Trading",
-      "help": "Read cargo capacity, city reputation and crew resonance. Plan trading and repositioning with live prices, then schedule around fatigue recovery at one point per six minutes."
+      "help": "Read cargo capacity, city reputation, and crew resonance; plan optimal routes (0-book repositioning when needed), with optional 3-car passenger service, free Wasteland recycling, and Cape City island investment."
     },
     "PromiliaActivity": {
       "name": "Daily Activity Rewards",
@@ -2084,11 +2088,11 @@
   "ResonanceIsland": {
     "_info": {
       "name": "Island Story settings",
-      "help": "Configure island activities and promotion. Paid train waste cleanup and friends' cleanup run here by default. Enable free Wasteland Station recycling in Trading to move both there."
+      "help": "Configure daily Island Story sub-tasks. Promotion automatically defers while same-day Passenger legs remain and checks tourist capacity and item stock strictly before spending. Enabling Wasteland recycling in Trading skips paid train cleanup and friend cleaning here, while Collect own island garbage runs per its own toggle."
     },
     "PromotionType": {
       "name": "Island promotion",
-      "help": "Choose a promotion card or skip promotion.",
+      "help": "Choose a promotion card or skip promotion; waits for today's passenger legs when Passenger is enabled.",
       "promotion": "promotion",
       "theme": "theme",
       "celebrity": "celebrity",
@@ -2096,7 +2100,7 @@
     },
     "PromotionMethod": {
       "name": "Promotion item",
-      "help": "Choose flyers or ad vouchers. The maximum is used by default and excess items are refunded.",
+      "help": "Choose flyers or ad vouchers; defaults to MAX (surplus refunded) after verifying both tourist space and stock.",
       "flyer": "flyer",
       "ad_ticket": "ad_ticket"
     },
@@ -2107,6 +2111,10 @@
     "BuyVolleyballBall": {
       "name": "Buy Beach Volleyball Ball",
       "help": "Exchange for one beach volleyball before the match. After confirming the exchange, use it with the + beside the reward attempts."
+    },
+    "CollectOwnGarbage": {
+      "name": "Collect own island garbage",
+      "help": "Check and batch-collect garbage generated on your own island (runs independently of friend cleanup and even when Wasteland recycling is enabled; skips if storage is 0)."
     },
     "CollectIncome": {
       "name": "Collect today's income",
@@ -2123,6 +2131,93 @@
     "FriendClean": {
       "name": "Clean friends' islands",
       "help": "Visit friends in cleanup order and tap coin-marked cleanup buttons. Stop if the train waste storage fills."
+    }
+  },
+  "ResonancePrison": {
+    "_info": {
+      "name": "Reforming Center settings",
+      "help": "Configure Reforming Center sub-tasks. Automatically skips orders, transfers, production, and procurement while committed trade/shop cargo is aboard, or delays 15m when a passenger checkpoint is active."
+    },
+    "WeeklyOrder": {
+      "name": "Auto-accept and deliver weekly orders",
+      "help": "From center level 20+, accepts/delivers weekly orders limited to efficient leveling recipes (including 冲锋衣) during leveling—never takes low-efficiency orders or unowned-recipe 3/3 slots—and reserves stock."
+    },
+    "DailyOrder": {
+      "name": "Auto-deliver daily orders",
+      "help": "Delivers daily transport orders covered by unreserved stock and feeds unmet orders into workshop production and procurement priorities (skipped in level-60 graduate mode)."
+    },
+    "DeleteBadDailyOrder": {
+      "name": "Delete inefficient daily orders for free refresh",
+      "help": "When enabled alongside DailyOrder (non-graduate mode), deletes unmet non-leveling daily orders so they refresh free after 5 minutes (never spends Prism or renegotiation items)."
+    },
+    "Procure": {
+      "name": "Claim and place procurement orders",
+      "help": "Claims completed procurement batches when warehouse space fits, then places needed procurement orders including 西服面料 and 丝绸布料 while avoiding the 缝纫工具包→蚕丝 trap."
+    },
+    "TransferStorage": {
+      "name": "Auto-balance warehouses on overflow",
+      "help": "When raw output exceeds raw storage space, temporarily links the warehouses and moves unreserved known items to finished storage before claiming (disabled while trade/shop cargo is aboard)."
+    },
+    "AutoStaff": {
+      "name": "Auto-assign idle workshop prisoners",
+      "help": "Scrolls through all residents to staff up to 18 production workers in the 5-tier 3×6 checkerboard (excluding 懒惰 and adjacent bad traits) and fills raw workshops; turn off to keep manual lineups untouched."
+    },
+    "RearrangeWorkshop": {
+      "name": "Rearrange violating idle workshop seats",
+      "help": "When enabled, swaps out idle seats with 懒惰 or orthogonally adjacent bad traits into the safe 3×6 checkerboard without disturbing slots actively producing."
+    },
+    "LeaderRole": {
+      "name": "Preferred workshop leader role",
+      "help": "Automatically sets a workshop leader when unset or missing the preferred role; Auto prioritizes Foreman and Quality Supervisor.",
+      "auto": "Auto (Foreman / Quality first)",
+      "foreman": "Foreman (包工头)",
+      "quality": "Quality Supervisor (质量主管)",
+      "safety": "Safety Supervisor (安全主管)",
+      "hr": "HR Manager (人力资源经理)",
+      "none": "Do not set leader"
+    },
+    "BatchDuration": {
+      "name": "Production batch duration",
+      "help": "Target batch duration in manufacturing workshops (Auto uses shortest 2h while leveling, medium 4/6/10h in graduate mode); steps down automatically if materials or storage cannot fit.",
+      "auto": "Auto (Short leveling / Medium graduate)",
+      "short": "Shortest (2h)",
+      "medium": "Medium (4h / 6h / 10h)",
+      "long": "Longest (8h / 12h / 20h)"
+    },
+    "StartRaw": {
+      "name": "Auto-start raw workshop lines on shortage",
+      "help": "When orders or product batches lack raw materials, opens matching plant/animal/sewing/artificial rooms, checks power/balance/capacity, and starts raw production."
+    },
+    "RawBackupStaff": {
+      "name": "Auto-staff raw workshop backup list",
+      "help": "Also fills the 替补名单 (backup roster) tab in raw workshops with idle prisoners so expiring or sick workers are replaced automatically."
+    },
+    "RawDeposit": {
+      "name": "Auto-deposit coins in raw workshops",
+      "help": "When StartRaw is enabled and a raw workshop deposit balance is below one cycle cost, choose whether to auto-deposit via 预存: Needed fills only the shortfall via the slider (never maxes out), Max taps 最多 to fill up to 2.5M; confirmation closes directly with no extra popup.",
+      "none": "Do not auto-deposit",
+      "needed": "Top up needed shortfall",
+      "max": "Fill to cap (Max)"
+    },
+    "TransportPrisoners": {
+      "name": "Transport prisoners via Transfer Center",
+      "help": "When docked at an unlocked Transfer Center route city with dorm space and an idle fleet, dispatches captured prisoners back to Reforming Center."
+    },
+    "TransportSell": {
+      "name": "Transport graduate goods to sell city",
+      "help": "Active only at Lv60 with Graduate enabled: dispatches graduate finished goods to Cape City or Lanxin City when an idle transfer fleet is ready.",
+      "none": "Disabled",
+      "cape": "Cape City (海角城)",
+      "lanxin": "Lanxin City (岚心城)",
+      "auto": "Auto (more free city space)"
+    },
+    "Admit": {
+      "name": "Admit prisoners while docked at Base",
+      "help": "While docked at 云岫桥基地, admits up to 6 prioritized prisoners per batch toward the level target and residents with <=1 day left."
+    },
+    "Graduate": {
+      "name": "Use graduate recipes",
+      "help": "Active only at center level 60: skips daily orders and prioritizes high-yield level-60 graduate recipes and their raw supply lines."
     }
   },
   "ResonanceBookMaze": {
@@ -2209,7 +2304,23 @@
   "ResonanceTrade": {
     "_info": {
       "name": "Trading settings",
-      "help": "Use cargo, city reputation, crew resonance and live prices to plan routes. Reposition without restock books. Auto arrival, express bullets and escort interception are always enabled."
+      "help": "Use cargo, city reputation, crew resonance and live prices to plan routes (repositioning with 0 restock books). Auto arrival, express bullets, and escort interception stay on. Enabling Passenger runs two daily passenger legs and recovers active passenger checkpoints first."
+    },
+    "Passenger": {
+      "name": "Enable 3-car passenger service",
+      "help": "Prep: keep only the 64-seat base car aboard, two \"标准客厢\" cars in the single-screen garage, one free garage slot, and give the two tail freight cars distinct names containing 货 and 厢. Runs two daily legs (channel ad, then magazine ad + leaflets), carries cargo in remaining space, and restores original freight cars on arrival."
+    },
+    "PassengerReprint": {
+      "name": "Pay to reprint passenger leaflets when low",
+      "help": "On leg 2, if empty seats remain and flyer stock drops below 10, pays 300 coins per flyer within the 250/week print quota; disable to only spend existing stock."
+    },
+    "PassengerPreferCape": {
+      "name": "Prefer Cape City when Island has space",
+      "help": "In single-leg auto trading with Island Story enabled, switches passenger destination to Cape City when tourist space remains and profit/metric stays >=95% without extra fatigue."
+    },
+    "PassengerAllowEmpty": {
+      "name": "Dispatch empty passenger legs below market gate",
+      "help": "When on, still runs remaining daily passenger legs empty to the farthest reachable city even when market prices fail or sleep below the threshold; when off, only carries passengers on open trade legs."
     },
     "RouteMode": {
       "name": "Route mode",

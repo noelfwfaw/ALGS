@@ -38,7 +38,7 @@ from module.chaoszero.assets import (BATTLE_AUTO, BATTLE_EXIT, DIALOG_ENTER,
 from module.chaoszero.chaoszero_ui import ChaoszeroUI, page_main
 from module.exception import GameStuckError
 from module.logger import logger
-from module.chaoszero.rogue_ocr import ChaoszeroOcr
+from module.chaoszero.ocr import ChaoszeroOcr
 
 # 主界面右侧竖排菜单第三项「模擬」的图标中心。
 SIM_ENTRY = (1218, 260)

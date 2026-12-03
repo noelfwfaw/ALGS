@@ -314,9 +314,11 @@ class TestWildernessRecycleReplay(unittest.TestCase):
                 target = city
             elif button is wilderness_recycle.assets.OP_BACK:
                 target = menu if state['image'] is panel else city
-            else:
+            elif button is wilderness_recycle.assets.DAILY_HOME:
                 target = main
-            TestWildernessRecycleFlow._change_state(state, task, None, target, True)
+            else:
+                return False
+            return TestWildernessRecycleFlow._change_state(state, task, None, target, True)
 
         task.device.click = Mock(side_effect=click)
         task.appear_then_click = Mock(side_effect=navigate)

@@ -68,23 +68,26 @@ class TestResonanceIslandInvest(unittest.TestCase):
             {'index': 2, 'cost': 80000, 'share': 0.0, 'ticket': 0.0, 'tax': 0.5},
         ]
         self.assertEqual(
-            choose_best_invest_card(max_share_cards, {'share': 35.0, 'tax': -5.0, 'ticket': 640.0})['index'],
+            choose_best_invest_card(max_share_cards, {'share': 35.0, 'tax': -5.0, 'ticket': 640.0}, 1000000)['index'],
             1,
         )
 
         # 4. Maxed 分成 (35%) + 票价 (2000): falls back to 税率
         self.assertEqual(
-            choose_best_invest_card(max_share_cards, {'share': 35.0, 'tax': -5.0, 'ticket': 2000.0})['index'],
+            choose_best_invest_card(max_share_cards, {'share': 35.0, 'tax': -5.0, 'ticket': 2000.0}, 1000000)['index'],
             2,
         )
 
         # 5. All 3 stats maxed (35%, 2000, 0%) -> None
         self.assertIsNone(
-            choose_best_invest_card(max_share_cards, {'share': 35.0, 'tax': 0.0, 'ticket': 2000.0}),
+            choose_best_invest_card(max_share_cards, {'share': 35.0, 'tax': 0.0, 'ticket': 2000.0}, 1000000),
         )
 
         # 6. Unaffordable card skipped
         self.assertEqual(choose_best_invest_card(cards, stats, gold=200000)['index'], 1)
+        unreadable = dict(cards[2], cost=None)
+        self.assertEqual(choose_best_invest_card(cards[:2] + [unreadable], stats, 1000000)['index'], 1)
+        self.assertIsNone(choose_best_invest_card(cards, stats, gold=None))
 
     def test_real_screenshots_ocr_and_assets(self):
         from module.resonance import assets
@@ -173,6 +176,26 @@ class TestResonanceIslandInvest(unittest.TestCase):
         clicked = [getattr(c[0][0], 'name', '') for c in task.device.click.call_args_list]
         self.assertEqual(clicked, ['ISLAND_INVEST_TAB_CHECK', 'ISLAND_INVEST_CARD_2', 'ISLAND_INVEST_SUCCESS'])
         task.ui_goto_main.assert_called_once()
+
+    def test_invest_uses_one_click_and_confirms_decrease_without_popup(self):
+        from module.resonance import assets
+        from module.resonance.island_invest import run_island_invest
+
+        for remaining, frames, expected in ((None, [], False), (3, [3, 3], False), (3, [3, 2], True)):
+            with self.subTest(remaining=remaining, frames=frames):
+                task = _new_island_task()
+                task.appear = Mock(side_effect=lambda button, **kwargs: button is assets.ISLAND_INVEST_TAB_CHECK)
+                task.loop = Mock(side_effect=[iter([None]), iter([None] * len(frames))])
+                with patch('module.resonance.island_invest.read_invest_remaining',
+                           side_effect=[remaining] + frames), \
+                     patch('module.resonance.island_invest.read_invest_stats',
+                           return_value={'share': 13.3, 'tax': -5.0, 'ticket': 640.0}), \
+                     patch('module.resonance.island_invest.read_invest_gold', return_value=500000), \
+                     patch('module.resonance.island_invest.read_invest_cards',
+                           return_value=[{'index': 0, 'cost': 300000, 'share': 1.0, 'ticket': 0.0, 'tax': 0.0}]):
+                    self.assertEqual(run_island_invest(task), expected)
+                self.assertEqual(task.device.click.call_count, int(remaining is not None))
+                task.ui_goto_main.assert_called_once_with()
 
     def test_caravan_cape_city_invest_hook(self):
         from module.resonance.caravan import ResonanceCaravan

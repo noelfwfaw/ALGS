@@ -32,7 +32,7 @@ class TestResonanceMail(unittest.TestCase):
         from module.resonance import assets
         from module.resonance.mail import has_claimable_mail
 
-        base = 'C:/Users/14494/Documents/MuMu共享文件夹/Screenshots/'
+        base = 'screenshots/resonance/replays/'
         f_drawer = base + 'MuMu-20261125-213613-646.png'
         f_mail = base + 'MuMu-20261125-213616-714.png'
         if not (os.path.exists(f_drawer) and os.path.exists(f_mail)):

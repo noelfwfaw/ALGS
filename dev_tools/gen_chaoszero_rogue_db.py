@@ -6,7 +6,7 @@ The wiki (https://wiki.e7bot.top) publishes the whole encounter graph, but its A
 answers are AES encrypted and the site is a SPA, so nothing can be read at task
 time on a phone-less PC. We dump it once, offline, here.
 
-Output: ``module/chaoszero/rogue_events.json.gz``
+Output: ``module/chaoszero/rogue/data/rogue_events.json.gz``
 
     {
       "id": {
@@ -46,7 +46,10 @@ API = 'https://wiki.e7bot.top/api/czn'
 # PKCS7, and the key string is the one the client hardcodes.
 KEY = b'2egkWEkLvR9idARLvjqfJdWKfR24HJgY'
 HEADERS = {'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json'}
-OUTPUT = 'module/chaoszero/rogue_events.json.gz'
+from module.chaoszero.rogue import DATA_DIR
+
+
+OUTPUT = str(DATA_DIR / 'rogue_events.json.gz')
 OUTCOME_KEYS = ('success_link_encounter_option_eff', 'fail_link_encounter_option_eff')
 
 

@@ -76,7 +76,7 @@ class TestTrickcalPass(unittest.TestCase):
         self.assertTrue(EVENT_PASS_CLAIM_ALL.match_luma(img_grey, offset=(10, 10)))
         self.assertFalse(costume_pass_claim_lit(img_grey))
 
-        u_dir = r'C:\Users\14494\.gemini\antigravity\brain\13f03cda-c1d1-419a-8ba6-f6233f3d96d8\.user_uploaded'
+        u_dir = 'screenshots/trickcal/replays'
         paths = {
             'lobby_bakery': os.path.join(u_dir, 'media_1795581362756_87728e05.jpg'),
             'lobby_city': os.path.join(u_dir, 'media_1795580306731_2666bb61.jpg'),

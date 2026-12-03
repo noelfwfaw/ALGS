@@ -101,7 +101,7 @@ class TestResonanceDispatch(unittest.TestCase):
             is_send_yellow_visible, parse_card_remaining_minutes, parse_team_count,
         )
 
-        base = 'C:/Users/14494/Documents/MuMu共享文件夹/Screenshots/'
+        base = 'screenshots/resonance/replays/'
         files = {
             'term': base + 'MuMu-20261126-000931-316.png',
             'disp0': base + 'MuMu-20261125-233828-187.png',
@@ -275,10 +275,7 @@ class TestResonanceDispatch(unittest.TestCase):
     def test_shifted_cards_find_idle_task_slot_on_real_screenshot(self):
         from module.resonance.dispatch import count_active_cards, find_idle_task_slot
 
-        shot = (
-            'C:/Users/14494/.gemini/antigravity/brain/'
-            'd55a543a-0e07-40cd-8969-2f09462460b5/.user_uploaded/media_1795626695383_c6049b53.jpg'
-        )
+        shot = 'screenshots/resonance/replays/media_1795626695383_c6049b53.jpg'
         if not os.path.exists(shot):
             return
         im = np.array(Image.open(shot).convert('RGB').resize((1280, 720), Image.BILINEAR))

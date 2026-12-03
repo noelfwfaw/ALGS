@@ -13,8 +13,8 @@ from module.config.server import set_server
 
 set_server('chaoszero')
 
-from module.chaoszero import rogue
-from module.chaoszero.rogue import ChaoszeroRogue
+from module.chaoszero.rogue import task as rogue
+from module.chaoszero.rogue.task import ChaoszeroRogue
 
 
 ASSETS_DIR = Path(__file__).resolve().parent.parent / 'assets' / 'chaoszero' / 'chaoszero'
@@ -211,7 +211,7 @@ class RogueCopyTest(unittest.TestCase):
         task.rogue_beacon_stage = Mock(return_value=0)
 
         with patch.object(rogue, 'Timer', InstantTimer), \
-             patch('module.chaoszero.rogue_equipment.Equipment.handle', return_value=False):
+             patch('module.chaoszero.rogue.equipment.Equipment.handle', return_value=False):
             task.rogue_run()
 
         self.assertEqual(

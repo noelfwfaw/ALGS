@@ -48,7 +48,7 @@ def main():
         device = alas.device
         set_server('starsavior')
 
-        from module.starsavior.starsavior2 import Starsavior2
+        from module.starsavior.reroll.task import Starsavior2
 
         task_object = Starsavior2(config=alas.config, device=device)
         # ❗必须 return：少这一句，重置完会继续往下走 `alas.run()`，
@@ -65,7 +65,7 @@ def main():
         device = alas.device
         set_server('starsavior')
 
-        from module.starsavior.starsavior2 import Starsavior2
+        from module.starsavior.reroll.task import Starsavior2
 
         alas.config.bind('Starsavior2')
         task_object = Starsavior2(config=alas.config, device=device)

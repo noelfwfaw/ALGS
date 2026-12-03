@@ -11,7 +11,8 @@ from module.config.server import set_server
 
 set_server('starsavior')
 
-from module.starsavior.starsavior2 import CRASH_CONFIRM, GameCrashed, Starsavior2
+from module.starsavior.reroll.crash_watch import CRASH_CONFIRM, GameCrashed
+from module.starsavior.reroll.task import Starsavior2
 
 
 class StarsaviorCrashTest(unittest.TestCase):

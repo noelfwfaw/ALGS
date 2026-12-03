@@ -28,10 +28,9 @@ import json
 import os
 import sys
 
-from dev_tools.gen_chaoszero_rogue_db import OUTCOME_KEYS, parse_encounter
+from dev_tools.gen_chaoszero_rogue_db import OUTPUT, OUTCOME_KEYS, parse_encounter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUTPUT = os.path.join(ROOT, 'module', 'chaoszero', 'rogue_events.json.gz')
 
 
 def classify_selector(node, records):

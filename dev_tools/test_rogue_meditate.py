@@ -11,7 +11,7 @@ from module.config.server import set_server
 
 set_server('chaoszero')
 
-from module.chaoszero.rogue import ChaoszeroRogue
+from module.chaoszero.rogue.task import ChaoszeroRogue
 
 
 def make_task():

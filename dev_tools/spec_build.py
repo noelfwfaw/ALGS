@@ -1335,10 +1335,18 @@ def add_entry(spec, root):
             f.write('\n'.join(lines) + '\n')
         done.append(f'task.yaml   + {task}: [Scheduler]')
 
-    # 2) SCHEDULER_PRIORITY: the only list get_next_task() filters by.
+    # 2) Standalone tools never join the scheduled priority list.
     with open(manual_py, encoding='utf-8') as f:
         lines = f.read().splitlines()
-    if any(re.match(rf'^\s*[>]?\s*{task}\b', line) and line.startswith('    >') for line in lines):
+    task_lists = {}
+    for node in ast.walk(ast.parse('\n'.join(lines), filename=manual_py)):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Str):
+            for key in node.targets:
+                if isinstance(key, ast.Name) and key.id in ('TOOL_TASKS', 'SCHEDULER_PRIORITY'):
+                    task_lists[key.id] = node.value.s.split()
+    if task in task_lists.get('TOOL_TASKS', ()):
+        done.append(f'priority    {task} is a standalone tool')
+    elif task in task_lists.get('SCHEDULER_PRIORITY', ()):
         done.append(f'priority    {task} already listed')
     else:
         target = next((i for i, line in enumerate(lines)
@@ -1480,6 +1488,24 @@ def ensure_module(root, game, module):
     return created
 
 
+def task_source_path(root, module, task):
+    """Find the registered task's source, or the default path for a new task."""
+    method = snake(task)
+    registry = os.path.join(root, 'algs.py')
+    if os.path.isfile(registry):
+        with open(registry, encoding='utf-8') as source:
+            tree = ast.parse(source.read(), filename=registry)
+        prefix = 'module.%s.' % module
+        for entry in ast.walk(tree):
+            if not isinstance(entry, ast.FunctionDef) or entry.name != method:
+                continue
+            for node in ast.walk(entry):
+                if (isinstance(node, ast.ImportFrom) and node.module
+                        and node.module.startswith(prefix) and any(item.name == task for item in node.names)):
+                    return os.path.join(root, *node.module.split('.')) + '.py'
+    return os.path.join(root, 'module', module, method + '.py')
+
+
 def build(spec_path, write=False, root=ROOT):
     """Read a spec and write (or print) everything it generates."""
     with open(spec_path, encoding='utf-8') as f:
@@ -1493,7 +1519,7 @@ def build(spec_path, write=False, root=ROOT):
     assets_dir = os.path.join(root, 'assets', namespace, module)
     assets_py = os.path.join(root, 'module', module, 'assets.py')
     page_py = os.path.join(root, 'module', module, 'page.py')
-    task_py = os.path.join(root, 'module', module, snake(task) + '.py')
+    task_py = task_source_path(root, module, task)
 
     print(f'spec      {spec_path}')
     print(f'game      {game}   module {module}   namespace {namespace}   task {task}')

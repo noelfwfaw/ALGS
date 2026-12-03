@@ -24,8 +24,334 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LANGS = ('zh-CN', 'zh-TW', 'en-US', 'ja-JP')
 
 GROUPS = {
+    'ResonancePrison': {
+        'zh-CN': {
+            '_info': {
+                'name': '整顿中心设置',
+                'help': '配置整顿中心各环节自动化策略。支持五档 3×6 性格矩阵排座、车间组长设置、多车间错开排产、时长选择、原料替补、删差日单与转运中心联动。注意：车上仍有未结清跑商/扫货货物时会自动跳过交单、双仓调拨、排产、采购与转运；存在待恢复的客运现场时会延后 15 分钟运行。',
+            },
+            'WeeklyOrder': {
+                'name': '自动接取并交付周单',
+                'help': '整顿中心达到 20 级后检查每周订单：冲级阶段只接高效冲级货（含周单专属「冲锋衣」），拒接低效非冲级差货；绝不会消耗 3/3 不可撤销名额去接未拥有配方的订单，同时预留对应库存避免被日单抢光。',
+            },
+            'DailyOrder': {
+                'name': '自动交付每日订单',
+                'help': '检查日常运输订单，在扣除周单预留量后仍有现货时直接交付，并将未满足订单纳入车间排产与采购优先级（60 级开启「启用毕业配方」后自动跳过日单）。',
+            },
+            'DeleteBadDailyOrder': {
+                'name': '删除低效每日订单等待免费刷新',
+                'help': '开启后，检查到非冲级配方的低效每日订单时自动点击「删除订单」等待 5 分钟后免费刷新（绝不会消耗桦石或「再交涉请求书」）。仅在启用「自动交付每日订单」且未启用毕业配方时生效。',
+            },
+            'Procure': {
+                'name': '自动领取并发起采购订单',
+                'help': '先领取采购列表已完成的物资（确认仓容充足），再根据车间缺口与订单需求按仓容余量发起下一批采购订单（含西服面料与丝绸布料，继续屏蔽偷包陷阱「缝纫工具包→蚕丝」）。',
+            },
+            'TransferStorage': {
+                'name': '原料爆仓时自动双仓调拨',
+                'help': '原料车间可领取产物但原料仓放不下时，临时互通双仓，将非预留的已知原料/中间品暂存到成品仓以腾出领取空间（车上有待售跑商/扫货货物时自动停用）。',
+            },
+            'AutoStaff': {
+                'name': '车间缺人时自动补齐囚犯编组',
+                'help': '为生产车间（最多 18 人）与缺口原料车间自动补充合适空闲囚犯：自动翻页扫描全部居民，生产车间严格禁用「懒惰」并按五档 3×6 性格棋盘矩阵摆位避免坏性格相邻；关闭后仅沿用现有手动编组。',
+            },
+            'RearrangeWorkshop': {
+                'name': '自动重排违规闲置工位',
+                'help': '开启后，进车间编组页检测若存在「懒惰」或在生产车间上下左右相邻的坏性格闲置工位，自动替换或重排为不触发恶性事件的棋盘站位（不会惊动正在「生产计划中」的工位）。',
+            },
+            'LeaderRole': {
+                'name': '车间组长偏好职位',
+                'help': '自动为生产车间指定车间组长（当组长未设置或已更换时生效）；「自动」优先选择包工头/质量主管等生产增益职位，找不到偏好职位时顺延其他可用职位。',
+                'auto': '自动（优先包工头 / 质量主管）',
+                'foreman': '包工头',
+                'quality': '质量主管',
+                'safety': '安全主管',
+                'hr': '人力资源经理',
+                'none': '不自动设置组长',
+            },
+            'BatchDuration': {
+                'name': '生产车间排产时长',
+                'help': '选择生产车间每次排产的时长档位；「自动」在冲级阶段选最短档（2 小时）方便周转，60 级毕业阶段选居中档（4/6/10 小时卡轴）。若当前材料或成品仓空间不足目标时长，会自动逐档降级尝试。',
+                'auto': '自动（冲级最短 / 毕业居中）',
+                'short': '最短档（2 小时）',
+                'medium': '居中档（4 / 6 / 10 小时）',
+                'long': '最长档（8 / 12 / 20 小时）',
+            },
+            'StartRaw': {
+                'name': '缺料时自动启动原料车间生产',
+                'help': '当订单或成品排产缺少基础原料时，自动进入植物/动物/缝纫/人造对应原料车间选用所需配方，核对电力、存款与仓容后启动生产。',
+            },
+            'RawBackupStaff': {
+                'name': '原料车间自动填充替补名单',
+                'help': '在启用自动补人与原料车间生产时，同时为植物/动物/缝纫/人造原料车间的「替补名单」页签补满空闲囚犯，避免工人生病或刑满离开导致空窗停产。',
+            },
+            'RawDeposit': {
+                'name': '原料车间自动预存铁盟币',
+                'help': '启用「缺料时自动启动原料车间生产」且车间铁盟币存量不足单次费用时，是否自动点「预存」补存：选「按需补足」按本次差额滑动补存（绝不自动补满），选「补满上限」点击「最多」补至 250 万上限；预存确认后无额外弹窗。',
+                'none': '不自动预存',
+                'needed': '余额不足时按需补足',
+                'max': '余额不足时补满上限（最多）',
+            },
+            'TransportPrisoners': {
+                'name': '转运中心自动运回囚犯',
+                'help': '列车停靠在已解锁转运线路的城市、宿舍有空位且有空闲转运车队时，自动进入转运中心「囚犯运输」挑选优先特质的囚犯运回整顿中心（绝不点「放TA一马」）。',
+            },
+            'TransportSell': {
+                'name': '毕业期自动转运成品至高价城市',
+                'help': '仅 60 级且开启「启用毕业配方」后生效：当有空闲转运车队时，从成品仓将高收益毕业成品（蕾丝连衣裙/真丝睡衣/阿妮塔连体衣）经转运中心发往海角城或岚心城仓库以便高价出售。',
+                'none': '不自动转运出售',
+                'cape': '转运至海角城',
+                'lanxin': '转运至岚心城',
+                'auto': '自动选剩余仓容较大的城市',
+            },
+            'Admit': {
+                'name': '云岫桥基地顺路办理囚犯入住',
+                'help': '仅当列车停靠云岫桥基地时触发：结合当前中心等级目标人数（按 6/16/26/36/46 级阶梯）与 1 天内即将到期人数，从现有名单按特质优先级办理小批入住（单批最多 6 人）。',
+            },
+            'Graduate': {
+                'name': '启用毕业配方',
+                'help': '仅整顿中心达到 60 级时生效：跳过常规日单，优先排产并补齐 60 级高收益毕业成品（蕾丝连衣裙 / 真丝睡衣 / 阿妮塔连体衣）及其前置原料链；60 级前勾选不会提前生效。',
+            },
+        },
+        'zh-TW': {
+            'WeeklyOrder': {
+                'name': '自動接取並交付週單',
+                'help': '整頓中心達到 20 級後檢查每週訂單：衝級階段只接高效衝級貨（含週單專屬「衝鋒衣」），拒接低效非衝級差貨；不會消耗 3/3 不可撤銷名額接取未擁有配方的訂單，並預留對應庫存。',
+            },
+            'DailyOrder': {
+                'name': '自動交付每日訂單',
+                'help': '檢查日常運輸訂單，在扣除週單預留量後仍有現貨時直接交付，並將未滿足訂單納入車間排產與采購優先級（60 級開啟「啟用畢業配方」後跳過日單）。',
+            },
+            'DeleteBadDailyOrder': {
+                'name': '刪除低效每日訂單等待免費刷新',
+                'help': '開啟後，檢測到非衝級配方的低效每日訂單時自動點擊「刪除訂單」等待 5 分鐘免費刷新（不消耗樺石或「再交涉請求書」）。',
+            },
+            'Procure': {
+                'name': '自動領取並發起采購訂單',
+                'help': '先領取采購列表已完成的物資，再根據車間缺口與訂單需求按倉容余量發起下一批采購訂單（含西服面料與絲綢布料，屏蔽「縫紉工具包→蠶絲」陷阱）。',
+            },
+            'TransferStorage': {
+                'name': '原料爆倉時自動雙倉調撥',
+                'help': '原料車間有待領產物但原料倉放不下時，臨時互通雙倉，將非預留已知物資暫存到成品倉以騰出空間（車上有待售跑商/掃貨貨物時自動停用）。',
+            },
+            'AutoStaff': {
+                'name': '車間缺人時自動補齊囚犯編組',
+                'help': '為生產車間（最多 18 人）與缺口原料車間自動補充空閒囚犯：自動翻頁掃描全部居民，生產車間禁用「懶惰」並按五檔 3×6 性格棋盤擺位避免壞性格相鄰；關閉後僅沿用現有手動編組。',
+            },
+            'RearrangeWorkshop': {
+                'name': '自動重排違規閒置工位',
+                'help': '開啟後，檢測到「懶惰」或在生產車間相鄰的壞性格閒置工位時，自動替換重排為不觸發惡性事件的棋盤站位（不影響「生產計劃中」的工位）。',
+            },
+            'LeaderRole': {
+                'name': '車間組長偏好職位',
+                'help': '自動為生產車間指派車間組長；「自動」優先選擇包工頭或質量主管，找不到偏好職位時順延其他可用職位。',
+                'auto': '自動（優先包工頭 / 質量主管）',
+                'foreman': '包工頭',
+                'quality': '質量主管',
+                'safety': '安全主管',
+                'hr': '人力資源經理',
+                'none': '不自動設置組長',
+            },
+            'BatchDuration': {
+                'name': '生產車間排產時長',
+                'help': '選擇生產車間每次排產的時長檔位；「自動」在衝級期選最短檔，60 級畢業期選居中檔。材料或成品倉空間不足時會自動降檔重試。',
+                'auto': '自動（衝級最短 / 畢業居中）',
+                'short': '最短檔（2 小時）',
+                'medium': '居中檔（4 / 6 / 10 小時）',
+                'long': '最長檔（8 / 12 / 20 小時）',
+            },
+            'StartRaw': {
+                'name': '缺料時自動啟動原料車間生產',
+                'help': '當訂單或成品排產缺少基礎原料時，自動進入對應原料車間選用配方，核對電力、存款與倉容後啟動生產。',
+            },
+            'RawBackupStaff': {
+                'name': '原料車間自動填充替補名單',
+                'help': '開啟自動補人與原料車間生產時，同步為原料車間的「替補名單」頁簽補滿空閒囚犯，防止工人離場導致停產。',
+            },
+            'RawDeposit': {
+                'name': '原料車間自動預存鐵盟幣',
+                'help': '啟用「缺料時自動啟動原料車間生產」且車間鐵盟幣存量不足單次費用時，是否自動點「預存」補存：選「按需補足」按本次差額滑動補足（絕不自動補滿），選「補滿上限」點擊「最多」補至 250 萬上限；預存確認後無額外彈窗。',
+                'none': '不自動預存',
+                'needed': '餘額不足時按需補足',
+                'max': '餘額不足時補滿上限（最多）',
+            },
+            'TransportPrisoners': {
+                'name': '轉運中心自動運回囚犯',
+                'help': '停靠在已解鎖轉運線路的城市、宿舍有空位且有空閒車隊時，自動前往轉運中心「囚犯運輸」運回高優先級特質囚犯（不點放走）。',
+            },
+            'TransportSell': {
+                'name': '畢業期自動轉運成品至高價城市',
+                'help': '僅 60 級且開啟「啟用畢業配方」後生效：有空閒車隊時將畢業成品轉運至海角城或嵐心城倉庫待售。',
+                'none': '不自動轉運出售',
+                'cape': '轉運至海角城',
+                'lanxin': '轉運至嵐心城',
+                'auto': '自動選剩餘倉容較大的城市',
+            },
+        },
+        'en-US': {
+            'WeeklyOrder': {
+                'name': 'Auto-accept and deliver weekly orders',
+                'help': 'From center level 20+, accepts/delivers weekly orders limited to efficient leveling recipes (including 冲锋衣) during leveling—never takes low-efficiency orders or unowned-recipe 3/3 slots—and reserves stock.',
+            },
+            'DailyOrder': {
+                'name': 'Auto-deliver daily orders',
+                'help': 'Delivers daily transport orders covered by unreserved stock and feeds unmet orders into workshop production and procurement priorities (skipped in level-60 graduate mode).',
+            },
+            'DeleteBadDailyOrder': {
+                'name': 'Delete inefficient daily orders for free refresh',
+                'help': 'When enabled alongside DailyOrder (non-graduate mode), deletes unmet non-leveling daily orders so they refresh free after 5 minutes (never spends Prism or renegotiation items).',
+            },
+            'Procure': {
+                'name': 'Claim and place procurement orders',
+                'help': 'Claims completed procurement batches when warehouse space fits, then places needed procurement orders including 西服面料 and 丝绸布料 while avoiding the 缝纫工具包→蚕丝 trap.',
+            },
+            'TransferStorage': {
+                'name': 'Auto-balance warehouses on overflow',
+                'help': 'When raw output exceeds raw storage space, temporarily links the warehouses and moves unreserved known items to finished storage before claiming (disabled while trade/shop cargo is aboard).',
+            },
+            'AutoStaff': {
+                'name': 'Auto-assign idle workshop prisoners',
+                'help': 'Scrolls through all residents to staff up to 18 production workers in the 5-tier 3×6 checkerboard (excluding 懒惰 and adjacent bad traits) and fills raw workshops; turn off to keep manual lineups untouched.',
+            },
+            'RearrangeWorkshop': {
+                'name': 'Rearrange violating idle workshop seats',
+                'help': 'When enabled, swaps out idle seats with 懒惰 or orthogonally adjacent bad traits into the safe 3×6 checkerboard without disturbing slots actively producing.',
+            },
+            'LeaderRole': {
+                'name': 'Preferred workshop leader role',
+                'help': 'Automatically sets a workshop leader when unset or missing the preferred role; Auto prioritizes Foreman and Quality Supervisor.',
+                'auto': 'Auto (Foreman / Quality first)',
+                'foreman': 'Foreman (包工头)',
+                'quality': 'Quality Supervisor (质量主管)',
+                'safety': 'Safety Supervisor (安全主管)',
+                'hr': 'HR Manager (人力资源经理)',
+                'none': 'Do not set leader',
+            },
+            'BatchDuration': {
+                'name': 'Production batch duration',
+                'help': 'Target batch duration in manufacturing workshops (Auto uses shortest 2h while leveling, medium 4/6/10h in graduate mode); steps down automatically if materials or storage cannot fit.',
+                'auto': 'Auto (Short leveling / Medium graduate)',
+                'short': 'Shortest (2h)',
+                'medium': 'Medium (4h / 6h / 10h)',
+                'long': 'Longest (8h / 12h / 20h)',
+            },
+            'StartRaw': {
+                'name': 'Auto-start raw workshop lines on shortage',
+                'help': 'When orders or product batches lack raw materials, opens matching plant/animal/sewing/artificial rooms, checks power/balance/capacity, and starts raw production.',
+            },
+            'RawBackupStaff': {
+                'name': 'Auto-staff raw workshop backup list',
+                'help': 'Also fills the 替补名单 (backup roster) tab in raw workshops with idle prisoners so expiring or sick workers are replaced automatically.',
+            },
+            'RawDeposit': {
+                'name': 'Auto-deposit coins in raw workshops',
+                'help': 'When StartRaw is enabled and a raw workshop deposit balance is below one cycle cost, choose whether to auto-deposit via 预存: Needed fills only the shortfall via the slider (never maxes out), Max taps 最多 to fill up to 2.5M; confirmation closes directly with no extra popup.',
+                'none': 'Do not auto-deposit',
+                'needed': 'Top up needed shortfall',
+                'max': 'Fill to cap (Max)',
+            },
+            'TransportPrisoners': {
+                'name': 'Transport prisoners via Transfer Center',
+                'help': 'When docked at an unlocked Transfer Center route city with dorm space and an idle fleet, dispatches captured prisoners back to Reforming Center.',
+            },
+            'TransportSell': {
+                'name': 'Transport graduate goods to sell city',
+                'help': 'Active only at Lv60 with Graduate enabled: dispatches graduate finished goods to Cape City or Lanxin City when an idle transfer fleet is ready.',
+                'none': 'Disabled',
+                'cape': 'Cape City (海角城)',
+                'lanxin': 'Lanxin City (岚心城)',
+                'auto': 'Auto (more free city space)',
+            },
+        },
+        'ja-JP': {
+            'WeeklyOrder': {
+                'name': '週間注文を自動受注・納品',
+                'help': '整頓センターLv20以降、育成中は高効率レシピ（週間限定の衝鋒衣を含む）のみ受注・納品し（非効率注文や未所持レシピ枠は避けます）、必要在庫を確保します。',
+            },
+            'DailyOrder': {
+                'name': 'デイリー注文を自動納品',
+                'help': '週間注文の予約分を除いた在庫でデイリー注文を納品し、不足分を工房生産・調達の優先度へ反映します（Lv60卒業モード時はスキップ）。',
+            },
+            'DeleteBadDailyOrder': {
+                'name': '非効率なデイリー注文を削除して無料更新',
+                'help': '有効時、育成対象外のデイリー注文を自動削除して5分後の無料更新を待ちます（樺石や再交渉アイテムは消費しません）。',
+            },
+            'Procure': {
+                'name': '調達注文の受取・新規発注',
+                'help': '完了した調達物資を受取り、スーツ生地・絹織物も含め倉庫空き枠内で次の調達を発注します（裁縫セット→蚕糸の罠は除外）。',
+            },
+            'TransferStorage': {
+                'name': '原料満杯時の倉庫間自動移動',
+                'help': '原料受取時に原料倉庫が足りない場合、一時的に両倉庫を連携して未予約の既知資材を製品倉庫へ移し空きを作ります（交易/買付の貨物積載中は無効）。',
+            },
+            'AutoStaff': {
+                'name': '工房の空き枠へ囚人を自動編成',
+                'help': '全ページを走査して生産工房（最大18名）を5段階3×6チェッカーボード規則で自動編成し（怠惰除外・悪特性の隣接回避）、原料工房も補充します。',
+            },
+            'RearrangeWorkshop': {
+                'name': '違反している待機枠を自動再配置',
+                'help': '生産工房に怠惰や隣接する悪特性の待機枠がある場合、生産中の枠に触れず安全な3×6配置へ組み直します。',
+            },
+            'LeaderRole': {
+                'name': '工房リーダーの優先職種',
+                'help': '生産工房の組長を自動設定します。自動では現場監督・品質主任を優先します。',
+                'auto': '自動（現場監督・品質主任優先）',
+                'foreman': '現場監督（包工頭）',
+                'quality': '品質主任（品質主管）',
+                'safety': '安全主任（安全主管）',
+                'hr': '人事マネージャー（人力資源経理）',
+                'none': '自動設定しない',
+            },
+            'BatchDuration': {
+                'name': '生産工房の稼働時間設定',
+                'help': '生産工房の稼働時間を選択します（自動は育成中が最短、卒業時は中間）。素材や倉庫空きが足りない場合は自動で短縮します。',
+                'auto': '自動（育成は最短 / 卒業は中間）',
+                'short': '最短（2時間）',
+                'medium': '中間（4 / 6 / 10時間）',
+                'long': '最長（8 / 12 / 20時間）',
+            },
+            'StartRaw': {
+                'name': '不足時に原料工房を自動稼働',
+                'help': '注文や生産で基礎原料が不足した場合、対応する原料工房で電力・預金・倉庫空きを確認して生産を開始します。',
+            },
+            'RawBackupStaff': {
+                'name': '原料工房の控えメンバーも自動補充',
+                'help': '原料工房の「控えリスト」タブにも待機囚人を補充し、病気や満期退所による停止を防ぎます。',
+            },
+            'RawDeposit': {
+                'name': '原料工房の鉄盟コイン自動預入',
+                'help': '「不足時に原料工房を自動稼働」が有効で預入残高が1回分の費用未満のとき、自動で「預存」するか選択します：「不足分のみ補充」は差額分だけスライダーで補充し、「上限まで補充」は「最多」で上限250万まで預入します（確認後の追加ポップアップなし）。',
+                'none': '自動預入しない',
+                'needed': '残高不足時に不足分のみ補充',
+                'max': '残高不足時に上限まで補充（最多）',
+            },
+            'TransportPrisoners': {
+                'name': '転送センターで囚人を自動輸送',
+                'help': '解放済みの転送路線都市に停車中で宿舎空きと待機車両がある場合、囚人輸送からセンターへ送還します。',
+            },
+            'TransportSell': {
+                'name': '卒業期に完成品を高価都市へ自動転送',
+                'help': 'Lv60卒業モード有効時のみ、待機車両があれば卒業向け完成品を海角城または嵐心城へ転送します。',
+                'none': '自動転送しない',
+                'cape': '海角城へ転送',
+                'lanxin': '嵐心城へ転送',
+                'auto': '空き枠が多い都市を自動選択',
+            },
+        },
+    },
     'Task': {
         'zh-CN': {
+            'ResonanceIsland': {
+                'name': '琐呐海岛物语',
+                'help': '处理列车垃圾，并在海岛执行自家垃圾收取、宣传、沙滩排球、今日收益收取及好友助战/清扫；若启用客运，宣传会等当日两趟客运跑完后再执行。',
+            },
+            'ResonancePrison': {
+                'name': '琐呐整顿中心',
+                'help': '进入作战终端内的整顿中心，按设置收取与调拨原料、交付周/日订单、为车间补人并排产、发起采购与原料线，及在云岫桥基地顺路办理囚犯入住；有待售货物或待恢复客运时自动避让。',
+            },
+            'ResonanceTrade': {
+                'name': '琐呐跑商',
+                'help': '自动读取货舱、城市声望与乘员共振并接入实时物价规划路线（必要时 0 进货书接驳），可联动顺路三客厢客运、荒原站免费收垃圾与海角城海岛投资，按疲劳或收益动态排期。',
+            },
             'ResonanceBookMaze': {
                 'name': '琐呐书林迷津',
                 'help': '每日进入限时肉鸽活动「书林迷津」，选择免费入场门并优先沿中间路线自动选卡、处理事件与战斗直至巡游通关。',
@@ -52,29 +378,51 @@ GROUPS = {
     },
     'ResonanceIsland': {
         'zh-CN': {
+            'PromotionType': {
+                'name': '海岛宣传项目',
+                'help': '选择「海岛宣传」中执行的宣传卡片，选「不宣传」则跳过。若同时启用了跑商「启用三客厢客运」，会等当日两趟客运全部完成后才开始海岛宣传（可在如 18:00 补跑时执行）。',
+            },
+            'PromotionMethod': {
+                'name': '宣传消耗道具',
+                'help': '选择使用传单或广告投放券，默认按「最多」投放（溢出游客限额的道具会自动返还）。宣传前先核对游客上限与实际库存，读不到或不足时安全跳过。',
+            },
+            'CollectOwnGarbage': {
+                'name': '收取自家海岛垃圾',
+                'help': '进入沙滩后先查看并一键收取自家海岛产出的垃圾（独立于好友清扫，开启跑商荒原站顺路清扫时也会正常收取；暂存区为 0 时跳过）。',
+            },
             'BuyVolleyballBall': {
                 'name': '购买沙滩比赛用球',
                 'help': '沙滩排球前先到海岛兑换处兑换沙滩比赛用球，确认兑换成功后再点比赛奖励次数旁的＋使用。',
             },
             '_info': {
-                'help': '设置海岛日常执行项目及宣传偏好。列车垃圾的车厢付费清理与好友垃圾清扫默认在本任务执行；'
-                        '若开启跑商设置中的「荒原站顺路免费回收垃圾」，'
-                        '则改由跑商每次顺路荒原站时免费回收并顺带清扫海岛好友垃圾，这里跳过车厢付费清理和好友清扫。',
+                'help': '设置海岛日常各子项目。① 开启跑商「启用三客厢客运」时，若当日两趟客运未跑完，海岛宣传会自动推迟以免误用传单/广告券。② 宣传仅在确认游客未满且对应道具有库存时执行。③ 开启跑商「荒原站顺路免费回收垃圾」时，跳过此处的车厢付费清理和好友清扫，但「收取自家海岛垃圾」仍会按开关照常执行。',
             },
         },
         'zh-TW': {
+            'CollectOwnGarbage': {
+                'name': '收取自家海島垃圾',
+                'help': '進入沙灘後查看並一鍵收取自家海島產出的垃圾（獨立於好友清掃，開啟跑商荒原站順路清掃時也會正常收取；暫存區為 0 時跳過）。',
+            },
             'BuyVolleyballBall': {
                 'name': '購買沙灘比賽用球',
                 'help': '沙灘排球前先到海島兌換處兌換沙灘比賽用球，確認兌換成功後再點比賽獎勵次數旁的＋使用。',
             },
         },
         'en-US': {
+            'CollectOwnGarbage': {
+                'name': 'Collect own island garbage',
+                'help': 'Check and batch-collect garbage generated on your own island (runs independently of friend cleanup and even when Wasteland recycling is enabled; skips if storage is 0).',
+            },
             'BuyVolleyballBall': {
                 'name': 'Buy Beach Volleyball Ball',
                 'help': 'Exchange for one beach volleyball before the match. After confirming the exchange, use it with the + beside the reward attempts.',
             },
         },
         'ja-JP': {
+            'CollectOwnGarbage': {
+                'name': '自分の島のゴミを回収',
+                'help': 'ビーチで自分の島に溜まったゴミを一括回収します（フレンド清掃や荒野駅回収とは独立して実行され、在庫 0 ならスキップします）。',
+            },
             'BuyVolleyballBall': {
                 'name': 'ビーチバレーボールを購入',
                 'help': '試合前に海島交換所でビーチバレーボールを1個交換し、交換成功を確認してから報酬回数の横の＋で使います。',
@@ -83,6 +431,25 @@ GROUPS = {
     },
     'ResonanceTrade': {
         'zh-CN': {
+            '_info': {
+                'help': '自动扫描货舱、全城市声望与乘员共振，接入实时物价计算最优路线；若当前城市非最佳起点则自动 0 进货书接驳前往。行驶辅助默认强制开启自动进站、自动急行弹丸与自动护卫迎击。开启「启用三客厢客运」后，每日可在卸货后顺路执行两趟客运，重启时优先恢复未完客运行程。',
+            },
+            'Passenger': {
+                'name': '启用三客厢客运',
+                'help': '【准备条件】① 车上只保留自带基础客厢（0/64），车库备好两节以「标准客厢」开头的客厢；② 车尾两节待替换货厢须互相改名区分（含「货」「厢」，如尾部两节后加 1/2），且不可与车库名重复；③ 车库卡片需在一屏内完整显示并有 1 个空位卸下原车厢。【流程】每日两趟：第一趟频道广告，第二趟杂志广告加传单，顺带买盈利货；到站清空后换回原货厢。',
+            },
+            'PassengerReprint': {
+                'name': '客运传单不足时付费加印',
+                'help': '第二趟杂志+传单补座时，若仍有空座但传单库存不足 10 张，是否在每周 250 张额度内按 300 铁盟币/张付费加印；关闭后只用现有传单库存。',
+            },
+            'PassengerPreferCape': {
+                'name': '海岛有空位时客运优先走海角城',
+                'help': '「全局自动最优」单程且已启用「海岛物语」时，若海岛游客尚有空位，且改飞海角城的收益和效率均不低于原线 95%（不增耗疲劳），优先改道海角城载客过去以补充游客。',
+            },
+            'PassengerAllowEmpty': {
+                'name': '行情不佳时仍空车发客运',
+                'help': '开启后，即使市场未达行情门槛或物价暂不可用，当日未完成的客运班次仍按最远可达站（手动模式下取最近指定端）空车运行；关闭则仅在允许买货顺带时发客运。',
+            },
             'RestockReserveBooks': {
                 'name': '进货书保底数量',
                 'help': '进货书保底阈值（0 表示不设额外保底）。库存低于该数量，或用书后会低于该数量时不再使用进货书；'
@@ -102,6 +469,22 @@ GROUPS = {
             },
         },
         'zh-TW': {
+            'Passenger': {
+                'name': '啟用三客廂客運',
+                'help': '【準備條件】① 車上僅保留基礎客廂（0/64），車庫備妥兩節「標準客廂」；② 車尾兩節貨廂須改名區分（名含「貨」「廂」且不與車庫重複）；③ 車庫需可一屏顯示且有空位卸車廂。【流程】每日兩趟：首趟頻道廣告、次趟雜誌加傳單，依餘量順路跑商，到站後恢復原貨廂。',
+            },
+            'PassengerReprint': {
+                'name': '客運傳單不足時付費加印',
+                'help': '第二趟補座仍有空位且傳單不足 10 張時，在每週 250 張額度內按 300 鐵盟幣/張付費加印；關閉則僅用現有庫存。',
+            },
+            'PassengerPreferCape': {
+                'name': '海島有空位時客運優先走海角城',
+                'help': '「全局自動最優」單程且已啟用「海島物語」時，若海島仍有遊客空位且改走海角城收益/效率均不低於原線 95%（不增疲勞），優先改走海角城。',
+            },
+            'PassengerAllowEmpty': {
+                'name': '行情不佳時仍空車發客運',
+                'help': '開啟後，即使行情未達門檻或物價暫不可用，當日未跑完的客運班次仍按最遠可達站空車運行；關閉則僅在可買貨順帶時發客運。',
+            },
             'RestockReserveBooks': {
                 'name': '進貨書保底數量',
                 'help': '進貨書保底閾值（0 表示不設額外保底）。庫存低於該數量，或用書後會低於該數量時不再使用進貨書；'
@@ -121,6 +504,22 @@ GROUPS = {
             },
         },
         'en-US': {
+            'Passenger': {
+                'name': 'Enable 3-car passenger service',
+                'help': 'Prep: keep only the 64-seat base car aboard, two "标准客厢" cars in the single-screen garage, one free garage slot, and give the two tail freight cars distinct names containing 货 and 厢. Runs two daily legs (channel ad, then magazine ad + leaflets), carries cargo in remaining space, and restores original freight cars on arrival.',
+            },
+            'PassengerReprint': {
+                'name': 'Pay to reprint passenger leaflets when low',
+                'help': 'On leg 2, if empty seats remain and flyer stock drops below 10, pays 300 coins per flyer within the 250/week print quota; disable to only spend existing stock.',
+            },
+            'PassengerPreferCape': {
+                'name': 'Prefer Cape City when Island has space',
+                'help': 'In single-leg auto trading with Island Story enabled, switches passenger destination to Cape City when tourist space remains and profit/metric stays >=95% without extra fatigue.',
+            },
+            'PassengerAllowEmpty': {
+                'name': 'Dispatch empty passenger legs below market gate',
+                'help': 'When on, still runs remaining daily passenger legs empty to the farthest reachable city even when market prices fail or sleep below the threshold; when off, only carries passengers on open trade legs.',
+            },
             'RestockReserveBooks': {
                 'name': 'Restock book reserve threshold',
                 'help': 'Minimum restock books to keep in reserve (0 means no extra reserve floor). '
@@ -146,6 +545,22 @@ GROUPS = {
                 'name': '仕入書の温存下限',
                 'help': '仕入書の最低温存数（0 は追加温存なし）。在庫がこの数以下、または使用後に下回る場合は仕入書を使用しません。'
                         '0 の場合でもルート全体の必要数に足りない場合は使用をスキップします（例：残り3冊でルート全体が4冊必要な場合は不使用）。',
+            },
+            'Passenger': {
+                'name': '客車3両の旅客運行を有効化',
+                'help': '事前準備：基本客車（0/64）のみ残し、1画面表示の車庫に空き1枠と「标准客厢」2両を用意し、最後尾の貨車2両は別名（貨・廂を含む）にしてください。毎日2便（テレビ広告→雑誌広告＋チラシ）を運行し、空き貨物枠で交易したあと原編成に戻します。',
+            },
+            'PassengerReprint': {
+                'name': '旅客チラシ不足時に有料で追加印刷',
+                'help': '2便目のチラシ配布で空席が残り在庫が10枚未満のとき、週上限250枚の範囲で1枚300鉄盟幣払って追加印刷します。オフにすると手持ち分のみ使います。',
+            },
+            'PassengerPreferCape': {
+                'name': '島に空きがある時はケープシティを優先',
+                'help': '全体自動最適（片道）かつ島物語有効時、観光客枠に空きがあり、ケープシティ便の利益・効率が元経路の95%以上（疲労増なし）なら目的地を切り替えます。',
+            },
+            'PassengerAllowEmpty': {
+                'name': '相場不振時でも空荷で旅客運行を行う',
+                'help': 'オンにすると相場しきい値未満や価格取得不可でも当日の未完了便を最遠駅へ空荷運行します。オフにすると交易可能な便のみに同乗させます。',
             },
             'RecycleAtWilderness': {
                 'name': '荒野駅でついでに無料ゴミ回収',
@@ -239,15 +654,13 @@ CONFIG_TEXT = {'Task.ResonanceMail.name': ('瑣吶郵件領取', 'Resonance Mail
                                     'targets until stamina or targets run out, then claim weekly progress rewards.',
                                     '作戦端末から全域整備と構析勘探を開き、体力または指定目標が尽きるまで自動討伐し、週間報酬を受け取ります。'),
  'Task.ResonanceIsland.name': ('瑣吶海島物語', 'Resonance Island Story', 'レゾナンス 海島物語'),
- 'Task.ResonanceIsland.help': ('清理列車垃圾壓縮機後，前往經營活動「海島物語」執行海島宣傳、沙灘排球、今日收益收取及好友打怪與清掃。',
-                               'Handle train waste, then run island promotion, volleyball, income collection, and '
-                               "friends' combat and cleanup.",
-                               '列車のごみを処理し、海島物語で宣伝、ビーチバレー、収益受取、フレンドの討伐と清掃を行います。'),
+ 'Task.ResonanceIsland.help': ('處理列車垃圾，並在海島執行自家垃圾收取、宣傳、沙灘排球、今日收益收取及好友助戰/清掃；若啟用客運，宣傳會等當日兩趟客運跑完後再執行。',
+                               'Handle train waste, then collect own island garbage and run promotion, volleyball, income collection, and friends\' combat/cleanup; promotion waits until today\'s two passenger legs finish if Passenger is enabled.',
+                               '列車のごみを処理し、自分の島のごみ回収・宣伝・ビーチバレー・収益受取・フレンド支援を行います。旅客運行有効時は2便完了後に宣伝します。'),
  'Task.ResonanceTrade.name': ('瑣吶跑商', 'Resonance Trading', 'レゾナンス 交易'),
- 'Task.ResonanceTrade.help': ('自動讀取貨艙、城市聲望與乘員共振，結合實時物價規劃最優跑商與接駁路線，按疲勞恢復時間（6分鐘/點）調度。',
-                              'Read cargo capacity, city reputation and crew resonance. Plan trading and repositioning '
-                              'with live prices, then schedule around fatigue recovery at one point per six minutes.',
-                              '貨物容量、都市名声、乗員共鳴を読み取り、現在価格から交易と回送を計画します。疲労は6分につき1点回復する前提で再実行を調整します。'),
+ 'Task.ResonanceTrade.help': ('自動讀取貨艙、城市聲望與乘員共振，結合實時物價計算最優路線（必要時 0 進貨書接駁），支援聯動三客廂客運、荒原站免費收垃圾與海角城海島投資，按疲勞與收益動態調度。',
+                              'Read cargo capacity, city reputation, and crew resonance; plan optimal routes (0-book repositioning when needed), with optional 3-car passenger service, free Wasteland recycling, and Cape City island investment.',
+                              '貨物容量、名声、乗員共鳴と現在価格から最適経路を計画し（必要時は仕入本0で回送）、客車3両旅客・荒原駅無料回収・海角城投資と連携します。'),
  'ResonancePreparation._info.name': ('全域整備設置', 'Regional Preparation settings', '全域整備設定'),
  'ResonancePreparation._info.help': ('選擇構析勘探自動討伐的樹/浮標目標，可多選同時開啟。',
                                      'Select one or more tree or beacon targets to auto-battle.',
@@ -267,20 +680,17 @@ CONFIG_TEXT = {'Task.ResonanceMail.name': ('瑣吶郵件領取', 'Resonance Mail
  'ResonancePreparation.FightRed.name': ('打紅樹（亂序根須）', 'Red tree (乱序根須)', '赤の樹（乱序根須）'),
  'ResonancePreparation.FightRed.help': ('構析勘探設置中勾選「亂序根須」', 'Select 乱序根須 in exploration settings.', '構析勘探で乱序根須を選択します。'),
  'ResonanceIsland._info.name': ('海島物語設置', 'Island Story settings', '海島物語設定'),
- 'ResonanceIsland._info.help': ('設置海島日常執行項目及宣傳偏好。列車垃圾的車廂付費清理與好友垃圾清掃預設在本任務執行；若開啟跑商設置中的「荒原站順路免費回收垃圾」，則改由跑商每次順路荒原站時免費回收並順帶清掃海島好友垃圾，這里跳過車廂付費清理和好友清掃。',
-                                "Configure island activities and promotion. Paid train waste cleanup and friends' "
-                                'cleanup run here by default. Enable free Wasteland Station recycling in Trading to '
-                                'move both there.',
-                                '海島物語の日課と宣伝を設定します。既定では列車ごみの有料清掃とフレンド清掃をここで行います。交易で荒原駅の無料回収を有効にすると、両方をそちらで実行します。'),
+ 'ResonanceIsland._info.help': ('設置海島日常各子項目。① 開啟跑商「啟用三客廂客運」時，若當日兩趟未跑完，海島宣傳會自動推遲以免誤用傳單/廣告券。② 宣傳前嚴格核對遊客未滿與道具庫存。③ 開啟跑商「荒原站順路免費回收垃圾」時，此處跳過車廂付費清理與好友清掃，但「收取自家海島垃圾」仍按開關執行。',
+                                'Configure daily Island Story sub-tasks. Promotion automatically defers while same-day Passenger legs remain and checks tourist capacity and item stock strictly before spending. Enabling Wasteland recycling in Trading skips paid train cleanup and friend cleaning here, while Collect own island garbage runs per its own toggle.',
+                                '島物語の各日課を設定します。旅客運行有効時で当日2便が未完了の間は宣伝を延期し、実行前は観光客枠と在庫を厳密確認します。交易の荒野駅無料回収が有効な場合は有料清掃とフレンド清掃をスキップし、自家ごみ回収は単独設定に従います。'),
  'ResonanceIsland.PromotionType.name': ('海島宣傳項目', 'Island promotion', '島の宣伝企画'),
- 'ResonanceIsland.PromotionType.help': ('選擇「海島宣傳」中執行的宣傳卡，選「不宣傳」則跳過。',
-                                        'Choose a promotion card or skip promotion.',
-                                        '宣伝カードを選択します。宣伝しない設定も選べます。'),
+ 'ResonanceIsland.PromotionType.help': ('選擇「海島宣傳」中執行的宣傳卡，選「不宣傳」則跳過；若啟用客運會在當日兩趟完成後才宣傳。',
+                                        'Choose a promotion card or skip promotion; waits for today\'s passenger legs when Passenger is enabled.',
+                                        '宣伝カードを選択します（旅客運行有効時は当日2便完了後に実行）。'),
  'ResonanceIsland.PromotionMethod.name': ('宣傳消耗道具', 'Promotion item', '宣伝に使うアイテム'),
- 'ResonanceIsland.PromotionMethod.help': ('選擇使用傳單或廣告投放卷，預設按「最多」投放（多余數量會自動返還）。',
-                                          'Choose flyers or ad vouchers. The maximum is used by default and excess '
-                                          'items are refunded.',
-                                          'チラシまたは広告券を選びます。既定は最大投入で、余剰分は返却されます。'),
+ 'ResonanceIsland.PromotionMethod.help': ('選擇使用傳單或廣告投放券，預設按「最多」投放（溢出部分自動返還）；宣傳前先核對庫存與遊客空位。',
+                                          'Choose flyers or ad vouchers; defaults to MAX (surplus refunded) after verifying both tourist space and stock.',
+                                          'チラシまたは広告券を選びます。上限投入（余剰返却）前に観光客枠と在庫を確認します。'),
  'ResonanceIsland.PlayVolleyball.name': ('沙灘排球', 'Beach volleyball', 'ビーチバレー'),
  'ResonanceIsland.PlayVolleyball.help': ('自動選擇前兩名角色並鎖定進行沙灘排球比賽，領完每日比賽獎勵次數。',
                                          'Lock in the first two characters and play until daily match rewards are '
@@ -316,11 +726,9 @@ CONFIG_TEXT = {'Task.ResonanceMail.name': ('瑣吶郵件領取', 'Resonance Mail
                                      'Choose 4, 8, 12 or 20 hours.',
                                      '4・8・12・20時間から選択します。'),
  'ResonanceTrade._info.name': ('跑商設置', 'Trading settings', '交易設定'),
- 'ResonanceTrade._info.help': ('自動掃描貨艙、全城市聲望與乘員共振，接入實時物價計算最優路線；若當前城市非最佳起點則自動 0 進貨書接駁前往。行駛輔助預設強制開啟自動進站、自動急行彈丸與自動護衛迎擊。',
-                               'Use cargo, city reputation, crew resonance and live prices to plan routes. Reposition '
-                               'without restock books. Auto arrival, express bullets and escort interception are '
-                               'always enabled.',
-                               '貨物、都市名声、乗員共鳴、現在価格から経路を計画します。回送時は仕入れ本を使いません。自動入駅、急行弾丸、護衛迎撃は常に有効です。'),
+ 'ResonanceTrade._info.help': ('自動掃描貨艙、全城市聲望與乘員共振，接入實時物價計算最優路線；若當前城市非最佳起點則自動 0 進貨書接駁前往。行駛輔助預設強制開啟自動進站、自動急行彈丸與自動護衛迎擊。開啟客運後卸貨時順路跑兩趟客運，斷線重啟優先恢復客運。',
+                               'Use cargo, city reputation, crew resonance and live prices to plan routes (repositioning with 0 restock books). Auto arrival, express bullets, and escort interception stay on. Enabling Passenger runs two daily passenger legs and recovers active passenger checkpoints first.',
+                               '貨物、名声、乗員共鳴と現在価格から最適経路を計画し（回送時は仕入本0）、自動入駅・急行弾丸・護衛迎撃を常時有効化します。旅客運行有効時は1日2便を実行し、再開時は旅客現場を最優先で復旧します。'),
  'ResonanceTrade.RouteMode.name': ('路線模式', 'Route mode', '経路モード'),
  'ResonanceTrade.ManualCityA.name': ('手動城市 A', 'Manual city A', '手動都市A'),
  'ResonanceTrade.ManualCityA.help': ('僅路線模式為「手動雙城往返」時生效；不在 A/B 任意一城時將 0 進貨書接駁至更近的一端。',
@@ -408,6 +816,26 @@ CONFIG_TEXT = {'Task.ResonanceMail.name': ('瑣吶郵件領取', 'Resonance Mail
                                         'On the next run, refresh cargo capacity, all 12 city reputation values and '
                                         'crew resonance, update the cache, then clear this checkbox.',
                                         '次回に貨物容量、全12都市の名声、乗員共鳴を再取得してキャッシュを更新し、このチェックを解除します。')}
+
+
+CONFIG_TEXT.update({
+    'Task.ResonancePrison.name': ('瑣吶整頓中心', 'Resonance Reforming Center', 'レゾナンス 整頓センター'),
+    'Task.ResonancePrison.help': ('進入作戰終端整頓中心，按設置收取與調撥原料、交付週/日訂單、補齊工人並小批排產、發起采購與原料線及雲岫橋基地順路入住；車上有待售貨物或待恢復客運時自動避讓。',
+                                 'Open Reforming Center via Terminal to collect/transfer raw goods, deliver weekly/daily orders, staff workshops and start batches, procure/produce raw lines, and admit prisoners at Base; defers for trade/shop cargo or active passenger checkpoints.',
+                                 '作戦端末から整頓センターへ入り、資材の受取・倉庫間移動、週間/デイリー注文納品、編成・生産・調達、拠点での入所を処理します（貨物積載や旅客復旧時は回避）。'),
+    'ResonancePrison._info.name': ('整頓中心設置', 'Reforming Center settings', '整頓センター設定'),
+    'ResonancePrison._info.help': ('配置整頓中心各環節開關。車上仍有未結清跑商/掃貨貨物時自動跳過交單、調撥、排產與采購；存在待恢復客運時延後 15 分鐘再運行。',
+                                  'Configure Reforming Center sub-tasks. Automatically skips orders, transfers, production, and procurement while committed trade/shop cargo is aboard, or delays 15m when a passenger checkpoint is active.',
+                                  '整頓センターの各工程を設定します。交易・買付の貨物積載中は注文・倉庫移動・生産・調達をスキップし、旅客復旧中は15分延期します。'),
+    'ResonancePrison.Admit.name': ('雲岫橋基地順路辦理囚犯入住', 'Admit prisoners while docked at Base', '雲岫橋基地停車時に囚人を入所'),
+    'ResonancePrison.Admit.help': ('停靠雲岫橋基地時，依中心等級目標人數與 1 天內到期人數，從現有名單按特質優先級小批（單批最多 6 人）辦理入住。',
+                                   'While docked at 云岫桥基地, admits up to 6 prioritized prisoners per batch toward the level target and residents with <=1 day left.',
+                                   '雲岫橋基地に停車中、センターLvの目標人数と残り1日以内の在所者に応じて特質優先で最大6人ずつ入所させます。'),
+    'ResonancePrison.Graduate.name': ('啟用畢業配方', 'Use graduate recipes', '卒業レシピを使用'),
+    'ResonancePrison.Graduate.help': ('僅整頓中心達到 60 級時生效：跳過日常訂單，優先生產 60 級高收益畢業配方及所需原料鏈；未滿 60 級不會生效。',
+                                     'Active only at center level 60: skips daily orders and prioritizes high-yield level-60 graduate recipes and their raw supply lines.',
+                                     '整頓センターLv60到達時のみ有効：デイリー注文をスキップし、Lv60向け高収益レシピと原料ラインを優先します。'),
+})
 
 
 def main():

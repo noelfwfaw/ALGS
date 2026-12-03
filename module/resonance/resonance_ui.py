@@ -13,6 +13,7 @@ from module.resonance.assets import (
     LOGIN_UPDATE_CONFIRM, LOGIN_UPDATE_MODAL,
     MAP_ASSIST_PANEL, MAP_DRIVE_ASSIST, NETWORK_RECONNECT_CONFIRM, NETWORK_RECONNECT_MODAL,
     OP_NEXT, OP_PAUSE, OP_WIN, PRESTIGE_MODAL_CHECK, PRESTIGE_MODAL_CONFIRM,
+    PASSENGER_REPORT_LEAFLET, PASSENGER_REVENUE,
     SERVER_RETRY_CONFIRM, SERVER_RETRY_MODAL,
     PREP_REWARD_MODAL, SHOP_CANCEL, SHOP_MAX, SHOP_MODAL_PRICE, TAP_BLANK_EXIT, TRADE_BUY_REPORT,
     TRADE_ITEMS_MODAL, TRADE_RESTOCK_CANCEL, TRADE_RESTOCK_MODAL, TRADE_SELL_REPORT,
@@ -23,12 +24,20 @@ from module.resonance.page import (
     page_resonance_island_beach, page_resonance_island_exchange, page_resonance_island_friend,
     page_resonance_island_garbage, page_resonance_island_hub, page_resonance_island_promo,
     page_resonance_island_revenue,
+    page_resonance_prison, page_resonance_prison_admission, page_resonance_prison_daily,
+    page_resonance_prison_hub, page_resonance_prison_orders, page_resonance_prison_production,
+    page_resonance_prison_roster, page_resonance_prison_warehouse, page_resonance_prison_workshop,
+    page_resonance_prison_editor, page_resonance_prison_raw, page_resonance_prison_team,
+    page_resonance_prison_procure, page_resonance_prison_transfer, page_resonance_prison_weekly,
+    page_resonance_prison_weekly_amount,
     page_resonance_local_shop, page_resonance_mail,
     page_resonance_map_station, page_resonance_operation_detail, page_resonance_operation_team,
     page_resonance_operations, page_resonance_pass, page_resonance_prep, page_resonance_rest_area,
     page_resonance_rest_drink, page_resonance_shop, page_resonance_survey, page_resonance_terminal,
+    page_resonance_passenger_destination, page_resonance_passenger_hub, page_resonance_passenger_manage,
+    page_resonance_passenger_leaflet_quantity, page_resonance_passenger_offer, page_resonance_passenger_print_quantity,
     page_resonance_trade_buy, page_resonance_trade_hub, page_resonance_trade_invest, page_resonance_trade_sell,
-    page_resonance_train_maint, page_resonance_world_map,
+    page_resonance_train_formation, page_resonance_train_maint, page_resonance_world_map,
 )
 from module.ui.ui import UI
 
@@ -253,10 +262,19 @@ class ResonanceUI(UI):
         page_resonance_crew, page_resonance_mail, page_resonance_world_map, page_resonance_map_station,
         page_resonance_fatigue, page_resonance_bento, page_resonance_rest_area, page_resonance_rest_drink,
         page_resonance_trade_hub, page_resonance_trade_invest, page_resonance_trade_buy, page_resonance_trade_sell,
-        page_resonance_train_maint, page_resonance_garbage, page_resonance_island_hub,
+        page_resonance_train_formation, page_resonance_train_maint, page_resonance_garbage, page_resonance_island_hub,
+        page_resonance_passenger_leaflet_quantity, page_resonance_passenger_print_quantity,
+        page_resonance_passenger_destination, page_resonance_passenger_offer,
+        page_resonance_passenger_hub, page_resonance_passenger_manage,
         page_resonance_island_promo, page_resonance_island_exchange, page_resonance_island_beach,
         page_resonance_island_revenue,
         page_resonance_island_friend, page_resonance_island_garbage, page_resonance_activity,
+        page_resonance_prison_hub, page_resonance_prison, page_resonance_prison_orders,
+        page_resonance_prison_daily, page_resonance_prison_warehouse, page_resonance_prison_roster,
+        page_resonance_prison_admission, page_resonance_prison_workshop, page_resonance_prison_production,
+        page_resonance_prison_editor, page_resonance_prison_raw, page_resonance_prison_team,
+        page_resonance_prison_procure, page_resonance_prison_transfer,
+        page_resonance_prison_weekly, page_resonance_prison_weekly_amount,
         # City shares MAIN_CHECK's top-right icon, so page_resonance_city must precede page_main.
         page_resonance_city, page_main,
     )
@@ -428,6 +446,11 @@ class ResonanceUI(UI):
     )
 
     def handle_reward_popup(self):
+        if self.appear_then_click(PASSENGER_REVENUE, offset=(5, 5), interval=2):
+            logger.info('雷索纳斯客运已到站结算')
+            return True
+        if self.appear_then_click(PASSENGER_REPORT_LEAFLET, offset=(5, 5), interval=2):
+            return True
         if self.appear_then_click(LOGIN_REWARD, offset=(5, 5), interval=2):
             return True
         if self.appear(LOGIN_REWARD, offset=(30, 140), similarity=0.78, interval=2):

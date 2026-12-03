@@ -750,10 +750,41 @@ ResonanceIsland:
     option: [ flyer, ad_ticket ]
   PlayVolleyball: true
   BuyVolleyballBall: false
+  CollectOwnGarbage: true
   CollectIncome: true
   FriendFight: true
   FriendArrest: false
   FriendClean: true
+
+ResonancePrison:
+  WeeklyOrder: true
+  DailyOrder: true
+  DeleteBadDailyOrder: true
+  Procure: true
+  TransferStorage: true
+  AutoStaff: true
+  RearrangeWorkshop: true
+  LeaderRole:
+    type: select
+    value: auto
+    option: [ auto, foreman, quality, safety, hr, none ]
+  BatchDuration:
+    type: select
+    value: auto
+    option: [ auto, short, medium, long ]
+  StartRaw: true
+  RawBackupStaff: true
+  RawDeposit:
+    type: select
+    value: none
+    option: [ none, needed, max ]
+  TransportPrisoners: true
+  TransportSell:
+    type: select
+    value: none
+    option: [ none, cape, lanxin, auto ]
+  Admit: false
+  Graduate: false
 
 ResonanceBookMaze:
   UseClarityItem:
@@ -796,6 +827,10 @@ ResonanceLocalShop:
     value: false
 
 ResonanceTrade:
+  Passenger: false
+  PassengerReprint: true
+  PassengerPreferCape: true
+  PassengerAllowEmpty: true
   RouteMode:
     type: select
     value: auto

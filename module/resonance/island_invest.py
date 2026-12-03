@@ -115,8 +115,8 @@ def read_invest_cards(image):
     for index, (cx1, cx2) in enumerate(CARD_X_RANGES):
         cost_raw = INVEST_CN_OCR.ocr([_upscale_2x(image[460:492, cx1:cx2])], direct_ocr=True)
         cost_text = cost_raw[0] if isinstance(cost_raw, list) and cost_raw else str(cost_raw or '')
-        cost_digits = re.findall(r'\d+', cost_text)
-        cost = int(cost_digits[0]) if cost_digits else None
+        cost_digits = re.findall(r'\d+(?:[,，]\d{3})*', re.sub(r'\s+', '', cost_text))
+        cost = int(re.sub(r'[,，]', '', cost_digits[0])) if len(cost_digits) == 1 else None
 
         roi = image[495:580, cx1:cx2]
         spans = split_card_reward_lines(roi)
@@ -139,29 +139,28 @@ def read_invest_cards(image):
     return cards
 
 
-def choose_best_invest_card(cards, stats, gold=None):
+def choose_best_invest_card(cards, stats, gold):
     """Choose best affordable card with uncapped gain matching `分成 > 票价 > 税率`."""
-    cur_share = stats.get('share') if stats else None
-    cur_ticket = stats.get('ticket') if stats else None
-    cur_tax = stats.get('tax') if stats else None
+    if gold is None or not stats or any(stats.get(key) is None for key in ('share', 'ticket', 'tax')):
+        return None
 
-    share_rem = SHARE_MAX if cur_share is None else max(0.0, SHARE_MAX - cur_share)
-    ticket_rem = TICKET_MAX if cur_ticket is None else max(0.0, TICKET_MAX - cur_ticket)
+    share_rem = max(0.0, SHARE_MAX - stats['share'])
+    ticket_rem = max(0.0, TICKET_MAX - stats['ticket'])
     # `纳税减少比率` moves from e.g. `-5%` toward `0%`.
-    tax_rem = 100.0 if cur_tax is None else max(0.0, TAX_MAX - cur_tax)
+    tax_rem = max(0.0, TAX_MAX - stats['tax'])
 
     best_card = None
     best_key = None
     for card in cards:
         cost = card.get('cost')
-        if gold is not None and cost is not None and cost > gold:
+        if cost is None or not 0 < cost <= gold:
             continue
         eff_share = min(card.get('share', 0.0), share_rem)
         eff_ticket = min(card.get('ticket', 0.0), ticket_rem)
         eff_tax = min(card.get('tax', 0.0), tax_rem)
         if eff_share <= 0 and eff_ticket <= 0 and eff_tax <= 0:
             continue
-        score = (eff_share, eff_ticket, eff_tax, -(cost if cost is not None else 0), -card.get('index', 0))
+        score = (eff_share, eff_ticket, eff_tax, -cost, -card.get('index', 0))
         if best_key is None or score > best_key:
             best_key = score
             best_card = card
@@ -187,8 +186,8 @@ def run_island_invest(ui):
         return False
 
     remaining = read_invest_remaining(ui.device.image)
-    if remaining is not None and remaining <= 0:
-        logger.info('海岛剩余投资次数为 0，跳过海岛投资')
+    if not remaining:
+        logger.info('海岛剩余投资次数为 0 或无法确认，跳过海岛投资')
         ui.ui_goto_main()
         return False
 
@@ -206,10 +205,9 @@ def run_island_invest(ui):
         best['index'] + 1, best['cost'], best['share'], best['ticket'], best['tax'],
     )
     invested = False
-    clicked = False
-    click_timer = Timer(2.0)
     card_btn = _box_button(CARD_BUTTON_BOXES[best['index']], f"ISLAND_INVEST_CARD_{best['index']}")
-    for _ in ui.loop(timeout=15):
+    ui.device.click(card_btn)
+    for _ in ui.loop(skip_first=False, timeout=15):
         if ui.appear(assets.ISLAND_INVEST_SUCCESS, offset=OFFSET):
             invested = True
             ui.appear_then_click(assets.ISLAND_INVEST_SUCCESS, offset=OFFSET, interval=1.5)
@@ -217,14 +215,10 @@ def run_island_invest(ui):
         if ui.appear(assets.ISLAND_INVEST_TAB_CHECK, offset=OFFSET):
             if invested:
                 break
-            if clicked and read_invest_remaining(ui.device.image) == 0:
+            current = read_invest_remaining(ui.device.image)
+            if current is not None and current < remaining:
                 invested = True
                 break
-            if click_timer.reached():
-                ui.device.click(card_btn)
-                clicked = True
-                click_timer.reset()
-            continue
 
     logger.info('海岛投资完成' if invested else '海岛投资结果未确认，继续后续跑商')
     ui.ui_goto_main()

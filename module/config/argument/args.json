@@ -5330,6 +5330,10 @@
         "type": "checkbox",
         "value": false
       },
+      "CollectOwnGarbage": {
+        "type": "checkbox",
+        "value": true
+      },
       "CollectIncome": {
         "type": "checkbox",
         "value": true
@@ -5345,6 +5349,142 @@
       "FriendClean": {
         "type": "checkbox",
         "value": true
+      }
+    },
+    "Storage": {
+      "Storage": {
+        "type": "storage",
+        "value": {},
+        "valuetype": "ignore",
+        "display": "disabled"
+      }
+    }
+  },
+  "ResonancePrison": {
+    "Scheduler": {
+      "Enable": {
+        "type": "checkbox",
+        "value": false,
+        "option": [
+          true,
+          false
+        ]
+      },
+      "NextRun": {
+        "type": "datetime",
+        "value": "2020-01-01 00:00:00",
+        "validate": "datetime"
+      },
+      "Command": {
+        "type": "input",
+        "value": "ResonancePrison",
+        "display": "hide"
+      },
+      "SuccessInterval": {
+        "type": "input",
+        "value": 0,
+        "display": "hide"
+      },
+      "FailureInterval": {
+        "type": "input",
+        "value": 120,
+        "display": "hide"
+      },
+      "ServerUpdate": {
+        "type": "input",
+        "value": "05:00, 18:00",
+        "display": "hide"
+      }
+    },
+    "ResonancePrison": {
+      "WeeklyOrder": {
+        "type": "checkbox",
+        "value": true
+      },
+      "DailyOrder": {
+        "type": "checkbox",
+        "value": true
+      },
+      "DeleteBadDailyOrder": {
+        "type": "checkbox",
+        "value": true
+      },
+      "Procure": {
+        "type": "checkbox",
+        "value": true
+      },
+      "TransferStorage": {
+        "type": "checkbox",
+        "value": true
+      },
+      "AutoStaff": {
+        "type": "checkbox",
+        "value": true
+      },
+      "RearrangeWorkshop": {
+        "type": "checkbox",
+        "value": true
+      },
+      "LeaderRole": {
+        "type": "select",
+        "value": "auto",
+        "option": [
+          "auto",
+          "foreman",
+          "quality",
+          "safety",
+          "hr",
+          "none"
+        ]
+      },
+      "BatchDuration": {
+        "type": "select",
+        "value": "auto",
+        "option": [
+          "auto",
+          "short",
+          "medium",
+          "long"
+        ]
+      },
+      "StartRaw": {
+        "type": "checkbox",
+        "value": true
+      },
+      "RawBackupStaff": {
+        "type": "checkbox",
+        "value": true
+      },
+      "RawDeposit": {
+        "type": "select",
+        "value": "none",
+        "option": [
+          "none",
+          "needed",
+          "max"
+        ]
+      },
+      "TransportPrisoners": {
+        "type": "checkbox",
+        "value": true
+      },
+      "TransportSell": {
+        "type": "select",
+        "value": "none",
+        "option": [
+          "none",
+          "cape",
+          "lanxin",
+          "auto"
+        ]
+      },
+      "Admit": {
+        "type": "checkbox",
+        "value": false
+      },
+      "Graduate": {
+        "type": "checkbox",
+        "value": false
       }
     },
     "Storage": {
@@ -5655,6 +5795,22 @@
       }
     },
     "ResonanceTrade": {
+      "Passenger": {
+        "type": "checkbox",
+        "value": false
+      },
+      "PassengerReprint": {
+        "type": "checkbox",
+        "value": true
+      },
+      "PassengerPreferCape": {
+        "type": "checkbox",
+        "value": true
+      },
+      "PassengerAllowEmpty": {
+        "type": "checkbox",
+        "value": true
+      },
       "RouteMode": {
         "type": "select",
         "value": "auto",

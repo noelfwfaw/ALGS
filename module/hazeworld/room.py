@@ -1,5 +1,7 @@
 from datetime import datetime, timedelta
 
+from module.base.button import Button
+from module.base.timer import Timer
 from module.config.deep import deep_get
 from module.hazeworld.assets import BACK_ARROW, ROOM_BTN_COLLECT_ALL
 from module.hazeworld.hazeworld_ui import (HazeworldUI, page_expedition,
@@ -7,6 +9,7 @@ from module.hazeworld.hazeworld_ui import (HazeworldUI, page_expedition,
 from module.hazeworld.room_data import EXPEDITION_HOURS, EXPEDITION_TASKS
 from module.hazeworld.room_expedition import RoomExpedition
 from module.logger import logger
+from module.ocr.ocr import DigitCounter
 
 # Come back a little after the expedition should be over, the finish time is
 # rounded up to the second on the server.
@@ -15,6 +18,22 @@ EXPEDITION_MARGIN = 5
 # Small buffer before a pull is worth it: a task that runs anyway within the
 # next few minutes is not dragged to now for the sake of it.
 PULL_MARGIN = 5
+
+# Stamina bar of the room page, `27/261`. The game moves the bar with the top
+# bar of each page (on the core page it sits further right), so it has its own
+# crop rather than sharing the one of `HazeworldCore`. The number is drawn from
+# a fixed left edge and grows to the right, so the crop has room for three
+# digits: at 66 px wide it cut the last digit of `219/261` and read `80/261`.
+ROOM_STAMINA = DigitCounter(  # alas-lint: allow - a disabled-state variant of a generated asset
+    Button(area=(886, 20, 962, 50), color=(), button=(886, 20, 962, 50),
+           name='ROOM_STAMINA'),
+    letter=(240, 240, 240),
+    threshold=128,
+)
+
+# The collect is a server round trip and the bar repaints a moment later, so
+# the number is waited for instead of read on the frame the button returns on.
+COLLECT_STAMINA_TIMEOUT = 5
 
 
 class HazeworldRoom(RoomExpedition, HazeworldUI):
@@ -37,7 +56,19 @@ class HazeworldRoom(RoomExpedition, HazeworldUI):
         self.wait_until_settled(ROOM_BTN_COLLECT_ALL, timeout=5)
 
         if self.config.HazeworldRoom_CollectAll:
-            self.room_collect_all()
+            # The stamina has to be read after the collect: the bar is still at
+            # its old value on the frame the button returns on, and the number
+            # the core pull decides on is the one with the collect included.
+            stamina = self.room_collect_all()
+        else:
+            # Read while the room HUD is still on screen: the top bar moves per
+            # page, so it has to be read before leaving the room.
+            stamina = self.room_stamina()
+
+        if stamina is None:
+            logger.warning('Cannot read the stamina of the command room')
+        else:
+            logger.info(f'Stamina {stamina}')
 
         delay = None
         if self.config.HazeworldRoom_Expedition:
@@ -48,6 +79,7 @@ class HazeworldRoom(RoomExpedition, HazeworldUI):
 
         self.ui_goto_main()
         self.room_pull_claim_tasks()
+        self.room_pull_core(stamina)
 
         if delay is not None:
             # An expedition is not a daily task: it comes back after the number
@@ -95,9 +127,85 @@ class HazeworldRoom(RoomExpedition, HazeworldUI):
                 continue
             self.config.task_delay(target=now, task=task)
 
+    def room_stamina(self):
+        """
+        Read the stamina bar of the room page.
+
+        Returns:
+            int or None: Stamina left, None when the number cannot be read.
+        """
+        left, _, total = ROOM_STAMINA.ocr(self.device.image)
+        if total <= 0:
+            # `DigitCounter` returns zeros when it cannot make out the pair.
+            return None
+        return left
+
+    def room_collect_stamina(self, before):
+        """
+        Wait for the stamina the collect added, then return it.
+
+        The collect is a server round trip: the frame the click returns on still
+        shows the old number, and reading it once records the stamina from
+        before the collect - which is the number the core pull is about. The
+        "获得资源" popup arrives about a second later and covers the bar, so a
+        frame that cannot be read is waited through, not taken as the answer.
+
+        Args:
+            before (int or None): Stamina read before the collect.
+
+        Returns:
+            int or None: Stamina left, None when it cannot be read.
+        """
+        timeout = Timer(COLLECT_STAMINA_TIMEOUT).start()
+        left = before
+        while 1:
+            self.device.screenshot()
+            if self.handle_reward():
+                # The popup dims the bar or sits over it; read the next frame.
+                continue
+            read = self.room_stamina()
+            if read is not None:
+                left = read
+                if before is None or left != before:
+                    return left
+            if timeout.reached():
+                # Nothing was collected, the bar keeps the number it had.
+                logger.info(f'Stamina is {left} after the collect')
+                return left
+
+    def room_pull_core(self, stamina):
+        """
+        Pull the core sweep forward to now, so it spends what the room granted.
+
+        The room pays stamina twice a day on top of the regeneration, and the
+        core task schedules itself half a day out: without the pull, stamina
+        the room added would sit unused until the next scheduled run.
+
+        Args:
+            stamina (int or None): Stamina read on the room page. A reading
+                that failed or an empty bar means there is nothing to spend,
+                and the core task keeps its schedule.
+
+        Pages:
+            in: page_main
+            out: page_main
+        """
+        if stamina is None or stamina <= 0:
+            logger.info(f'Stamina is {stamina}, the core pull is skipped')
+            return
+        if not deep_get(self.config.data, 'HazeworldCore.Scheduler.Enable', default=False):
+            logger.info('HazeworldCore is disabled, the pull skips it')
+            return
+        now = datetime.now()
+        next_run = deep_get(self.config.data, 'HazeworldCore.Scheduler.NextRun')
+        if next_run is None or next_run < now + timedelta(minutes=PULL_MARGIN):
+            logger.info(f'HazeworldCore runs anyway at {next_run}, the pull skips it')
+            return
+        self.config.task_delay(target=now, task='HazeworldCore')
+
     def room_collect_all(self, skip_first_screenshot=True):
         """
-        Press "collect all" once, then clear the popup it may raise.
+        Press "collect all", clear the popup it may raise, then read the stamina.
 
         The button keeps its appearance after being pressed, so it cannot be
         used as an exit condition and is pressed once per run.
@@ -105,6 +213,9 @@ class HazeworldRoom(RoomExpedition, HazeworldUI):
         Pages:
             in: page_room
             out: page_room
+
+        Returns:
+            int or None: Stamina left after the collect, None when unreadable.
         """
         logger.hr('Collect all', level=2)
         if skip_first_screenshot:
@@ -115,6 +226,7 @@ class HazeworldRoom(RoomExpedition, HazeworldUI):
         self.ui_wait_loading()
         self.device.screenshot()
 
+        before = self.room_stamina()
         if self.appear(ROOM_BTN_COLLECT_ALL, offset=(20, 20)):
             logger.info('Collect all')
             self.device.click(ROOM_BTN_COLLECT_ALL)
@@ -124,6 +236,8 @@ class HazeworldRoom(RoomExpedition, HazeworldUI):
             if self.handle_reward():
                 continue
             break
+
+        return self.room_collect_stamina(before)
 
     def room_expedition(self):
         """

@@ -12,7 +12,7 @@ from module.config.server import set_server
 
 set_server('chaoszero')
 
-from module.chaoszero.rogue import BATTLE_SETTINGS, BATTLE_SETTING_TRIES, ChaoszeroRogue
+from module.chaoszero.rogue.task import BATTLE_SETTINGS, BATTLE_SETTING_TRIES, ChaoszeroRogue
 from module.exception import TaskFailed
 
 

@@ -1,7 +1,8 @@
 from module.base.utils import get_color
 from module.config.deep import deep_get
+from module.exception import GameStuckError
 from module.hazeworld.assets import (CORE_RAID_POPUP, CORE_RAID_POPUP_CANCEL,
-                                     LOADING_TEXT, REWARD_POPUP, SUPPORT_REWARD)
+                                     E_1_1, LOADING_TEXT, REWARD_POPUP, SUPPORT_REWARD)
 from module.hazeworld.boot import Boot, match_loading
 from module.hazeworld.claim import Claim
 from module.logger import logger
@@ -18,6 +19,9 @@ from module.hazeworld.page import *  # noqa: F401,F403 - re-exported for the tas
 # against other screens), which is why it is matched rather than OCR'd: the
 # built-in OCR models read this font as 「L2ABIN」 / 「CLADINK」.
 LOADING_REGION = (500, 640, 780, 715)
+
+# Between passes the lobby sidebar moves up one 87px row.
+SIDEBAR_OFFSET = (-8, -95, 8, 8)
 
 
 class HazeworldUI(Claim, Boot, UI):
@@ -38,6 +42,31 @@ class HazeworldUI(Claim, Boot, UI):
              page_mall, page_expedition, page_room, page_exercise,
              page_profile, page_support, page_battle_resource, page_battle,
              page_core)
+
+    def open_sidebar_page(self, destination):
+        """Open a lobby sidebar panel. False means the pass slot shows Activities."""
+        current = self.ui_get_current_page(skip_first_screenshot=False)
+        if current not in (page_main, destination):
+            self.ui_goto(page_main)
+
+        button = page_main.links[destination]
+        offset = (8, 8) if destination is page_pass else SIDEBAR_OFFSET
+        self.interval_clear(button)
+        for _ in self.loop(timeout=20):
+            if not self.ui_wait_loading():
+                raise GameStuckError('Lobby sidebar did not finish loading')
+            if self.ui_additional():
+                continue
+            if self.ui_page_appear(destination):
+                self.ui_current = destination
+                return True
+            if self.ui_page_appear(page_main):
+                if destination is page_pass and self.appear(E_1_1, offset=(-8, -95, 8, -79)):
+                    logger.info('Activities occupies the battle pass slot, skip this claim')
+                    return False
+                self.appear_then_click(button, offset=offset, interval=3)
+
+        raise GameStuckError(f'Could not open lobby sidebar page {destination}')
 
     def ui_loading_appear(self):
         """

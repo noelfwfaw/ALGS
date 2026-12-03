@@ -51,10 +51,13 @@ jobs:
           # Separate processes keep game asset namespaces and GUI shims isolated.
           $modules = @(
             'audit_regressions', 'app_start_retry', 'device_adb_health', 'emulator_power',
-            'emulator_queue', 'git_over_cdn', 'make_full_package', 'promilia_activity',
+              'emulator_queue', 'git_over_cdn', 'hazeworld_core', 'hazeworld_exercise', 'hazeworld_room', 'hazeworld_sidebar', 'make_full_package', 'promilia_activity',
             'promilia_activity_scheduling', 'promilia_login', 'promilia_update',
-            'resonance_map', 'resonance_trade', 'rogue_event_data', 'rogue_route_path',
-            'rogue_spark_ui', 'scheduler_emulator_idle', 'ui_page_isolation', 'updater', 'webui_lang'
+            'resonance_caravan', 'resonance_local_shop', 'resonance_map', 'resonance_prison', 'resonance_trade',
+            'rogue_event_data', 'rogue_events.EventPicksFileTest', 'rogue_route_path',
+            'rogue_remove.ShopFrameTest', 'rogue_route.TestRogueEntry', 'rogue_season.SeasonEntryTest', 'rogue_spark_ui',
+            'scheduler_emulator_idle', 'starsavior_crash', 'starsavior_recruitment', 'starsavior_reset_notice', 'starsavior_resume_skip',
+            'ui_page_isolation', 'updater', 'webui_lang'
           )
           foreach ($module in $modules) {
             & ./toolkit/python.exe -B -m unittest "dev_tools.test_$module"

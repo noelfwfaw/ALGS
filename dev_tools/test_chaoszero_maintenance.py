@@ -117,7 +117,7 @@ class ChaoszeroMaintenanceTest(unittest.TestCase):
 
     def test_announce_popup_closed_inside_ark_enter(self):
         pop_path = Path(
-            r'C:\Users\14494\.gemini\antigravity\brain\13f03cda-c1d1-419a-8ba6-f6233f3d96d8\.user_uploaded\media_1795574931849_dba17aeb.jpg'
+            'screenshots/chaoszero/replays/media_1795574931849_dba17aeb.jpg'
         )
         if pop_path.exists():
             bgr = cv2.imdecode(np.fromfile(str(pop_path), dtype=np.uint8), cv2.IMREAD_COLOR)

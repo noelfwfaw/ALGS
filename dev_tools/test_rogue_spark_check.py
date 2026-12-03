@@ -13,8 +13,8 @@ from module.config.server import set_server
 
 set_server('chaoszero')
 
-from module.chaoszero import rogue
-from module.webui.app import ROGUE_SECTIONS
+from module.chaoszero.rogue import task as rogue, entry as rogue_entry
+from module.webui.rogue_settings import ROGUE_SECTIONS
 
 
 class SparkCheckTest(unittest.TestCase):
@@ -351,9 +351,9 @@ class SparkCheckTest(unittest.TestCase):
         task.tap_point = Mock(side_effect=tap)
         timer = Mock()
         timer.reached.return_value = True
-        with patch.object(rogue, 'Timer', return_value=timer):
+        with patch.object(rogue_entry, 'Timer', return_value=timer):
             self.assertTrue(task.rogue_enter())
-        task.tap_point.assert_called_once_with(*rogue.TEAM_ENTER_POINT, name='ROGUE_TEAM_ENTER')
+        task.tap_point.assert_called_once_with(*rogue_entry.TEAM_ENTER_POINT, name='ROGUE_TEAM_ENTER')
         self.assertEqual(stage, 'fate')
 
 

@@ -3,7 +3,7 @@
 
 Reads all offline Chaos Zero game databases (`rogue_cards.json.gz`,
 `rogue_relics.json.gz`, `rogue_events.json.gz`) and UI strings in
-`module/chaoszero/*.py` to produce:
+`module/chaoszero/**/*.py` to produce:
   - `dev_tools/ocr_train/work/vocab.txt`: closed Chaos Zero character set
   - `dev_tools/ocr_train/work/corpus.txt`: weighted single-line training strings
   - `dev_tools/ocr_train/work/backgrounds/`: real game background/card-art patches
@@ -24,9 +24,9 @@ import numpy as np
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 WORK = os.path.join(os.path.dirname(__file__), 'work')
 
-CARDS_FILE = os.path.join(ROOT, 'module', 'chaoszero', 'rogue_cards.json.gz')
-RELICS_FILE = os.path.join(ROOT, 'module', 'chaoszero', 'rogue_relics.json.gz')
-EVENTS_FILE = os.path.join(ROOT, 'module', 'chaoszero', 'rogue_events.json.gz')
+CARDS_FILE = os.path.join(ROOT, 'module', 'chaoszero', 'rogue', 'data', 'rogue_cards.json.gz')
+RELICS_FILE = os.path.join(ROOT, 'module', 'chaoszero', 'rogue', 'data', 'rogue_relics.json.gz')
+EVENTS_FILE = os.path.join(ROOT, 'module', 'chaoszero', 'rogue', 'data', 'rogue_events.json.gz')
 
 BASE_ASCII = (
     '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
@@ -187,11 +187,11 @@ def collect_corpus():
         for b in (1, 4, 5, 10, 15, 170, 240):
             weighted_lines.append((f'{a}/{b}', 1))
 
-    # 5. Character set = union of all corpus chars + module/chaoszero/*.py CJK + BASE_ASCII
+    # 5. Character set = union of all corpus chars + module/chaoszero/**/*.py CJK + BASE_ASCII
     chars = set(BASE_ASCII)
     for line, _ in weighted_lines:
         chars.update(line)
-    for py_path in glob.glob(os.path.join(ROOT, 'module', 'chaoszero', '*.py')):
+    for py_path in glob.glob(os.path.join(ROOT, 'module', 'chaoszero', '**', '*.py'), recursive=True):
         text = open(py_path, encoding='utf-8').read()
         for block in re.findall(r'[\u4e00-\u9fff]+', text):
             chars.update(block)

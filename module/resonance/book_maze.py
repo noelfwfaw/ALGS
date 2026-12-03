@@ -28,6 +28,7 @@ CLEAR_RECORD_BOX = (80, 320, 160, 400)
 CARD_3_FIRST_BOX = (160, 260, 320, 460)
 CARD_10_FIRST_BOX = (90, 240, 210, 400)
 LANTERN_FIRST_BOX = (490, 300, 590, 430)
+DISCARD_BOX = (960, 480, 1140, 690)
 FALLBACK_NODE_BOX = (600, 220, 680, 300)
 
 ENEMY_CLARITY_OCR = Ocr([], lang='cnocr', threshold=128, alphabet='0123456789/', name='Book maze clarity')
@@ -189,8 +190,10 @@ class ResonanceBookMaze(ResonanceUI):
                     assets.BOOK_MAZE_LANTERN_COPY,
                     assets.BOOK_MAZE_UPGRADE_CHECK,
                     assets.BOOK_MAZE_SHOP_CHECK,
+                    assets.BOOK_MAZE_SHOP_CANCEL,
                     assets.BOOK_MAZE_GATE_UNLOCK,
                     assets.BOOK_MAZE_NEW_LANTERN,
+                    assets.BOOK_MAZE_LANTERN_POPUP,
                     assets.BOOK_MAZE_CLEAR_RECORD,
                     assets.BOOK_MAZE_LEAVE_CONFIRM,
                     assets.BOOK_MAZE_NO_AP,
@@ -337,10 +340,17 @@ class ResonanceBookMaze(ResonanceUI):
             return 'handled'
         if (
             self.handle_reward_popup()
-            or self.appear(assets.BOOK_MAZE_NEW_LANTERN, offset=OFFSET)
             or self.appear(assets.BOOK_MAZE_TAP_EXIT, offset=(15, 30))
         ):
             self._step_click('popup_exit', _box_button(BLANK_TAP_BOX, 'BOOK_MAZE_BLANK_TAP'), 1.5, tracker)
+            return 'handled'
+        if (
+            self.appear(assets.BOOK_MAZE_NEW_LANTERN, offset=OFFSET)
+            or self.appear(assets.BOOK_MAZE_LANTERN_POPUP, offset=OFFSET)
+        ):
+            # `获得新印章` asks to replace a lantern or drop the new one. The trash
+            # card is the last slot: one click selects it, the next confirms.
+            self._step_click('lantern_discard', _box_button(DISCARD_BOX, 'BOOK_MAZE_LANTERN_DISCARD'), 1.5, tracker)
             return 'handled'
         if self.appear(assets.BOOK_MAZE_START_DOORS, offset=OFFSET):
             self._step_click('start_doors', assets.BOOK_MAZE_START_DOORS, 1.5, tracker)
@@ -371,6 +381,12 @@ class ResonanceBookMaze(ResonanceUI):
                     tracker['upgrade_attempts'] += 1
             elif self.appear(assets.BOOK_MAZE_BACK, offset=OFFSET):
                 self._step_click('upgrade_back', assets.BOOK_MAZE_BACK, 2.0, tracker)
+            return 'handled'
+        if self.appear(assets.BOOK_MAZE_SHOP_CANCEL, offset=OFFSET):
+            # A shop card click opens `是否消耗…购买`; cancel it so the run keeps
+            # its currency and the dimmed shop page underneath becomes readable.
+            logger.info('书林迷津商店购买确认，取消购买')
+            self._step_click('shop_cancel', assets.BOOK_MAZE_SHOP_CANCEL, 2.0, tracker)
             return 'handled'
         if self.appear(assets.BOOK_MAZE_SHOP_CHECK, offset=OFFSET):
             if self.appear(assets.BOOK_MAZE_BACK, offset=OFFSET):

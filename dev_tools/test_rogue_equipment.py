@@ -13,8 +13,8 @@ from module.config.server import set_server
 set_server('chaoszero')
 
 from dev_tools.gen_chaoszero_rogue_relics import records
-from module.chaoszero.rogue import ChaoszeroRogue, REST_WAIT
-from module.chaoszero.rogue_equipment import DETAIL_TITLE, Equipment, RelicLibrary
+from module.chaoszero.rogue.task import ChaoszeroRogue, REST_WAIT
+from module.chaoszero.rogue.equipment import DETAIL_TITLE, Equipment, RelicLibrary
 from module.chaoszero.assets import ROGUE_EQUIP_ASSAULT_BOOTS, ROGUE_REST_SHOP
 from module.exception import TaskFailed
 
@@ -781,9 +781,9 @@ class EquipmentTest(unittest.TestCase):
     def test_free_count_parser_rejects_invalid_or_partial_numbers(self):
         _, equipment = make_task('store')
         for text in ('', '4/3', '3/0', '123', '2junk'):
-            with patch('module.chaoszero.rogue_equipment.SHOP_FREE_REFRESH_COUNT.ocr', return_value=text):
+            with patch('module.chaoszero.rogue.equipment.SHOP_FREE_REFRESH_COUNT.ocr', return_value=text):
                 self.assertIsNone(equipment.shop_free_refresh_count(), text)
-        with patch('module.chaoszero.rogue_equipment.SHOP_FREE_REFRESH_COUNT.ocr', return_value='0'):
+        with patch('module.chaoszero.rogue.equipment.SHOP_FREE_REFRESH_COUNT.ocr', return_value='0'):
             self.assertEqual(equipment.shop_free_refresh_count(), 0)
 
     def test_no_refresh_when_free_is_not_visible_or_quota_is_zero(self):
@@ -810,7 +810,7 @@ class EquipmentTest(unittest.TestCase):
         task, equipment = make_task('store', '調節時間器 = 米卡')
         equipment.shop_context = (task.core_started, task.route_step)
         equipment.shop_seen = {0, 1}
-        with patch('module.chaoszero.rogue_equipment.SHOP_FREE_REFRESH_COUNT.ocr', return_value='0'):
+        with patch('module.chaoszero.rogue.equipment.SHOP_FREE_REFRESH_COUNT.ocr', return_value='0'):
             self.assertFalse(equipment.handle_shop(Mock()))
         task.tap_point.assert_not_called()
 
@@ -819,7 +819,7 @@ class EquipmentTest(unittest.TestCase):
             task, equipment = make_task('store', '調節時間器 = 米卡')
             equipment.shop_context = (task.core_started, task.route_step)
             equipment.shop_seen = {0, 1}
-            with patch('module.chaoszero.rogue_equipment.SHOP_FREE_REFRESH_COUNT.ocr', return_value=text):
+            with patch('module.chaoszero.rogue.equipment.SHOP_FREE_REFRESH_COUNT.ocr', return_value=text):
                 with self.assertRaises(TaskFailed):
                     equipment.handle_shop(Mock())
             task.tap_point.assert_not_called()

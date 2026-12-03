@@ -286,7 +286,7 @@ class TestResonancePreparation(unittest.TestCase):
             read_clarity_insufficient, TREE_ROWS,
         )
 
-        base = 'C:/Users/14494/Documents/MuMu共享文件夹/Screenshots/'
+        base = 'screenshots/resonance/replays/'
         files = {
             'main': base + 'MuMu-20261125-131410-838.png',
             'term': base + 'MuMu-20261126-000931-316.png',

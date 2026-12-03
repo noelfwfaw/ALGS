@@ -14,7 +14,7 @@ class StarsaviorResumeSkipTest(unittest.TestCase):
         cls._prev_server = server_mod.server
         set_server('starsavior')
         from module.starsavior.assets import E_119_1, E_206_2, E_207_1
-        from module.starsavior.starsavior2 import CHAIN_OFFSET, RESUME_HALL, Starsavior2
+        from module.starsavior.reroll.task import CHAIN_OFFSET, RESUME_HALL, Starsavior2
 
         cls.E_119_1 = E_119_1
         cls.E_206_2 = E_206_2
@@ -71,10 +71,30 @@ class StarsaviorResumeSkipTest(unittest.TestCase):
             side_effect=lambda btn, **kw: btn in (self.E_207_1, self.E_119_1)
         )
 
-        with patch('module.starsavior.starsavior2.logger.info') as log_info:
+        with patch('module.starsavior.reroll.startup.logger.info') as log_info:
             self.assertFalse(task.dismiss_notice())
 
         log_info.assert_not_called()
+
+    def test_draw_page_is_a_recognized_resume_screen(self):
+        from module.starsavior.assets import E_180_1
+
+        task = self._make_task()
+        task.in_game_screen = Mock(return_value=False)
+        task.appear = Mock(side_effect=lambda button, **kw: button is E_180_1)
+
+        self.assertTrue(task.mid_run_screen())
+
+    def test_hot_update_progress_keeps_protection_without_clicking(self):
+        from module.starsavior.assets import E_213_1
+
+        task = self._make_task()
+        task.device.click = Mock()
+        task.appear = Mock(side_effect=lambda button, **kw: button is E_213_1)
+
+        self.assertTrue(task.hot_update_watch())
+        self.assertTrue(task.in_hot_update())
+        task.device.click.assert_not_called()
 
 
 if __name__ == '__main__':

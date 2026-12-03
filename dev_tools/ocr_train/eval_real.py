@@ -24,8 +24,8 @@ from module.config.server import set_server
 
 set_server('chaoszero')
 
-from module.chaoszero import rogue_cards, rogue_events
-from module.chaoszero.rogue_ocr import ChtOcr
+from module.chaoszero.rogue import cards as rogue_cards, events as rogue_events
+from module.chaoszero.ocr import ChtOcr
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 GOD_BANNER_AREA = (430, 600, 850, 650)

@@ -185,8 +185,11 @@ class HazeworldCore(HazeworldUI):
         # previous type stays gold while the new one animates in, so waiting
         # for our own bar is the only positive way to know the switch landed.
         self.interval_clear(button)
-        if self.appear(button, offset=None):
-            self.device.click(button)
+        # The check point is the gold bar of the selected block, so it is False
+        # for every type that is not selected yet: using it to guard the tap
+        # meant the sidebar was only ever clicked when it already showed the
+        # right type, and the switch never happened. Click first, verify after.
+        self.device.click(button)  # alas-lint: allow - the check point is the result, verified by wait_until_settled() below
         if self.wait_until_settled(button, timeout=8, offset=None, skip_first_screenshot=False):
             return True
 

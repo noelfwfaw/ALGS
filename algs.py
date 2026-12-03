@@ -270,7 +270,7 @@ class AlGS(GameScheduler):
 
     def chaoszero_rogue(self):
         # 肉鸽（卡厄思）：进本、一路推进、结算。战斗是自动的，脚本只做选择与导航。
-        from module.chaoszero.rogue import ChaoszeroRogue
+        from module.chaoszero.rogue.task import ChaoszeroRogue
         ChaoszeroRogue(config=self.config, device=self.device).run()
 
     # ==================== Cross Core (交错战线) ====================
@@ -367,7 +367,7 @@ class AlGS(GameScheduler):
         set_server('starsavior')
         self.switch_game('starsavior')
 
-        from module.starsavior.starsavior2 import Starsavior2
+        from module.starsavior.reroll.task import Starsavior2
 
         self.config.bind('Starsavior2')
         Starsavior2(config=self.config, device=device).run()
@@ -457,6 +457,10 @@ class AlGS(GameScheduler):
     def resonance_island(self):
         from module.resonance.island import ResonanceIsland
         ResonanceIsland(config=self.config, device=self.device).run()
+
+    def resonance_prison(self):
+        from module.resonance.prison import ResonancePrison
+        ResonancePrison(config=self.config, device=self.device).run()
 
     def resonance_book_maze(self):
         from module.resonance.book_maze import ResonanceBookMaze

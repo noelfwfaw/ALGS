@@ -126,7 +126,7 @@ class TestResonanceOperations(unittest.TestCase):
             [call(assets.OP_START_WIDE), call(assets.OP_TEAM_START)],
         )
 
-        shot = 'C:/Users/14494/Documents/MuMu共享文件夹/Screenshots/MuMu-20261126-141510-589.png'
+        shot = 'screenshots/resonance/replays/MuMu-20261126-141510-589.png'
         if os.path.exists(shot):
             im = np.array(Image.open(shot).convert('RGB'))
             self.assertTrue(assets.OP_DETAIL.match(im, offset=(5, 5)))

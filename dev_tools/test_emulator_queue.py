@@ -316,7 +316,7 @@ class SchedulerAndYieldTest(unittest.TestCase):
         prev_server = server_mod.server
         self.addCleanup(set_server, prev_server)
         set_server('chaoszero')
-        from module.chaoszero.rogue import ChaoszeroRogue
+        from module.chaoszero.rogue.task import ChaoszeroRogue
 
         rogue = ChaoszeroRogue.__new__(ChaoszeroRogue)
         rogue.config = SimpleNamespace(

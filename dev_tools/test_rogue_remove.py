@@ -14,11 +14,11 @@ set_server('chaoszero')
 
 from module.base.timer import Timer
 from module.chaoszero.assets import ROGUE_FLASH_DETAIL, ROGUE_REMOVE_DONE, ROGUE_REMOVE_SKIP
-from module.chaoszero.rogue import (CUTSCENE_POINT, ChaoszeroRogue,
+from module.chaoszero.rogue.task import (CUTSCENE_POINT, ChaoszeroRogue,
                                      FLASH_DETAIL_CLOSE, REMOVE_CARD_WIDTH,
                                      REMOVE_GRID_COLS, REMOVE_MAX_TRIES,
                                      REMOVE_SCROLL_TIMES, REMOVE_STILL_THRESHOLD)
-from module.chaoszero.rogue_cards import CardReader
+from module.chaoszero.rogue.cards import CardReader
 from module.exception import TaskFailed
 
 
@@ -573,6 +573,35 @@ class RemovalTemplateTest(unittest.TestCase):
                 self.assertGreater(float(np.array(template.crop(button.area)).std()), 10)
 
 
+class ShopFrameTest(unittest.TestCase):
+    def test_removal_and_equipment_share_the_same_node_budget(self):
+        for service_open, affordable, blocked, action in (
+            (True, True, False, 'remove'),
+            (True, False, False, 'leave'),
+            (False, False, True, 'leave'),
+            (False, False, False, 'equipment'),
+        ):
+            with self.subTest(service_open=service_open, affordable=affordable, blocked=blocked):
+                task = make_task()
+                task.rogue_shop_buy_card_appear = Mock(return_value=False)
+                task.rogue_shop_appear = Mock(return_value=service_open)
+                task.rogue_shop_sold_appear = Mock(return_value=not service_open)
+                task.rogue_update_credits = Mock()
+                task.rogue_shop_remove_needed = Mock(return_value=True)
+                task.rogue_shop_remove_unaffordable = Mock(return_value=not affordable)
+                task.rogue_equipment_budget_blocked = Mock(return_value=blocked)
+                task.equipment = SimpleNamespace(shop_refresh=None, handle_shop=Mock(return_value=True))
+                task._rogue_leave_shop = Mock()
+                self.assertTrue(task.handle_rogue_shop(Timer(0)))
+                self.assertEqual(task.equipment.handle_shop.call_count, int(action == 'equipment'))
+                self.assertEqual(task._rogue_leave_shop.call_count, int(action == 'leave'))
+                self.assertEqual(task.tap_point.call_count, int(action == 'remove'))
+                if action == 'remove':
+                    self.assertEqual(task.tap_point.call_args[1]['name'], 'ROGUE_SHOP_REMOVE')
+                if service_open and not affordable:
+                    self.assertEqual(task.shop_block_equipment_node, (task.core_started, task.route_step))
+
+
 class ShopBudgetAndSaveQualityTest(unittest.TestCase):
     def _make_task(self):
         task = ChaoszeroRogue.__new__(ChaoszeroRogue)
@@ -660,7 +689,7 @@ class ShopBudgetAndSaveQualityTest(unittest.TestCase):
             self.assertEqual(task.rogue_read_credits(), 244)
 
     def test_remove_submit_resets_wait_after_tap(self):
-        from module.chaoszero.rogue import REMOVE_WAIT
+        from module.chaoszero.rogue.task import REMOVE_WAIT
 
         self.assertGreaterEqual(REMOVE_WAIT, 9)
         task = make_task()

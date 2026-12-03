@@ -5,8 +5,9 @@ import queue
 import unittest
 from unittest.mock import MagicMock, patch
 
-from module.chaoszero import rogue_spark_catalog as rogue_cards
+from module.chaoszero.rogue import spark_catalog as rogue_cards
 from module.webui import app as webui_app
+from module.webui import rogue_panel
 from module.webui.fake_pil_module import remove_fake_pil_module
 
 remove_fake_pil_module()
@@ -117,9 +118,9 @@ class RogueSparkWebUITest(unittest.TestCase):
         return gui
 
     def test_character_options_include_unselected_and_all_characters(self):
-        with patch.object(webui_app, 'pin', FakePin()), \
+        with patch.object(rogue_panel, 'pin', FakePin()), \
                 patch.object(webui_app.lang, 'LANG', 'zh-CN'), \
-                patch.object(webui_app, 't', side_effect=lambda k, *_: k):
+                patch.object(rogue_panel, 't', side_effect=lambda k, *_: k):
             options, labels = webui_app.AlasGUI._rogue_character_options()
         self.assertEqual(options[0], '')
         self.assertEqual(labels[0], 'Gui.Rogue.Unselected')
@@ -138,12 +139,12 @@ class RogueSparkWebUITest(unittest.TestCase):
             m.style.return_value = m
             return m
 
-        with patch.object(webui_app, 'pin', fake_pin), \
-                patch.object(webui_app, 't', side_effect=lambda k, *_: k), \
-                patch.object(webui_app, 'use_scope'), \
-                patch.object(webui_app, 'put_text', side_effect=fake_text), \
-                patch.object(webui_app, 'put_arg_select') as mock_select, \
-                patch.object(webui_app, 'pin_on_change'):
+        with patch.object(rogue_panel, 'pin', fake_pin), \
+                patch.object(rogue_panel, 't', side_effect=lambda k, *_: k), \
+                patch.object(rogue_panel, 'use_scope'), \
+                patch.object(rogue_panel, 'put_text', side_effect=fake_text), \
+                patch.object(rogue_panel, 'put_arg_select') as mock_select, \
+                patch.object(rogue_panel, 'pin_on_change'):
             gui._render_rogue_spark_picker()
 
         self.assertIn('Gui.Rogue.SparkPickerEmpty', texts)
@@ -172,13 +173,13 @@ class RogueSparkWebUITest(unittest.TestCase):
             m.style.return_value = m
             return m
 
-        with patch.object(webui_app, 'pin', fake_pin), \
+        with patch.object(rogue_panel, 'pin', fake_pin), \
                 patch.object(webui_app.lang, 'LANG', 'zh-CN'), \
-                patch.object(webui_app, 't', side_effect=lambda k, *_, **__: k), \
-                patch.object(webui_app, 'use_scope'), \
-                patch.object(webui_app, 'put_text', side_effect=fake_text), \
-                patch.object(webui_app, 'put_arg_select', side_effect=fake_arg_select), \
-                patch.object(webui_app, 'pin_on_change') as mock_watch:
+                patch.object(rogue_panel, 't', side_effect=lambda k, *_, **__: k), \
+                patch.object(rogue_panel, 'use_scope'), \
+                patch.object(rogue_panel, 'put_text', side_effect=fake_text), \
+                patch.object(rogue_panel, 'put_arg_select', side_effect=fake_arg_select), \
+                patch.object(rogue_panel, 'pin_on_change') as mock_watch:
             gui._render_rogue_pickers()
             # Spark picker: 4 cards for 1003 + 4 cards for 1004 = 8;
             # Remove picker: 7 distinct cards for 1003 + 7 for 1004 = 14. Total = 22.
@@ -189,7 +190,7 @@ class RogueSparkWebUITest(unittest.TestCase):
 
             spark_by_title = {item['title']: item for item in spark_items}
             self.assertEqual(spark_by_title['G和弦']['value'], '3')
-            self.assertEqual(spark_by_title['慢板']['value'], webui_app.ROGUE_SPARK_CUSTOM_OPTION)
+            self.assertEqual(spark_by_title['慢板']['value'], rogue_panel.ROGUE_SPARK_CUSTOM_OPTION)
             self.assertEqual(spark_by_title['連續擊發']['value'], '')
 
             remove_by_title = {item['title']: item for item in remove_items}
@@ -269,14 +270,14 @@ class RogueSparkWebUITest(unittest.TestCase):
             selects.append(kw)
             return MagicMock()
 
-        with patch.object(webui_app, 'pin', fake_pin), \
+        with patch.object(rogue_panel, 'pin', fake_pin), \
                 patch.object(webui_app.lang, 'LANG', 'zh-CN'), \
-                patch.object(webui_app, 't', side_effect=lambda k, *_, **__: k), \
-                patch.object(webui_app, 'use_scope'), \
-                patch.object(webui_app, 'put_text'), \
-                patch.object(webui_app, 'put_arg_select', side_effect=fake_select), \
-                patch.object(webui_app, 'put_buttons', side_effect=fake_buttons), \
-                patch.object(webui_app, 'pin_on_change'):
+                patch.object(rogue_panel, 't', side_effect=lambda k, *_, **__: k), \
+                patch.object(rogue_panel, 'use_scope'), \
+                patch.object(rogue_panel, 'put_text'), \
+                patch.object(rogue_panel, 'put_arg_select', side_effect=fake_select), \
+                patch.object(rogue_panel, 'put_buttons', side_effect=fake_buttons), \
+                patch.object(rogue_panel, 'pin_on_change'):
             gui._on_rogue_god_spark_add('G和弦', '獲得AP1')
             g_god_select = next(
                 kw for kw in reversed(selects)
@@ -314,12 +315,12 @@ class RogueSparkWebUITest(unittest.TestCase):
         slot_pin = 'ChaoszeroRogue_ChaoszeroRogue_RogueSlot1Member'
         fake_pin = FakePin({slot_pin: '1003'})
 
-        with patch.object(webui_app, 'pin', fake_pin), \
-                patch.object(webui_app, 't', side_effect=lambda k, *_: k), \
-                patch.object(webui_app, 'use_scope'), \
-                patch.object(webui_app, 'put_text'), \
-                patch.object(webui_app, 'put_arg_select') as select, \
-                patch.object(webui_app, 'pin_on_change') as watch:
+        with patch.object(rogue_panel, 'pin', fake_pin), \
+                patch.object(rogue_panel, 't', side_effect=lambda k, *_: k), \
+                patch.object(rogue_panel, 'use_scope'), \
+                patch.object(rogue_panel, 'put_text'), \
+                patch.object(rogue_panel, 'put_arg_select') as select, \
+                patch.object(rogue_panel, 'pin_on_change') as watch:
             gui._render_rogue_spark_picker()
             target = select.call_args[0][0]
             self.assertEqual(target['name'], 'rogue_spark_check_card')
@@ -367,13 +368,13 @@ class RogueSparkWebUITest(unittest.TestCase):
                 self.assertTrue(call[1].get('clear'))
             callbacks = {c[1]['name']: c[1]['onchange'] for c in mock_init_watch.call_args_list}
 
-        with patch.object(webui_app, 'pin', FakePin()), \
+        with patch.object(rogue_panel, 'pin', FakePin()), \
                 patch.object(webui_app.lang, 'LANG', 'zh-CN'), \
-                patch.object(webui_app, 't', side_effect=lambda k, *_, **__: k), \
-                patch.object(webui_app, 'use_scope'), \
-                patch.object(webui_app, 'put_text', side_effect=fake_text), \
-                patch.object(webui_app, 'put_arg_select', side_effect=lambda kw: (rendered_names.append(kw['name']), MagicMock())[1]), \
-                patch.object(webui_app, 'pin_on_change'):
+                patch.object(rogue_panel, 't', side_effect=lambda k, *_, **__: k), \
+                patch.object(rogue_panel, 'use_scope'), \
+                patch.object(rogue_panel, 'put_text', side_effect=fake_text), \
+                patch.object(rogue_panel, 'put_arg_select', side_effect=lambda kw: (rendered_names.append(kw['name']), MagicMock())[1]), \
+                patch.object(rogue_panel, 'pin_on_change'):
             callbacks['ChaoszeroRogue_ChaoszeroRogue_RogueSlot1Member']('1003')
             gui._rogue_hidden_values['RogueSlot2Member'] = '1039'
             texts.clear()
@@ -397,13 +398,13 @@ class RogueSparkWebUITest(unittest.TestCase):
             rendered.append(kw)
             return MagicMock()
 
-        with patch.object(webui_app, 'pin', fake_pin), \
+        with patch.object(rogue_panel, 'pin', fake_pin), \
                 patch.object(webui_app.lang, 'LANG', 'zh-CN'), \
-                patch.object(webui_app, 't', side_effect=lambda k, *_, **__: k), \
-                patch.object(webui_app, 'use_scope'), \
-                patch.object(webui_app, 'put_text'), \
-                patch.object(webui_app, 'put_arg_select', side_effect=fake_select), \
-                patch.object(webui_app, 'pin_on_change'):
+                patch.object(rogue_panel, 't', side_effect=lambda k, *_, **__: k), \
+                patch.object(rogue_panel, 'use_scope'), \
+                patch.object(rogue_panel, 'put_text'), \
+                patch.object(rogue_panel, 'put_arg_select', side_effect=fake_select), \
+                patch.object(rogue_panel, 'pin_on_change'):
             gui._render_rogue_spark_picker()
             spark_by_title = {
                 item['title']: item

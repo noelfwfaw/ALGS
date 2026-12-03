@@ -93,7 +93,8 @@ class HazeworldPass(HazeworldUI):
         """
         from module.config.deep import deep_get
 
-        self.ui_ensure(page_pass)
+        if not self.open_sidebar_page(page_pass):
+            return 0
         count = 0
         if deep_get(self.config.data, 'HazeworldPass.HazeworldPass.ClaimTask',
                     default=True):

@@ -11,7 +11,7 @@ from module.config.server import set_server
 
 set_server('chaoszero')
 
-from module.chaoszero.rogue import CUTSCENE_POINT, ChaoszeroRogue, FLASH_BODY_BOXES, FLASH_DETAIL_CLOSE
+from module.chaoszero.rogue.task import CUTSCENE_POINT, ChaoszeroRogue, FLASH_BODY_BOXES, FLASH_DETAIL_CLOSE
 
 
 def make_task(image=None, copy_card='劍之雨', god_filter=''):

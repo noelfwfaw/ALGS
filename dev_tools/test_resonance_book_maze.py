@@ -295,7 +295,7 @@ class TestResonanceBookMaze(unittest.TestCase):
             'BOOK_MAZE_BACK',
             'BOOK_MAZE_LEAVE_CONFIRM',
             'BOOK_MAZE_BACK',
-            'BOOK_MAZE_BLANK_TAP',
+            'BOOK_MAZE_LANTERN_DISCARD',
             'BOOK_MAZE_GATE_UNLOCK',
             'BOOK_MAZE_STORY_SKIP',
             'BOOK_MAZE_RECORD_EXIT',
@@ -347,6 +347,114 @@ class TestResonanceBookMaze(unittest.TestCase):
         ])
         node_btn = t_maze.device.click.call_args_list[1][0][0]
         self.assertEqual(node_btn.button, (612, 226, 668, 282))
+
+    def test_shop_purchase_dialog_is_cancelled_before_leaving_shop(self):
+        from module.resonance import assets
+
+        dialog_path = 'screenshots/resonance/book_maze/shop_confirm_20261201.png'
+        shop_path = 'screenshots/resonance/book_maze/MuMu-20261129-004554-524.png'
+        if not os.path.exists(dialog_path) or not os.path.exists(shop_path):
+            self.skipTest('Local Book Maze shop screenshots not present')
+
+        dialog = load_image(dialog_path)
+        shop = load_image(shop_path)
+        self.assertTrue(assets.BOOK_MAZE_SHOP_CANCEL.match(dialog, offset=(5, 5)))
+        self.assertFalse(assets.BOOK_MAZE_SHOP_CHECK.match(dialog, offset=(5, 5)))
+        self.assertTrue(assets.BOOK_MAZE_SHOP_CHECK.match(shop, offset=(5, 5)))
+        self.assertFalse(assets.BOOK_MAZE_SHOP_CANCEL.match(shop, offset=(5, 5)))
+
+        complete = _blank_with(assets.BOOK_MAZE_COMPLETE)
+        hub = _blank_with(assets.BOOK_MAZE_HUB_CHECK)
+        task = _new_book_maze_task()
+        task.device.image = dialog
+        frames = iter([shop, complete, hub])
+        task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
+        with patch('module.base.timer.time', side_effect=count(100, 2.5)):
+            task._run_maze_loop()
+
+        self.assertEqual(
+            [c[0][0].name for c in task.device.click.call_args_list],
+            ['BOOK_MAZE_SHOP_CANCEL', 'BOOK_MAZE_BACK', 'BOOK_MAZE_COMPLETE'],
+        )
+
+    def test_new_lantern_popup_discards_card_in_two_clicks(self):
+        from module.resonance import assets
+
+        lantern = _blank_with(assets.BOOK_MAZE_NEW_LANTERN)
+        complete = _blank_with(assets.BOOK_MAZE_COMPLETE)
+        hub = _blank_with(assets.BOOK_MAZE_HUB_CHECK)
+        task = _new_book_maze_task()
+        task.device.image = lantern
+        frames = iter([lantern, complete, hub])
+        task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
+        with patch('module.base.timer.time', side_effect=count(100, 2.0)):
+            task._run_maze_loop()
+
+        clicks = task.device.click.call_args_list
+        self.assertEqual(
+            [c[0][0].name for c in clicks],
+            ['BOOK_MAZE_LANTERN_DISCARD', 'BOOK_MAZE_LANTERN_DISCARD', 'BOOK_MAZE_COMPLETE'],
+        )
+        for call in clicks[:2]:
+            self.assertEqual(call[0][0].button, (960, 480, 1140, 690))
+
+    def test_real_new_lantern_popup_discards_in_two_clicks(self):
+        from module.resonance import assets
+
+        unselected_path = 'screenshots/resonance/book_maze/MuMu-20261201-214607-418.png'
+        selected_path = 'screenshots/resonance/book_maze/MuMu-20261201-214618-731.png'
+        if not (os.path.exists(unselected_path) and os.path.exists(selected_path)):
+            self.skipTest('Local new lantern screenshots not present')
+
+        lantern = load_image(unselected_path)
+        lantern_selected = load_image(selected_path)
+        self.assertTrue(assets.BOOK_MAZE_LANTERN_POPUP.match(lantern, offset=(5, 5)))
+        self.assertTrue(assets.BOOK_MAZE_LANTERN_POPUP.match(lantern_selected, offset=(5, 5)))
+        self.assertFalse(assets.BOOK_MAZE_BOOK_SELECT_10.match(lantern, offset=(5, 5)))
+
+        complete = _blank_with(assets.BOOK_MAZE_COMPLETE)
+        hub = _blank_with(assets.BOOK_MAZE_HUB_CHECK)
+        task = _new_book_maze_task()
+        task.device.image = lantern
+        frames = iter([lantern_selected, complete, hub])
+        task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
+        with patch('module.base.timer.time', side_effect=count(100, 2.0)):
+            task._run_maze_loop()
+
+        self.assertEqual(
+            [c[0][0].name for c in task.device.click.call_args_list],
+            ['BOOK_MAZE_LANTERN_DISCARD', 'BOOK_MAZE_LANTERN_DISCARD', 'BOOK_MAZE_COMPLETE'],
+        )
+
+    def test_real_book_select_needs_a_card_before_confirm(self):
+        from module.resonance import assets
+
+        unselected_path = 'screenshots/resonance/book_maze/MuMu-20261129-005011-244.png'
+        selected_path = 'screenshots/resonance/book_maze/MuMu-20261129-005016-475.png'
+        if not (os.path.exists(unselected_path) and os.path.exists(selected_path)):
+            self.skipTest('Local book select screenshots not present')
+
+        unselected = load_image(unselected_path)
+        selected = load_image(selected_path)
+        self.assertTrue(assets.BOOK_MAZE_BOOK_SELECT_10.match(unselected, offset=(5, 5)))
+        self.assertFalse(assets.BOOK_MAZE_SELECT_CONFIRM.match(unselected, offset=(15, 55)))
+        self.assertTrue(assets.BOOK_MAZE_SELECT_CONFIRM.match(selected, offset=(15, 55)))
+
+        complete = _blank_with(assets.BOOK_MAZE_COMPLETE)
+        hub = _blank_with(assets.BOOK_MAZE_HUB_CHECK)
+        task = _new_book_maze_task()
+        task.device.image = unselected
+        frames = iter([selected, complete, hub])
+        task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
+        with patch('module.base.timer.time', side_effect=count(100, 2.0)):
+            task._run_maze_loop()
+
+        clicks = task.device.click.call_args_list
+        self.assertEqual(
+            [c[0][0].name for c in clicks],
+            ['BOOK_MAZE_CARD_10_FIRST', 'BOOK_MAZE_SELECT_CONFIRM', 'BOOK_MAZE_COMPLETE'],
+        )
+        self.assertEqual(clicks[0][0][0].button, (90, 240, 210, 400))
 
     def test_registration_in_scheduler_config_and_ui(self):
         from algs import AlGS

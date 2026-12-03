@@ -287,10 +287,29 @@ class GeneratedConfig:
     ResonanceIsland_PromotionMethod = 'flyer'  # flyer, ad_ticket
     ResonanceIsland_PlayVolleyball = True
     ResonanceIsland_BuyVolleyballBall = False
+    ResonanceIsland_CollectOwnGarbage = True
     ResonanceIsland_CollectIncome = True
     ResonanceIsland_FriendFight = True
     ResonanceIsland_FriendArrest = False
     ResonanceIsland_FriendClean = True
+
+    # Group `ResonancePrison`
+    ResonancePrison_WeeklyOrder = True
+    ResonancePrison_DailyOrder = True
+    ResonancePrison_DeleteBadDailyOrder = True
+    ResonancePrison_Procure = True
+    ResonancePrison_TransferStorage = True
+    ResonancePrison_AutoStaff = True
+    ResonancePrison_RearrangeWorkshop = True
+    ResonancePrison_LeaderRole = 'auto'  # auto, foreman, quality, safety, hr, none
+    ResonancePrison_BatchDuration = 'auto'  # auto, short, medium, long
+    ResonancePrison_StartRaw = True
+    ResonancePrison_RawBackupStaff = True
+    ResonancePrison_RawDeposit = 'none'  # none, needed, max
+    ResonancePrison_TransportPrisoners = True
+    ResonancePrison_TransportSell = 'none'  # none, cape, lanxin, auto
+    ResonancePrison_Admit = False
+    ResonancePrison_Graduate = False
 
     # Group `ResonanceBookMaze`
     ResonanceBookMaze_UseClarityItem = 'none'  # none, lollipop, lollipop_gum, all
@@ -311,6 +330,10 @@ class GeneratedConfig:
     ResonanceLocalShop_Rescan = False
 
     # Group `ResonanceTrade`
+    ResonanceTrade_Passenger = False
+    ResonanceTrade_PassengerReprint = True
+    ResonanceTrade_PassengerPreferCape = True
+    ResonanceTrade_PassengerAllowEmpty = True
     ResonanceTrade_RouteMode = 'auto'  # auto, smart_cycle, manual
     ResonanceTrade_ManualCityA = '阿妮塔发射中心'  # 修格里城, 澄明数据中心, 七号自由港, 曼德矿场, 阿妮塔发射中心, 云岫桥基地, 铁盟哨站, 阿妮塔战备工厂, 黑月游乐城, 淘金乐园, 阿妮塔能源研究所, 荒原站, 栖羽站, 岚心城, 远星大桥, 贡露城, 维蒂林场, 塔图站, 海角城, 汇流塔
     ResonanceTrade_ManualCityB = '阿妮塔战备工厂'  # 修格里城, 澄明数据中心, 七号自由港, 曼德矿场, 阿妮塔发射中心, 云岫桥基地, 铁盟哨站, 阿妮塔战备工厂, 黑月游乐城, 淘金乐园, 阿妮塔能源研究所, 荒原站, 栖羽站, 岚心城, 远星大桥, 贡露城, 维蒂林场, 塔图站, 海角城, 汇流塔

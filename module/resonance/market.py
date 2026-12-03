@@ -8,6 +8,7 @@ import re
 
 from module.logger import logger
 from module.resonance.columba import fetch_prices, load_columba_data, normalize_player_config
+from module.resonance.passenger_state import passenger_due
 from module.resonance.route import SORT_ALIASES, js_round, recommend_routes
 from module.resonance.smart_cycle import (
     build_edge_options, compute_book_weight, format_cycle_short, format_cycle_summary,
@@ -505,7 +506,7 @@ def precheck_resonance_market(config, profile_path=PROFILE_CACHE_PATH, status_pa
     is only readable in game) may still authorize the leg, so the offline
     precheck never defers it.
     """
-    if not resonance_market_wait_required(config):
+    if passenger_due(config) or not resonance_market_wait_required(config):
         return None
     overflow_protect = bool(getattr(config, 'ResonanceTrade_MarketOverflowProtect', True))
     # Read once: the overflow gate below and the soda decision further down both

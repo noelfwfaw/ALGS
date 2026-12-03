@@ -51,7 +51,7 @@ from module.chaoszero.assets import (REDEEM_ACCOUNT_TAB, REDEEM_CLOSE,
                                      REDEEM_SUBMIT, REDEEM_TITLE)
 from module.chaoszero.chaoszero_ui import ChaoszeroUI
 from module.chaoszero.page import page_main
-from module.chaoszero.rogue_ocr import ChaoszeroOcr
+from module.chaoszero.ocr import ChaoszeroOcr
 from module.coupon.codes import (clear_record_if_requested, EXPIRED, FAILED,
                                  INVALID, REDEEMED, USED, CodeBook)
 from module.coupon.gamekee import GameKeeError, fetch_codes

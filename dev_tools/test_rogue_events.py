@@ -16,8 +16,8 @@ from module.config.server import set_server
 set_server('chaoszero')
 
 from module.base.timer import Timer
-from module.chaoszero.rogue import ChaoszeroRogue
-from module.chaoszero.rogue_events import (
+from module.chaoszero.rogue.task import ChaoszeroRogue
+from module.chaoszero.rogue.events import (
     EventLibrary,
     NO_PRIORITY_TIER,
     PRIORITY_TIER_NAMES,
@@ -28,17 +28,8 @@ from module.chaoszero.rogue_events import (
     summarize_seen_events,
 )
 from module.config.config_generated import GeneratedConfig
-import sys
-
-import PIL
-import PIL.Image
-
 from module.exception import RequestHumanTakeover, TaskFailed
-from module.webui.app import ROGUE_SECTIONS
-
-# module.webui.app swaps in fake_pil_module at import time, which breaks Pillow plugin loading in tests.
-sys.modules['PIL'] = PIL
-sys.modules['PIL.Image'] = PIL.Image
+from module.webui.rogue_settings import ROGUE_SECTIONS
 
 
 def record(name, options):
@@ -89,6 +80,46 @@ def make_task():
 def expire(timer):
     timer._start = 1
     timer._access = timer.count + 1
+
+
+class EventPicksFileTest(unittest.TestCase):
+    def test_invalid_rules_do_not_drop_later_events_or_shift_visits(self):
+        from module.chaoszero.rogue import event_ui as rogue_event_ui
+
+        task = make_task()
+        task.event_picks = None
+        payload = {'picks': {
+            'repeat': [1, '2'],
+            'broken': [1, 'bad', 3],
+            'flag': [True],
+            'fraction': 1.5,
+            'infinite': float('inf'),
+            'priority': {'priority': [2, 1]},
+            'later': 3,
+        }}
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'event-picks.json'
+            path.write_text(json.dumps(payload), encoding='utf-8-sig')
+            with patch.object(rogue_event_ui, 'EVENT_PICKS_FILE', str(path)):
+                self.assertEqual(task.rogue_event_picks(), {
+                    'repeat': [1, 2], 'priority': {'priority': [2, 1]}, 'later': [3],
+                })
+
+    def test_flat_legacy_map_and_empty_export_remain_distinct(self):
+        from module.chaoszero.rogue import event_ui as rogue_event_ui
+
+        task = make_task()
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'event-picks.json'
+            for payload, expected in (
+                    ({'event': 2}, {'event': [2]}),
+                    ({'version': 1, 'picks': {}}, {}),
+                    ({'version': 1, 'picks': []}, {})):
+                with self.subTest(payload=payload):
+                    task.event_picks = None
+                    path.write_text(json.dumps(payload), encoding='utf-8')
+                    with patch.object(rogue_event_ui, 'EVENT_PICKS_FILE', str(path)):
+                        self.assertEqual(task.rogue_event_picks(), expected)
 
 
 class EventSelectionTest(unittest.TestCase):
@@ -232,7 +263,7 @@ class EventSelectionTest(unittest.TestCase):
                         event_id: {'priority': priority},
                     }}), encoding='utf-8')
                     self.feed(texts)
-                    with patch('module.chaoszero.rogue.EVENT_PICKS_FILE', str(path)):
+                    with patch('module.chaoszero.rogue.event_ui.EVENT_PICKS_FILE', str(path)):
                         self.assertTrue(self.step())
                         choice = self.task.event_pending_choice
                         self.assertEqual((choice['source'], choice['id'], choice['order'], choice['position']),
@@ -261,7 +292,7 @@ class EventSelectionTest(unittest.TestCase):
                         event_id: {'priority': priority},
                     }}), encoding='utf-8')
                     self.feed(texts)
-                    with patch('module.chaoszero.rogue.EVENT_PICKS_FILE', str(path)):
+                    with patch('module.chaoszero.rogue.event_ui.EVENT_PICKS_FILE', str(path)):
                         if title is None:
                             with self.assertRaises(TaskFailed):
                                 self.step()
@@ -321,7 +352,7 @@ class EventSelectionTest(unittest.TestCase):
         self.task.event_library = EventLibrary()
         with TemporaryDirectory() as folder:
             path = Path(folder) / 'picks.json'
-            with patch('module.chaoszero.rogue.EVENT_PICKS_FILE', str(path)):
+            with patch('module.chaoszero.rogue.event_ui.EVENT_PICKS_FILE', str(path)):
                 for rules, expected in (
                     ({main: 1, ambush: [1]}, 1),
                     ({battle: 2}, 2),
@@ -635,7 +666,7 @@ class EventSelectionTest(unittest.TestCase):
         self.assertEqual(self.task.event_choice['target'], '打破混亂')
 
     def test_event_recorder_counts_unique_confirmed_root_events_without_screenshots(self):
-        from module.chaoszero import rogue_events
+        from module.chaoszero.rogue import events as rogue_events
 
         with TemporaryDirectory() as directory:
             seen_path = Path(directory) / 'rogue_event_seen.json'
@@ -698,8 +729,9 @@ class EventSelectionTest(unittest.TestCase):
     def test_webui_event_recorder_renders_world_counts_and_clears(self):
         from contextlib import nullcontext
         from unittest.mock import MagicMock
-        from module.chaoszero import rogue_events
+        from module.chaoszero.rogue import events as rogue_events
         from module.webui import app as webui_app
+        from module.webui import rogue_panel
 
         gui = webui_app.AlasGUI.__new__(webui_app.AlasGUI)
         collapses = []
@@ -718,13 +750,13 @@ class EventSelectionTest(unittest.TestCase):
         with TemporaryDirectory() as directory:
             seen_path = Path(directory) / 'rogue_event_seen.json'
             with patch.object(rogue_events, 'EVENT_SEEN_FILE', str(seen_path)), \
-                    patch.object(webui_app, 'use_scope', return_value=nullcontext()), \
-                    patch.object(webui_app, 'put_html'), \
-                    patch.object(webui_app, 'put_text', side_effect=fake_text), \
-                    patch.object(webui_app, 'put_buttons'), \
-                    patch.object(webui_app, 'put_collapse', side_effect=fake_collapse), \
-                    patch.object(webui_app, 'toast') as fake_toast, \
-                    patch.object(webui_app, 't', side_effect=lambda k, **kw: f'{k}:{kw}' if kw else k):
+                    patch.object(rogue_panel, 'use_scope', return_value=nullcontext()), \
+                    patch.object(rogue_panel, 'put_html'), \
+                    patch.object(rogue_panel, 'put_text', side_effect=fake_text), \
+                    patch.object(rogue_panel, 'put_buttons'), \
+                    patch.object(rogue_panel, 'put_collapse', side_effect=fake_collapse), \
+                    patch.object(rogue_panel, 'toast') as fake_toast, \
+                    patch.object(rogue_panel, 't', side_effect=lambda k, **kw: f'{k}:{kw}' if kw else k):
                 rogue_events.record_seen_event('uk_300_s02_01a')
                 gui._render_rogue_event_recorder()
                 self.assertIn('藍壺　1 / 30', collapses)
@@ -1032,8 +1064,8 @@ class EventSelectionTest(unittest.TestCase):
             missing_user = Path(directory) / 'missing_user_picks.json'
             missing_legacy = Path(directory) / 'missing_legacy_picks.json'
             self.task.event_picks = None
-            with patch('module.chaoszero.rogue.EVENT_PICKS_FILE', str(missing_user)), \
-                    patch('module.chaoszero.rogue.EVENT_PICKS_LEGACY', str(missing_legacy)):
+            with patch('module.chaoszero.rogue.event_ui.EVENT_PICKS_FILE', str(missing_user)), \
+                    patch('module.chaoszero.rogue.event_ui.EVENT_PICKS_LEGACY', str(missing_legacy)):
                 picks = self.task.rogue_event_picks()
             self.assertGreater(len(picks), 400)
             self.assertIn('uk_sys_s04_01', picks)
@@ -1041,8 +1073,8 @@ class EventSelectionTest(unittest.TestCase):
             # A user-exported file in EVENT_PICKS_FILE overrides the bundled default.
             missing_user.write_text(json.dumps({'version': 1, 'picks': {'uk_sys_s04_01': 3}}), encoding='utf-8')
             self.task.event_picks = None
-            with patch('module.chaoszero.rogue.EVENT_PICKS_FILE', str(missing_user)), \
-                    patch('module.chaoszero.rogue.EVENT_PICKS_LEGACY', str(missing_legacy)):
+            with patch('module.chaoszero.rogue.event_ui.EVENT_PICKS_FILE', str(missing_user)), \
+                    patch('module.chaoszero.rogue.event_ui.EVENT_PICKS_LEGACY', str(missing_legacy)):
                 override_picks = self.task.rogue_event_picks()
             self.assertEqual(override_picks, {'uk_sys_s04_01': [3]})
 

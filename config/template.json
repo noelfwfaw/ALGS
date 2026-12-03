@@ -1334,10 +1334,42 @@
       "PromotionMethod": "flyer",
       "PlayVolleyball": true,
       "BuyVolleyballBall": false,
+      "CollectOwnGarbage": true,
       "CollectIncome": true,
       "FriendFight": true,
       "FriendArrest": false,
       "FriendClean": true
+    },
+    "Storage": {
+      "Storage": {}
+    }
+  },
+  "ResonancePrison": {
+    "Scheduler": {
+      "Enable": false,
+      "NextRun": "2020-01-01 00:00:00",
+      "Command": "ResonancePrison",
+      "SuccessInterval": 0,
+      "FailureInterval": 120,
+      "ServerUpdate": "05:00, 18:00"
+    },
+    "ResonancePrison": {
+      "WeeklyOrder": true,
+      "DailyOrder": true,
+      "DeleteBadDailyOrder": true,
+      "Procure": true,
+      "TransferStorage": true,
+      "AutoStaff": true,
+      "RearrangeWorkshop": true,
+      "LeaderRole": "auto",
+      "BatchDuration": "auto",
+      "StartRaw": true,
+      "RawBackupStaff": true,
+      "RawDeposit": "none",
+      "TransportPrisoners": true,
+      "TransportSell": "none",
+      "Admit": false,
+      "Graduate": false
     },
     "Storage": {
       "Storage": {}
@@ -1431,6 +1463,10 @@
       "ServerUpdate": "05:00"
     },
     "ResonanceTrade": {
+      "Passenger": false,
+      "PassengerReprint": true,
+      "PassengerPreferCape": true,
+      "PassengerAllowEmpty": true,
       "RouteMode": "auto",
       "ManualCityA": "阿妮塔发射中心",
       "ManualCityB": "阿妮塔战备工厂",

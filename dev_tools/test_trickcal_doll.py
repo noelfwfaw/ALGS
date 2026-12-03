@@ -83,12 +83,12 @@ class TestTrickcalDoll(unittest.TestCase):
             self.assertGreaterEqual(btn.button[1], 540, btn.name)
 
     def test_real_screenshots_when_present(self):
-        u_dir = r'C:\Users\14494\.gemini\antigravity\brain\13f03cda-c1d1-419a-8ba6-f6233f3d96d8\.user_uploaded'
-        adv_path = r'C:\Users\14494\.gemini\antigravity\brain\13f03cda-c1d1-419a-8ba6-f6233f3d96d8\scratch\dungeon_imgs\MuMu-20261124-223932-361.png'
+        u_dir = 'screenshots/trickcal/replays'
+        adv_path = 'screenshots/trickcal/replays/MuMu-20261124-223932-361.png'
         hub_path = os.path.join(u_dir, 'media_1795535223483_c5d06a65.jpg')
         stg_path = os.path.join(u_dir, 'media_1795535226736_2eb77287.jpg')
         if not (os.path.exists(adv_path) and os.path.exists(hub_path) and os.path.exists(stg_path)):
-            return
+            self.skipTest('Optional replay missing from screenshots/trickcal/replays')
 
         def load_rgb_1280(p):
             bgr = cv2.imdecode(np.fromfile(p, dtype=np.uint8), cv2.IMREAD_COLOR)

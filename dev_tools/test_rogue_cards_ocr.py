@@ -15,8 +15,8 @@ from module.config.server import set_server
 
 set_server('chaoszero')
 
-from module.chaoszero.rogue import ChaoszeroRogue
-from module.chaoszero.rogue_cards import (
+from module.chaoszero.rogue.task import ChaoszeroRogue
+from module.chaoszero.rogue.cards import (
     CARD_MIN_SCORE,
     GOD_SPARK_DEFAULT_SCORE,
     NEUTRAL_FORM_INDEX,

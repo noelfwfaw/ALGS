@@ -1,0 +1,66 @@
+import os
+import unittest
+from itertools import count
+from unittest.mock import Mock, patch
+
+import numpy as np
+
+from module.base.utils import load_image
+from module.hazeworld import assets
+from module.hazeworld.exercise import HazeworldExercise
+
+HALL_SHOT = 'screenshots/hazeworld/exercise_stuck_20261202_063051.png'
+
+
+def _blank_with(*buttons):
+    canvas = np.zeros((720, 1280, 3), dtype=np.uint8)
+    for button in buttons:
+        area = button.area
+        canvas[area[1]:area[3], area[0]:area[2]] = load_image(button.file, area)
+    return canvas
+
+
+def _make_task():
+    task = HazeworldExercise.__new__(HazeworldExercise)
+    task.device = Mock()
+    task.device.image = np.zeros((720, 1280, 3), dtype=np.uint8)
+    task.config = Mock()
+    task.interval_timer = {}
+    return task
+
+
+class TestHazeworldExerciseProxyResult(unittest.TestCase):
+    def _run(self, result_frame, frames):
+        task = _make_task()
+        task.device.image = result_frame
+        pending = iter(frames)
+        task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(pending))
+        with patch('module.base.timer.time', side_effect=count(100, 2.5)):
+            reached = task.exercise_proxy_result()
+        return reached, [call[0][0].name for call in task.device.click.call_args_list]
+
+    def test_battle_done_without_settle_dialog_returns_to_hall(self):
+        if not os.path.exists(HALL_SHOT):
+            self.skipTest('Local exercise hall screenshot not present')
+
+        hall = load_image(HALL_SHOT)
+        self.assertTrue(assets.EX_BTN_PROXY.match(hall, offset=(20, 20)))
+        self.assertFalse(assets.EX_BTN_BATTLE_DONE.match(hall, offset=(20, 20)))
+
+        reached, clicked = self._run(_blank_with(assets.EX_BTN_BATTLE_DONE), [hall])
+        self.assertTrue(reached)
+        self.assertEqual(clicked, ['EX_BTN_BATTLE_DONE'])
+
+    def test_settle_dialog_is_confirmed_before_returning_to_hall(self):
+        if not os.path.exists(HALL_SHOT):
+            self.skipTest('Local exercise hall screenshot not present')
+
+        hall = load_image(HALL_SHOT)
+        settle = _blank_with(assets.EX_PROXY_CONFIRM)
+        reached, clicked = self._run(_blank_with(assets.EX_BTN_BATTLE_DONE), [settle, hall])
+        self.assertTrue(reached)
+        self.assertEqual(clicked, ['EX_BTN_BATTLE_DONE', 'EX_PROXY_CONFIRM'])
+
+
+if __name__ == '__main__':
+    unittest.main()

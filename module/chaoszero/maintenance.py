@@ -17,7 +17,7 @@ import cv2
 import numpy as np
 
 from module.base.timer import Timer
-from module.chaoszero.rogue_ocr import ChaoszeroOcr
+from module.chaoszero.ocr import ChaoszeroOcr
 from module.log_retention import prune_diagnostics
 from module.logger import logger
 
