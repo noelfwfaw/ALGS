@@ -51,6 +51,15 @@ class TestResonanceCaravan(unittest.TestCase):
         clear_fatigue_patcher = patch('module.resonance.caravan.clear_fatigue_snapshot')
         self.mock_clear_fatigue_snapshot = clear_fatigue_patcher.start()
         self.addCleanup(clear_fatigue_patcher.stop)
+        hist_patcher = patch('module.resonance.caravan.record_market_history', return_value=[])
+        self.mock_record_market_history = hist_patcher.start()
+        self.addCleanup(hist_patcher.stop)
+        bento_done_patcher = patch('module.resonance.caravan.is_bento_done_for_slot', return_value=True)
+        self.mock_is_bento_done = bento_done_patcher.start()
+        self.addCleanup(bento_done_patcher.stop)
+        mark_bento_patcher = patch('module.resonance.caravan.mark_bento_done')
+        self.mock_mark_bento_done = mark_bento_patcher.start()
+        self.addCleanup(mark_bento_patcher.stop)
 
     def test_passenger_recovery_preserves_loaded_freight_destination(self):
         from module.resonance.caravan import ResonanceCaravan
@@ -501,6 +510,53 @@ class TestResonanceCaravan(unittest.TestCase):
             caravan.travel_to.assert_called_once_with('七号自由港', use_ramming=False, configure_assist=True)
             caravan.drink_rest_area_soda.assert_called_once_with(max_drinks=6)
             mark_done.assert_called_once()
+
+    def test_proactive_bento_thresholds_and_slot_marking(self):
+        from module.resonance.caravan import ResonanceCaravan
+
+        caravan = ResonanceCaravan.__new__(ResonanceCaravan)
+        caravan.device = Mock()
+        caravan.config = SimpleNamespace(config_name='TEST')
+        caravan.ui_ensure = Mock()
+        caravan.ui_goto_main = Mock()
+        caravan.use_bento_cabinet = Mock(side_effect=[(95, 912), (20, 912)])
+
+        # 1) Before 18:00 with soda pending -> threshold 480 skips 400; once soda is done -> 180 runs on 400.
+        caravan._read_current_fatigue = Mock(return_value=(400, 912))
+        with patch('module.resonance.caravan.is_bento_done_for_slot', return_value=False), \
+                patch('module.resonance.caravan.is_rest_area_done_today', return_value=False), \
+                patch('module.resonance.caravan.bento_min_fatigue', side_effect=lambda soda_pending=False: 480 if soda_pending else 180), \
+                patch('module.resonance.caravan.bento_slot_key', return_value='2026-12-03:12'), \
+                patch('module.resonance.caravan.mark_bento_done') as mark_bento:
+            self.assertFalse(caravan._maybe_use_bento({}, {}, use_rest_area=True))
+            caravan.use_bento_cabinet.assert_not_called()
+            mark_bento.assert_not_called()
+
+        with patch('module.resonance.caravan.is_bento_done_for_slot', return_value=False), \
+                patch('module.resonance.caravan.is_rest_area_done_today', return_value=True), \
+                patch('module.resonance.caravan.bento_min_fatigue', side_effect=lambda soda_pending=False: 480 if soda_pending else 180), \
+                patch('module.resonance.caravan.bento_slot_key', return_value='2026-12-03:12'), \
+                patch('module.resonance.caravan.mark_bento_done') as mark_bento:
+            self.assertTrue(caravan._maybe_use_bento({}, {}, use_rest_area=True))
+            caravan.use_bento_cabinet.assert_called_once_with()
+            caravan.ui_goto_main.assert_called_once_with()
+            self.mock_clear_fatigue_snapshot.assert_called_with('TEST')
+            self.mock_record_live_fatigue.assert_called_with('TEST', 95)
+            mark_bento.assert_called_once_with()
+
+        # 2) Evening 18:00 slot with fatigue 80 >= 60 eats bento and records updated fatigue + slot.
+        caravan._read_current_fatigue = Mock(return_value=(80, 912))
+        caravan.use_bento_cabinet.reset_mock()
+        caravan.ui_goto_main.reset_mock()
+        with patch('module.resonance.caravan.is_bento_done_for_slot', return_value=False), \
+                patch('module.resonance.caravan.is_rest_area_done_today', return_value=True), \
+                patch('module.resonance.caravan.bento_min_fatigue', return_value=60), \
+                patch('module.resonance.caravan.bento_slot_key', return_value='2026-12-03:18'), \
+                patch('module.resonance.caravan.mark_bento_done') as mark_bento:
+            self.assertTrue(caravan._maybe_use_bento({}, {}, use_rest_area=True))
+            caravan.use_bento_cabinet.assert_called_once_with()
+            self.mock_record_live_fatigue.assert_called_with('TEST', 20)
+            mark_bento.assert_called_once_with()
 
     def test_caravan_market_filter_and_overflow_protection(self):
         from module.resonance.caravan import ResonanceCaravan
@@ -1705,3 +1761,40 @@ class TestResonanceCaravan(unittest.TestCase):
         self.assertIsNone(next_city)
         self.assertFalse(drove)
         caravan2._passenger_empty_plan.assert_not_called()
+
+    def test_sell_private_warehouse_at_cities(self):
+        from module.resonance.caravan import ResonanceCaravan, should_sell_warehouse_at
+
+        self.assertFalse(should_sell_warehouse_at('海角城', ''))
+        self.assertTrue(should_sell_warehouse_at('修格里城', '全部'))
+        self.assertTrue(should_sell_warehouse_at('海角城', 'all'))
+        self.assertTrue(should_sell_warehouse_at('海角城', '监狱', prison_transport_sell='cape'))
+        self.assertFalse(should_sell_warehouse_at('岚心城', '监狱', prison_transport_sell='cape'))
+        self.assertTrue(should_sell_warehouse_at('岚心城', '监狱', prison_transport_sell='auto'))
+        self.assertFalse(should_sell_warehouse_at('修格里城', '海角城, 岚心城'))
+        self.assertTrue(should_sell_warehouse_at('海角城', '海角城，岚心城'))
+
+        c = ResonanceCaravan.__new__(ResonanceCaravan)
+        c.config = SimpleNamespace(
+            config_name='TEST',
+            ResonanceTrade_SellWarehouseCities='海角城',
+            cross_get=lambda k, d=None: 'none',
+        )
+        c.withdraw_private_warehouse = Mock(side_effect=[2, 0])
+        c.sell_all = Mock(return_value=True)
+        c._last_sell_image = None
+        self.assertTrue(c._sell_private_warehouse_at('海角城', raise_pct=20))
+        self.assertEqual(c.withdraw_private_warehouse.call_count, 2)
+        c.sell_all.assert_called_once_with(raise_target=20)
+
+        # Stops cleanly when withdrawn goods cannot be sold
+        c2 = ResonanceCaravan.__new__(ResonanceCaravan)
+        c2.config = SimpleNamespace(
+            config_name='TEST',
+            ResonanceTrade_SellWarehouseCities='修格里城',
+            cross_get=lambda k, d=None: 'none',
+        )
+        c2.withdraw_private_warehouse = Mock(return_value=1)
+        c2.sell_all = Mock(return_value=False)
+        self.assertFalse(c2._sell_private_warehouse_at('修格里城', raise_pct=20))
+        c2.withdraw_private_warehouse.assert_called_once_with(city_name='修格里城')

@@ -84,9 +84,17 @@ class AlGS(GameScheduler):
         from module.hazeworld.support import HazeworldSupport
         HazeworldSupport(config=self.config, device=self.device).run()
 
+    def hazeworld_armor(self):
+        from module.hazeworld.armor import HazeworldArmor
+        HazeworldArmor(config=self.config, device=self.device).run()
+
     def hazeworld_core(self):
         from module.hazeworld.core import HazeworldCore
         HazeworldCore(config=self.config, device=self.device).run()
+
+    def hazeworld_snowstorm(self):
+        from module.hazeworld.snowstorm import HazeworldSnowstorm
+        HazeworldSnowstorm(config=self.config, device=self.device).run()
 
     def hazeworld_shop(self):
         from module.hazeworld.shop import HazeworldShop

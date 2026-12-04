@@ -8,7 +8,7 @@ import numpy as np
 from module.base.button import Button
 from module.base.timer import Timer
 from module.logger import logger
-from module.ocr.ocr import Ocr
+from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
 from module.resonance.page import page_resonance_island_beach, page_resonance_island_revenue
 
@@ -91,7 +91,8 @@ def read_invest_gold(image):
 
 
 def _parse_stat_float(text):
-    match = re.search(r'-?\d+(?:\.\d+)?', str(text or '').replace(',', ''))
+    normalized = re.sub(r'(?<=\d):(?=\d)', '.', str(text or '').replace(',', ''))
+    match = re.search(r'-?\d+(?:\.\d+)?', normalized)
     return float(match.group(0)) if match else None
 
 
@@ -118,7 +119,7 @@ def read_invest_cards(image):
         cost_digits = re.findall(r'\d+(?:[,，]\d{3})*', re.sub(r'\s+', '', cost_text))
         cost = int(re.sub(r'[,，]', '', cost_digits[0])) if len(cost_digits) == 1 else None
 
-        roi = image[495:580, cx1:cx2]
+        roi = image[495:580, cx1 + 26:cx2]
         spans = split_card_reward_lines(roi)
         if spans:
             crops = [_upscale_2x(roi[y1:y2, :]) for y1, y2 in spans]

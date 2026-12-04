@@ -5,7 +5,7 @@ from difflib import SequenceMatcher
 import cv2
 import numpy as np
 
-from module.ocr.ocr import Ocr
+from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
 from module.resonance.shop import normalize_name
 

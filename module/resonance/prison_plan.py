@@ -35,9 +35,9 @@ RECIPE_INPUTS = {
 
 RAW_ROOMS = {
     'plant': ('棉花', '亚麻'),
-    'animal': ('羽绒', '羊毛', '蚕丝'),
-    'sewing': ('绣线', '缝纫工具包'),
-    'artificial': ('涤纶', '尼龙', '雪纺', '太空棉', '芳纶纤维'),
+    'animal': ('蚕丝', '羽绒', '羊毛'),
+    'sewing': ('缝纫工具包', '绣线'),
+    'artificial': ('太空棉', '芳纶纤维', '雪纺', '尼龙', '涤纶'),
 }
 RAW_MATERIALS = {material for materials in RAW_ROOMS.values() for material in materials}
 
@@ -46,12 +46,23 @@ LEVELING_RECIPES = (
     '灯芯绒', '羊毛布料', '法兰绒', '灯芯绒休闲裤', '法兰绒靠垫', '轻奢女装',
     '法兰绒睡衣', '花呢上衣', '羽绒服', '蕾丝连衣裙', '西服', '真丝睡衣', '羊绒衫',
 )
+LEVELING_FALLBACK_RECIPES = (
+    '真丝睡衣', '西服', '蕾丝连衣裙', '羊绒衫', '羽绒服', '轻奢女装',
+    '法兰绒睡衣', '法兰绒靠垫', '法兰绒', '花呢上衣', '灯芯绒休闲裤',
+    '羊毛布料', '灯芯绒', '棉花枕头', '纯棉T恤', '纯棉布料',
+    '无纺布', '牛仔裤', '牛仔布', '尼龙晴雨伞',
+)
 WEEKLY_LEVELING_RECIPES = LEVELING_RECIPES + ('冲锋衣',)
-GRADUATE_RECIPES = ('蕾丝连衣裙', '真丝睡衣', '阿妮塔连体衣')
+GRADUATE_RECIPES = ('真丝睡衣', '阿妮塔连体衣', '西服', '羽绒服', '蕾丝连衣裙', '羊绒衫')
 
 GOOD_TRAITS = ('细致', '热情', '幽默', '孤僻')
+MILD_BAD_TRAITS = ('贪吃', '消极', '胆小')
 BAD_TRAITS = ('暴戾', '冲动', '胆小', '消极', '叛逆', '执拗', '贪婪', '贪吃')
 PERSONALITY = {'细致': 4, '热情': 3, '幽默': 2, '孤僻': 1, '懒惰': -1}
+CLOTH_RECIPES = frozenset({
+    '牛仔布', '无纺布', '纯棉布料', '灯芯绒', '羊毛布料', '法兰绒',
+    '蕾丝花边', '西服面料', '丝绸布料', '花呢', '岚心锦',
+})
 
 LEADER_ROLE_MAP = {
     'foreman': '包工头',
@@ -194,28 +205,48 @@ def admission_need(residents, level, expiring=0):
 
 
 def order_prisoner_candidates(candidates, raw=False):
-    """Order candidate payloads; manufacturing excludes 懒惰 and interleaves good/bad traits."""
+    """Order candidate payloads; manufacturing excludes 懒惰, raw consumes lazy/severe first by HP."""
+    if raw:
+        ranked = []
+        for idx, candidate in enumerate(candidates):
+            if isinstance(candidate, dict):
+                trait = candidate.get('trait', '')
+                days = int(candidate.get('days', 0) or 0)
+                hp = int(candidate.get('hp', 0) or 0)
+                payload = candidate.get('payload')
+            else:
+                trait, _, days, payload = candidate
+                hp = 0
+            if trait == '懒惰' or (not is_good_trait(trait) and not is_mild_bad_trait(trait)):
+                raw_tier = 2
+            elif is_mild_bad_trait(trait):
+                raw_tier = 1
+            else:
+                raw_tier = 0
+            ranked.append((raw_tier, hp, -PERSONALITY.get(trait, 0), days, -idx, payload))
+        ranked.sort(reverse=True)
+        return [item[-1] for item in ranked]
+
     good = []
     other = []
     for candidate in candidates:
         if isinstance(candidate, dict):
             trait = candidate.get('trait', '')
             role_match = bool(candidate.get('role_match', False))
-            days = int(candidate.get('days', 0))
+            days = int(candidate.get('days', 0) or 0)
             payload = candidate.get('payload')
         else:
             trait, role_match, days, payload = candidate
-        if not raw and trait == '懒惰':
+        if trait == '懒惰':
             continue
         weight = PERSONALITY.get(trait, 0)
-        entry = (weight, bool(role_match), int(days), payload)
         if weight > 0:
-            good.append(entry)
+            good.append((weight, bool(role_match), int(days), payload))
         else:
-            other.append(entry)
+            other.append((int(is_mild_bad_trait(trait)), bool(role_match), int(days), payload))
     good.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
     other.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
-    if raw or not good or not other:
+    if not good or not other:
         return [item[3] for item in good + other]
     ordered = []
     for idx in range(max(len(good), len(other))):
@@ -240,9 +271,28 @@ def is_good_trait(trait):
     return trait in GOOD_TRAITS
 
 
+def is_mild_bad_trait(trait):
+    return trait in MILD_BAD_TRAITS
+
+
 def is_bad_trait(trait):
     """Treat unknown traits conservatively as bad so they never sit adjacent to bad traits."""
     return trait != '懒惰' and trait not in GOOD_TRAITS
+
+
+def bad_pair_is_severe(trait_a, trait_b):
+    """Return True if two adjacent bad traits can trigger confinement/sentence-increasing events."""
+    if not (is_bad_trait(trait_a) and is_bad_trait(trait_b)):
+        return False
+    return not (is_mild_bad_trait(trait_a) and is_mild_bad_trait(trait_b))
+
+
+def workshop_role_for_recipes(recipes):
+    """Cloth recipes use 织造 (+2%), finished textile recipes use 剪裁 (+2%)."""
+    for name in recipes or ():
+        if name:
+            return '织' if name in CLOTH_RECIPES else '剪'
+    return '剪'
 
 
 def _orthogonal_neighbors(row, col):
@@ -253,11 +303,11 @@ def _orthogonal_neighbors(row, col):
 
 
 def grid_violations(grid):
-    """Inspect a 3x6 grid mapping {(r, c): cell} for 懒惰 and adjacent bad traits.
+    """Inspect a 3x6 grid mapping {(r, c): cell} for 懒惰 and severe adjacent bad traits.
 
     Returns a dict with:
     - lazy_cells: list of (r, c) having trait == '懒惰'
-    - bad_pairs: sorted list of adjacent ((r1, c1), (r2, c2)) pairs both having bad traits
+    - bad_pairs: sorted list of adjacent ((r1, c1), (r2, c2)) pairs risking confinement events
     - removable: ordered list of idle (r, c) positions whose removal resolves violations
     """
     cells = dict(grid or {})
@@ -272,7 +322,7 @@ def grid_violations(grid):
             for nr, nc in ((r, c + 1), (r + 1, c)):
                 nb = (nr, nc)
                 ncell = cells.get(nb)
-                if ncell and is_bad_trait(ncell.get('trait', '')):
+                if ncell and bad_pair_is_severe(cell.get('trait', ''), ncell.get('trait', '')):
                     bad_pairs.append((pos, nb))
 
     removable = [pos for pos in lazy_cells if not cells[pos].get('busy')]
@@ -337,10 +387,11 @@ def _cand_get(cand, key, default=''):
 
 
 def plan_workshop_grid(available_candidates, existing_cells=None, target=18,
-                       workshop_role='剪', leader_pref='auto'):
+                       workshop_role='剪', leader_pref='auto', locked_cells=None):
     """Plan placements into empty 3x6 seats obeying the 5-tier checkerboard and role priority."""
     existing = dict(existing_cells or {})
-    max_slots = max(0, min(WORKSHOP_ROWS * WORKSHOP_COLS, int(target)))
+    locked = set(locked_cells or ())
+    max_slots = max(0, min(WORKSHOP_ROWS * WORKSHOP_COLS - len(locked), int(target)))
     remaining = max_slots - len(existing)
     if remaining <= 0:
         return []
@@ -372,6 +423,7 @@ def plan_workshop_grid(available_candidates, existing_cells=None, target=18,
     )
     bad_all.sort(
         key=lambda c: (
+            int(is_mild_bad_trait(_cand_get(c, 'trait', ''))),
             _job_bonus(c),
             int(_role_match(c)),
             int(_cand_get(c, 'rate', 0) or 0),
@@ -382,12 +434,13 @@ def plan_workshop_grid(available_candidates, existing_cells=None, target=18,
 
     existing_good = sum(1 for cell in existing.values() if is_good_trait(_cand_get(cell, 'trait', '')))
     bad_positions = {pos for pos, cell in existing.items() if not is_good_trait(_cand_get(cell, 'trait', ''))}
+    placed_traits = {pos: _cand_get(cell, 'trait', '') for pos, cell in existing.items()}
     total_good = existing_good + len(good_all)
     slot_roles = build_target_slots(total_good, fixed_bad_cells=bad_positions)
 
     empty_positions = [
         (r, c) for r in range(WORKSHOP_ROWS) for c in range(WORKSHOP_COLS)
-        if (r, c) not in existing
+        if (r, c) not in existing and (r, c) not in locked
     ]
     gupi_slots = sorted([p for p in empty_positions if slot_roles[p] == 'gupi'], key=_slot_center_priority, reverse=True)
     good_slots = sorted([p for p in empty_positions if slot_roles[p] == 'good'], key=_slot_center_priority, reverse=True)
@@ -402,6 +455,7 @@ def plan_workshop_grid(available_candidates, existing_cells=None, target=18,
     def _assign(pos, cand, is_bad=False):
         assignments.append((pos[0], pos[1], cand))
         used_positions.add(pos)
+        placed_traits[pos] = _cand_get(cand, 'trait', '')
         if is_bad:
             bad_positions.add(pos)
 
@@ -430,7 +484,7 @@ def plan_workshop_grid(available_candidates, existing_cells=None, target=18,
             break
         _assign(pos, leftover_good.pop(0), is_bad=False)
 
-    # 4. Place bad candidates only into safe slots with zero orthogonal bad neighbors.
+    # 4a. Place bad candidates into isolated slots with zero orthogonal bad neighbors (mild first).
     candidate_bad_slots = [p for p in bad_slots if p not in used_positions]
     if leftover_good == [] and len(assignments) < remaining:
         candidate_bad_slots += [p for p in (good_slots + gupi_slots) if p not in used_positions]
@@ -440,6 +494,23 @@ def plan_workshop_grid(available_candidates, existing_cells=None, target=18,
         if any(nb in bad_positions for nb in _orthogonal_neighbors(*pos)):
             continue
         _assign(pos, bad_all.pop(0), is_bad=True)
+
+    # 4b. Formation 1 fallback: adjacent 贪吃/消极/胆小 pairs never trigger confinement/sentence penalties.
+    if len(assignments) < remaining and bad_all:
+        mild_left = [c for c in bad_all if is_mild_bad_trait(_cand_get(c, 'trait', ''))]
+        for pos in candidate_bad_slots:
+            if len(assignments) >= remaining or not mild_left:
+                break
+            if pos in used_positions:
+                continue
+            cand_trait = _cand_get(mild_left[0], 'trait', '')
+            if any(
+                bad_pair_is_severe(cand_trait, placed_traits[nb])
+                for nb in _orthogonal_neighbors(*pos)
+                if nb in placed_traits
+            ):
+                continue
+            _assign(pos, mild_left.pop(0), is_bad=True)
 
     return assignments
 
@@ -470,24 +541,47 @@ def choose_batch_duration_tier(setting, graduate=False):
     return 'medium' if graduate else 'short'
 
 
-def choose_transfer_city(setting, unlocked_cities):
-    """Choose destination city for graduate finished-goods transfer."""
-    if setting == 'none' or not unlocked_cities:
+def should_transfer_overflow_products(warehouse, overflowed=False, threshold_ratio=0.85, min_free=120):
+    """Return True when finished warehouse is near full or overflowed during collection."""
+    if overflowed:
+        return True
+    if warehouse and len(warehouse) >= 2 and warehouse[1] > 0:
+        used, total = warehouse[0], warehouse[1]
+        return used / total >= threshold_ratio or (total - used) <= min_free
+    return False
+
+
+def choose_transfer_city(setting, unlocked_cities, fallback_any=False):
+    """Choose destination city for graduate or overflow finished-goods transfer."""
+    if not unlocked_cities:
+        return None
+    if not fallback_any and setting == 'none':
         return None
     if setting == 'cape':
         cap = unlocked_cities.get('海角城')
-        return '海角城' if cap and cap[1] - cap[0] > 0 else None
+        if cap and cap[1] - cap[0] > 0:
+            return '海角城'
     if setting == 'lanxin':
         cap = unlocked_cities.get('岚心城')
-        return '岚心城' if cap and cap[1] - cap[0] > 0 else None
-    if setting == 'auto':
+        if cap and cap[1] - cap[0] > 0:
+            return '岚心城'
+    if setting == 'auto' or fallback_any:
         options = [
             (cap[1] - cap[0], city)
             for city in _SELL_CITIES
             for cap in (unlocked_cities.get(city),)
             if cap and cap[1] - cap[0] > 0
         ]
-        return max(options)[1] if options else None
+        if options:
+            return max(options)[1]
+    if fallback_any:
+        any_options = [
+            (cap[1] - cap[0], city)
+            for city, cap in unlocked_cities.items()
+            if cap and cap[1] - cap[0] > 0
+        ]
+        if any_options:
+            return max(any_options)[1]
     return None
 
 
@@ -519,3 +613,102 @@ def workshop_nav_card_box(index):
         return None
     x0 = round(205 + 151.75 * index)
     return (x0, 292, x0 + 140, 442)
+
+
+def max_feasible_workers(worker_count, materials, output, free_warehouse, batch_power=None, free_power=None):
+    """Compute maximum workers supported by raw stock, free warehouse space, and available power."""
+    if worker_count <= 0:
+        return 0
+    cap = worker_count
+    for pair in (materials or ()):
+        if pair is None or len(pair) < 2:
+            continue
+        have, need = pair[0], pair[1]
+        if need is not None and need > 0 and have is not None:
+            cap = min(cap, max(0, int(have * worker_count // need)))
+    if output is not None and output > 0 and free_warehouse is not None:
+        cap = min(cap, max(0, int(free_warehouse * worker_count // output)))
+    if batch_power is not None and batch_power > 0 and free_power is not None:
+        cap = min(cap, max(0, int(free_power * worker_count // batch_power)))
+    return max(0, min(worker_count, cap))
+
+
+def remaining_order_deficits(demands, in_flight_output=None):
+    """Subtract active in-flight batch output from unmet order quantities."""
+    flight = dict(in_flight_output or {})
+    remaining = {}
+    for name, need in (demands or {}).items():
+        rem = int(need or 0) - int(flight.get(name, 0) or 0)
+        if rem > 0:
+            remaining[name] = rem
+    return remaining
+
+
+def plan_workshop_recipe_order(base_priority, demands=None, in_flight_output=None, in_flight_counts=None):
+    """Rank workshop recipes by unmet order deficits, active coverage, and cross-workshop diversity."""
+    demands_map = dict(demands or {})
+    remaining = remaining_order_deficits(demands_map, in_flight_output)
+    counts = dict(in_flight_counts or {})
+
+    needed_intermediates = set()
+    pending = [(name, frozenset()) for name in remaining]
+    while pending:
+        cur, trail = pending.pop()
+        if cur in trail:
+            continue
+        branch = trail | {cur}
+        for dep in RECIPE_INPUTS.get(cur, ()):
+            if dep in RECIPE_INPUTS:
+                if dep not in remaining:
+                    needed_intermediates.add(dep)
+                pending.append((dep, branch))
+
+    bucketed = ([], [], [], [])
+    for idx, name in enumerate(base_priority or ()):
+        cnt = int(counts.get(name, 0) or 0)
+        if name in remaining and cnt == 0:
+            tier = 0
+        elif name in remaining or name in needed_intermediates:
+            tier = 1
+        elif name not in demands_map and cnt == 0:
+            tier = 2
+        else:
+            tier = 3
+        bucketed[tier].append((cnt, idx, name))
+
+    ordered = []
+    for bucket in bucketed:
+        bucket.sort(key=lambda item: (item[0], item[1]))
+        ordered.extend(item[2] for item in bucket)
+    return tuple(ordered)
+
+
+def raw_power_reserve_for_needs(material_needs, active_raw_cats=(), start_raw_enabled=True, max_reserve=1800):
+    """Reserve power for idle raw workshops whenever unresolved material deficits require them."""
+    if not start_raw_enabled or not material_needs:
+        return 0
+    raw_needs = resolve_raw_needs(material_needs)
+    if not raw_needs:
+        return 0
+    active = set(active_raw_cats or ())
+    reserve = 0
+    for cat, outputs in RAW_ROOMS.items():
+        if cat in active:
+            continue
+        if any(raw_needs.get(mat, 0) > 0 for mat in outputs):
+            reserve += 1800 if cat == 'animal' else 900
+    return min(int(max_reserve), reserve) if reserve > 0 else 0
+
+
+def compute_prison_delay_minutes(supplied, started, started_tiers, state=None, now=None, duration_map=None):
+    """Compute delay minutes until next raw/workshop completion, or None for server update."""
+    from module.resonance.prison_state import next_completion_minutes
+
+    dmap = duration_map or {'short': 125, 'medium': 245, 'long': 485}
+    earliest = next_completion_minutes(state, now=now) if state else None
+    if supplied:
+        return min(60, earliest) if earliest is not None else 60
+    if started:
+        tier_min = min(dmap.get(t, 125) for t in started_tiers) if started_tiers else 125
+        return min(tier_min, earliest) if earliest is not None else tier_min
+    return earliest

@@ -71,6 +71,19 @@ def room_teams(tasks, hours_fmt, none, task_help, hour_help, task_name, hour_nam
             {'name': hour_name.format(team), 'help': hour_help}, **hour_options)
     return out
 
+def armor_bosses(boss_names, count_name, count_help, count_fmt,
+                 diff_name, diff_help, diff_options):
+    """Build per-boss count and difficulty i18n entries for `HazeworldArmor`."""
+    count_options = {str(n): count_fmt.format(n) for n in range(6)}
+    out = {}
+    for boss, label in boss_names.items():
+        out[f'{boss}Count'] = dict(
+            {'name': count_name.format(label), 'help': count_help}, **count_options)
+        out[f'{boss}Difficulty'] = dict(
+            {'name': diff_name.format(label), 'help': diff_help}, **diff_options)
+    return out
+
+
 TRANSLATIONS = {
     'zh-CN': {
         'Menu': {
@@ -93,8 +106,19 @@ TRANSLATIONS = {
             'HazeworldPass': {'name': '通行证', 'help': '领取通行证任务与等级奖励'},
             'HazeworldSupport': {'name': '支援角色',
                                  'help': '领取支援角色的友情币（绿币）'},
+            'HazeworldArmor': {
+                'name': '周本·装甲进阶',
+                'help': '在资源副本「装甲进阶」按分配次数和难度扫荡逆爱、索贝克、利维坦（三者共享每周 5 次领奖上限，仅支持已通关关卡扫荡）。\n'
+                        '优先级高于「核心制造」与「风雪薄明」：当本周次数未刷完且体力不足时，会自动顺延至体力恢复后重试，并将核心制造和风雪薄明排后，避免被抢占体力；本周 5 次清完后自动排到下周一 05:00 刷新。',
+            },
             'HazeworldCore': {'name': '核心制造',
                               'help': '在资源副本「核心制造」里扫荡核心材料，消耗体力'},
+            'HazeworldSnowstorm': {
+                'name': '限时活动·风雪薄明',
+                'help': '进入限时活动「风雪薄明」，在「废墟上的方阵」按设定难度扫荡已通关关卡，随后进入「预案笔记」领取每日任务和成就任务奖励。\n'
+                        '与「装甲进阶」「核心制造」共享体力调度优先级（装甲进阶 > 核心制造 > 风雪薄明）及指挥室拉起机制：前两者有待消耗体力时优先调度前两者。\n'
+                        '注意：只支持扫荡，请先手动通关对应难度。',
+            },
             'HazeworldShop': {'name': '精英商店',
                               'help': '在商城-兑换商店-精英商店按购买清单买道具，每周一次'},
             'HazeworldLogistics': {'name': '后勤商店',
@@ -154,6 +178,23 @@ TRANSLATIONS = {
             'ClaimAll': {'name': '领取友情币',
                          'help': '在玩家档案里打开「支援角色」，逐个领取每个支援角色的友情币（绿币），每日上限 50000'},
         },
+        'HazeworldArmor': {
+            '_info': {
+                'name': '装甲进阶设置',
+                'help': '每周最多可领取 5 次奖励（三个 Boss 共享总额）。按「逆爱 → 索贝克 → 利维坦」顺序执行，仅对已通关（带扫荡按钮）的难度进行扫荡；如体力不足未清完本周次数，会自动重试并顺延「核心制造」与「风雪薄明」。',
+            },
+            **armor_bosses(
+                boss_names={'Niai': '逆爱', 'Sobek': '索贝克', 'Leviathan': '利维坦'},
+                count_name='{} 周扫荡次数',
+                count_help='本周计划扫荡该 Boss 的次数（0~5，三项总和建议不超过 5；超出每周剩余上限部分自动忽略）',
+                count_fmt='{} 次',
+                diff_name='{} 难度',
+                diff_help='选择该 Boss 要扫荡的已通关难度（仅支持扫荡）',
+                diff_options={'Easy': '1-1 简单', 'Normal': '1-2 普通',
+                              'Hard': '1-3 困难', 'Nightmare': '1-4 噩梦',
+                              'Hell': '1-5 地狱'},
+            ),
+        },
         'HazeworldCore': {
             '_info': {'name': '核心制造设置', 'help': ''},
             **core_days(
@@ -167,6 +208,25 @@ TRANSLATIONS = {
             ),
             'SweepCount': {'name': '扫荡次数',
                            'help': '0 表示点「MAX」把体力一次花完；填正数则只扫荡这么多次，体力不够时自动降到能打的场数，一点体力都没有就跳过本次。\n关卡用游戏内当前选中的那一关，请先在游戏里选好（脚本不切关卡）'},
+        },
+        'HazeworldSnowstorm': {
+            '_info': {
+                'name': '风雪薄明设置',
+                'help': '与「核心制造」共用指挥室体力拉起及半天一轮（12 小时）排期；同时开启「核心制造」时优先执行核心制造。',
+            },
+            'Difficulty': {
+                'name': '扫荡难度',
+                'help': '选择「废墟上的方阵」中要扫荡的已通关难度（仅支持扫荡，不负责开荒）',
+                'Easy': '简单 (LV50)',
+                'Normal': '普通 (LV55)',
+                'Hard': '困难 (LV65)',
+                'Nightmare': '噩梦 (LV70)',
+                'Hell': '地狱 (LV90)',
+            },
+            'SweepCount': {
+                'name': '扫荡次数',
+                'help': '0 表示点「MAX」把体力一次花完；正数则按指定次数扫荡（超出当前体力时自动按可扫上限处理，体力不足 1 次时跳过扫荡仍去领预案笔记）',
+            },
         },
         'HazeworldShop': {
             '_info': {'name': '精英商店设置', 'help': ''},
@@ -235,8 +295,19 @@ TRANSLATIONS = {
             'HazeworldPass': {'name': '通行證', 'help': '領取通行證任務與等級獎勵'},
             'HazeworldSupport': {'name': '支援角色',
                                  'help': '領取支援角色的友情幣（綠幣）'},
+            'HazeworldArmor': {
+                'name': '週本·裝甲進階',
+                'help': '在資源副本「裝甲進階」按分配次數與難度掃蕩逆愛、索貝克、利維坦（三者共享每週 5 次領獎上限，僅支援已通關關卡掃蕩）。\n'
+                        '優先級高於「核心製造」與「風雪薄明」：本週次數未清完且體力不足時，會自動順延至體力恢復後重試，並將核心製造與風雪薄明排後；本週 5 次清完後排到下週一 05:00 刷新。',
+            },
             'HazeworldCore': {'name': '核心製造',
                               'help': '在資源副本「核心製造」裡掃蕩核心材料，消耗體力'},
+            'HazeworldSnowstorm': {
+                'name': '限時活動·風雪薄明',
+                'help': '進入限時活動「風雪薄明」，在「廢墟上的方陣」按設定難度掃蕩已通關關卡，隨後進入「預案筆記」領取每日任務與成就任務獎勵。\n'
+                        '與「裝甲進階」「核心製造」共用體力排程優先級（裝甲進階 > 核心製造 > 風雪薄明）及指揮室拉起機制。\n'
+                        '注意：僅支援掃蕩，請先手動通關對應難度。',
+            },
             'HazeworldShop': {'name': '精英商店',
                               'help': '在商城-兌換商店-精英商店按購買清單買道具，每週一次'},
             'HazeworldLogistics': {'name': '後勤商店',
@@ -312,6 +383,23 @@ TRANSLATIONS = {
             'ClaimAll': {'name': '領取友情幣',
                          'help': '在玩家檔案裡打開「支援角色」，逐個領取每個支援角色的友情幣（綠幣），每日上限 50000'},
         },
+        'HazeworldArmor': {
+            '_info': {
+                'name': '裝甲進階設定',
+                'help': '每週最多可領取 5 次獎勵（三個 Boss 共享總額）。依「逆愛 → 索貝克 → 利維坦」順序執行，僅掃蕩已通關難度；體力不足未清完時自動重試並順延「核心製造」與「風雪薄明」。',
+            },
+            **armor_bosses(
+                boss_names={'Niai': '逆愛', 'Sobek': '索貝克', 'Leviathan': '利維坦'},
+                count_name='{} 週掃蕩次數',
+                count_help='本週預計掃蕩該 Boss 的次數（0~5，三項總和建議不超過 5）',
+                count_fmt='{} 次',
+                diff_name='{} 難度',
+                diff_help='選擇該 Boss 要掃蕩的已通關難度（僅支援掃蕩）',
+                diff_options={'Easy': '1-1 簡單', 'Normal': '1-2 普通',
+                              'Hard': '1-3 困難', 'Nightmare': '1-4 噩夢',
+                              'Hell': '1-5 地獄'},
+            ),
+        },
         'HazeworldCore': {
             '_info': {'name': '核心製造設定', 'help': ''},
             **core_days(
@@ -325,6 +413,25 @@ TRANSLATIONS = {
             ),
             'SweepCount': {'name': '掃蕩次數',
                            'help': '0 表示點「MAX」把體力一次花完；填正數則只掃蕩這麼多次，體力不夠時自動降到能打的場數，一點體力都沒有就跳過本次。\n關卡用遊戲內當前選中的那一關，請先在遊戲裡選好（腳本不切關卡）'},
+        },
+        'HazeworldSnowstorm': {
+            '_info': {
+                'name': '風雪薄明設定',
+                'help': '與「核心製造」共用指揮室體力拉起及半天一輪（12 小時）排程；同時開啟「核心製造」時優先執行核心製造。',
+            },
+            'Difficulty': {
+                'name': '掃蕩難度',
+                'help': '選擇「廢墟上的方陣」中要掃蕩的已通關難度（僅支援掃蕩，不負責開荒）',
+                'Easy': '簡單 (LV50)',
+                'Normal': '普通 (LV55)',
+                'Hard': '困難 (LV65)',
+                'Nightmare': '噩夢 (LV70)',
+                'Hell': '地獄 (LV90)',
+            },
+            'SweepCount': {
+                'name': '掃蕩次數',
+                'help': '0 表示點「MAX」把體力一次花完；正數則按指定次數掃蕩（體力不足 1 次時跳過掃蕩仍去領預案筆記）',
+            },
         },
         'HazeworldShop': {
             '_info': {'name': '精英商店設定', 'help': ''},
@@ -384,8 +491,19 @@ TRANSLATIONS = {
                               'help': 'Claim battle pass missions and level rewards'},
             'HazeworldSupport': {'name': 'Support character',
                                  'help': 'Claim the friendship coins of support characters'},
+            'HazeworldArmor': {
+                'name': 'Weekly: Armor advancement',
+                'help': 'Sweep cleared bosses in 「装甲进阶」 (Niai, Sobek, Leviathan), sharing a 5-run weekly reward cap.\n'
+                        'Higher priority than Core material and Snowstorm: if stamina runs short before finishing the weekly runs, retries after stamina regenerates and defers Core & Snowstorm behind it; schedules to next Monday 05:00 once done.',
+            },
             'HazeworldCore': {'name': 'Core material',
                               'help': 'Sweep core material stages in the resource dungeon, spends stamina'},
+            'HazeworldSnowstorm': {
+                'name': 'Event: 风雪薄明',
+                'help': 'Enter limited event 「风雪薄明」, sweep the selected cleared difficulty in 「废墟上的方阵」, then claim daily and achievement rewards in 「预案笔记」.\n'
+                        'Priority order with stamina-spending tasks: Armor advancement > Core material > Snowstorm.\n'
+                        'Sweep-only: clear the target difficulty manually beforehand.',
+            },
             'HazeworldShop': {'name': 'Elite shop',
                               'help': 'Buy from the elite shop of the mall exchange with a purchase list, weekly'},
             'HazeworldLogistics': {'name': 'Logistics shop',
@@ -464,6 +582,23 @@ TRANSLATIONS = {
             'ClaimAll': {'name': 'Claim friendship coins',
                          'help': 'Open "支援角色" in the player profile and claim every support character, 50000 per day at most'},
         },
+        'HazeworldArmor': {
+            '_info': {
+                'name': 'Armor advancement settings',
+                'help': 'Weekly shared limit of 5 reward claims across all 3 bosses. Executes in order Niai -> Sobek -> Leviathan (sweep-only). If stamina runs short, reschedules itself and defers HazeworldCore & HazeworldSnowstorm.',
+            },
+            **armor_bosses(
+                boss_names={'Niai': 'Niai', 'Sobek': 'Sobek', 'Leviathan': 'Leviathan'},
+                count_name='{} weekly runs',
+                count_help='Planned weekly sweeps for this boss (0-5; total across all bosses capped at 5 per week)',
+                count_fmt='{}',
+                diff_name='{} difficulty',
+                diff_help='Cleared stage difficulty to sweep for this boss (sweep-only)',
+                diff_options={'Easy': '1-1 Easy', 'Normal': '1-2 Normal',
+                              'Hard': '1-3 Hard', 'Nightmare': '1-4 Nightmare',
+                              'Hell': '1-5 Hell'},
+            ),
+        },
         'HazeworldCore': {
             '_info': {'name': 'Core material settings', 'help': ''},
             **core_days(
@@ -477,6 +612,25 @@ TRANSLATIONS = {
             ),
             'SweepCount': {'name': 'Sweep count',
                            'help': '0 presses "MAX" and spends every bit of stamina, a positive number sweeps exactly that many runs. A count the stamina cannot pay for is reduced to what it pays for, and a run without a single run worth of stamina is skipped.\nThe stage is whatever the game has selected, pick it in game first, the script does not change it'},
+        },
+        'HazeworldSnowstorm': {
+            '_info': {
+                'name': 'Snowstorm event settings',
+                'help': 'Shares the 12-hour schedule and Command Room stamina pull with HazeworldCore; HazeworldCore has higher priority when both are enabled.',
+            },
+            'Difficulty': {
+                'name': 'Sweep difficulty',
+                'help': 'Cleared difficulty to sweep in 「废墟上的方阵」 (sweep-only, does not clear locked stages)',
+                'Easy': 'Easy (LV50)',
+                'Normal': 'Normal (LV55)',
+                'Hard': 'Hard (LV65)',
+                'Nightmare': 'Nightmare (LV70)',
+                'Hell': 'Hell (LV90)',
+            },
+            'SweepCount': {
+                'name': 'Sweep count',
+                'help': '0 presses "MAX" to spend all stamina; positive integer caps runs to that count (still claims 「预案笔记」 if stamina < 1 run)',
+            },
         },
         'HazeworldShop': {
             '_info': {'name': 'Elite shop settings', 'help': ''},
@@ -539,8 +693,19 @@ TRANSLATIONS = {
             'HazeworldPass': {'name': 'パス', 'help': 'パスのミッションとレベル報酬を受け取る'},
             'HazeworldSupport': {'name': '支援キャラ',
                                  'help': '支援キャラの友情コイン（緑コイン）を受け取る'},
+            'HazeworldArmor': {
+                'name': '週次・装甲進階',
+                'help': '資源ダンジョン「装甲進階」で逆愛・ソベク・リヴァイアサンを割り当て回数と難易度で掃討する（週間報酬上限 5 回共有・掃討専用）。\n'
+                        '「コア製造」「風雪薄明」より優先度が高く、スタミナ不足時は回復後に再試行し、後続の 2 タスクを後ろへ送る。完了後は翌週月曜 05:00 にスケジュール。',
+            },
             'HazeworldCore': {'name': 'コア製造',
                               'help': '資源ダンジョンの「コア製造」でコア素材を掃討する（スタミナ消費）'},
+            'HazeworldSnowstorm': {
+                'name': '期間限定イベント・風雪薄明',
+                'help': '期間限定イベント「風雪薄明」に入り、「廃墟上の陣」で選択したクリア済み難易度を掃討し、その後「予案筆記」のデイリー・実績報酬を受け取る。\n'
+                        '優先度順：装甲進階 > コア製造 > 風雪薄明。\n'
+                        '掃討専用：事前に対象難易度を手動クリアしておくこと。',
+            },
             'HazeworldShop': {'name': 'エリートショップ',
                               'help': 'ショップの交換所にあるエリートショップで購入リストに従って購入する（毎週）'},
             'HazeworldLogistics': {'name': '後勤ショップ',
@@ -618,6 +783,23 @@ TRANSLATIONS = {
             'ClaimAll': {'name': '友情コインを受け取る',
                          'help': 'プレイヤープロフィールの「支援キャラ」を開き、各支援キャラの友情コインを受け取る（1日の上限は 50000）'},
         },
+        'HazeworldArmor': {
+            '_info': {
+                'name': '装甲進階設定',
+                'help': '3 ボス合計で週 5 回まで報酬を受け取れる。逆愛 → ソベク → リヴァイアサンの順にクリア済み難易度を掃討し、スタミナ不足時はコア製造と風雪薄明を後ろに送る。',
+            },
+            **armor_bosses(
+                boss_names={'Niai': '逆愛', 'Sobek': 'ソベク', 'Leviathan': 'リヴァイアサン'},
+                count_name='{} 週間掃討回数',
+                count_help='このボスの週間目標回数（0〜5、合計 5 回上限）',
+                count_fmt='{} 回',
+                diff_name='{} 難易度',
+                diff_help='掃討するクリア済み難易度（掃討専用）',
+                diff_options={'Easy': '1-1 簡単', 'Normal': '1-2 普通',
+                              'Hard': '1-3 困難', 'Nightmare': '1-4 悪夢',
+                              'Hell': '1-5 地獄'},
+            ),
+        },
         'HazeworldCore': {
             '_info': {'name': 'コア製造設定', 'help': ''},
             **core_days(
@@ -631,6 +813,25 @@ TRANSLATIONS = {
             ),
             'SweepCount': {'name': '掃討回数',
                            'help': '0 は「MAX」を押してスタミナを使い切る。正の数ならその回数だけ掃討する。スタミナが足りない分は払える回数まで減らし、1回分も足りなければ今回は行わない。\nステージはゲーム内で選択中のものを使う（スクリプトは切り替えない）'},
+        },
+        'HazeworldSnowstorm': {
+            '_info': {
+                'name': '風雪薄明設定',
+                'help': '「コア製造」と 12 時間周期および司令室連動を共有し、同時有効時は「コア製造」を優先する。',
+            },
+            'Difficulty': {
+                'name': '掃討難易度',
+                'help': '「廃墟上の陣」で掃討するクリア済み難易度を選択（掃討専用）',
+                'Easy': '簡単 (LV50)',
+                'Normal': '普通 (LV55)',
+                'Hard': '困難 (LV65)',
+                'Nightmare': '悪夢 (LV70)',
+                'Hell': '地獄 (LV90)',
+            },
+            'SweepCount': {
+                'name': '掃討回数',
+                'help': '0 で「MAX」掃討、正の整数で回数指定（1 回分不足時は掃討をスキップして予案筆記のみ回収）',
+            },
         },
         'HazeworldShop': {
             '_info': {'name': 'エリートショップ設定', 'help': ''},

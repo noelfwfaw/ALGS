@@ -291,6 +291,9 @@ dev_tools/fixtures/resonance/*
 !dev_tools/fixtures/resonance/trade_city.png
 !dev_tools/fixtures/resonance/trade_hub.png
 !dev_tools/fixtures/resonance/formation_tail.png
+!dev_tools/fixtures/resonance/island_beach_garbage.png
+!dev_tools/fixtures/resonance/island_garbage_overflow.png
+!dev_tools/fixtures/resonance/wilderness_visit_region.png
 # 本机目录联接脚本：把 .codebuddy / .trae 的 skills 指到 .workbuddy，只在开发机用
 dev_tools/link_*_skills.bat
 # IDE / agent screenshot scratch, never part of the project

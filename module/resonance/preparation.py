@@ -10,7 +10,7 @@ from module.base.timer import Timer
 from module.base.utils import load_image
 from module.exception import GameStuckError
 from module.logger import logger
-from module.ocr.ocr import Ocr
+from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
 from module.resonance.clarity import handle_clarity_recovery, normalize_clarity_item_mode
 from module.resonance.page import page_resonance_prep, page_resonance_survey

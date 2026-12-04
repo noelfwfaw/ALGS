@@ -1,5 +1,6 @@
 """Beach volleyball minigame helper for 雷索纳斯 海岛物语."""
 
+from pathlib import Path
 import re
 import time
 
@@ -10,8 +11,11 @@ from module.base.button import Button
 from module.base.timer import Timer
 from module.exception import GameStuckError
 from module.logger import logger
-from module.ocr.ocr import Ocr
+from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
+from module.resonance.fatigue import server_day_key
+from module.resonance.page import page_main, page_resonance_island_beach, page_resonance_terminal
+from module.resonance.smart_state import _read_json_dict, _write_json_dict
 
 
 OFFSET = (5, 5)
@@ -26,6 +30,8 @@ CHAR_CARD_RECTS = ((26, 530, 150, 625), (164, 530, 288, 625))
 CHAR_LOCK_SEARCH_ROI = (15, 620, 450, 685)
 TIMING_HIT_BOX = (155, 515, 255, 605)
 GRID_COURT_ROI = (0, 220, 1280, 710)
+VOLLEYBALL_STATE_DIR = Path('config/state')
+VOLLEYBALL_RETURN_PAGES = (page_main, page_resonance_terminal, page_resonance_island_beach)
 
 
 def _box_button(box, name):
@@ -66,7 +72,7 @@ def use_volleyball_ball(ui, attempts_before=None):
                     return True
             # A missing toast is ambiguous. A second click could spend another ball.
             continue
-        if ui.appear(assets.VB_REWARD_PLUS, offset=OFFSET):
+        if ui.appear(assets.VB_MODE_MATCH, offset=OFFSET) and ui.appear(assets.VB_REWARD_PLUS, offset=OFFSET):
             if plus_clicks >= 2:
                 logger.warning('比赛奖励次数 + 未打开道具详情，跳过使用沙滩比赛用球')
                 return False
@@ -177,8 +183,11 @@ def _handle_volleyball_end(ui):
         ui.appear_then_click(assets.VB_TRAINING_END, offset=OFFSET, interval=2)
         or ui.appear_then_click(assets.TAP_BLANK_EXIT, offset=(40, 100), similarity=0.80, interval=2)
         or ui.handle_operation_victory()
-        or ui.appear_then_click(assets.OP_BACK, offset=OFFSET, interval=2)
     )
+
+
+def _returned_to_other_page(ui):
+    return any(ui.ui_page_appear(page, offset=OFFSET) for page in VOLLEYBALL_RETURN_PAGES)
 
 
 def play_single_volleyball_match(ui):
@@ -250,8 +259,11 @@ def play_single_volleyball_match(ui):
                     grid_timer.reset()
                     ui.device.click_record_clear()
                 continue
-            if match_entered and _handle_volleyball_end(ui):
-                continue
+            if match_entered:
+                if _returned_to_other_page(ui):
+                    return True
+                if _handle_volleyball_end(ui):
+                    continue
     finally:
         ui.device.screenshot_interval_set()
     raise GameStuckError('Volleyball match timed out')
@@ -264,11 +276,21 @@ def _open_and_check_volleyball(ui):
         in: page_resonance_island_hub (or already VB_MODE_MATCH)
         out: VB_MODE_MATCH overlay
     """
+    mode_seen = False
     for _ in ui.loop(skip_first=False, timeout=15):
         if ui.appear(assets.VB_MODE_MATCH, offset=OFFSET):
-            return read_volleyball_attempts(ui.device.image)
-        if ui.appear_then_click(assets.ISLAND_HUB_VOLLEYBALL, offset=OFFSET, interval=2):
+            mode_seen = True
+            attempts = read_volleyball_attempts(ui.device.image)
+            if attempts and 0 <= attempts[0] <= attempts[1] and attempts[1] > 0:
+                return attempts
             continue
+        if ui.appear(assets.ISLAND_HUB_CHECK, offset=OFFSET):
+            ui.appear_then_click(assets.ISLAND_HUB_VOLLEYBALL, offset=OFFSET, interval=2)
+            continue
+        if _returned_to_other_page(ui):
+            ui.goto_island_hub()
+    if mode_seen:
+        return None
     raise GameStuckError('Volleyball mode select did not open')
 
 
@@ -297,7 +319,10 @@ def _close_volleyball_mode_select(ui):
     for _ in ui.loop(skip_first=False, timeout=15):
         if ui.appear(assets.ISLAND_HUB_CHECK, offset=OFFSET):
             return
-        if ui.appear(assets.VB_MODE_MATCH, offset=OFFSET):
+        if _returned_to_other_page(ui):
+            ui.goto_island_hub()
+            return
+        if ui.appear(assets.VB_MODE_MATCH, offset=OFFSET) or ui.appear(assets.VB_ITEM_DETAIL, offset=OFFSET):
             if ui.appear_then_click(assets.TAP_BLANK_EXIT, offset=(40, 100), similarity=0.80, interval=2):
                 continue
         if ui.handle_reward_popup():
@@ -305,31 +330,41 @@ def _close_volleyball_mode_select(ui):
     raise GameStuckError('Volleyball mode select did not close back to island hub')
 
 
-def run_beach_volleyball(ui, use_ball=False):
-    """Play all remaining daily reward matches of Beach Volleyball.
+def run_beach_volleyball(ui, daily_limit=3, use_stock=False):
+    """Play reward matches up to the profile's daily limit.
 
     Pages:
         in: page_resonance_island_hub
         out: page_resonance_island_hub
     """
-    max_matches = 4 if use_ball else 3
+    config_name = getattr(ui.config, 'config_name', '') or 'default'
+    path = str(VOLLEYBALL_STATE_DIR / f'resonance_volleyball_{config_name}.json')
+    day = server_day_key()
+    state = _read_json_dict(path)
+    played = state.get('matches', 0) if state.get('day') == day else 0
+    if not isinstance(played, int) or played < 0:
+        played = 0
+    if played >= daily_limit:
+        logger.info('沙滩排球已达到当天场数上限（%d/%d）', played, daily_limit)
+        return
     try:
-        for round_idx in range(max_matches):
+        for played in range(played, daily_limit):
             attempts = _open_and_check_volleyball(ui)
-            if round_idx == 0 and use_ball:
+            if attempts is None:
+                logger.warning('读不到排球奖励次数，结束本次排球')
+                break
+            if use_stock and attempts[0] == 0:
                 if use_volleyball_ball(ui, attempts_before=attempts):
-                    attempts = read_volleyball_attempts(ui.device.image)
+                    attempts = (1, attempts[1])
                 else:
                     logger.info('沙滩比赛用球未使用，按原比赛奖励次数继续')
-            if attempts is not None:
-                remaining, total = attempts
-                logger.info(f'Beach volleyball reward attempts: {remaining}/{total}')
-                if remaining <= 0:
-                    break
-            elif round_idx > 0:
-                logger.warning('Beach volleyball attempts unreadable after match, stopping')
+            remaining, total = attempts
+            logger.info('沙滩排球今日已进场 %d/%d，当前奖励次数 %d/%d', played, daily_limit, remaining, total)
+            if remaining <= 0:
                 break
             _enter_volleyball_match(ui)
+            _write_json_dict({'day': day, 'matches': played + 1}, path)
             play_single_volleyball_match(ui)
+            logger.info('沙滩排球第 %d/%d 场已结束', played + 1, daily_limit)
     finally:
         _close_volleyball_mode_select(ui)

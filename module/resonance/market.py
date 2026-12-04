@@ -3,6 +3,7 @@
 import copy
 from datetime import datetime, timedelta
 import json
+import math
 import os
 import re
 
@@ -11,8 +12,9 @@ from module.resonance.columba import fetch_prices, load_columba_data, normalize_
 from module.resonance.passenger_state import passenger_due
 from module.resonance.route import SORT_ALIASES, js_round, recommend_routes
 from module.resonance.smart_cycle import (
-    build_edge_options, compute_book_weight, format_cycle_short, format_cycle_summary,
-    load_smart_state, normalize_reserve_books, solve_optimal_cycle,
+    HOP_FATIGUE_PENALTY, _prune_edge_frontier, build_edge_options, compute_book_weight, format_cycle_short,
+    format_cycle_summary, load_smart_state, normalize_reserve_books, solve_optimal_cycle,
+    solve_optimal_cycle_from_pruned,
 )
 
 MARKET_FILTER_THRESHOLDS = {
@@ -27,6 +29,18 @@ MARKET_FILTER_LABELS = {
     'good': '较好行情 ≥ 25',
     'great': '大行情 ≥ 40',
 }
+SMART_CYCLE_PERCENTILE_THRESHOLDS = {
+    'all': None,
+    'normal': 50.0,
+    'good': 70.0,
+    'great': 85.0,
+}
+SMART_CYCLE_PERCENTILE_LABELS = {
+    'all': '不限行情',
+    'normal': '常态以上 ≥ P50',
+    'good': '较好行情 ≥ P70',
+    'great': '大行情 ≥ P85',
+}
 SORT_METRIC_LABELS = {
     'profit': '总利润',
     'profit_per_fatigue': '单位疲劳利润',
@@ -38,7 +52,7 @@ MARKET_BASE_BUY_V = 100
 MARKET_BASE_SELL_V = 100
 MARKET_GOOD_BUY_V = 80
 MARKET_GOOD_SELL_V = 120
-# Keep the same 80/120 full-scale benchmark across single-leg and smart_cycle modes.
+# Keep 80/120 for individual edge boom prices; smart_cycle benchmarks 1 booming leg + parity rest.
 SMART_CYCLE_GOOD_BUY_V = MARKET_GOOD_BUY_V
 SMART_CYCLE_GOOD_SELL_V = MARKET_GOOD_SELL_V
 MARKET_OVERFLOW_FATIGUE = 60
@@ -50,9 +64,15 @@ FATIGUE_SNAPSHOT_MAX_AGE_SECONDS = 48 * 3600
 # pulls in `assets`/cv2, and this one is imported by the WebUI to draw the market
 # card, which must stay free of the game asset namespaces.
 REST_AREA_MIN_FATIGUE = 300
+BENTO_MIN_FATIGUE = 180
+BENTO_LATE_MIN_FATIGUE = 60
 DAILY_STATE_PATH = os.path.join('config', 'state', 'resonance_daily_state.json')
 
 MARKET_STATUS_PATH = os.path.join('config', 'state', 'resonance_market_status.json')
+MARKET_HISTORY_PATH = os.path.join('config', 'state', 'resonance_market_history.json')
+MARKET_HISTORY_BUCKET_SECONDS = 1800
+MARKET_HISTORY_RETENTION_DAYS = 14
+MARKET_HISTORY_MIN_SAMPLES = 48
 PROFILE_CACHE_PATH = os.path.join('config', 'state', 'resonance_profile.json')
 
 # Keep identical to MAP_COORDS_05X keys in map_nav.py without importing cv2/assets into WebUI.
@@ -155,24 +175,193 @@ def _corridor_best_route(price_table, player_config, sort_key, data, manual_citi
     return (best[sort_key], _format_route_label(best)) if best else (0, '')
 
 
-def _smart_cycle_best_score(price_table, player_config, data, book_weight, max_books, neg_fatigue, spendable_books=None):
-    """Solve smart cycle score without cooldown distortion for market index evaluation."""
-    cities, edges = build_edge_options(
-        price_table, player_config, data, max_books=max_books, neg_fatigue=neg_fatigue, cooled_cities={},
-    )
-    cycle = solve_optimal_cycle(edges, cities, book_weight=book_weight)
-    if cycle is not None and spendable_books is not None and cycle.get('total_restock', 0) > spendable_books:
-        cities, edges = build_edge_options(
-            price_table, player_config, data, max_books=0, neg_fatigue=neg_fatigue, cooled_cities={},
-        )
-        cycle = solve_optimal_cycle(edges, cities, book_weight=book_weight)
-    return (cycle['score'], cycle) if cycle else (0, None)
+def _apply_book_budget(cycle, edges, cities, book_weight, spendable_books):
+    """Mirror the planner's zero-book retry when the whole cycle exceeds inventory."""
+    if not cycle or spendable_books is None or cycle['total_restock'] <= spendable_books:
+        return cycle
+    zero_book = {pair: [o for o in opts if o['restock'] == 0] for pair, opts in edges.items()}
+    return solve_optimal_cycle(zero_book, cities, book_weight=book_weight)
+
+
+def _smart_cycle_one_leg_boom_score(e_base, e_good, cities, book_weight, c_base, spendable_books):
+    """Return optimal cycle score when one booming leg hits 80/120 while all other legs stay at parity."""
+    p_base = _prune_edge_frontier(e_base, cities, book_weight, HOP_FATIGUE_PENALTY)
+    p_good = _prune_edge_frontier(e_good, cities, book_weight, HOP_FATIGUE_PENALTY)
+    n = len(cities)
+    c_idx = {city: i for i, city in enumerate(cities)}
+    candidates = set()
+    if c_base and c_base.get('legs'):
+        for leg in c_base['legs']:
+            ui, vi = c_idx.get(leg['from_city']), c_idx.get(leg['to_city'])
+            if ui is not None and vi is not None and p_good[ui][vi]:
+                candidates.add((ui, vi))
+
+    ranked = []
+    for i in range(n):
+        for j in range(n):
+            if i == j or not p_good[i][j]:
+                continue
+            top_ratio = max((o['eff_profit'] / o['cost'] for o in p_good[i][j] if o['cost'] > 0), default=0.0)
+            if top_ratio > 0:
+                ranked.append((top_ratio, i, j))
+    ranked.sort(reverse=True)
+    for _, i, j in ranked[:10]:
+        candidates.add((i, j))
+
+    base_score = c_base['score'] if c_base else 0
+    best_score = base_score
+    for i, j in sorted(candidates):
+        saved = p_base[i][j]
+        p_base[i][j] = p_good[i][j]
+        cand = solve_optimal_cycle_from_pruned(p_base, cities, book_weight=book_weight)
+        p_base[i][j] = saved
+        if cand and spendable_books is not None and cand['total_restock'] > spendable_books:
+            pair = (cities[i], cities[j])
+            mixed = e_base.copy()
+            mixed[pair] = e_good[pair]
+            cand = _apply_book_budget(cand, mixed, cities, book_weight, spendable_books)
+        if cand and cand['score'] > best_score:
+            best_score = cand['score']
+
+    if best_score > base_score:
+        return best_score
+    all_good = solve_optimal_cycle_from_pruned(p_good, cities, book_weight=book_weight)
+    all_good = _apply_book_budget(all_good, e_good, cities, book_weight, spendable_books)
+    return all_good['score'] if all_good else 0
+
+
+def _compute_percentile(value, samples):
+    """Return empirical percentile rank in 0..100 for `value` among `samples`, or None if empty."""
+    if not samples:
+        return None
+    less = sum(1 for x in samples if x < value)
+    equal = sum(1 for x in samples if x == value)
+    return round((less + 0.5 * equal) / float(len(samples)) * 100.0, 1)
+
+
+def resolve_market_history_path(status_path=MARKET_STATUS_PATH, history_path=None):
+    """Resolve history file path, automatically isolating test runs that pass a temp `status_path`."""
+    if history_path:
+        return history_path
+    if status_path and status_path != MARKET_STATUS_PATH:
+        return os.path.join(os.path.dirname(status_path), 'resonance_market_history.json')
+    return MARKET_HISTORY_PATH
+
+
+def _prune_history_buckets(buckets, cutoff_ts):
+    clean = {}
+    if not isinstance(buckets, dict):
+        return clean
+    for bucket_id, item in buckets.items():
+        if not isinstance(item, dict):
+            continue
+        ts = item.get('ts')
+        val = item.get('excess_pct')
+        if isinstance(ts, (int, float)) and ts >= cutoff_ts and isinstance(val, (int, float)):
+            clean[str(bucket_id)] = item
+    return clean
+
+
+def _history_samples(buckets, mode):
+    metric = 'live' if mode == 'smart_cycle' else 'excess_pct'
+    return [item[metric] for item in sorted(buckets.values(), key=lambda item: item['ts'])
+            if isinstance(item.get(metric), (int, float))]
+
+
+def load_market_history(config_name, route_mode='smart_cycle', path=MARKET_HISTORY_PATH, now=None):
+    """Load recent cycle efficiencies or single-route premiums for this profile."""
+    key = str(config_name or 'default')
+    mode_key = str(route_mode or 'auto')
+    current = now if now is not None else datetime.now()
+    cutoff_ts = current.timestamp() - MARKET_HISTORY_RETENTION_DAYS * 86400
+    payload = _read_json_dict(path)
+    inst = payload.get(key)
+    if not isinstance(inst, dict):
+        return []
+    buckets = _prune_history_buckets(inst.get(mode_key), cutoff_ts)
+    return _history_samples(buckets, mode_key)
+
+
+def record_market_history(config_name, route_mode, mq, path=MARKET_HISTORY_PATH, now=None):
+    """Update the current half-hour observation and return this mode's recent scores."""
+    if not mq or mq.get('excess_pct') is None:
+        return []
+    key = str(config_name or 'default')
+    mode_key = str(route_mode or 'auto')
+    current = now if now is not None else datetime.now()
+    ts = int(current.timestamp())
+    cutoff_ts = ts - MARKET_HISTORY_RETENTION_DAYS * 86400
+    bucket_id = str(ts // MARKET_HISTORY_BUCKET_SECONDS)
+
+    payload = _read_json_dict(path)
+    inst = payload.get(key)
+    if not isinstance(inst, dict):
+        inst = {}
+    buckets = _prune_history_buckets(inst.get(mode_key), cutoff_ts)
+    buckets[bucket_id] = {
+        'ts': ts,
+        'updated_at': current.strftime('%Y-%m-%d %H:%M:%S'),
+        'excess_pct': float(mq['excess_pct']),
+        'live': int(mq.get('live', 0)),
+        'base': int(mq.get('base', 0)),
+        'index': float(mq.get('index', 0.0)),
+        'route': str(mq.get('route', '')),
+    }
+    inst[mode_key] = buckets
+    payload[key] = inst
+    _write_market_status_payload(payload, path=path)
+    return _history_samples(buckets, mode_key)
+
+
+def attach_market_history_percentile(mq, history_samples):
+    """Attach empirical percentile and switch mature `smart_cycle` records to percentile gating."""
+    if mq is None:
+        return None
+    samples = [float(x) for x in (history_samples or ())]
+    count = len(samples)
+    mq['history_count'] = count
+    value = mq['live'] if mq.get('sort_by') == 'smart_cycle' else mq.get('excess_pct', 0.0)
+    mq['percentile'] = _compute_percentile(value, samples)
+    if mq.get('sort_by') == 'smart_cycle':
+        mq['eval_mode'] = 'cycle_efficiency'
+        samples.sort()
+        mq['efficiency_thresholds'] = {
+            level: max(1, samples[math.ceil(count * rank / 100) - 1])
+            for level, rank in SMART_CYCLE_PERCENTILE_THRESHOLDS.items()
+            if rank is not None and count >= MARKET_HISTORY_MIN_SAMPLES
+        }
+    else:
+        mq.setdefault('eval_mode', 'index')
+    return mq
+
+
+def evaluate_market_gate(mq, market_filter):
+    """Evaluate pass/wait against percentile (mature smart_cycle) or normalized index threshold."""
+    if not mq:
+        return True, None
+    threshold = MARKET_FILTER_THRESHOLDS.get(market_filter)
+    if threshold is None:
+        return True, None
+    if mq.get('sort_by') == 'smart_cycle':
+        target = mq.get('efficiency_thresholds', {}).get(market_filter)
+        if target is None:
+            target = math.ceil(mq['base'] + (mq['good'] - mq['base']) * threshold / 100)
+        return mq['live'] >= target, target
+    return float(mq.get('index', 0.0)) >= threshold, threshold
+
+
+def format_market_gate(mq, threshold):
+    if mq.get('eval_mode') == 'cycle_efficiency':
+        metric = f"每点折算疲劳预计赚 {mq['live']:,}"
+        return metric + (f"，要求 {threshold:,}" if threshold is not None else '，不限行情')
+    return '行情指数 %.1f，要求 %.0f' % (mq['index'], threshold) if threshold is not None else '不限行情'
 
 
 def evaluate_market_quality(
-    prices, player_config, sort_by, data, manual_cities=None, route_mode='auto', smart_state=None, reserve_books=0,
+    prices, player_config, sort_by, data, manual_cities=None, route_mode='auto', smart_state=None,
+    reserve_books=0, history_samples=None,
 ):
-    """Evaluate config-normalized market index in 0..100+ (0=100% parity, 100=80/120 across all modes)."""
+    """Evaluate config-normalized market index, excess vs parity, and optional percentile rank."""
     base_prices = build_scaled_prices(data, prices, MARKET_BASE_BUY_V, MARKET_BASE_SELL_V)
 
     if route_mode == 'smart_cycle':
@@ -183,15 +372,29 @@ def evaluate_market_quality(
         neg_fatigue = state.get('neg_fatigue')
         book_weight, max_books = compute_book_weight(owned, reserve_books=reserve)
         good_prices = build_scaled_prices(data, prices, SMART_CYCLE_GOOD_BUY_V, SMART_CYCLE_GOOD_SELL_V)
-        live_score, live_cycle = _smart_cycle_best_score(
-            prices, player_config, data, book_weight, max_books, neg_fatigue, spendable_books=spendable,
+        cities, e_live = build_edge_options(
+            prices, player_config, data, max_books=max_books, neg_fatigue=neg_fatigue, cooled_cities={},
         )
-        base_score, _ = _smart_cycle_best_score(base_prices, player_config, data, book_weight, max_books, neg_fatigue)
-        good_score, _ = _smart_cycle_best_score(good_prices, player_config, data, book_weight, max_books, neg_fatigue)
-        if good_score <= base_score:
+        live_cycle = _apply_book_budget(
+            solve_optimal_cycle(e_live, cities, book_weight=book_weight), e_live, cities, book_weight, spendable,
+        )
+        live_score = live_cycle['score'] if live_cycle else 0
+        _, e_base = build_edge_options(
+            base_prices, player_config, data, max_books=max_books, neg_fatigue=neg_fatigue, cooled_cities={},
+        )
+        _, e_good = build_edge_options(
+            good_prices, player_config, data, max_books=max_books, neg_fatigue=neg_fatigue, cooled_cities={},
+        )
+        base_cycle = solve_optimal_cycle(e_base, cities, book_weight=book_weight)
+        base_cycle = _apply_book_budget(base_cycle, e_base, cities, book_weight, spendable)
+        base_score = base_cycle['score'] if base_cycle else 0
+        good_score = _smart_cycle_one_leg_boom_score(e_base, e_good, cities, book_weight, base_cycle, spendable)
+        if good_score <= base_score or base_score <= 0:
             return None
-        return {
+        excess_pct = round((live_score - base_score) / float(base_score) * 100.0, 1)
+        mq = {
             'index': round((live_score - base_score) / float(good_score - base_score) * 100.0, 1),
+            'excess_pct': excess_pct,
             'live': live_score,
             'base': base_score,
             'good': good_score,
@@ -201,7 +404,13 @@ def evaluate_market_quality(
             'book_weight': round(book_weight, 1),
             'owned_books': owned,
             'reserve_books': reserve,
+            'eval_mode': 'cycle_efficiency',
+            'history_count': 0,
+            'percentile': None,
         }
+        if history_samples is not None:
+            attach_market_history_percentile(mq, history_samples)
+        return mq
 
     good_prices = build_scaled_prices(data, prices, MARKET_GOOD_BUY_V, MARKET_GOOD_SELL_V)
     sort_key = SORT_ALIASES.get(sort_by, 'general_profit_index')
@@ -213,14 +422,20 @@ def evaluate_market_quality(
     if good_score <= base_score:
         return None
     index = round((live_score - base_score) / float(good_score - base_score) * 100.0, 1)
-    return {
+    excess_pct = round((live_score - base_score) / float(base_score) * 100.0, 1) if base_score > 0 else 0.0
+    mq = {
         'index': index,
+        'excess_pct': excess_pct,
         'live': live_score,
         'base': base_score,
         'good': good_score,
         'sort_by': sort_key,
         'route': live_route,
+        'eval_mode': 'index',
     }
+    if history_samples is not None:
+        attach_market_history_percentile(mq, history_samples)
+    return mq
 
 
 def _read_json_dict(path):
@@ -342,12 +557,17 @@ def update_market_planned_leg(config_name, planned_leg, cycle_detail=None, route
 
 def build_market_status_record(mq, status, market_filter, fatigue=None, next_check='', source='task'):
     """Build normalized WebUI-friendly market status snapshot dictionary."""
+    eval_mode = mq.get('eval_mode', 'index')
     return {
         'updated_at': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
         'status': status,
         'market_filter': market_filter,
-        'threshold': MARKET_FILTER_THRESHOLDS.get(market_filter),
+        'threshold': evaluate_market_gate(mq, market_filter)[1],
+        'eval_mode': eval_mode,
         'index': mq['index'],
+        'excess_pct': mq.get('excess_pct'),
+        'percentile': mq.get('percentile'),
+        'history_count': mq.get('history_count'),
         'live': mq['live'],
         'base': mq['base'],
         'good': mq['good'],
@@ -403,9 +623,9 @@ def _build_webui_player_config(profile, trade_cfg, data):
 
 def refresh_market_status_for_webui(
     config_name, trade_cfg, profile=None, prices=None, data=None,
-    status_path=MARKET_STATUS_PATH, profile_path=PROFILE_CACHE_PATH,
+    status_path=MARKET_STATUS_PATH, profile_path=PROFILE_CACHE_PATH, history_path=None,
 ):
-    """Evaluate live market quality on demand from WebUI and persist status record."""
+    """Evaluate live market quality on demand from WebUI, record history, and persist status record."""
     if data is None:
         data = load_columba_data()
     if profile is None:
@@ -428,10 +648,13 @@ def refresh_market_status_for_webui(
     )
     if mq is None:
         return None
-    threshold = MARKET_FILTER_THRESHOLDS.get(market_filter)
+    h_path = resolve_market_history_path(status_path=status_path, history_path=history_path)
+    samples = record_market_history(config_name, route_mode, mq, path=h_path)
+    attach_market_history_percentile(mq, samples)
+    passed, threshold = evaluate_market_gate(mq, market_filter)
     if threshold is None:
         status = 'open'
-    elif mq['index'] >= threshold:
+    elif passed:
         status = 'pass'
     else:
         status = 'wait'
@@ -495,8 +718,52 @@ def rest_area_soda_due(est_fatigue, path=DAILY_STATE_PATH):
     return not rest_area_done_today(path=path)
 
 
+def bento_slot_key(now=None):
+    """Return '<YYYY-MM-DD>:<05|12|18>' key matching the 05:00/12:00/18:00 free bento refreshes."""
+    current = now if now is not None else datetime.now()
+    day = (current - timedelta(hours=5)).strftime('%Y-%m-%d')
+    hour = current.hour
+    if 5 <= hour < 12:
+        slot = '05'
+    elif 12 <= hour < 18:
+        slot = '12'
+    else:
+        slot = '18'
+    return '%s:%s' % (day, slot)
+
+
+def bento_min_fatigue(now=None, soda_pending=False):
+    """Return minimum used fatigue required to boot/visit the bento cabinet for the current slot."""
+    current = now if now is not None else datetime.now()
+    if current.hour >= 18 or current.hour < 5:
+        return BENTO_LATE_MIN_FATIGUE
+    if soda_pending:
+        return REST_AREA_MIN_FATIGUE + BENTO_MIN_FATIGUE
+    return BENTO_MIN_FATIGUE
+
+
+def bento_done_for_slot(path=DAILY_STATE_PATH, now=None):
+    """Whether the current refresh slot's free bento check is already recorded in `DAILY_STATE_PATH`."""
+    if not os.path.exists(path):
+        return False
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        return isinstance(data, dict) and data.get('bento_slot') == bento_slot_key(now)
+    except (OSError, ValueError):
+        return False
+
+
+def bento_due(est_fatigue, use_rest_area=True, path=DAILY_STATE_PATH, now=None):
+    """Whether the current slot's free bento is worth booting the game for despite a poor market."""
+    if est_fatigue is None or bento_done_for_slot(path=path, now=now):
+        return False
+    soda_pending = bool(use_rest_area) and not rest_area_done_today(path=path, now=now)
+    return est_fatigue >= bento_min_fatigue(now=now, soda_pending=soda_pending)
+
+
 def precheck_resonance_market(config, profile_path=PROFILE_CACHE_PATH, status_path=MARKET_STATUS_PATH,
-                              daily_state_path=DAILY_STATE_PATH):
+                              daily_state_path=DAILY_STATE_PATH, history_path=None):
     """Return the next market check time, or None when trading may boot.
 
     The cached profile is an estimate, not a permit: a missing or partial
@@ -562,21 +829,39 @@ def precheck_resonance_market(config, profile_path=PROFILE_CACHE_PATH, status_pa
         # Missing HTTP/cache data is an indeterminate market, not a scheduler failure.
         return next_check
 
-    threshold = MARKET_FILTER_THRESHOLDS[trade_cfg['MarketFilter']]
-    if mq['index'] >= threshold:
+    use_rest_area = bool(getattr(config, 'ResonanceTrade_UseRestArea', True))
+    use_bento = bool(getattr(config, 'ResonanceTrade_UseBento', False))
+    h_path = resolve_market_history_path(status_path=status_path, history_path=history_path)
+    samples = record_market_history(config.config_name, route_mode, mq, path=h_path)
+    attach_market_history_percentile(mq, samples)
+    passed, threshold = evaluate_market_gate(mq, trade_cfg['MarketFilter'])
+    logger.info('离线行情预检[%s]：%s', route_mode, format_market_gate(mq, threshold))
+    if passed:
         record = build_market_status_record(mq, 'pass', trade_cfg['MarketFilter'], fatigue=est_fatigue, source='scheduler')
-    elif rest_area_soda_due(est_fatigue, path=daily_state_path):
+    elif use_rest_area and rest_area_soda_due(est_fatigue, path=daily_state_path):
         # The market is not worth trading, but the daily soda is. Let the task
         # boot: `ResonanceTrade.run()` drinks at the rest area before it looks
         # at the market, so one boot buys the soda and the in-game gate below
         # still refuses the legs. `is_rest_area_done_today()` bounds this to
         # once per 05:00 reset, so it cannot become a boot loop.
         logger.info(
-            '行情指数 %.1f < 门槛 %.0f，但今日休息区汽水未喝（推算疲劳 %d >= %d），先启动游戏喝汽水',
-            mq['index'], threshold, est_fatigue, REST_AREA_MIN_FATIGUE,
+            '行情未达标，但今日休息区汽水未喝（推算疲劳 %d >= %d），先启动游戏喝汽水',
+            est_fatigue, REST_AREA_MIN_FATIGUE,
         )
         record = build_market_status_record(
             mq, 'rest', trade_cfg['MarketFilter'], fatigue=est_fatigue, source='scheduler',
+        )
+        save_market_status(config.config_name, record, path=status_path)
+        return None
+    elif use_bento and bento_due(est_fatigue, use_rest_area=use_rest_area, path=daily_state_path):
+        soda_pending = use_rest_area and not rest_area_done_today(path=daily_state_path)
+        min_f = bento_min_fatigue(soda_pending=soda_pending)
+        logger.info(
+            '行情未达标，但当前时段免费便当未领取（推算疲劳 %d >= %d，时段 %s），先启动游戏吃便当',
+            est_fatigue, min_f, bento_slot_key(),
+        )
+        record = build_market_status_record(
+            mq, 'bento', trade_cfg['MarketFilter'], fatigue=est_fatigue, source='scheduler',
         )
         save_market_status(config.config_name, record, path=status_path)
         return None
@@ -589,48 +874,139 @@ def precheck_resonance_market(config, profile_path=PROFILE_CACHE_PATH, status_pa
     return None if record['status'] == 'pass' else next_check
 
 
+def _cycle_efficiency_grade(record):
+    """Return display-only `(grade, score_tag, filter_label)` for `cycle_efficiency` summaries."""
+    live = int(record.get('live', 0) or 0)
+    count = int(record.get('history_count') or 0)
+    percentile = record.get('percentile')
+    index = float(record.get('index', 0.0))
+    market_filter = record.get('market_filter', 'all')
+    if count >= MARKET_HISTORY_MIN_SAMPLES and percentile is not None:
+        pct = float(percentile)
+        if live <= 0:
+            grade = '偏低行情'
+        elif pct >= SMART_CYCLE_PERCENTILE_THRESHOLDS['great']:
+            grade = '大行情'
+        elif pct >= SMART_CYCLE_PERCENTILE_THRESHOLDS['good']:
+            grade = '较好行情'
+        elif pct >= SMART_CYCLE_PERCENTILE_THRESHOLDS['normal']:
+            grade = '常态行情'
+        else:
+            grade = '偏低行情'
+        score_tag = '%.1f 分位' % pct
+        filter_txt = SMART_CYCLE_PERCENTILE_LABELS.get(market_filter, market_filter)
+        return grade, score_tag, filter_txt
+
+    if live <= 0 or index < MARKET_FILTER_THRESHOLDS['normal']:
+        grade = '偏低行情'
+    elif index >= MARKET_FILTER_THRESHOLDS['great']:
+        grade = '大行情'
+    elif index >= MARKET_FILTER_THRESHOLDS['good']:
+        grade = '较好行情'
+    else:
+        grade = '常态行情'
+    score_tag = '%.1f' % index
+    filter_txt = MARKET_FILTER_LABELS.get(market_filter, market_filter)
+    return grade, score_tag, filter_txt
+
+
 def format_market_summary(record):
     """Format market status record into concise Chinese badge, overview line, and details."""
     status = record.get('status', 'open')
     index = float(record.get('index', 0.0))
     threshold = record.get('threshold')
     market_filter = record.get('market_filter', 'all')
+    eval_mode = record.get('eval_mode', 'index')
+    percentile = record.get('percentile')
+    history_count = record.get('history_count')
+    excess_pct = record.get('excess_pct')
     metric = SORT_METRIC_LABELS.get(record.get('sort_by'), '参考指标')
     route = record.get('route') or '暂无'
-    filter_label = MARKET_FILTER_LABELS.get(market_filter, market_filter)
+    is_pct = (eval_mode == 'percentile' and percentile is not None and market_filter != 'all')
+    labels = SMART_CYCLE_PERCENTILE_LABELS if is_pct else MARKET_FILTER_LABELS
+    filter_label = labels.get(market_filter, market_filter)
     thresh_num = int(threshold) if threshold is not None else 0
+    excess_part = '（%+.1f%%）' % float(excess_pct) if excess_pct is not None else ''
+
+    if is_pct:
+        pct_num = float(percentile)
+        thresh_tag = 'P%d' % thresh_num
+        cmp_op = '≥' if status == 'pass' else '<'
+        metric_brief = '近14天 %.1f%% 分位 %s %s' % (pct_num, cmp_op, thresh_tag)
+    else:
+        cmp_op = '≥' if status == 'pass' else '<'
+        metric_brief = '指数 %.1f %s %d' % (index, cmp_op, thresh_num)
 
     if status == 'pass':
         badge = '行情达标，正常跑商'
         color = '#28a745'
-        overview = '行情达标｜指数 %.1f ≥ %d（%s）' % (index, thresh_num, route)
+        overview = '行情达标｜%s（%s）' % (metric_brief, route)
     elif status == 'wait':
         badge = '行情不足，等待复查'
         color = '#e67e22'
-        overview = '等待好行情｜指数 %.1f < %d（%s）' % (index, thresh_num, route)
+        overview = '等待好行情｜%s（%s）' % (metric_brief, route)
     elif status == 'rest':
         badge = '行情不足，先喝汽水'
         color = '#0d6efd'
-        overview = '先喝汽水｜指数 %.1f < %d（%s）' % (index, thresh_num, route)
+        overview = '先喝汽水｜%s（%s）' % (metric_brief, route)
+    elif status == 'bento':
+        badge = '行情不足，先吃便当'
+        color = '#0d6efd'
+        overview = '先吃便当｜%s（%s）' % (metric_brief, route)
     elif status == 'overflow':
         badge = '防疲劳溢出放行'
         color = '#17a2b8'
-        overview = '防溢出放行｜指数 %.1f < %d（%s）' % (index, thresh_num, route)
+        overview = '防溢出放行｜%s（%s）' % (metric_brief, route)
     else:
         badge = '不限行情（实时监测）'
         color = '#6c757d'
-        overview = '行情指数 %.1f（不限，%s）' % (index, route)
+        if percentile is not None and history_count and history_count >= MARKET_HISTORY_MIN_SAMPLES:
+            overview = '近14天 %.1f%% 分位（不限，%s）' % (float(percentile), route)
+        else:
+            overview = '行情指数 %.1f（不限，%s）' % (index, route)
 
+    if eval_mode == 'percentile' and percentile is not None:
+        head_line = '历史分位：%.1f%%（当前门槛：%s ｜ 近14天 %d 时段）' % (
+            float(percentile), filter_label, int(history_count or 0),
+        )
+    elif record.get('sort_by') == 'smart_cycle' and history_count is not None:
+        ref_pct = (
+            ' · 参考分位 %.0f%%' % float(percentile)
+            if percentile is not None and int(history_count) >= 5 else ''
+        )
+        head_line = '行情指数：%.1f（当前门槛：%s ｜ 历史积累 %d/%d 时段%s）' % (
+            index, filter_label, int(history_count), MARKET_HISTORY_MIN_SAMPLES, ref_pct,
+        )
+    else:
+        head_line = '行情指数：%.1f（当前门槛：%s）' % (index, filter_label)
+
+    good_label = '单腿爆发基准' if record.get('sort_by') == 'smart_cycle' else '常规上限'
     lines = [
-        '行情指数：%.1f（当前门槛：%s）' % (index, filter_label),
-        '%s：实时 %s ｜ 平价基准 %s ｜ 常规上限 %s' % (
+        head_line,
+        '%s：实时 %s ｜ 平价基准 %s%s ｜ %s %s' % (
             metric,
             f"{int(record.get('live', 0)):,}",
             f"{int(record.get('base', 0)):,}",
+            excess_part,
+            good_label,
             f"{int(record.get('good', 0)):,}",
         ),
         '当前最优路线：%s' % route,
     ]
+    if eval_mode == 'cycle_efficiency':
+        grade, score_tag, filter_txt = _cycle_efficiency_grade(record)
+        metric_brief = format_market_gate(record, threshold)
+        score_line = f'行情打分：{score_tag}（{grade} ｜ 当前门槛：{filter_txt}）'
+        overview = f'{badge}｜{grade} {score_tag}｜{metric_brief}（{route}）'
+        lines = [score_line, metric_brief, '当前最优路线：%s' % route]
+        if threshold is not None:
+            count = int(history_count or 0)
+            if count >= MARKET_HISTORY_MIN_SAMPLES:
+                rank = SMART_CYCLE_PERCENTILE_THRESHOLDS[market_filter]
+                lines.append(f'按近14天的 {count} 次估算定门槛，选收益排在前 {100 - rank:.0f}% 左右的环路。')
+            else:
+                lines.append(f'已记录 {count}/{MARKET_HISTORY_MIN_SAMPLES} 个时段，暂用平价和单段涨价的环路估算门槛。')
+        lines.append(f'计算时把进货书折成疲劳，每段另计 {HOP_FATIGUE_PENALTY:g} 点停站成本。')
     if record.get('planned_leg'):
         lines.append('当前执行行程：%s' % record['planned_leg'])
     if record.get('cycle_detail'):

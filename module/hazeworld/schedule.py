@@ -12,20 +12,24 @@ week rather than once a month.
 import datetime
 
 
-def next_week_refresh():
+def next_week_refresh(now=None, hour=5):
     """
-    The next Monday 05:00, never the one of today.
+    The next Monday `hour`:00 weekly reset.
 
-    `datetime.weekday()` is 0 on Monday, and by the time a task runs, today's
-    05:00 may already be behind it, so a Monday run has to aim a week ahead.
-    The `or 7` is what does that; without it the target lands in the past, and
-    `nearest_future()` only sorts - it does not push a past time forward - so
-    the task would fire again in the same scheduler loop.
+    Shifts `now` back by `hour` before finding the upcoming Monday so a run on
+    Monday before 05:00 targets today's 05:00 reset, while a run at or after
+    Monday 05:00 targets Monday next week.
+
+    Args:
+        now (datetime.datetime or None): Reference timestamp; defaults to now.
+        hour (int): Daily/weekly reset hour (default 5).
 
     Returns:
         datetime.datetime:
     """
-    now = datetime.datetime.now()
-    days = (7 - now.weekday()) % 7 or 7
-    return (now + datetime.timedelta(days=days)).replace(
-        hour=5, minute=0, second=0, microsecond=0)
+    if now is None:
+        now = datetime.datetime.now()
+    effective = now - datetime.timedelta(hours=hour)
+    days = 7 - effective.weekday()
+    return (effective + datetime.timedelta(days=days)).replace(
+        hour=hour, minute=0, second=0, microsecond=0)

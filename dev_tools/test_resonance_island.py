@@ -1,4 +1,6 @@
 import os
+from pathlib import Path
+import tempfile
 import unittest
 from itertools import count
 from unittest.mock import Mock, call, patch
@@ -123,7 +125,9 @@ def _new_island_task(
     task.config.ResonanceIsland_PromotionType = promo_type
     task.config.ResonanceIsland_PromotionMethod = promo_method
     task.config.ResonanceIsland_PlayVolleyball = play_vb
+    task.config.ResonanceIsland_VolleyballMatchesPerDay = 'auto'
     task.config.ResonanceIsland_BuyVolleyballBall = buy_vb_ball
+    task.config.ResonanceIsland_VolleyballBallsPerDay = 1
     task.config.ResonanceIsland_CollectOwnGarbage = collect_own
     task.config.ResonanceIsland_CollectIncome = collect_income
     task.config.ResonanceIsland_FriendFight = friend_fight
@@ -139,6 +143,11 @@ class TestResonanceIsland(unittest.TestCase):
     def setUp(self):
         self.addCleanup(server.set_server, server.server)
         server.set_server('resonance')
+        state_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(state_dir.cleanup)
+        state_path = patch('module.resonance.island_volleyball.VOLLEYBALL_STATE_DIR', Path(state_dir.name))
+        state_path.start()
+        self.addCleanup(state_path.stop)
 
     def test_island_assets_and_vision_on_real_screenshots(self):
         from module.resonance import assets
@@ -576,7 +585,8 @@ class TestResonanceIsland(unittest.TestCase):
 
         with patch('module.resonance.island_volleyball.read_volleyball_attempts', side_effect=[(1, 3), (0, 3)]), \
              patch('module.base.timer.time', side_effect=count(100, 1.0)), \
-             patch('module.resonance.island_volleyball.time.monotonic', side_effect=[10.0, 10.7, 10.8, 10.9]):
+             patch('module.resonance.island_volleyball.time',
+                   Mock(monotonic=Mock(side_effect=[10.0, 10.7, 10.8, 10.9]))):
             run_beach_volleyball(task)
 
         clicked = [getattr(c[0][0], 'name', str(c[0][0])) for c in task.device.click.call_args_list]
@@ -717,12 +727,12 @@ class TestResonanceIsland(unittest.TestCase):
         flist_active_empty = _blank_with(assets.ISLAND_FRIEND_LIST)
         flist_active_empty[154:169, 298:328] = (230, 160, 180)
 
-        f_coin = _make_friend_island(with_coin=True)
+        f_coin = _make_friend_island(next_enabled=True, with_coin=True)
         clean_res = _blank_with(assets.ISLAND_FRIEND_CLEAN_RESULT)
-        f_done = _make_friend_island(with_coin=False)
+        f_done = _make_friend_island(next_enabled=False, with_coin=False)
         task2 = _new_island_task()
         task2.device.image = beach
-        frames2 = iter([beach, flist_row1, f_coin, clean_res, f_done, f_done, flist_active_empty, f_done, beach])
+        frames2 = iter([beach, flist_row1, f_coin, clean_res, f_done, beach])
         task2.device.screenshot.side_effect = lambda: setattr(task2.device, 'image', next(frames2))
         with patch('module.resonance.island_friends.read_friend_clean_remaining', side_effect=[3, 2]), \
              patch('module.base.timer.time', side_effect=count(100, 1.5)):
@@ -735,30 +745,25 @@ class TestResonanceIsland(unittest.TestCase):
                 'ISLAND_FRIEND_VISIT_1',
                 'ISLAND_FRIEND_CLEAN',
                 'ISLAND_FRIEND_CLEAN_RESULT',
-                'ISLAND_FRIEND_TAB_VISIT',
-                'FRIEND_DRAWER_CLOSE',
                 'OP_BACK',
             ],
         )
 
-        # Case 3: confirmed cooldown friends are skipped once each, then the phase exits
+        # Case 3: steps via 下一位 onto a cooldown friend without re-opening the drawer, then exits when 下一位 grays out
         f_coin_cd = f_coin.copy()
         f_coin_cd[68:84, 1035:1075] = (235, 130, 155)
+        f_coin_cd_last = _make_friend_island(next_enabled=False, with_coin=True)
+        f_coin_cd_last[68:84, 1035:1075] = (235, 130, 155)
         flist_2clean = _blank_with(assets.ISLAND_FRIEND_LIST)
         flist_2clean[154:169, 298:328] = (230, 160, 180)
         flist_2clean[210:276, 470:548] = (235, 160, 180)
         flist_2clean[214:230, 434:456] = 250
-        flist_2clean_next = flist_2clean.copy()
-        flist_2clean_next[207:237, 300:360] = (220, 170, 195)
-        flist_2clean_next[334:400, 470:548] = (235, 160, 180)
-        flist_2clean_next[336:354, 434:456] = 250
 
         task3 = _new_island_task()
         task3.device.image = beach
         frames3 = iter([
             beach, flist_2clean, f_coin, clean_res, f_coin_cd,
-            f_coin_cd, flist_2clean_next, f_coin_cd,
-            f_coin_cd, flist_2clean_next, beach,
+            f_coin_cd_last, beach,
         ])
         task3.device.screenshot.side_effect = lambda: setattr(task3.device, 'image', next(frames3))
         with patch('module.base.timer.time', side_effect=count(100, 1.5)):
@@ -771,10 +776,8 @@ class TestResonanceIsland(unittest.TestCase):
                 'ISLAND_FRIEND_VISIT_0',
                 'ISLAND_FRIEND_CLEAN',
                 'ISLAND_FRIEND_CLEAN_RESULT',
-                'ISLAND_FRIEND_TAB_VISIT',
-                'ISLAND_FRIEND_VISIT_1',
-                'ISLAND_FRIEND_TAB_VISIT',
-                'FRIEND_DRAWER_CLOSE',
+                'ISLAND_FRIEND_NEXT',
+                'OP_BACK',
             ],
         )
 
@@ -812,40 +815,47 @@ class TestResonanceIsland(unittest.TestCase):
 
         task = _new_island_task()
         task.device.image = _make_friend_island()
-        seen_rows = []
-
-        def open_friend(*args, **kwargs):
-            seen_rows.append(set(kwargs['skip_rows']))
-            return [1, 3, False][len(seen_rows) - 1]
-
         with patch('module.resonance.island_friends._open_friend_and_visit_first',
-                   side_effect=open_friend), \
+                   return_value=True) as m_open, \
              patch('module.resonance.island_friends._clean_current_friend',
-                   side_effect=['unknown', 'cleaned']):
-            _run_friend_clean_phase(task)
-        # `unknown` keeps the row skipped, a confirmed clean re-sorts the list and
-        # clears every remembered row before the next scan.
-        self.assertEqual(seen_rows, [set(), {1}, set()])
+                   side_effect=['unknown', 'cleaned']), \
+             patch('module.resonance.island_friends._advance_next_friend',
+                   side_effect=[True, False]) as m_next:
+            self.assertEqual(_run_friend_clean_phase(task), 2)
+        m_open.assert_called_once()
+        self.assertEqual(m_next.call_count, 2)
 
-    def test_friend_clean_rescans_after_confirmed_clean_reorders_the_list(self):
-        """A confirmed clean drops the row out of the 清扫 sort, so stale row ids must be forgotten."""
+    def test_friend_clean_steps_past_cooldowns_and_stops_after_empty_streak(self):
         from module.resonance.island_friends import _run_friend_clean_phase
 
+        # A: 5 cooldown friends + 2 cleaned friends + 3 empty ('none') friends stops early without a 10th advance.
         task = _new_island_task()
-        task.device.image = _make_friend_island()
-        seen_rows = []
-
-        def open_friend(*args, **kwargs):
-            seen_rows.append(set(kwargs['skip_rows']))
-            return [1, 2, False][len(seen_rows) - 1]
-
-        with patch('module.resonance.island_friends._open_friend_and_visit_first',
-                   side_effect=open_friend), \
-             patch('module.resonance.island_friends._clean_current_friend',
-                   side_effect=['cleaned', 'cleaned']):
+        task.device.image = _make_friend_island(with_coin=False)
+        outcomes = ['cooldown'] * 5 + ['cleaned'] * 2 + ['none'] * 3
+        with patch('module.resonance.island_friends._open_friend_and_visit_first', return_value=True), \
+             patch('module.resonance.island_friends._clean_current_friend', side_effect=outcomes) as m_clean, \
+             patch('module.resonance.island_friends._advance_next_friend', return_value=True) as m_next:
             self.assertEqual(_run_friend_clean_phase(task), 2)
+        self.assertEqual(m_clean.call_count, 10)
+        self.assertEqual(m_next.call_count, 9)
 
-        self.assertEqual(seen_rows, [set(), set(), set()])
+        # B: A friend that stays cleanable (bubble remains, no cooldown) is cleaned twice before advancing once.
+        f_coin = _make_friend_island(with_coin=True)
+        plain = _make_friend_island(with_coin=False)
+        task_multi = _new_island_task()
+        task_multi.device.image = f_coin
+        images = iter([f_coin, plain])
+
+        def clean_twice(*args, **kwargs):
+            task_multi.device.image = next(images)
+            return 'cleaned'
+
+        with patch('module.resonance.island_friends._open_friend_and_visit_first', return_value=True), \
+             patch('module.resonance.island_friends._clean_current_friend', side_effect=clean_twice) as m_multi, \
+             patch('module.resonance.island_friends._advance_next_friend', return_value=False) as m_next_multi:
+            self.assertEqual(_run_friend_clean_phase(task_multi), 2)
+        self.assertEqual(m_multi.call_count, 2)
+        m_next_multi.assert_called_once_with(task_multi)
 
     def test_friend_fight_arrest_flow_and_fallbacks(self):
         from module.resonance import assets
@@ -955,16 +965,17 @@ class TestResonanceIsland(unittest.TestCase):
         _click_char_select(idle_task, Mock(reached=Mock(return_value=True)))
         idle_task.device.click.assert_not_called()
 
-        # 4) play_single_volleyball_match clicks VB_TRAINING_END on Defeat screen to exit
+        # 4) Settle the match and wait for the island menu even if Back appears first.
         sel0 = _make_char_select(locked_indices=(), lock_idx=0)
         sel1 = _make_char_select(locked_indices=(0,), lock_idx=1)
         court = _make_court_with_tile(x1=710, y1=240, x2=890, y2=330)
         training_end = _blank_with(assets.VB_TRAINING_END)
+        transitioning = _blank_with(assets.OP_BACK)
         vb_mode = _blank_with(assets.VB_MODE_MATCH)
 
         end_task = _new_island_task(play_vb=True)
         end_task.device.image = sel0
-        frames = iter([sel1, court, training_end, vb_mode])
+        frames = iter([sel1, court, training_end, transitioning, vb_mode])
         end_task.device.screenshot.side_effect = lambda: setattr(end_task.device, 'image', next(frames))
         with patch('module.base.timer.time', side_effect=count(100, 1.0)):
             self.assertTrue(play_single_volleyball_match(end_task))
@@ -1006,28 +1017,30 @@ class TestResonanceIsland(unittest.TestCase):
         task.collect_own_island_garbage.assert_called_once_with()
         task.collect_daily_income.assert_called_once()
         m_fr.assert_called_once_with(task, fight=True, clean=False, arrest=True)
-        task.ui_goto_main.assert_called_once()
+        task.ui_goto_main.assert_not_called()
         task.config.task_delay.assert_called_once_with(server_update=True)
 
-    def test_island_buys_volleyball_ball_before_playing(self):
+    def test_island_buys_volleyball_balls_before_playing_configured_matches(self):
         task = _new_island_task(
             promo_type='none', play_vb=True, buy_vb_ball=True,
             collect_income=False, friend_fight=False, friend_clean=False,
         )
         task.clean_train_garbage_once = Mock()
         task.goto_island_hub = Mock()
+        task.config.ResonanceIsland_VolleyballBallsPerDay = 3
+        task.config.ResonanceIsland_VolleyballMatchesPerDay = 5
         calls = []
 
         with patch('module.resonance.island.run_island_exchange_ball_purchase',
-                   side_effect=lambda ui: calls.append('buy') or True), \
+                   side_effect=lambda ui, daily_limit: calls.append(('buy', daily_limit))), \
              patch('module.resonance.island.run_beach_volleyball',
-                   side_effect=lambda ui, use_ball=False: calls.append(('vb', use_ball))):
+                   side_effect=lambda ui, daily_limit, use_stock: calls.append(('vb', daily_limit, use_stock))):
             task.run()
 
-        self.assertEqual(calls, ['buy', ('vb', True)])
+        self.assertEqual(calls, [('buy', 3), ('vb', 5, True)])
         task.clean_train_garbage_once.assert_called_once()
         task.goto_island_hub.assert_called_once()
-        task.ui_goto_main.assert_called_once()
+        task.ui_goto_main.assert_not_called()
 
     def test_island_reads_recycle_switch_through_cross_get(self):
         from module.resonance.island import RECYCLE_AT_WILDERNESS
@@ -1103,7 +1116,7 @@ class TestResonanceIsland(unittest.TestCase):
         m_vb.assert_called_once_with(task)
         task.collect_daily_income.assert_called_once()
         m_fr.assert_called_once_with(task, fight=True, clean=False, arrest=False)
-        task.ui_goto_main.assert_called_once()
+        task.ui_goto_main.assert_not_called()
         task.config.task_delay.assert_called_once_with(server_update=True)
 
         # A finished free pass gates friend cleaning, and own garbage is still checked.
@@ -1149,7 +1162,7 @@ class TestResonanceIsland(unittest.TestCase):
         is_cleaned_today.assert_called_once_with('island_test')
         task.goto_island_hub.assert_called_once()
         m_fr.assert_called_once_with(task, fight=False, clean=True, arrest=False)
-        task.ui_goto_main.assert_called_once()
+        task.ui_goto_main.assert_not_called()
         task.config.task_delay.assert_called_once_with(server_update=True)
 
         task_no_friend_clean = _new_island_task(
@@ -1189,13 +1202,14 @@ class TestResonanceIsland(unittest.TestCase):
 
         cd_task = _new_island_task()
         cd_task.device.image = _make_friend_island()
-        with patch('module.resonance.island_friends._open_friend_and_visit_first', side_effect=[0, False]), \
-             patch('module.resonance.island_friends._clean_current_friend', return_value='cooldown'):
+        with patch('module.resonance.island_friends._open_friend_and_visit_first', return_value=True), \
+             patch('module.resonance.island_friends._clean_current_friend', return_value='cooldown'), \
+             patch('module.resonance.island_friends._advance_next_friend', return_value=False):
             self.assertEqual(_run_friend_clean_phase(cd_task), 0)
 
         full_task = _new_island_task()
         full_task.device.image = _make_friend_island()
-        with patch('module.resonance.island_friends._open_friend_and_visit_first', return_value=0), \
+        with patch('module.resonance.island_friends._open_friend_and_visit_first', return_value=True), \
              patch('module.resonance.island_friends._clean_current_friend', return_value='garbage_full'):
             self.assertEqual(_run_friend_clean_phase(full_task), 1)
 
@@ -1204,6 +1218,7 @@ class TestResonanceIsland(unittest.TestCase):
             recycle_at_wilderness=False,
             promo_type='none',
             play_vb=False,
+            collect_own=False,
             collect_income=False,
             friend_fight=False,
             friend_clean=False,
@@ -1332,20 +1347,16 @@ class TestResonanceIsland(unittest.TestCase):
              patch('module.base.timer.time', side_effect=count(100, 0.5)):
             self.assertEqual(_clean_current_friend(task_fast), 'cleaned')
 
-        # Case 3: _run_friend_clean_phase returns 1 and adds cooled row to skip_rows so it isn't clicked twice
+        # Case 3: _run_friend_clean_phase returns 1 and advances via 下一位 without re-cleaning the cooled friend
         phase_task = _new_island_task()
         phase_task.device.image = cooled
-        seen_rows = []
-
-        def open_friend(*args, **kwargs):
-            seen_rows.append(set(kwargs['skip_rows']))
-            return 3 if len(seen_rows) == 1 else False
-
-        with patch('module.resonance.island_friends._open_friend_and_visit_first', side_effect=open_friend), \
-             patch('module.resonance.island_friends._clean_current_friend', return_value='cleaned'):
+        with patch('module.resonance.island_friends._open_friend_and_visit_first', return_value=True), \
+             patch('module.resonance.island_friends._clean_current_friend', return_value='cleaned') as m_cd_clean, \
+             patch('module.resonance.island_friends._advance_next_friend', return_value=False) as m_cd_next:
             cleaned_count = _run_friend_clean_phase(phase_task)
         self.assertEqual(cleaned_count, 1)
-        self.assertEqual(seen_rows, [set(), {3}])
+        self.assertEqual(m_cd_clean.call_count, 1)
+        m_cd_next.assert_called_once_with(phase_task)
 
     def test_friend_clean_handles_nongold_bubble_delayed_pin_and_1_of_3_fallback(self):
         from module.resonance import assets
@@ -1400,10 +1411,40 @@ class TestResonanceIsland(unittest.TestCase):
 
         phase_task = _new_island_task()
         phase_task.device.image = plain
-        with patch('module.resonance.island_friends._open_friend_and_visit_first', side_effect=[0, False]), \
-             patch('module.resonance.island_friends._clean_current_friend', return_value='none') as m_clean:
+        with patch('module.resonance.island_friends._open_friend_and_visit_first', return_value=True), \
+             patch('module.resonance.island_friends._clean_current_friend', return_value='none') as m_clean, \
+             patch('module.resonance.island_friends._advance_next_friend', return_value=False):
             self.assertEqual(_run_friend_clean_phase(phase_task), 0)
         m_clean.assert_called_once_with(phase_task, require_bubble=False)
+
+    def test_own_garbage_icon_in_wider_beach_toolbar(self):
+        from module.resonance.island import find_own_garbage_icon
+
+        crop = load_image('dev_tools/fixtures/resonance/island_beach_garbage.png')
+        beach = np.zeros((720, 1280, 3), dtype=np.uint8)
+        beach[606:690, 268:478] = crop
+        hit = find_own_garbage_icon(beach)
+        self.assertIsNotNone(hit)
+        self.assertEqual(hit.button, (390, 614, 445, 657))
+        beach[606:690, 385:450] = 0
+        self.assertIsNone(find_own_garbage_icon(beach))
+
+    def test_own_garbage_collects_when_storage_count_is_red(self):
+        from module.resonance import assets
+        from module.resonance.island import read_own_garbage_storage
+
+        overview = _blank_with(assets.ISLAND_GARBAGE_OVERVIEW_CHECK, assets.ISLAND_GARBAGE_COLLECT)
+        overview[175:210, 1135:1245] = load_image('dev_tools/fixtures/resonance/island_garbage_overflow.png')
+        before = read_own_garbage_storage(overview)
+        self.assertEqual(before, (460, 230))
+
+        task = _new_island_task()
+        task.device.image = overview
+        task.loop = Mock(side_effect=[iter([None]), iter([None, None])])
+        with patch('module.resonance.island.read_own_garbage_storage',
+                   side_effect=[before, (0, 230)]):
+            self.assertTrue(task.collect_own_island_garbage())
+        task.device.click.assert_called_once_with(assets.ISLAND_GARBAGE_COLLECT)
 
     def test_own_island_garbage_collection_runs_before_friends(self):
         from module.resonance import assets
@@ -1505,8 +1546,30 @@ class TestResonanceIsland(unittest.TestCase):
                 self.assertEqual(clicks.count('VB_ITEM_USE'), uses)
                 self.assertLessEqual(clicks.count('VB_REWARD_PLUS'), 1)
 
+    def test_island_exchange_indicators_match_without_click_boxes(self):
+        from module.resonance import assets
+
+        for indicator in (assets.ISLAND_EXCHANGE_CHECK, assets.ISLAND_EXCHANGE_BALL_ROW,
+                          assets.ISLAND_EXCHANGE_MODAL):
+            with self.subTest(indicator=indicator):
+                frame = _blank_with()
+                _paste_button(frame, indicator, dx=3, dy=2)
+                self.assertTrue(indicator.match(frame, offset=(5, 5)))
+                self.assertTrue(indicator.match_luma(frame, offset=(5, 5)))
+                self.assertTrue(indicator.match_binary(frame, offset=(3, 2, 3, 2)))
+                self.assertEqual(indicator.button, ())
+
+        button = assets.ISLAND_EXCHANGE_BUTTON
+        frame = _blank_with()
+        _paste_button(frame, button, dx=3, dy=2)
+        button.clear_offset()
+        self.addCleanup(button.clear_offset)
+        original = button.button
+        self.assertTrue(button.match(frame, offset=(5, 5)))
+        self.assertEqual(button.button, tuple(v + d for v, d in zip(original, (3, 2, 3, 2))))
+
     def test_island_exchange_requires_receipt_and_opens_only_one_purchase(self):
-        from module.resonance.island_exchange import run_island_exchange_ball_purchase
+        from module.resonance.island_exchange import _exchange_one_ball
 
         shop = ('ISLAND_EXCHANGE_CHECK', 'ISLAND_EXCHANGE_BALL_ROW', 'ISLAND_EXCHANGE_BUTTON')
         modal = ('ISLAND_EXCHANGE_MODAL', 'ISLAND_EXCHANGE_CONFIRM', 'ISLAND_EXCHANGE_CANCEL')
@@ -1515,7 +1578,7 @@ class TestResonanceIsland(unittest.TestCase):
              ['ISLAND_EXCHANGE_BUTTON', 'ISLAND_EXCHANGE_CONFIRM']),
             ([shop, modal, shop, shop], False, ['ISLAND_EXCHANGE_BUTTON', 'ISLAND_EXCHANGE_CONFIRM']),
             ([shop, modal, modal, modal], False,
-             ['ISLAND_EXCHANGE_BUTTON', 'ISLAND_EXCHANGE_CONFIRM', 'ISLAND_EXCHANGE_CONFIRM', 'ISLAND_EXCHANGE_CANCEL']),
+             ['ISLAND_EXCHANGE_BUTTON', 'ISLAND_EXCHANGE_CONFIRM', 'ISLAND_EXCHANGE_CANCEL']),
             ([modal], False, ['ISLAND_EXCHANGE_CANCEL']),
         )
         for frames, expected, presses in cases:
@@ -1523,11 +1586,60 @@ class TestResonanceIsland(unittest.TestCase):
                 ui = self._button_frames(frames)
                 with patch('module.resonance.island_exchange.Timer') as timer:
                     timer.return_value.reached.return_value = True
-                    self.assertEqual(run_island_exchange_ball_purchase(ui), expected)
+                    self.assertEqual(_exchange_one_ball(ui), expected)
                 clicks = [args[0].name for args, _ in ui.appear_then_click.call_args_list]
                 self.assertEqual(clicks, presses)
 
-    def test_failed_island_exchange_skips_use_but_still_plays(self):
+    def test_island_exchange_counts_previous_purchases_and_stops_on_unclear_quota(self):
+        from module.resonance import island_exchange as exchange
+
+        for readings, expected in ((['4', '3'], 2), (['3'], 1), (['2'], 0),
+                                   (['4', '4'], 1), ([''], 0)):
+            with self.subTest(readings=readings):
+                ui = Mock()
+                ui.loop.return_value = [None]
+                with patch.object(exchange.BALL_QUOTA_OCR, 'ocr', side_effect=readings), \
+                        patch.object(exchange, '_exchange_one_ball', return_value=True) as buy:
+                    self.assertEqual(exchange.run_island_exchange_ball_purchase(ui, daily_limit=3), expected)
+                self.assertEqual(buy.call_count, expected)
+
+    def test_volleyball_uses_two_balls_after_free_attempts_run_out(self):
+        from module.resonance import island_volleyball as vb
+
+        ui = _new_island_task()
+        with patch.object(vb, '_open_and_check_volleyball', side_effect=[(1, 3), (0, 3), (0, 3)]) as check, \
+                patch.object(vb, 'use_volleyball_ball', return_value=True) as use, \
+                patch.object(vb, '_enter_volleyball_match'), \
+                patch.object(vb, 'play_single_volleyball_match') as play, \
+                patch.object(vb, '_close_volleyball_mode_select'):
+            vb.run_beach_volleyball(ui, daily_limit=3, use_stock=True)
+            vb.run_beach_volleyball(ui, daily_limit=3, use_stock=True)
+        self.assertEqual(use.call_count, 2)
+        self.assertEqual(play.call_count, 3)
+        self.assertEqual(check.call_count, 3)
+
+    def test_volleyball_reopens_from_main_after_match(self):
+        from module.resonance import assets
+        from module.resonance.island_volleyball import _open_and_check_volleyball, play_single_volleyball_match
+
+        task = _new_island_task()
+        task.device.image = _make_court_with_tile()
+        main = _blank_with(assets.MAIN_CHECK, assets.OP_BACK)
+        hub = _blank_with(assets.ISLAND_HUB_CHECK, assets.ISLAND_HUB_VOLLEYBALL)
+        mode = _blank_with(assets.VB_MODE_MATCH)
+        frames = iter([main, main, hub, mode, mode])
+        task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
+        task.goto_island_hub = Mock()
+        with patch('module.base.timer.time', side_effect=count(100, 0.2)), \
+                patch('module.resonance.island_volleyball.read_volleyball_attempts', side_effect=[None, (0, 3)]):
+            self.assertTrue(play_single_volleyball_match(task))
+            self.assertEqual(_open_and_check_volleyball(task), (0, 3))
+        task.goto_island_hub.assert_called_once()
+        clicked = [args[0].name for args, _ in task.device.click.call_args_list]
+        self.assertNotIn('OP_BACK', clicked)
+        self.assertIn('ISLAND_HUB_VOLLEYBALL', clicked)
+
+    def test_failed_island_exchange_still_tries_using_stock(self):
         task = _new_island_task(promo_type='none', play_vb=True, buy_vb_ball=True,
                                 collect_income=False, friend_fight=False, friend_clean=False)
         task.clean_train_garbage_once = Mock()
@@ -1535,8 +1647,8 @@ class TestResonanceIsland(unittest.TestCase):
         with patch('module.resonance.island.run_island_exchange_ball_purchase', return_value=False) as buy, \
                 patch('module.resonance.island.run_beach_volleyball') as play:
             task.run()
-        buy.assert_called_once_with(task)
-        play.assert_called_once_with(task)
+        buy.assert_called_once_with(task, daily_limit=1)
+        play.assert_called_once_with(task, daily_limit=4, use_stock=True)
 
     def test_collect_own_garbage_respects_config_flag(self):
         task_off = _new_island_task(

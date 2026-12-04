@@ -9,8 +9,9 @@ from module.base.button import Button
 from module.base.timer import Timer
 from module.exception import GameStuckError
 from module.logger import logger
-from module.ocr.ocr import Ocr
+from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
+from module.resonance.arrest import handle_battle_arrest, new_arrest_state
 
 
 OFFSET = (5, 5)
@@ -233,76 +234,23 @@ def _open_friend_and_visit_first(ui, sort_tab, require_clean=False, skip_current
     return False
 
 
-def _handle_arrest_screens(ui, state):
-    """Handle arrest quantity modal, animation skip, and arrest result screens."""
-    if ui.appear(assets.ARREST_MODAL, offset=OFFSET):
-        state['attempted'] = True
-        if state['aborted'] or (state['confirm_clicks'] >= 2 and state['confirm_timer'].reached()):
-            if not state['aborted']:
-                logger.warning('海岛逮捕确认未生效，取消逮捕')
-                state['aborted'] = True
-            ui.appear_then_click(assets.ARREST_CANCEL, offset=OFFSET, interval=1.5)
-            return True
-        if not state['max_clicked'] and ui.appear_then_click(assets.ARREST_MAX, offset=OFFSET, interval=1):
-            state['max_clicked'] = True
-            return True
-        if ui.appear_then_click(assets.ARREST_CONFIRM, offset=OFFSET, interval=2):
-            state['confirmed'] = True
-            state['confirm_clicks'] += 1
-            state['confirm_timer'].reset()
-        return True
-    if ui.appear(assets.ARREST_ANIM_SKIP, offset=OFFSET):
-        state['attempted'] = True
-        state['confirmed'] = True
-        ui.appear_then_click(assets.ARREST_ANIM_SKIP, offset=OFFSET, interval=1)
-        return True
-    if ui.appear(assets.ARREST_RESULT, offset=OFFSET):
-        state['attempted'] = True
-        state['confirmed'] = True
-        ui.appear_then_click(assets.ARREST_RESULT, offset=OFFSET, interval=1.5)
-        return True
-    if state['confirmed'] and ui.appear(assets.TAP_BLANK_EXIT, offset=(40, 100), similarity=0.80):
-        ui.appear_then_click(assets.TAP_BLANK_EXIT, offset=(40, 100), similarity=0.80, interval=1.5)
-        return True
-    return False
-
-
 def _wait_friend_battle(ui, arrest=False):
     """Click START BATTLE on team panel and wait until back on friend's island."""
     started = False
     auto_off = Timer(0.5, count=2).start()
     auto_retry = Timer(4)
-    arrest_state = {
-        'attempted': False, 'open_clicks': 0, 'open_timer': Timer(2.0), 'max_clicked': False,
-        'confirm_clicks': 0, 'confirm_timer': Timer(2.0), 'confirmed': False,
-        'aborted': False, 'victory_seen': False, 'victory_settle': Timer(0.6),
-    }
+    arrest_state = new_arrest_state() if arrest else None
     for _ in ui.loop(timeout=240):
         if ui.handle_reward_popup():
             continue
         if started and ui.appear(assets.ISLAND_FRIEND_CHECK, offset=OFFSET):
             return
-        if arrest and _handle_arrest_screens(ui, arrest_state):
+        victory_ready = ui.operation_victory_ready()
+        if arrest_state and handle_battle_arrest(ui, arrest_state, victory_ready):
             started = True
             continue
-        if ui.operation_victory_ready():
+        if victory_ready:
             started = True
-            if arrest and not arrest_state['attempted']:
-                if ui.appear(assets.OP_WIN_ARREST, offset=OFFSET):
-                    if arrest_state['open_clicks'] >= 2 and arrest_state['open_timer'].reached():
-                        logger.warning('海岛逮捕入口未打开弹窗，跳过逮捕')
-                        arrest_state['attempted'] = True
-                    elif ui.appear_then_click(assets.OP_WIN_ARREST, offset=OFFSET, interval=1.5):
-                        arrest_state['open_clicks'] += 1
-                        arrest_state['open_timer'].reset()
-                    continue
-                if not arrest_state['victory_seen']:
-                    arrest_state['victory_seen'] = True
-                    arrest_state['victory_settle'].reset()
-                    continue
-                if not arrest_state['victory_settle'].reached():
-                    continue
-                arrest_state['attempted'] = True
             ui.handle_operation_victory()
             continue
         if ui.appear(assets.OP_TEAM, offset=OFFSET):
@@ -489,36 +437,48 @@ def _run_friend_fight_phase(ui, allow_clean, arrest=False):
 
 
 def _run_friend_clean_phase(ui):
-    """Visit each broom-marked friend once until a clean is positively confirmed."""
-    attempted_rows = set()
+    """Sort friends by 清扫, enter the first cleanable friend, then step via 下一位."""
+    if not _open_friend_and_visit_first(ui, assets.ISLAND_FRIEND_SORT_CLEAN, require_clean=True):
+        logger.info('好友列表无更多可清扫候选，结束好友清扫')
+        return 0
     cleaned_count = 0
+    no_clean_streak = 0
     for _ in range(30):
-        row = _open_friend_and_visit_first(
-            ui, assets.ISLAND_FRIEND_SORT_CLEAN, require_clean=True,
-            skip_rows=attempted_rows, return_row=True,
-        )
-        if row is False or row is None:
-            logger.info('好友列表无更多可清扫候选，结束好友清扫')
+        friend_cleaned = False
+        friend_unknown = False
+        friend_cooldown = False
+        garbage_full = False
+        for _ in range(3):
+            res = _clean_current_friend(ui, require_bubble=False)
+            if res == 'garbage_full':
+                cleaned_count = max(cleaned_count, 1)
+                garbage_full = True
+                break
+            if res == 'cleaned':
+                cleaned_count += 1
+                friend_cleaned = True
+                if has_friend_clean_coin(ui.device.image) and not has_friend_clean_cooldown(ui.device.image):
+                    continue
+                break
+            if res == 'unknown':
+                cleaned_count += 1
+                friend_unknown = True
+                break
+            if res == 'cooldown':
+                friend_cooldown = True
+                break
             break
-        res = _clean_current_friend(ui, require_bubble=False)
-        if res == 'garbage_full':
-            cleaned_count = max(cleaned_count, 1)
+        if garbage_full:
             break
-        if res in ('cleaned', 'unknown'):
-            cleaned_count += 1
-        if res == 'cleaned':
-            if has_friend_clean_coin(ui.device.image) and not has_friend_clean_cooldown(ui.device.image):
-                # The same friend still has garbage; the 清扫 sort keeps it on top.
-                attempted_rows.discard(row)
-            elif has_friend_clean_cooldown(ui.device.image):
-                # The friend stays in the list on cooldown, so its row is still valid.
-                attempted_rows.add(row)
-            else:
-                # A cleaned friend drops out of the 清扫 sort and every row below
-                # moves up; stale row ids would skip a shifted friend, so rescan.
-                attempted_rows.clear()
-        else:
-            attempted_rows.add(row)
+        if friend_cleaned or friend_unknown:
+            no_clean_streak = 0
+        elif not friend_cooldown:
+            no_clean_streak += 1
+            if no_clean_streak >= 3:
+                logger.info('连续多名好友无可清扫垃圾，结束好友清扫')
+                break
+        if not _advance_next_friend(ui):
+            break
     return cleaned_count
 
 

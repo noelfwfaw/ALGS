@@ -11,7 +11,6 @@
     "menu": "collapse",
     "page": "setting",
     "tasks": [
-      "Hazeworldevent",
       "HazeworldMail",
       "HazeworldRoom",
       "HazeworldExercise",
@@ -19,7 +18,9 @@
       "HazeworldTask",
       "HazeworldPass",
       "HazeworldSupport",
+      "HazeworldArmor",
       "HazeworldCore",
+      "HazeworldSnowstorm",
       "HazeworldShop",
       "HazeworldLogistics",
       "HazeworldHonor"

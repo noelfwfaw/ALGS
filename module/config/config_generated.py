@@ -78,6 +78,14 @@ class GeneratedConfig:
     # Group `HazeworldSupport`
     HazeworldSupport_ClaimAll = True
 
+    # Group `HazeworldArmor`
+    HazeworldArmor_NiaiCount = 2  # 0, 1, 2, 3, 4, 5
+    HazeworldArmor_NiaiDifficulty = 'Hell'  # Easy, Normal, Hard, Nightmare, Hell
+    HazeworldArmor_SobekCount = 3  # 0, 1, 2, 3, 4, 5
+    HazeworldArmor_SobekDifficulty = 'Hell'  # Easy, Normal, Hard, Nightmare, Hell
+    HazeworldArmor_LeviathanCount = 0  # 0, 1, 2, 3, 4, 5
+    HazeworldArmor_LeviathanDifficulty = 'Hell'  # Easy, Normal, Hard, Nightmare, Hell
+
     # Group `HazeworldCore`
     HazeworldCore_Monday = 'Life'  # None, Life, Attack, Armor, Critical, Burst
     HazeworldCore_Tuesday = 'Attack'  # None, Life, Attack, Armor, Critical, Burst
@@ -87,6 +95,10 @@ class GeneratedConfig:
     HazeworldCore_Saturday = 'None'  # None, Life, Attack, Armor, Critical, Burst
     HazeworldCore_Sunday = 'None'  # None, Life, Attack, Armor, Critical, Burst
     HazeworldCore_SweepCount = 0
+
+    # Group `HazeworldSnowstorm`
+    HazeworldSnowstorm_Difficulty = 'Hell'  # Easy, Normal, Hard, Nightmare, Hell
+    HazeworldSnowstorm_SweepCount = 0
 
     # Group `HazeworldShop`
     HazeworldShop_Filter = '自定义'  # 全部, 自定义, 不买
@@ -268,6 +280,7 @@ class GeneratedConfig:
     TrickcalPvp_Opponent = 1  # 1, 2, 3
 
     # Group `ResonanceOperations`
+    ResonanceOperations_ArrestPrisoners = False
     ResonanceOperations_SiegeRuns = 0  # 0, 1, 2, 3
     ResonanceOperations_SiegeStage = 'Order'  # Order, Blade, Lantern, Material, Knight, Think, Report, Large, Total
     ResonanceOperations_SupplyRuns = 0  # 0, 1, 2, 3
@@ -286,7 +299,9 @@ class GeneratedConfig:
     ResonanceIsland_PromotionType = 'promotion'  # promotion, theme, celebrity, none
     ResonanceIsland_PromotionMethod = 'flyer'  # flyer, ad_ticket
     ResonanceIsland_PlayVolleyball = True
+    ResonanceIsland_VolleyballMatchesPerDay = 'auto'  # auto, 1, 2, 3, 4, 5, 6, 7, 8
     ResonanceIsland_BuyVolleyballBall = False
+    ResonanceIsland_VolleyballBallsPerDay = 1  # 1, 2, 3, 4, 5
     ResonanceIsland_CollectOwnGarbage = True
     ResonanceIsland_CollectIncome = True
     ResonanceIsland_FriendFight = True
@@ -308,10 +323,12 @@ class GeneratedConfig:
     ResonancePrison_RawDeposit = 'none'  # none, needed, max
     ResonancePrison_TransportPrisoners = True
     ResonancePrison_TransportSell = 'none'  # none, cape, lanxin, auto
+    ResonancePrison_TransportOverflowSell = False
     ResonancePrison_Admit = False
     ResonancePrison_Graduate = False
 
     # Group `ResonanceBookMaze`
+    ResonanceBookMaze_ArrestPrisoners = False
     ResonanceBookMaze_UseClarityItem = 'none'  # none, lollipop, lollipop_gum, all
 
     # Group `ResonanceDispatch`
@@ -356,6 +373,7 @@ class GeneratedConfig:
     ResonanceTrade_RefreshProfile = False
     ResonanceTrade_RecycleAtWilderness = False
     ResonanceTrade_InvestIslandAtCape = False
+    ResonanceTrade_SellWarehouseCities = ''
 
     # Group `Storage`
     Storage_Storage = {}

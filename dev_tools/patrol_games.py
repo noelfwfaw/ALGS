@@ -54,8 +54,9 @@ def task_order(config, game):
     order = [part.strip() for part in config.SCHEDULER_PRIORITY.split('>')]
     order = [name for name in order if name]
     prefix = game.capitalize()
+    archived = set(config.ARCHIVED_TASKS.split())
     return [name for name in order
-            if name.startswith(prefix) and config.data[name]['Scheduler']['Enable']]
+            if name.startswith(prefix) and name not in archived and config.data[name]['Scheduler']['Enable']]
 
 
 def patrol_game(algs, game):

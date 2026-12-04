@@ -11,7 +11,7 @@ from module.base.timer import Timer
 from module.base.utils import crop
 from module.exception import GameStuckError
 from module.logger import logger
-from module.ocr.ocr import Ocr
+from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
 from module.resonance.fatigue import server_day_key
 from module.resonance.map_nav import MAP_COORDS_05X

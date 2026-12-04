@@ -4,10 +4,12 @@ from module.base.button import Button
 from module.base.timer import Timer
 from module.config.deep import deep_get
 from module.hazeworld.assets import BACK_ARROW, ROOM_BTN_COLLECT_ALL
+from module.hazeworld.core import CORE_TYPES, CORE_WEEKDAY_KEYS
 from module.hazeworld.hazeworld_ui import (HazeworldUI, page_expedition,
                                            page_room)
 from module.hazeworld.room_data import EXPEDITION_HOURS, EXPEDITION_TASKS
 from module.hazeworld.room_expedition import RoomExpedition
+from module.hazeworld.schedule import next_week_refresh
 from module.logger import logger
 from module.ocr.ocr import DigitCounter
 
@@ -173,18 +175,50 @@ class HazeworldRoom(RoomExpedition, HazeworldUI):
                 logger.info(f'Stamina is {left} after the collect')
                 return left
 
+    def _armor_pending_this_week(self):
+        """Return True when HazeworldArmor is enabled and not yet scheduled past this week."""
+        if not deep_get(self.config.data, 'HazeworldArmor.Scheduler.Enable', default=False):
+            return False
+        armor_cfg = deep_get(self.config.data, 'HazeworldArmor.HazeworldArmor', default=None)
+        if isinstance(armor_cfg, dict):
+            total = sum(
+                max(0, int(armor_cfg.get(key, 0) or 0))
+                for key in ('NiaiCount', 'SobekCount', 'LeviathanCount')
+            )
+            if total <= 0:
+                return False
+        next_run = deep_get(self.config.data, 'HazeworldArmor.Scheduler.NextRun')
+        return next_run is None or next_run < next_week_refresh()
+
+    def _core_farms_today(self):
+        """Return True when HazeworldCore is enabled and configured to farm today."""
+        if not deep_get(self.config.data, 'HazeworldCore.Scheduler.Enable', default=False):
+            return False
+        core_cfg = deep_get(self.config.data, 'HazeworldCore.HazeworldCore', default=None)
+        if not isinstance(core_cfg, dict):
+            return True
+        server_update = deep_get(self.config.data, 'HazeworldCore.Scheduler.ServerUpdate', default='05:00')
+        try:
+            hour = int(str(server_update).split(':')[0])
+        except (TypeError, ValueError):
+            hour = 5
+        day = (datetime.now() - timedelta(hours=hour)).weekday()
+        return core_cfg.get(CORE_WEEKDAY_KEYS[day]) in CORE_TYPES
+
     def room_pull_core(self, stamina):
         """
-        Pull the core sweep forward to now, so it spends what the room granted.
+        Pull the highest-priority stamina task forward to now.
 
         The room pays stamina twice a day on top of the regeneration, and the
-        core task schedules itself half a day out: without the pull, stamina
-        the room added would sit unused until the next scheduled run.
+        stamina-spending tasks schedule themselves further out: without the pull,
+        stamina the room added would sit unused until the next scheduled run.
+        Priority order: `HazeworldArmor` (while weekly runs remain) >
+        `HazeworldCore` > `HazeworldSnowstorm`.
 
         Args:
             stamina (int or None): Stamina read on the room page. A reading
                 that failed or an empty bar means there is nothing to spend,
-                and the core task keeps its schedule.
+                and the target task keeps its schedule.
 
         Pages:
             in: page_main
@@ -193,15 +227,21 @@ class HazeworldRoom(RoomExpedition, HazeworldUI):
         if stamina is None or stamina <= 0:
             logger.info(f'Stamina is {stamina}, the core pull is skipped')
             return
-        if not deep_get(self.config.data, 'HazeworldCore.Scheduler.Enable', default=False):
-            logger.info('HazeworldCore is disabled, the pull skips it')
+        if self._armor_pending_this_week():
+            target = 'HazeworldArmor'
+        elif self._core_farms_today():
+            target = 'HazeworldCore'
+        elif deep_get(self.config.data, 'HazeworldSnowstorm.Scheduler.Enable', default=False):
+            target = 'HazeworldSnowstorm'
+        else:
+            logger.info('HazeworldArmor, HazeworldCore and HazeworldSnowstorm are disabled, the pull skips it')
             return
         now = datetime.now()
-        next_run = deep_get(self.config.data, 'HazeworldCore.Scheduler.NextRun')
+        next_run = deep_get(self.config.data, f'{target}.Scheduler.NextRun')
         if next_run is None or next_run < now + timedelta(minutes=PULL_MARGIN):
-            logger.info(f'HazeworldCore runs anyway at {next_run}, the pull skips it')
+            logger.info(f'{target} runs anyway at {next_run}, the pull skips it')
             return
-        self.config.task_delay(target=now, task='HazeworldCore')
+        self.config.task_delay(target=now, task=target)
 
     def room_collect_all(self, skip_first_screenshot=True):
         """

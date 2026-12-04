@@ -12,7 +12,9 @@ game currently is. Two rules decide the check buttons:
   panel sits on top of the room page.
 """
 
-from module.hazeworld.assets import (BACK_ARROW, BATTLE_CORE_ENTRY,
+from module.base.button import Button
+from module.hazeworld.assets import (ARMOR_WEEKLY_LABEL, BACK_ARROW,
+                                     BATTLE_ARMOR_ENTRY, BATTLE_CORE_ENTRY,
                                      BATTLE_TAB_RESOURCE, BATTLE_TITLE,
                                      CORE_BTN_HOME, CORE_BTN_SWEEP,
                                      EX_TITLE_LABEL, FRIEND_TAB_LIST,
@@ -25,7 +27,10 @@ from module.hazeworld.assets import (BACK_ARROW, BATTLE_CORE_ENTRY,
                                      PASS_BTN_RESOURCE, PROFILE_MEMBER,
                                      ROOM_BTN_COLLECT_ALL,
                                      ROOM_BTN_EXPEDITION,
-                                     ROOM_EXP_PANEL_LABEL, SUPPORT_CARD,
+                                     ROOM_EXP_PANEL_LABEL,
+                                     SNOW_BTN_NOTES, SNOW_BTN_RUINS,
+                                     SNOW_BTN_SWEEP, SNOW_TASK_TITLE,
+                                     SNOW_TRIAL_TITLE, SUPPORT_CARD,
                                      SUPPORT_ENTRY, SUPPORT_TITLE,
                                      TASK_POINT_LABEL)
 from module.ui.page import Page
@@ -81,9 +86,23 @@ page_support = Page(SUPPORT_TITLE)
 # open both check buttons match and the more specific one has to win.
 page_battle_resource = Page(BATTLE_CORE_ENTRY)
 page_battle = Page(BATTLE_TITLE)
+# Armor advancement weekly stage page shares CORE_BTN_SWEEP with page_core,
+# so page_armor must precede page_core in both declaration and UI.pages order.
+page_armor = Page(ARMOR_WEEKLY_LABEL)
 # The core material stage page of a single core type. The page title changes
 # with the selected type, so the sweep button is the check button instead.
 page_core = Page(CORE_BTN_SWEEP)
+# Snowstorm limited event pages. The difficulty detail modal dims the trial
+# screen without hiding SNOW_TRIAL_TITLE, so page_snow_detail must come first.
+page_snow_detail = Page(SNOW_BTN_SWEEP)
+page_snow_trial = Page(SNOW_TRIAL_TITLE)
+page_snow_hub = Page(SNOW_BTN_RUINS)
+page_snow_task = Page(SNOW_TASK_TITLE)
+
+SNOW_DETAIL_CLOSE = Button(  # alas-lint: allow - TOUCH TO EXIT overlay area below the detail card, there is no button template
+    area=(560, 642, 720, 672), color=(0, 0, 0),
+    button=(640, 656, 640, 656), name='SNOW_DETAIL_CLOSE',
+)
 
 page_main.link(button=MAIN_ICON_TASK, destination=page_task)
 page_main.link(button=MAIN_ICON_PASS, destination=page_pass)
@@ -98,11 +117,13 @@ page_room.link(button=ROOM_BTN_EXPEDITION, destination=page_expedition)
 page_profile.link(button=SUPPORT_CARD, destination=page_support)
 page_battle.link(button=BATTLE_TAB_RESOURCE, destination=page_battle_resource)
 page_battle_resource.link(button=BATTLE_CORE_ENTRY, destination=page_core)
+page_battle_resource.link(button=BATTLE_ARMOR_ENTRY, destination=page_armor)
 # The house icon on the core pages jumps straight to the home page, while the
 # back arrow only climbs one level. Going home in one hop keeps the walk short,
 # and a short walk is what keeps the page graph stable: every extra hop is a
 # chance to fire the next tap on a screen that is still fading.
 page_core.link(button=CORE_BTN_HOME, destination=page_main)
+page_armor.link(button=CORE_BTN_HOME, destination=page_main)
 
 for _page in [page_task, page_pass, page_friend, page_mail, page_mall,
               page_room, page_exercise, page_profile, page_battle, page_battle_resource]:
@@ -110,3 +131,13 @@ for _page in [page_task, page_pass, page_friend, page_mail, page_mall,
 page_expedition.link(button=BACK_ARROW, destination=page_room)
 page_support.link(button=BACK_ARROW, destination=page_profile)
 page_core.link(button=BACK_ARROW, destination=page_battle_resource)
+page_armor.link(button=BACK_ARROW, destination=page_battle_resource)
+
+page_snow_hub.link(button=SNOW_BTN_RUINS, destination=page_snow_trial)
+page_snow_hub.link(button=SNOW_BTN_NOTES, destination=page_snow_task)
+page_snow_hub.link(button=CORE_BTN_HOME, destination=page_main)
+page_snow_trial.link(button=BACK_ARROW, destination=page_snow_hub)
+page_snow_trial.link(button=CORE_BTN_HOME, destination=page_main)
+page_snow_detail.link(button=SNOW_DETAIL_CLOSE, destination=page_snow_trial)
+page_snow_task.link(button=BACK_ARROW, destination=page_snow_hub)
+page_snow_task.link(button=CORE_BTN_HOME, destination=page_main)

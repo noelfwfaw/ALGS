@@ -135,6 +135,25 @@ HazeworldExercise:
   ProxyBattle: true
 HazeworldSupport:
   ClaimAll: true
+HazeworldArmor:
+  NiaiCount:
+    value: 2
+    option: [ 0, 1, 2, 3, 4, 5 ]
+  NiaiDifficulty:
+    value: Hell
+    option: [ Easy, Normal, Hard, Nightmare, Hell ]
+  SobekCount:
+    value: 3
+    option: [ 0, 1, 2, 3, 4, 5 ]
+  SobekDifficulty:
+    value: Hell
+    option: [ Easy, Normal, Hard, Nightmare, Hell ]
+  LeviathanCount:
+    value: 0
+    option: [ 0, 1, 2, 3, 4, 5 ]
+  LeviathanDifficulty:
+    value: Hell
+    option: [ Easy, Normal, Hard, Nightmare, Hell ]
 HazeworldCore:
   Monday:
     value: Life
@@ -157,6 +176,11 @@ HazeworldCore:
   Sunday:
     value: None
     option: [ None, Life, Attack, Armor, Critical, Burst ]
+  SweepCount: 0
+HazeworldSnowstorm:
+  Difficulty:
+    value: Hell
+    option: [ Easy, Normal, Hard, Nightmare, Hell ]
   SweepCount: 0
 HazeworldShop:
   Filter:
@@ -709,6 +733,7 @@ TrickcalPvp:
 # ==================== Resonance ====================
 
 ResonanceOperations:
+  ArrestPrisoners: false
   SiegeRuns:
     value: 0
     option: [ 0, 1, 2, 3 ]
@@ -749,7 +774,15 @@ ResonanceIsland:
     value: flyer
     option: [ flyer, ad_ticket ]
   PlayVolleyball: true
+  VolleyballMatchesPerDay:
+    type: select
+    value: auto
+    option: [ auto, 1, 2, 3, 4, 5, 6, 7, 8 ]
   BuyVolleyballBall: false
+  VolleyballBallsPerDay:
+    type: select
+    value: 1
+    option: [ 1, 2, 3, 4, 5 ]
   CollectOwnGarbage: true
   CollectIncome: true
   FriendFight: true
@@ -783,10 +816,12 @@ ResonancePrison:
     type: select
     value: none
     option: [ none, cape, lanxin, auto ]
+  TransportOverflowSell: false
   Admit: false
   Graduate: false
 
 ResonanceBookMaze:
+  ArrestPrisoners: false
   UseClarityItem:
     type: select
     value: none
@@ -894,3 +929,7 @@ ResonanceTrade:
   RefreshProfile: false
   RecycleAtWilderness: false
   InvestIslandAtCape: false
+  SellWarehouseCities:
+    type: textarea
+    value: ''
+    valuetype: str

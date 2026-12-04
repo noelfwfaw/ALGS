@@ -811,3 +811,36 @@ class TestResonanceMap(unittest.TestCase):
         clicked = [c[0][0].name for c in nav.device.click.call_args_list]
         self.assertEqual(clicked, ['MAP_EXCHANGE'] * 3)
         self.assertIn('3 MAP_EXCHANGE clicks', str(ctx.exception))
+
+    def test_enter_exchange_reopens_station_when_dropped_to_world_map(self):
+        """Replay 02:09 error where 1st MAP_EXCHANGE tap dismissed station back to world map."""
+        from module.resonance import assets
+        from module.resonance.map_nav import ResonanceMapNav
+        from module.resonance.page import page_resonance_trade_hub
+
+        station = load_image(assets.MAP_EXCHANGE.file)
+        world_map = load_image(assets.MAP_ZOOM_PLUS.file)
+        hub = load_image(assets.TRADE_HUB_CHECK.file)
+
+        nav = ResonanceMapNav.__new__(ResonanceMapNav)
+        nav.device = Mock()
+        nav.device.image = station
+        nav.interval_timer = {}
+        after_click = {'n': 0}
+
+        def fake_click(btn):
+            after_click['n'] += 1
+            if btn is assets.MAP_EXCHANGE:
+                nav.device.image = world_map if after_click['n'] == 1 else hub
+            elif btn.name == 'MAP_CENTER_STATION':
+                nav.device.image = station
+
+        nav.device.click.side_effect = fake_click
+        with patch('module.base.timer.time', side_effect=count(100, 1.0)):
+            nav.open_current_city_exchange()
+
+        self.assertEqual(
+            [c[0][0].name for c in nav.device.click.call_args_list],
+            ['MAP_EXCHANGE', 'MAP_CENTER_STATION', 'MAP_EXCHANGE'],
+        )
+        self.assertIs(nav.ui_current, page_resonance_trade_hub)

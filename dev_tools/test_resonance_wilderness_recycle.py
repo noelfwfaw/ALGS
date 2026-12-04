@@ -68,7 +68,7 @@ class TestWildernessRecycleFlow(unittest.TestCase):
         self.addCleanup(reward_match.stop)
 
     def make_task(self, initial='main', loop_count=12, npc_visible=True, quantity=317,
-                  city_ready=True, dialog_ready=True, npc_transition=False):
+                  city_ready=True, dialog_ready=True, npc_transition=False, return_page='main'):
         task = wilderness_recycle.ResonanceWildernessRecycle.__new__(
             wilderness_recycle.ResonanceWildernessRecycle)
         state = {'image': initial}
@@ -92,7 +92,7 @@ class TestWildernessRecycleFlow(unittest.TestCase):
             state, task, 'reward', 'panel', True))
         task.appear = Mock(side_effect=lambda button, **kwargs: self._appear(state['image'], button))
         task.ui_page_appear = Mock(side_effect=lambda page, **kwargs: (
-            (page is wilderness_recycle.page_main and state['image'] == 'main')
+            (page is wilderness_recycle.page_main and state['image'] in ('main', 'main_no_visit', 'city'))
             or (page is wilderness_recycle.page_resonance_city
                 and state['image'] in ('city', 'city_transition'))))
         task.image_color_count = Mock(side_effect=lambda button, *args, **kwargs: (
@@ -110,7 +110,7 @@ class TestWildernessRecycleFlow(unittest.TestCase):
         def navigate(button, **kwargs):
             target = {
                 wilderness_recycle.assets.MAIN_VISIT_CITY: 'city',
-                wilderness_recycle.assets.DAILY_HOME: 'main',
+                wilderness_recycle.assets.DAILY_HOME: return_page,
                 wilderness_recycle.assets.OP_BACK: 'menu' if state['image'] == 'panel' else 'city',
             }[button]
             self._change_state(state, task, None, target, True)
@@ -183,6 +183,15 @@ class TestWildernessRecycleFlow(unittest.TestCase):
         self.assertEqual(task._is_wilderness_city.call_args_list, [call('city')])
         self.assertIn(call('city_transition'), task._is_recycle_dialog.call_args_list)
 
+    def test_recycle_confirms_return_when_visit_button_is_unrecognized(self):
+        for loop_count in (12, 7):
+            with self.subTest(loop_count=loop_count):
+                task = self.make_task(return_page='main_no_visit', loop_count=loop_count)
+                with patch.object(wilderness_recycle, '_read_digits', side_effect=self.read_digits):
+                    self.assertTrue(task.recycle_wilderness_garbage())
+                self.assertEqual(task.device.image, 'main_no_visit')
+                self.assertEqual(task.device.click.call_args_list.count(call(wilderness_recycle.RECYCLE_ALL)), 1)
+
     def test_zero_inventory_is_confirmed_without_recycle_click(self):
         task = self.make_task(quantity=0)
         self.assertTrue(task.recycle_wilderness_garbage())
@@ -242,6 +251,13 @@ class TestWildernessRecycleReplay(unittest.TestCase):
         server.set_server('resonance')
         global wilderness_recycle
         from module.resonance import wilderness_recycle
+
+    def test_visit_button_matches_region_label(self):
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        path = 'dev_tools/fixtures/resonance/wilderness_visit_region.png'
+        with Image.open(path) as image:
+            frame[473:500, 1076:1268] = np.asarray(image.convert('RGB'))
+        self.assertTrue(wilderness_recycle.assets.MAIN_VISIT_CITY.match(frame, offset=wilderness_recycle.OFFSET))
 
     def screens(self):
         if not SCREENSHOT_DIR or not os.path.isdir(SCREENSHOT_DIR):

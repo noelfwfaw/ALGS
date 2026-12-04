@@ -944,7 +944,7 @@ class AlasGUI(RogueSettingsPanel, Frame):
     def _on_click_check_resonance_market(self) -> None:
         if not self.alas_name:
             return
-        from module.resonance.market import load_market_status, refresh_market_status_for_webui
+        from module.resonance.market import format_market_gate, load_market_status, refresh_market_status_for_webui
 
         clear("resonance_market_body")
         with use_scope("resonance_market_body"):
@@ -958,7 +958,7 @@ class AlasGUI(RogueSettingsPanel, Frame):
             self._render_resonance_market_body(record)
             if record:
                 toast(
-                    f"行情指数 {record['index']:.1f} 已更新",
+                    format_market_gate(record, record.get("threshold")),
                     duration=2,
                     position="right",
                     color="success",

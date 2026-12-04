@@ -670,6 +670,122 @@
       }
     }
   },
+  "HazeworldArmor": {
+    "Scheduler": {
+      "Enable": {
+        "type": "checkbox",
+        "value": false,
+        "option": [
+          true,
+          false
+        ]
+      },
+      "NextRun": {
+        "type": "datetime",
+        "value": "2020-01-01 00:00:00",
+        "validate": "datetime"
+      },
+      "Command": {
+        "type": "input",
+        "value": "HazeworldArmor",
+        "display": "hide"
+      },
+      "SuccessInterval": {
+        "type": "input",
+        "value": 0,
+        "display": "hide"
+      },
+      "FailureInterval": {
+        "type": "input",
+        "value": 120,
+        "display": "hide"
+      },
+      "ServerUpdate": {
+        "type": "input",
+        "value": "05:00",
+        "display": "hide"
+      }
+    },
+    "HazeworldArmor": {
+      "NiaiCount": {
+        "type": "select",
+        "value": 2,
+        "option": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      "NiaiDifficulty": {
+        "type": "select",
+        "value": "Hell",
+        "option": [
+          "Easy",
+          "Normal",
+          "Hard",
+          "Nightmare",
+          "Hell"
+        ]
+      },
+      "SobekCount": {
+        "type": "select",
+        "value": 3,
+        "option": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      "SobekDifficulty": {
+        "type": "select",
+        "value": "Hell",
+        "option": [
+          "Easy",
+          "Normal",
+          "Hard",
+          "Nightmare",
+          "Hell"
+        ]
+      },
+      "LeviathanCount": {
+        "type": "select",
+        "value": 0,
+        "option": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      "LeviathanDifficulty": {
+        "type": "select",
+        "value": "Hell",
+        "option": [
+          "Easy",
+          "Normal",
+          "Hard",
+          "Nightmare",
+          "Hell"
+        ]
+      }
+    },
+    "Storage": {
+      "Storage": {
+        "type": "storage",
+        "value": {},
+        "valuetype": "ignore",
+        "display": "disabled"
+      }
+    }
+  },
   "HazeworldCore": {
     "Scheduler": {
       "Enable": {
@@ -789,6 +905,68 @@
           "Armor",
           "Critical",
           "Burst"
+        ]
+      },
+      "SweepCount": {
+        "type": "input",
+        "value": 0
+      }
+    },
+    "Storage": {
+      "Storage": {
+        "type": "storage",
+        "value": {},
+        "valuetype": "ignore",
+        "display": "disabled"
+      }
+    }
+  },
+  "HazeworldSnowstorm": {
+    "Scheduler": {
+      "Enable": {
+        "type": "checkbox",
+        "value": false,
+        "option": [
+          true,
+          false
+        ]
+      },
+      "NextRun": {
+        "type": "datetime",
+        "value": "2020-01-01 00:00:00",
+        "validate": "datetime"
+      },
+      "Command": {
+        "type": "input",
+        "value": "HazeworldSnowstorm",
+        "display": "hide"
+      },
+      "SuccessInterval": {
+        "type": "input",
+        "value": 0,
+        "display": "hide"
+      },
+      "FailureInterval": {
+        "type": "input",
+        "value": 120,
+        "display": "hide"
+      },
+      "ServerUpdate": {
+        "type": "input",
+        "value": "05:00",
+        "display": "hide"
+      }
+    },
+    "HazeworldSnowstorm": {
+      "Difficulty": {
+        "type": "select",
+        "value": "Hell",
+        "option": [
+          "Easy",
+          "Normal",
+          "Hard",
+          "Nightmare",
+          "Hell"
         ]
       },
       "SweepCount": {
@@ -5116,6 +5294,10 @@
       }
     },
     "ResonanceOperations": {
+      "ArrestPrisoners": {
+        "type": "checkbox",
+        "value": false
+      },
       "SiegeRuns": {
         "type": "select",
         "value": 0,
@@ -5326,9 +5508,35 @@
         "type": "checkbox",
         "value": true
       },
+      "VolleyballMatchesPerDay": {
+        "type": "select",
+        "value": "auto",
+        "option": [
+          "auto",
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8
+        ]
+      },
       "BuyVolleyballBall": {
         "type": "checkbox",
         "value": false
+      },
+      "VolleyballBallsPerDay": {
+        "type": "select",
+        "value": 1,
+        "option": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
       },
       "CollectOwnGarbage": {
         "type": "checkbox",
@@ -5478,6 +5686,10 @@
           "auto"
         ]
       },
+      "TransportOverflowSell": {
+        "type": "checkbox",
+        "value": false
+      },
       "Admit": {
         "type": "checkbox",
         "value": false
@@ -5533,6 +5745,10 @@
       }
     },
     "ResonanceBookMaze": {
+      "ArrestPrisoners": {
+        "type": "checkbox",
+        "value": false
+      },
       "UseClarityItem": {
         "type": "select",
         "value": "none",
@@ -5970,6 +6186,11 @@
       "InvestIslandAtCape": {
         "type": "checkbox",
         "value": false
+      },
+      "SellWarehouseCities": {
+        "type": "textarea",
+        "value": "",
+        "valuetype": "str"
       }
     },
     "Storage": {

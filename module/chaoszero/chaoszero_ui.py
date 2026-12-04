@@ -39,6 +39,7 @@ from module.base.button import Button
 from module.base.timer import Timer
 from module.chaoszero.assets import (ANNOUNCE_CLOSE, ARK_TITLE, ARK_WAR_AUTO, ARK_WAR_TARGET,
                                      BOOT_CONNECT_FAILED, BOOT_DOWNLOAD_CONFIRM, BOOT_TOUCH_START, CAFE_TITLE,
+                                     CHECKIN_CLAIM, CHECKIN_CLOSE,
                                      PANEL_CLOSE, POLICY_TITLE, RESULT_CONFIRM, REWARD_HINT,
                                      ROGUE_DREAM_ON, ROGUE_DISTORTION_LABEL, ROGUE_MODE_ENTRY,
                                      ROGUE_SEASON_HUB, ROGUE_SEASON_REROLL, ROGUE_SEASON_TITLE,
@@ -81,6 +82,11 @@ CHAOSZERO_TAP_INTERVAL = 8
 # 算"彩色"。客户端把可领按钮画成主题色（橙），领完变灰白 —— 数彩色占比在任何
 # 主题下都成立，数某个色相则会在换皮那天失效（硬约束 195）。
 CHAOSZERO_CLAIM_SATURATION = 60
+
+# Asymmetric offset expanding `CHECKIN_CLAIM` `(690, 364, 772, 394)` to scan
+# the full 7-day check-in grid `(510, 340, 1140, 640)`.
+CHECKIN_CLAIM_OFFSET = (-180, -24, 368, 246)
+
 
 class ChaoszeroUI(Maintenance, UI):
     """
@@ -296,6 +302,9 @@ class ChaoszeroUI(Maintenance, UI):
             if self.handle_announce():
                 continue
 
+            if self.handle_checkin_popup():
+                continue
+
             # End
             if self.ui_page_appear(page_main):
                 logger.info('Game is at page_main')
@@ -479,6 +488,39 @@ class ChaoszeroUI(Maintenance, UI):
 
         return False
 
+    def handle_checkin_popup(self):
+        """
+        Claim any reward on the 7-day 「緊急救援協議」 popup and close it.
+
+        When the popup is on screen (`CHECKIN_CLOSE` matched), claims any visible
+        orange 「領取獎勵」 button across the 7-card grid first, clears 「獲得道具」,
+        and closes the modal once no claimable card remains.
+
+        Returns:
+            bool: If the popup was handled.
+        """
+        if self.appear(CHECKIN_CLOSE, offset=(20, 20)):
+            if self.appear(CHECKIN_CLAIM, offset=CHECKIN_CLAIM_OFFSET):
+                logger.info('Event check-in popup, claim reward')
+                self.device.click(CHECKIN_CLAIM)
+                if self.wait_until_appear(REWARD_HINT, offset=(20, 20), timeout=5):
+                    for _ in self.loop(timeout=8):
+                        if self.appear(REWARD_HINT, offset=(20, 20), interval=2):
+                            self.device.click(REWARD_HINT)
+                            continue
+                        if self.wait_until_disappear(REWARD_HINT, offset=(20, 20), timeout=2, settle=2):
+                            break
+                return True
+
+            logger.info('Event check-in popup, press its X')
+            self.device.click_record_clear()
+            self.device.click(CHECKIN_CLOSE)
+            if not self.wait_until_disappear(CHECKIN_CLOSE, offset=(20, 20), timeout=5, settle=2):
+                logger.warning('The event check-in popup is still there')
+            return True
+
+        return False
+
     def ui_quit_to_main(self):
         """
         Walk back to the lobby: three back keys, then the boot loop.
@@ -551,6 +593,9 @@ class ChaoszeroUI(Maintenance, UI):
             return True
 
         if self.handle_announce():
+            return True
+
+        if self.handle_checkin_popup():
             return True
 
         return False

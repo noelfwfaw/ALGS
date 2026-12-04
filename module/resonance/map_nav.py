@@ -7,7 +7,7 @@ from module.base.button import Button
 from module.base.timer import Timer
 from module.exception import GameStuckError
 from module.logger import logger
-from module.ocr.ocr import Ocr
+from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
 from module.resonance.page import (
     page_main, page_resonance_map_station, page_resonance_trade_hub, page_resonance_world_map,
@@ -480,15 +480,29 @@ class ResonanceMapNav(ResonanceUI):
         self.ui_goto_main()
         return False
 
+    def _click_center_station(self, snap=False):
+        """Click map center, snapping to nearby markers only on retry."""
+        if self.ui_page_appear(page_resonance_world_map, offset=OFFSET):
+            cx, cy = MAP_CENTER
+            if snap:
+                max_d2 = MAP_CENTER_SNAP_RADIUS ** 2
+                nearby = [
+                    m for m in detect_map_markers_05x(self.device.image)
+                    if (m[1] - MAP_CENTER[0]) ** 2 + (m[2] - MAP_CENTER[1]) ** 2 <= max_d2
+                ]
+                if nearby:
+                    _, cx, cy = min(
+                        nearby, key=lambda m: (m[1] - MAP_CENTER[0]) ** 2 + (m[2] - MAP_CENTER[1]) ** 2,
+                    )
+            self.device.click(_make_point_button(cx, cy, 'MAP_CENTER_STATION'))
+
     def _enter_exchange_from_station(self, attempts=3, timeout=6):
         """Click 交易所 on the station panel and verify that the hub page opened.
 
         A tap that lands while the station panel is still fading in is dropped by
-        the game without any visible change. `ui_goto` used to re-click the same
-        button every 5 seconds until the device click guard fired
-        (GameTooManyClickError after six MAP_EXCHANGE taps, 2026-11-30 14:37),
-        which killed the whole scheduler run. Retry a bounded number of times and
-        report the stuck screen instead.
+        the game without any visible change. If the tap dismisses the station
+        panel back onto the world map instead of opening the exchange hub, reopen
+        the center station before retrying MAP_EXCHANGE.
 
         Pages:
             in: page_resonance_map_station
@@ -502,15 +516,26 @@ class ResonanceMapNav(ResonanceUI):
             GameStuckError: The station panel never turned into the exchange hub.
         """
         retry = Timer(timeout)
+        reopen_timer = Timer(2)
         clicks = 0
+        reopens = 0
         for _ in self.loop(skip_first=True, timeout=timeout * attempts + timeout // 2):
             if self.ui_page_appear(page_resonance_trade_hub, offset=OFFSET):
                 self.ui_current = page_resonance_trade_hub
                 return
-            if clicks < attempts and self.appear(assets.MAP_EXCHANGE, offset=OFFSET) and retry.reached():
-                self.device.click(assets.MAP_EXCHANGE)
-                clicks += 1
-                retry.reset()
+            if self.appear(assets.MAP_EXCHANGE, offset=OFFSET):
+                if clicks < attempts and retry.reached():
+                    self.device.click(assets.MAP_EXCHANGE)
+                    clicks += 1
+                    retry.reset()
+                    reopen_timer.reset()
+            elif (clicks < attempts and reopens < attempts
+                  and self.ui_page_appear(page_resonance_world_map, offset=OFFSET)
+                  and reopen_timer.reached()):
+                self._click_center_station(snap=reopens > 0)
+                reopens += 1
+                reopen_timer.reset()
+                retry.clear()
         raise GameStuckError('Resonance exchange hub did not open after %d MAP_EXCHANGE clicks' % clicks)
 
     def open_current_city_exchange(self):
@@ -526,20 +551,8 @@ class ResonanceMapNav(ResonanceUI):
             if self.ui_page_appear(page_resonance_map_station, offset=OFFSET):
                 break
             if self.ui_page_appear(page_resonance_world_map, offset=OFFSET) and retry.reached():
-                cx, cy = MAP_CENTER
-                if tried_center:
-                    max_d2 = MAP_CENTER_SNAP_RADIUS ** 2
-                    nearby = [
-                        m for m in detect_map_markers_05x(self.device.image)
-                        if (m[1] - MAP_CENTER[0]) ** 2 + (m[2] - MAP_CENTER[1]) ** 2 <= max_d2
-                    ]
-                    if nearby:
-                        _, cx, cy = min(
-                            nearby, key=lambda m: (m[1] - MAP_CENTER[0]) ** 2 + (m[2] - MAP_CENTER[1]) ** 2,
-                        )
-                else:
-                    tried_center = True
-                self.device.click(_make_point_button(cx, cy, 'MAP_CENTER_STATION'))
+                self._click_center_station(snap=tried_center)
+                tried_center = True
                 retry.reset()
         else:
             raise GameStuckError('Resonance current city station did not open on map')

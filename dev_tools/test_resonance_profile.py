@@ -109,9 +109,9 @@ class TestResonanceProfile(unittest.TestCase):
         from module.resonance import assets
         from module.resonance.columba import load_columba_data
         from module.resonance.fatigue import (
-            FATIGUE_ITEM_TIERS, SKIP_NO_PROMPT_INNER, ResonanceFatigue, choose_fatigue_item_plan,
-            is_rest_area_done_today, mark_rest_area_done, nearest_rest_area_city, normalize_fatigue_item_mode,
-            server_day_key,
+            FATIGUE_ITEM_TIERS, SKIP_NO_PROMPT_INNER, ResonanceFatigue, bento_min_fatigue, bento_slot_key,
+            choose_fatigue_item_plan, is_bento_done_for_slot, is_rest_area_done_today, mark_bento_done,
+            mark_rest_area_done, nearest_rest_area_city, normalize_fatigue_item_mode, server_day_key,
         )
 
         self.assertEqual(normalize_fatigue_item_mode(False), 'none')
@@ -137,6 +137,29 @@ class TestResonanceProfile(unittest.TestCase):
             mark_rest_area_done(state_path, now=datetime(2026, 11, 25, 21, 0))
             self.assertTrue(is_rest_area_done_today(state_path, now=datetime(2026, 11, 26, 4, 59)))
             self.assertFalse(is_rest_area_done_today(state_path, now=datetime(2026, 11, 26, 5, 1)))
+
+            # Free bento slots (05:00 / 12:00 / 18:00) & thresholds
+            self.assertEqual(bento_slot_key(datetime(2026, 11, 26, 4, 59)), '2026-11-25:18')
+            self.assertEqual(bento_slot_key(datetime(2026, 11, 26, 5, 0)), '2026-11-26:05')
+            self.assertEqual(bento_slot_key(datetime(2026, 11, 26, 11, 59)), '2026-11-26:05')
+            self.assertEqual(bento_slot_key(datetime(2026, 11, 26, 12, 0)), '2026-11-26:12')
+            self.assertEqual(bento_slot_key(datetime(2026, 11, 26, 17, 59)), '2026-11-26:12')
+            self.assertEqual(bento_slot_key(datetime(2026, 11, 26, 18, 0)), '2026-11-26:18')
+            self.assertEqual(bento_slot_key(datetime(2026, 11, 26, 23, 59)), '2026-11-26:18')
+
+            self.assertEqual(bento_min_fatigue(datetime(2026, 11, 26, 17, 30), soda_pending=True), 480)
+            self.assertEqual(bento_min_fatigue(datetime(2026, 11, 26, 17, 30), soda_pending=False), 180)
+            self.assertEqual(bento_min_fatigue(datetime(2026, 11, 26, 18, 0), soda_pending=True), 60)
+            self.assertEqual(bento_min_fatigue(datetime(2026, 11, 27, 4, 59), soda_pending=False), 60)
+
+            self.assertFalse(is_bento_done_for_slot(state_path, now=datetime(2026, 11, 25, 21, 0)))
+            mark_bento_done(state_path, now=datetime(2026, 11, 25, 21, 0))
+            self.assertTrue(is_rest_area_done_today(state_path, now=datetime(2026, 11, 25, 21, 0)))
+            self.assertTrue(is_bento_done_for_slot(state_path, now=datetime(2026, 11, 26, 4, 59)))
+            self.assertFalse(is_bento_done_for_slot(state_path, now=datetime(2026, 11, 26, 5, 0)))
+            mark_bento_done(state_path, now=datetime(2026, 11, 26, 12, 5))
+            self.assertTrue(is_bento_done_for_slot(state_path, now=datetime(2026, 11, 26, 17, 59)))
+            self.assertFalse(is_bento_done_for_slot(state_path, now=datetime(2026, 11, 26, 18, 0)))
 
         data = load_columba_data()
         rest_city, dist_f = nearest_rest_area_city('阿妮塔战备工厂', {}, data)
@@ -392,3 +415,42 @@ class TestResonanceProfile(unittest.TestCase):
         self.assertEqual(latest, (438, 912))
         self.assertIs(rest.ui_current, page_resonance_rest_area)
         rest.ui_goto_main.assert_called_once()
+
+    def test_fatigue_confirm_qty_reads_1_over_9_error_frame_and_recovers_slash(self):
+        """Replay 03:54 error frame where 1x OCR read '1/9' as '119'; 2x OCR + fallback recover (1, 9)."""
+        from pathlib import Path
+        from module.resonance import assets
+        from module.resonance.fatigue import (
+            ResonanceFatigue, parse_fatigue_qty_text, read_fatigue_confirm_qty,
+        )
+
+        self.assertEqual(parse_fatigue_qty_text('119', known_max=9), (1, 9))
+        self.assertEqual(parse_fatigue_qty_text('10115', known_max=15), (10, 15))
+        self.assertIsNone(parse_fatigue_qty_text('119', known_max=19))
+
+        shot = Path(__file__).resolve().parents[1] / 'screenshots' / 'resonance' / 'fatigue_confirm_1_9.png'
+        img = load_image(shot)
+        self.assertEqual(read_fatigue_confirm_qty(img), (1, 9))
+
+        # Full _adjust_and_confirm_fatigue_item flow on the live error frame (count=9 -> MAX -> OK)
+        fat = ResonanceFatigue.__new__(ResonanceFatigue)
+        fat.device = Mock()
+        fat.device.image = img
+        fat.interval_timer = {}
+        ok_frame = load_image(assets.FATIGUE_MODAL_CHECK.file)
+        step = {'n': 0}
+
+        def click_side(btn):
+            step['n'] += 1
+            if btn is assets.FATIGUE_CONFIRM_OK:
+                fat.device.image = ok_frame
+
+        fat.device.click.side_effect = click_side
+        with patch('module.base.timer.time', side_effect=count(100, 0.8)), \
+                patch('module.resonance.fatigue.read_fatigue_confirm_qty', side_effect=[(1, 9), (9, 9)]):
+            used = fat._adjust_and_confirm_fatigue_item(9, known_max=9)
+        self.assertEqual(used, 9)
+        self.assertEqual(
+            [c[0][0].name for c in fat.device.click.call_args_list],
+            ['FATIGUE_CONFIRM_MAX', 'FATIGUE_CONFIRM_OK'],
+        )

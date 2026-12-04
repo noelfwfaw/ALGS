@@ -8,6 +8,7 @@ from deploy.utils import DEPLOY_TEMPLATE, poor_yaml_read, poor_yaml_write
 from module.base.timer import timer
 from module.config.deep import deep_default, deep_get, deep_iter, deep_pop, deep_set
 from module.config.env import IS_ON_PHONE_CLOUD
+from module.config.config_manual import ManualConfig
 from module.config.server import VALID_CHANNEL_PACKAGE, VALID_PACKAGE, VALID_SERVER_LIST, to_package
 from module.config.utils import *
 
@@ -298,6 +299,7 @@ class ConfigGenerator:
 
         """
         data = {}
+        archived = set(ManualConfig.ARCHIVED_TASKS.split())
         for task_group in self.task.keys():
             value = deep_get(self.task, keys=[task_group, 'menu'])
             if value not in ['collapse', 'list']:
@@ -308,7 +310,7 @@ class ConfigGenerator:
                 value = 'setting'
             deep_set(data, keys=[task_group, 'page'], value=value)
             tasks = deep_get(self.task, keys=[task_group, 'tasks'], default={})
-            tasks = list(tasks.keys())
+            tasks = [task for task in tasks.keys() if task not in archived]
             deep_set(data, keys=[task_group, 'tasks'], value=tasks)
 
         return data

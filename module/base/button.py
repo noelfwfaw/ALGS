@@ -160,6 +160,10 @@ class Button(Resource):
     def clear_offset(self):
         self._button_offset = None
 
+    def _set_match_offset(self, offset):
+        if self._button:
+            self._button_offset = area_offset(self._button, offset)
+
     def ensure_template(self):
         """
         Load asset image.
@@ -246,14 +250,14 @@ class Button(Resource):
                 res = cv2.matchTemplate(template, image, cv2.TM_CCOEFF_NORMED)
                 _, sim, _, point = cv2.minMaxLoc(res)
                 if sim > similarity:
-                    self._button_offset = area_offset(self._button, offset[:2] + np.array(point))
+                    self._set_match_offset(offset[:2] + np.array(point))
                     return True
             return False
         else:
             res = cv2.matchTemplate(self.image, image, cv2.TM_CCOEFF_NORMED)
             _, sim, _, point = cv2.minMaxLoc(res)
             if sim > similarity:
-                self._button_offset = area_offset(self._button, offset[:2] + np.array(point))
+                self._set_match_offset(offset[:2] + np.array(point))
                 return True
             return False
 
@@ -291,7 +295,7 @@ class Button(Resource):
                 res = cv2.matchTemplate(template, image_binary, cv2.TM_CCOEFF_NORMED)
                 _, sim, _, point = cv2.minMaxLoc(res)
                 if sim > similarity:
-                    self._button_offset = area_offset(self._button, offset[:2] + np.array(point))
+                    self._set_match_offset(offset[:2] + np.array(point))
                     return True
             return False
         else:
@@ -303,7 +307,7 @@ class Button(Resource):
             res = cv2.matchTemplate(self.image_binary, image_binary, cv2.TM_CCOEFF_NORMED)
             _, sim, _, point = cv2.minMaxLoc(res)
             if sim > similarity:
-                self._button_offset = area_offset(self._button, offset[:2] + np.array(point))
+                self._set_match_offset(offset[:2] + np.array(point))
                 return True
             return False
 
@@ -337,7 +341,7 @@ class Button(Resource):
                 res = cv2.matchTemplate(template, image_luma, cv2.TM_CCOEFF_NORMED)
                 _, sim, _, point = cv2.minMaxLoc(res)
                 if sim > similarity:
-                    self._button_offset = area_offset(self._button, offset[:2] + np.array(point))
+                    self._set_match_offset(offset[:2] + np.array(point))
                     return True
             return False
         else:
@@ -345,7 +349,7 @@ class Button(Resource):
             res = cv2.matchTemplate(self.image_luma, image_luma, cv2.TM_CCOEFF_NORMED)
             _, sim, _, point = cv2.minMaxLoc(res)
             if sim > similarity:
-                self._button_offset = area_offset(self._button, offset[:2] + np.array(point))
+                self._set_match_offset(offset[:2] + np.array(point))
                 return True
             return False
 

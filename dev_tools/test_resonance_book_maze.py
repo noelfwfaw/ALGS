@@ -229,6 +229,30 @@ class TestResonanceBookMaze(unittest.TestCase):
             ['BOOK_MAZE_NO_AP', 'BOOK_MAZE_RECORD_EXIT', 'BOOK_MAZE_ABORTED'],
         )
 
+    def test_arrest_can_run_in_two_battles_on_one_expedition(self):
+        from module.resonance import assets
+
+        combat = _blank_with(assets.OP_PAUSE)
+        victory = _blank_with(assets.OP_WIN, assets.OP_NEXT, assets.OP_WIN_ARREST)
+        modal = _blank_with(assets.ARREST_MODAL, assets.ARREST_MAX, assets.ARREST_CONFIRM)
+        result = _blank_with(assets.ARREST_RESULT)
+        complete = _blank_with(assets.BOOK_MAZE_COMPLETE)
+        hub = _blank_with(assets.BOOK_MAZE_HUB_CHECK)
+        task = _new_book_maze_task()
+        task.config.ResonanceBookMaze_ArrestPrisoners = True
+        task.device.image = combat
+        frames = iter([victory, modal, modal, result, combat, victory, modal, modal, result, complete, hub])
+        task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
+
+        with patch('module.base.timer.time', side_effect=count(100, 2.0)):
+            task._run_maze_loop()
+
+        capture = ['OP_WIN_ARREST', 'ARREST_MAX', 'ARREST_CONFIRM', 'ARREST_RESULT']
+        self.assertEqual(
+            [args[0].name for args, _ in task.device.click.call_args_list],
+            capture * 2 + ['BOOK_MAZE_COMPLETE'],
+        )
+
     def test_start_doors_clicks_same_door_again_after_selection(self):
         from module.resonance import assets
 
@@ -540,3 +564,46 @@ class TestResonanceBookMaze(unittest.TestCase):
             t_use.run()
         m_rec.assert_called_once_with(t_use, 'lollipop', needed=20)
         t_use.config.task_delay.assert_called_once_with(server_update=True)
+
+    def test_lantern_buff_modal_and_fork_node_cycling(self):
+        from module.resonance import assets
+        from module.resonance.book_maze import is_maze_lantern_buff_modal
+
+        buff_img = load_image('screenshots/resonance/book_maze_lantern_buff.png')
+        fork_img = load_image('screenshots/resonance/book_maze_fork_nodes.png')
+        self.assertTrue(is_maze_lantern_buff_modal(buff_img))
+        self.assertFalse(is_maze_lantern_buff_modal(fork_img))
+        self.assertFalse(is_maze_lantern_buff_modal(_blank_with(assets.BOOK_MAZE_HUB_CHECK)))
+
+        # 1) _enter_maze_run recognizes lantern buff frame as already entered, and loop blanks it
+        t_enter = _new_book_maze_task()
+        t_enter.device.image = buff_img
+        with patch('module.base.timer.time', side_effect=count(100, 1.0)):
+            self.assertEqual(t_enter._enter_maze_run(), 'entered')
+        tracker = {
+            'arrest': None, 'completed': False, 'last_state': None, 'upgrade_attempts': 0,
+            'start_doors_confirm': 0, 'last_clarity': None, 'last_clarity_cost': 20,
+            'event_choice_idx': 0, 'event_same_clicks': 0, 'maze_node_idx': 0, 'maze_same_clicks': 0,
+            'stall': Mock(reached=lambda: False, reset=Mock()),
+            'unknown_tap': Mock(reached=lambda: False, reset=Mock()),
+            'action_timer': Mock(reached=lambda: True, reset=Mock()),
+        }
+        self.assertEqual(t_enter._handle_recognized_maze_screen(tracker), 'handled')
+        self.assertEqual(t_enter.device.click.call_args[0][0].name, 'BOOK_MAZE_BLANK_TAP')
+
+        # 2) Multi-node fork cycles distinct button names immediately (hits road star on 2nd click)
+        t_fork = _new_book_maze_task()
+        t_fork.device.image = fork_img
+        t_fork.device.stuck_record_clear = Mock()
+        tracker2 = dict(tracker)
+        tracker2['maze_node_idx'] = 0
+        tracker2['maze_same_clicks'] = 0
+        tracker2['action_timer'] = Mock(reached=lambda: True, reset=Mock())
+        with patch('module.base.timer.time', side_effect=count(200, 3.0)):
+            self.assertEqual(t_fork._handle_recognized_maze_screen(tracker2), 'handled')
+            self.assertEqual(t_fork._handle_recognized_maze_screen(tracker2), 'handled')
+        names = [c[0][0].name for c in t_fork.device.click.call_args_list]
+        self.assertEqual(names, ['BOOK_MAZE_NODE', 'BOOK_MAZE_NODE_1'])
+        # 2nd click targets road star ~(679, 325) below center apple
+        x0, y0, x1, y1 = t_fork.device.click.call_args_list[1][0][0].button
+        self.assertGreater((y0 + y1) // 2, 300)

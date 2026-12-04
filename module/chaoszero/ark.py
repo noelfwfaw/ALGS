@@ -95,7 +95,7 @@ POLICY_MAX_PER_RUN = 10
 # 三份目標卡的点击点：卡片一排三张，卡面中部是空白的。
 ARK_WAR_CARDS = ((237, 400), (656, 400), (1072, 400))
 # 右下那枚「目標設定完成」/「完成」：没选中时是灰白（蓝像素 0%），选中后整枚变蓝
-# （蓝像素 83~88%）。位置两页一样，所以直接用一个点，靠颜色判"能不能点"。
+# （实测 83.8%；部分蓝色渐变区域的 B 通道在 155~199 之间，不能写死 B > 200）。
 ARK_WAR_OK_POINT = (1046, 676)
 ARK_WAR_OK_AREA = (854, 655, 1240, 700)
 ARK_WAR_OK_BLUE = 0.4
@@ -234,8 +234,8 @@ class ChaoszeroArk(ChaoszeroUI):
             bool: If the button is active.
         """
         image = self.image_crop(ARK_WAR_OK_AREA).astype(int)
-        r, g, b = image[:, :, 0], image[:, :, 1], image[:, :, 2]
-        blue = np.count_nonzero((b > 200) & (r < 120) & (g > 110) & (g < 200))
+        r, b = image[:, :, 0], image[:, :, 2]
+        blue = np.count_nonzero((b > 150) & (r < 120) & (b - r > 60))
         return bool(blue > ARK_WAR_OK_BLUE * image.shape[0] * image.shape[1])
 
     def war_ok_wait(self, timeout=15):

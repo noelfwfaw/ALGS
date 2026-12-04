@@ -8,7 +8,7 @@ import numpy as np
 from module.base.button import Button
 from module.base.timer import Timer
 from module.logger import logger
-from module.ocr.ocr import Ocr
+from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
 from module.resonance.island import ISLAND_CARD_ROI, SIDEBAR_ROI, find_sidebar_template
 from module.resonance.page import (
@@ -18,12 +18,19 @@ from module.resonance.page import (
     page_resonance_prison_weekly, page_resonance_prison_workshop, page_resonance_terminal,
 )
 from module.resonance.prison_plan import (
-    BAD_TRAITS, GOOD_TRAITS, GRADUATE_RECIPES, LEADER_AUTO_ORDER, LEADER_ROLE_MAP, LEVELING_RECIPES,
-    PERSONALITY, RAW_ROOMS, RECIPE_INPUTS, WeeklyOrder, admission_need, choose_batch_duration_tier,
-    choose_transfer_city, choose_weekly_orders, choose_workshop_leader, diversify_recipe_priority,
-    expand_recipe_chain, grid_violations, is_bad_trait, is_good_trait, material_deficits, move_for_claim,
-    order_prisoner_candidates, parse_workshop_index, plan_workshop_grid, raw_deposit_slider_x, reserve_orders,
-    resolve_raw_needs, weekly_quantity, workshop_nav_card_box,
+    BAD_TRAITS, GOOD_TRAITS, GRADUATE_RECIPES, LEADER_AUTO_ORDER, LEADER_ROLE_MAP, LEVELING_FALLBACK_RECIPES,
+    LEVELING_RECIPES, PERSONALITY, RAW_ROOMS, RECIPE_INPUTS, WeeklyOrder, admission_need,
+    choose_batch_duration_tier, choose_transfer_city, choose_weekly_orders, choose_workshop_leader,
+    compute_prison_delay_minutes, expand_recipe_chain, grid_violations, is_bad_trait,
+    is_good_trait, material_deficits, max_feasible_workers, move_for_claim, order_prisoner_candidates,
+    parse_workshop_index, plan_workshop_grid, plan_workshop_recipe_order, raw_deposit_slider_x,
+    raw_power_reserve_for_needs, reserve_orders, resolve_raw_needs, should_transfer_overflow_products,
+    weekly_quantity, workshop_nav_card_box, workshop_role_for_recipes,
+)
+from module.resonance.prison_state import (
+    active_raw_categories, clear_raw_batch, clear_workshop_batch, empty_prison_state,
+    in_flight_recipe_counts, in_flight_recipe_output, load_prison_state, prune_stale_entries,
+    record_raw_batch, record_workshop_batch, save_prison_state,
 )
 from module.resonance.profile import ResonanceProfile
 from module.resonance.trade_parse import parse_fraction_text
@@ -39,24 +46,30 @@ AVAILABLE = Ocr((170, 669, 259, 699), lang='cnocr', alphabet='0123456789/', name
 ORDER_AMOUNT = Ocr((927, 267, 1018, 311), lang='cnocr', alphabet='0123456789', name='Prison order quantity')
 ORDER_STOCK = Ocr((833, 638, 862, 659), lang='cnocr', alphabet='0123456789', name='Prison order stock')
 ORDER_ACTION = Ocr((898, 599, 1034, 649), lang='cnocr', name='Prison order action')
+ORDER_ACTION_DARK = Ocr((898, 599, 1034, 649), lang='cnocr', letter=(40, 40, 40), threshold=120,
+                        name='Prison order action dark', use_preprocess=True)
+ORDER_ACTION_BRIGHT = Ocr((898, 599, 1034, 649), lang='cnocr', letter=(255, 255, 255), threshold=60,
+                          name='Prison order action bright')
 ORDER_ROW = Ocr([], lang='cnocr', name='Prison order rows')
 ORDER_NAMES = Ocr((606, 164, 883, 204), lang='cnocr', letter=(40, 40, 40), threshold=120, name='Prison order name')
-RAW_WAREHOUSE = Ocr((939, 18, 1032, 46), lang='cnocr', alphabet='0123456789/', name='Prison raw warehouse')
+RAW_WAREHOUSE = Ocr((939, 18, 1032, 44), lang='cnocr', alphabet='0123456789/', name='Prison raw warehouse')
 RAW_AMOUNT = Ocr((215, 332, 335, 360), lang='cnocr', letter=(245, 245, 245), threshold=110,
-                 alphabet='0123456789', name='Prison raw amount')
+                 alphabet='0123456789', name='Prison raw amount', use_preprocess=True)
 RAW_BONUS = Ocr((215, 332, 335, 360), lang='cnocr', letter=(255, 160, 40), threshold=110,
-                alphabet='0123456789+', name='Prison raw bonus')
+                alphabet='0123456789+', name='Prison raw bonus', use_preprocess=True)
 WORKERS = Ocr((1125, 32, 1255, 60), lang='cnocr', letter=(230, 200, 150), threshold=150,
               name='Prison workshop workers')
 SELECTED = Ocr([], lang='cnocr', letter=(220, 150, 150), threshold=150,
                alphabet='0123456789/', name='Prison selected workers')
 POWER = Ocr((1106, 18, 1235, 51), lang='cnocr', alphabet='0123456789/', name='Prison power')
-PRODUCT_WAREHOUSE = Ocr((900, 19, 1001, 47), lang='cnocr', alphabet='0123456789/', name='Prison product warehouse')
+POWER_2X = Ocr([], lang='cnocr', letter=(240, 240, 240), threshold=130, alphabet='0123456789/',
+               name='Prison power 2x')
+PRODUCT_WAREHOUSE = Ocr((900, 19, 1001, 44), lang='cnocr', alphabet='0123456789/', name='Prison product warehouse')
 OUTPUT = Ocr((1143, 563, 1227, 612), lang='cnocr', alphabet='0123456789',
              letter=(255, 194, 43), threshold=120, name='Prison estimated output')
 BATCH_POWER = Ocr((1165, 614, 1225, 638), lang='cnocr', letter=(220, 220, 220), threshold=120,
-                  alphabet='0123456789', name='Prison batch power cost')
-MATERIAL = Ocr([], lang='azur_lane', letter=(245, 245, 245), threshold=130,
+                  alphabet='0123456789', name='Prison batch power cost', use_preprocess=True)
+MATERIAL = Ocr([], lang='cnocr', letter=(245, 245, 245), threshold=130,
                alphabet='0123456789/', name='Prison batch materials')
 RECIPE_LABELS = Ocr([], lang='cnocr', name='Prison recipe labels')
 WORKSHOP_ACTIONS = Ocr([], lang='cnocr', letter=(240, 240, 240), threshold=120, name='Prison workshop actions')
@@ -73,8 +86,10 @@ WEEKLY_MODAL_TEXT = Ocr((220, 322, 1060, 362), lang='cnocr', letter=(255, 255, 2
 PRISON_FIELD = Ocr([], lang='cnocr', name='Prison panel fields')
 RAW_WORKERS = Ocr((730, 282, 810, 314), lang='cnocr', letter=(80, 50, 50), threshold=160,
                   alphabet='0123456789/', name='Raw worker count')
-RAW_BACKUP_WORKERS = Ocr((1085, 282, 1165, 314), lang='cnocr', letter=(220, 220, 220), threshold=130,
-                         alphabet='0123456789/', name='Raw backup worker count')
+RAW_WORKERS_2X = Ocr([], lang='cnocr', letter=(80, 50, 50), threshold=160,
+                     alphabet='0123456789/', name='Raw worker count 2x')
+RAW_BACKUP_WORKERS = Ocr((1070, 282, 1140, 314), lang='cnocr', letter=(220, 220, 220), threshold=130,
+                         alphabet='0123456789/', name='Raw backup worker count', use_preprocess=True)
 RAW_START = Ocr((244, 656, 346, 690), lang='cnocr', letter=(180, 180, 180), threshold=100,
                 name='Raw production action')
 RAW_DEPOSIT = Ocr((85, 439, 194, 463), lang='cnocr', alphabet='0123456789', name='Raw workshop deposit')
@@ -85,14 +100,14 @@ RAW_DEPOSIT_AMOUNT = Ocr((550, 348, 730, 382), lang='cnocr', letter=(240, 240, 2
 RAW_POWER_COST = Ocr((405, 468, 480, 498), lang='cnocr', letter=(220, 220, 220), threshold=120,
                      alphabet='0123456789', name='Raw power cost')
 RAW_CYCLE_COST = Ocr((445, 536, 480, 568), lang='cnocr', letter=(245, 245, 245), threshold=140,
-                     alphabet='0123456789', name='Raw production cycle cost')
+                     alphabet='0123456789', name='Raw production cycle cost', use_preprocess=True)
 RAW_YIELD = Ocr((405, 572, 480, 606), lang='cnocr', letter=(220, 220, 220), threshold=120,
                 alphabet='0123456789', name='Raw estimated output')
 WORKSHOP_HEADER = Ocr((610, 12, 775, 45), lang='cnocr', letter=(235, 235, 235), threshold=130,
                       name='Prison workshop header')
 WORKSHOP_NAV_TITLE = Ocr((580, 250, 705, 286), lang='cnocr', letter=(240, 240, 240), threshold=120,
                          name='Prison workshop nav title')
-PROCURE_CAPACITY = Ocr((995, 20, 1108, 48), lang='cnocr', letter=(235, 235, 235), threshold=120,
+PROCURE_CAPACITY = Ocr((995, 20, 1108, 44), lang='cnocr', letter=(235, 235, 235), threshold=120,
                        alphabet='0123456789/', name='Procurement warehouse')
 PROCURE_TITLE = Ocr([], lang='cnocr', letter=(40, 110, 230), threshold=160, name='Prison procure title')
 PROCURE_AMOUNT = Ocr([], lang='cnocr', letter=(40, 40, 40), threshold=120,
@@ -116,6 +131,7 @@ CARD_JOB_HI = Ocr([], lang='cnocr', letter=(255, 255, 255), threshold=215,
                   alphabet='安全质量主管包工头人力资源经理', name='Prison card job hi')
 CARD_ID = Ocr([], lang='cnocr', letter=(0, 0, 0), threshold=150, alphabet='0123456789', name='Prison card id')
 CARD_RATE = Ocr([], lang='cnocr', letter=(225, 185, 65), threshold=120, alphabet='0123456789%', name='Prison card rate')
+CARD_HP = Ocr([], lang='cnocr', letter=(235, 235, 235), threshold=120, alphabet='0123456789', name='Prison card hp')
 CARD_STATUS = Ocr([], lang='cnocr', letter=(245, 245, 245), threshold=100, name='Prison card status')
 ADMISSION_FIELD = Ocr([], lang='cnocr', letter=(245, 245, 245), threshold=120, name='Prison admission field')
 EDITOR_LEADER_TOP = Ocr((886, 14, 1060, 44), lang='cnocr', letter=(245, 245, 245), threshold=130,
@@ -129,18 +145,24 @@ TRANSFER_ROUTE_CITY = Ocr([], lang='cnocr', letter=(215, 215, 215), threshold=12
 TRANSFER_ROUTE_CAP = Ocr([], lang='cnocr', letter=(215, 215, 215), threshold=110, alphabet='0123456789/',
                          name='Transfer route cap')
 TRANSFER_FIELD = Ocr([], lang='cnocr', letter=(235, 235, 235), threshold=130, name='Transfer field')
+TRANSFER_MODAL_CITY_DARK = Ocr([], lang='cnocr', letter=(35, 35, 35), threshold=130,
+                               name='Transfer modal city dark')
 
 # Keep 蚕丝 excluded here: Lv36+ 缝纫工具包 -> 蚕丝 consumes scarce sewing kits.
 PROCURE_INPUTS = {
     '羽绒': ('鸭',), '羊毛': ('绵羊',), '羊绒': ('山羊',), '纯棉布料': ('棉花',),
     '灯芯绒': ('棉花',), '蕾丝花边': ('亚麻',), '西服面料': ('羊毛',), '丝绸布料': ('蚕丝',),
 }
+PROCURE_VALUE_ITEMS = frozenset({
+    '丝绸布料', '西服面料', '蕾丝花边', '羽绒', '羊绒', '羊毛', '纯棉布料',
+})
 DURATION_BOXES = {
     'short': (783, 657, 884, 693),
     'medium': (891, 657, 992, 693),
     'long': (999, 657, 1100, 693),
 }
 DURATION_DELAY_MINUTES = {'short': 125, 'medium': 245, 'long': 485}
+WORKSHOP_CRAFT_MINUTES = {'short': 120, 'medium': 240, 'long': 480}
 TRANSFER_ROUTE_CITIES = ('修格里城', '海角城', '荒原站', '淘金乐园', '维蒂林场', '岚心城', '黑月游乐城')
 TRAIT_NAMES = GOOD_TRAITS + BAD_TRAITS + ('懒惰',)
 TRAIT_CHAR_MAP = {
@@ -149,7 +171,7 @@ TRAIT_CHAR_MAP = {
     '冲': '冲动', '动': '冲动', '胆': '胆小', '消': '消极', '极': '消极', '叛': '叛逆',
     '逆': '叛逆', '执': '执拗', '拗': '执拗', '吃': '贪吃', '婪': '贪婪', '贪': '贪婪',
 }
-GRADUATE_RAW_SEED = ('亚麻', '蚕丝', '绣线', '缝纫工具包', '太空棉', '芳纶纤维')
+GRADUATE_RAW_SEED = ('棉花', '蚕丝', '缝纫工具包', '太空棉', '芳纶纤维')
 
 
 def _ocr_first(result):
@@ -170,6 +192,30 @@ def prison_fraction(text):
 
 def prison_button(name, box):
     return Button(area=box, color=(), button=box, name=name)
+
+
+def _find_transfer_modal_city_bands(image):
+    """Find visible city card title bands `[(y0, y1, is_blue), ...]` in the transfer goods modal."""
+    strip = image[136:574, 350:400]
+    active = strip.mean(axis=(1, 2)) > 100.0
+    bands = []
+    start = None
+    for idx, flag in enumerate(active):
+        if flag and start is None:
+            start = idx
+        elif not flag and start is not None:
+            if idx - start >= 26:
+                y0, y1 = 136 + start, 136 + idx
+                band = image[y0:y1, 350:400]
+                is_blue = bool(float(band[:, :, 2].mean()) - float(band[:, :, 0].mean()) > 40.0)
+                bands.append((y0, y1, is_blue))
+            start = None
+    if start is not None and len(active) - start >= 26:
+        y0, y1 = 136 + start, 136 + len(active)
+        band = image[y0:y1, 350:400]
+        is_blue = bool(float(band[:, :, 2].mean()) - float(band[:, :, 0].mean()) > 40.0)
+        bands.append((y0, y1, is_blue))
+    return bands or [(148 + 83 * i, 182 + 83 * i, False) for i in range(5)]
 
 
 def parse_trait(text):
@@ -234,7 +280,42 @@ def parse_transfer_city(text):
         if len(cleaned) >= 2 and sum(ch in cleaned for ch in distinct) >= max(1, len(distinct) - 1) and sum(
                 ch in cleaned for ch in city) >= len(city) - 1:
             return city
+    for token, city in (
+        ('岚', '岚心城'), ('淘', '淘金乐园'), ('蒂', '维蒂林场'),
+        ('修', '修格里城'), ('角', '海角城'), ('荒', '荒原站'), ('黑', '黑月游乐城'),
+    ):
+        if token in cleaned:
+            return city
     return ''
+
+
+def _read_raw_workers(image, known_max=None):
+    """Read `(workers, max_workers)` from a raw workshop, with 2x upscale and slash fallback."""
+    raw = _ocr_first(RAW_WORKERS.ocr(image))
+    frac = prison_fraction(raw)
+    if frac is not None:
+        return frac
+    raw2 = ''
+    if (image is not None and len(getattr(image, 'shape', ())) >= 2
+            and image.shape[0] >= 314 and image.shape[1] >= 810):
+        up = cv2.resize(image[282:314, 730:810], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        raw2 = _ocr_first(RAW_WORKERS_2X.ocr([up], direct_ocr=True))
+        frac = prison_fraction(raw2)
+        if frac is not None:
+            return frac
+    digits = re.sub(r'\D', '', str(raw2 or raw or ''))
+    if known_max and int(known_max) > 0:
+        max_qty = int(known_max)
+        max_s = str(max_qty)
+        if digits.endswith(max_s):
+            prefix = digits[:-len(max_s)]
+            if prefix.isdigit() and 0 <= int(prefix) <= max_qty:
+                return int(prefix), max_qty
+            if len(prefix) >= 2 and prefix.endswith('1') and 0 <= int(prefix[:-1]) <= max_qty:
+                return int(prefix[:-1]), max_qty
+    elif len(digits) == 2 and digits[0] == digits[1] and int(digits[1]) > 0:
+        return int(digits[0]), int(digits[1])
+    return None
 
 
 def find_picker_rows(image):
@@ -274,9 +355,98 @@ def _duration_selected(image, tier):
     return float(rgb[2] - rgb[0]) > 80.0
 
 
+def _daily_action_blue(image):
+    if image is None or getattr(image, 'shape', (0, 0))[0] < 650:
+        return False
+    rgb = image[606:648, 885:1028].mean(axis=(0, 1))
+    return float(rgb[2] - rgb[0]) > 60.0
+
+
+def _daily_action_gold(image):
+    if image is None or getattr(image, 'shape', (0, 0))[0] < 650:
+        return False
+    rgb = image[606:648, 885:1028].mean(axis=(0, 1))
+    return float(rgb[0] - rgb[2]) > 80.0
+
+
+def _is_locked_workshop_card(card):
+    """Detect tall yellow-black hazard-striped expansion columns in 3x6 workshop grids."""
+    if card is None or getattr(card, 'shape', (0, 0))[0] < 85 or card.shape[1] < 20:
+        return False
+    left = card[:85, :10]
+    right = card[:85, -10:]
+    left_y = ((left[:, :, 0] > 160) & (left[:, :, 1] > 120) & (left[:, :, 2] < 60)).mean()
+    right_y = ((right[:, :, 0] > 160) & (right[:, :, 1] > 120) & (right[:, :, 2] < 60)).mean()
+    return float(left_y) >= 0.35 and float(right_y) >= 0.35
+
+
+def _is_picker_card_stationed(card):
+    """Detect the bottom-right white house+number badge shown on already-stationed idle prisoners."""
+    if card is None or getattr(card, 'shape', (0, 0))[0] < 170 or card.shape[1] < 180:
+        return False
+    badge = card[146:170, 144:180]
+    white = ((badge[:, :, 0] > 215) & (badge[:, :, 1] > 215) & (badge[:, :, 2] > 215)).mean()
+    dark = (badge.mean(axis=2) < 160).mean()
+    return bool(white > 0.04 and dark > 0.40)
+
+
+def _raw_action_startable(text):
+    cleaned = str(text or '').replace(' ', '')
+    return '开始' in cleaned or '开生产' in cleaned
+
+
+def _find_transfer_room_box(image):
+    """Locate 转运中心 in the right-hand prison column and return a safe interior click box."""
+    if image is None or getattr(image, 'shape', (0, 0))[0] < 620:
+        return None
+    ys = (425, 455, 485, 515, 548, 580)
+    crops = [cv2.resize(image[y:y + 36, 675:785], None, fx=2, fy=2) for y in ys]
+    labels = TRANSFER_FIELD.ocr(crops, direct_ocr=True)
+    other_room_chars = ('电', '力', '研', '发', '财', '务', '原', '料', '车', '间')
+    power_y = None
+    for y, raw in zip(ys, labels):
+        text = str(raw or '').replace(' ', '')
+        if not text:
+            continue
+        if ('转' in text or '运' in text
+                or (('中' in text or '心' in text) and not any(ch in text for ch in other_room_chars))):
+            return (760, min(645, y + 48), 855, min(680, y + 88))
+        if power_y is None and ('电' in text or '力' in text):
+            power_y = y
+    if power_y is not None and power_y + 170 <= 645:
+        return (760, power_y + 170, 855, min(680, power_y + 210))
+    return None
+
+
+def _transfer_open_ready(image):
+    """Detect the bright yellow '详情' button popped up beside the zoomed transfer center."""
+    if image is None or getattr(image, 'shape', (0, 0))[0] < 350:
+        return False
+    btn = image[296:344, 710:874]
+    yellow = ((btn[:, :, 0] > 215) & (btn[:, :, 1] > 155) & (btn[:, :, 2] < 45)).mean()
+    return float(yellow) >= 0.45
+
+
+def _has_medical_event(image):
+    """Detect the bottom-left red triangle '医疗处理' alert on the workshop screen."""
+    if image is None or getattr(image, 'shape', (0, 0))[0] < 680 or image.shape[1] < 390:
+        return False
+    roi = image[600:670, 310:384]
+    red = ((roi[:, :, 0] > 180) & (roi[:, :, 1] < 80) & (roi[:, :, 2] < 80)).mean()
+    return float(red) >= 0.06
+
+
 def order_is_deliverable(required, stock, action):
     return bool(required and stock is not None and stock >= required and
                 any(label in action for label in ('提交', '递交', '交付', '完成订单')))
+
+
+def _read_power(image):
+    power = prison_fraction(POWER.ocr(image))
+    if power is not None or image is None or getattr(image, 'shape', (0, 0))[0] < 51:
+        return power
+    crop = cv2.resize(image[18:51, 1106:1235], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+    return prison_fraction(_ocr_first(POWER_2X.ocr([crop], direct_ocr=True)))
 
 
 def read_raw_amount(image):
@@ -301,7 +471,7 @@ def raw_fits_warehouse(capacity, amount):
 def recipe_priority(level, graduate, wanted):
     if level == 60 and graduate:
         return GRADUATE_RECIPES
-    return tuple(dict.fromkeys([name for name in wanted if name in LEVELING_RECIPES] + list(LEVELING_RECIPES)))
+    return tuple(dict.fromkeys([name for name in wanted if name in LEVELING_RECIPES] + list(LEVELING_FALLBACK_RECIPES)))
 
 
 def affordable_materials(counters):
@@ -311,8 +481,53 @@ def affordable_materials(counters):
 class ResonancePrison(ResonanceProfile):
     """Run the center independently of caravan cargo and the current docking plan."""
 
+    def _get_prison_state(self):
+        state = getattr(self, '_prison_state', None)
+        if not isinstance(state, dict):
+            state = empty_prison_state()
+            self._prison_state = state
+        return state
+
+    def _save_prison_state(self):
+        name = getattr(self, '_state_name', '')
+        if name and getattr(self, '_prison_state_dirty', False):
+            save_prison_state(name, self._get_prison_state())
+            self._prison_state_dirty = False
+
+    def _mark_workshop_idle(self, index):
+        if clear_workshop_batch(self._get_prison_state(), index):
+            self._prison_state_dirty = True
+            self._save_prison_state()
+
+    def _mark_workshop_started(self, index, recipe, output, tier):
+        duration = WORKSHOP_CRAFT_MINUTES.get(tier, 120)
+        record_workshop_batch(self._get_prison_state(), index, recipe, output, tier, duration)
+        self._prison_state_dirty = True
+        self._save_prison_state()
+
+    def _mark_raw_idle(self, category):
+        if category and clear_raw_batch(self._get_prison_state(), category):
+            self._prison_state_dirty = True
+            self._save_prison_state()
+
+    def _mark_raw_started(self, category, material, output):
+        record_raw_batch(self._get_prison_state(), category, material, output, duration_minutes=60)
+        self._prison_state_dirty = True
+        self._save_prison_state()
+
+    def _raw_room_category(self, image):
+        if image is None or getattr(image, 'shape', (0, 0))[0] < 53 or image.shape[1] < 578:
+            return None
+        room = PRISON_FIELD.ocr([image[21:53, 355:578]], direct_ocr=True)[0]
+        return next((key for key, label in (
+            ('plant', '植物纤维'), ('animal', '动物纤维'),
+            ('sewing', '缝纫工具'), ('artificial', '人造纤维'),
+        ) if label in room), None)
+
     def _clear_prison_overlay(self):
         self.device.screenshot()
+        if self.appear_then_click(assets.PRISON_OVERFLOW, offset=OFFSET, interval=2):
+            self.device.screenshot()
         if self.appear(assets.PRISON_STORE_AMOUNT, offset=OFFSET):
             self.interval_clear(assets.PRISON_STORE_CANCEL)
             for _ in self.loop(skip_first=False, timeout=5):
@@ -334,6 +549,9 @@ class ResonancePrison(ResonanceProfile):
         elif self._unsaved_editor_modal(self.device.image):
             self.device.click(prison_button('PRISON_EDITOR_DISCARD', (200, 468, 430, 502)))
             self.device.screenshot()
+        elif self._unlock_area_modal(self.device.image):
+            self.device.click(prison_button('PRISON_UNLOCK_CANCEL', (200, 535, 440, 580)))
+            self.device.screenshot()
         elif self.appear(assets.PRISON_CENTER, offset=OFFSET):
             pass
         elif self.appear(assets.PRISON_ORDER_ENTRY, offset=OFFSET):
@@ -351,6 +569,16 @@ class ResonancePrison(ResonanceProfile):
         bar = image[265:345, 420:860].mean()
         return (55 < left_gray.mean() < 120 and abs(float(left_gray[0] - left_gray[2])) < 15
                 and float(right_rgb[2] - right_rgb[0]) > 90 and bar < 75)
+
+    @staticmethod
+    def _unlock_area_modal(image):
+        if image is None or getattr(image, 'shape', (0, 0))[0] < 600:
+            return False
+        left_gray = image[535:580, 100:450].mean(axis=(0, 1))
+        right_rgb = image[535:580, 750:1150].mean(axis=(0, 1))
+        bar = image[250:320, 420:650].mean()
+        return (60 < left_gray.mean() < 120 and abs(float(left_gray[0] - left_gray[2])) < 15
+                and float(right_rgb[2] - right_rgb[0]) > 90 and bar < 90)
 
     def goto_prison(self):
         self._clear_prison_overlay()
@@ -447,25 +675,23 @@ class ResonancePrison(ResonanceProfile):
             image = self.device.image
             capacity = prison_fraction(RAW_WAREHOUSE.ocr(image))
             amount_text = read_raw_amount(image)
+            category = self._raw_room_category(image)
             if not raw_fits_warehouse(capacity, amount_text):
                 moved = False
                 if capacity and re.fullmatch(r'\d+(?:\+\d+)?', amount_text) and getattr(self, '_allow_move', False):
-                    room = PRISON_FIELD.ocr([image[21:53, 355:578]], direct_ocr=True)[0]
-                    category = next((key for key, label in (
-                        ('plant', '植物纤维'), ('animal', '动物纤维'),
-                        ('sewing', '缝纫工具'), ('artificial', '人造纤维'),
-                    ) if label in room), None)
                     output = sum(map(int, amount_text.split('+')))
                     if category and self.make_raw_space(output) and self.raw_room(category):
                         image = self.device.image
                         moved = raw_fits_warehouse(prison_fraction(RAW_WAREHOUSE.ocr(image)), read_raw_amount(image))
                 if moved:
                     if self.appear_then_click(assets.PRISON_RAW_CLAIM, offset=OFFSET, interval=3):
-                        self.wait_raw_claim()
+                        if self.wait_raw_claim():
+                            self._mark_raw_idle(category)
                 else:
                     logger.info('原料仓剩余空间不足或领取数量无法确认，本批留在车间')
             elif self.appear_then_click(assets.PRISON_RAW_CLAIM, offset=OFFSET, interval=3):
-                self.wait_raw_claim()
+                if self.wait_raw_claim():
+                    self._mark_raw_idle(category)
             self.ui_ensure(page_resonance_prison, skip_first_screenshot=False)
 
     def wait_raw_claim(self):
@@ -484,10 +710,11 @@ class ResonancePrison(ResonanceProfile):
                     and not assets.PRISON_RAW_CLAIM.match(self.device.image, offset=OFFSET)):
                 settled += 1
                 if settled >= 2:
-                    return
+                    return True
             else:
                 settled = 0
         logger.warning('原料领取结果未确认')
+        return False
 
     def warehouse_capacities(self):
         image = self.device.image
@@ -615,8 +842,15 @@ class ResonancePrison(ResonanceProfile):
         self.ui_ensure(page_resonance_prison, skip_first_screenshot=False)
         template = getattr(assets, 'TEMPLATE_PRISON_RAW_' + category.upper())
         hit, button = template.match_result(self.device.image[175:597, 790:])
+        abs_btn = button.move((790, 175))
+        if ((hit < 0.91 or abs_btn.area[2] >= 1240) and hasattr(self.device, 'swipe')
+                and self.appear(assets.PRISON_CENTER, offset=OFFSET)):
+            self.device.swipe((1050, 480), (450, 480), duration=0.6, name='PRISON_PAN_RAW')
+            self.wait_until_still((500, 175, 1150, 597), timeout=2.0, skip_first_screenshot=False)
+            hit, button = template.match_result(self.device.image[175:597, 350:])
+            abs_btn = button.move((350, 175))
         if hit >= 0.91 and self.appear(assets.PRISON_CENTER, offset=OFFSET):
-            self.device.click(button.move((790, 175)))
+            self.device.click(abs_btn)
             for _ in self.loop(skip_first=False, timeout=9):
                 if self.appear(assets.PRISON_RAW, offset=OFFSET):
                     return True
@@ -640,29 +874,44 @@ class ResonancePrison(ResonanceProfile):
         return float(image[278:316, 885:1225].mean()) > float(image[278:316, 540:880].mean()) + 20
 
     def _fill_raw_tab(self, limit, is_backup=False):
+        if getattr(self, '_picker_exhausted_raw', False):
+            return
         target_tab = assets.PRISON_RAW_RESERVE_TAB if is_backup else assets.PRISON_RAW_TEAM_TAB
-        if self.appear_then_click(target_tab, offset=OFFSET, interval=1):
-            for _ in self.loop(skip_first=False, timeout=2.5):
+        if self._raw_backup_tab_selected(self.device.image) != is_backup:
+            if hasattr(self, 'interval_timer'):
+                self.interval_clear(target_tab)
+            for _ in self.loop(skip_first=False, timeout=4):
                 if self._raw_backup_tab_selected(self.device.image) == is_backup:
                     break
+                self.appear_then_click(target_tab, offset=OFFSET, interval=1)
+            if self._raw_backup_tab_selected(self.device.image) != is_backup:
+                return
         if self.appear_then_click(assets.PRISON_RAW_SELECT_TEAM, offset=OFFSET, interval=2):
-            if self.wait_until_appear(assets.PRISON_TEAM_SELECT, offset=OFFSET, timeout=7,
-                                      skip_first_screenshot=False):
+            if (self.wait_until_appear(assets.PRISON_TEAM_CONFIRM, offset=OFFSET, timeout=7,
+                                       skip_first_screenshot=False)
+                    or self.appear(assets.PRISON_TEAM_SELECT, offset=OFFSET)):
                 filled = self.fill_team_picker(limit, raw=True)
                 if filled:
                     self.wait_until_appear(assets.PRISON_RAW, offset=OFFSET, timeout=6,
                                            skip_first_screenshot=False)
                 else:
+                    if hasattr(self, 'interval_timer'):
+                        self.interval_clear(assets.OP_BACK)
+                        self.interval_clear(assets.PRISON_TEAM_CONFIRM)
                     for _ in self.loop(skip_first=False, timeout=6):
                         if self.appear(assets.PRISON_RAW, offset=OFFSET):
                             break
-                        if self.appear_then_click(assets.OP_BACK, offset=OFFSET, interval=2):
+                        if self.appear_then_click(assets.OP_BACK, offset=(20, 20), interval=1.5):
+                            continue
+                        if self.appear_then_click(assets.PRISON_TEAM_CONFIRM, offset=OFFSET, interval=1.5):
                             continue
         if is_backup and self.appear(assets.PRISON_RAW, offset=OFFSET) and self._raw_backup_tab_selected(self.device.image):
-            self.appear_then_click(assets.PRISON_RAW_TEAM_TAB, offset=OFFSET, interval=1)
-            for _ in self.loop(skip_first=False, timeout=2):
+            if hasattr(self, 'interval_timer'):
+                self.interval_clear(assets.PRISON_RAW_TEAM_TAB)
+            for _ in self.loop(skip_first=False, timeout=3):
                 if not self._raw_backup_tab_selected(self.device.image):
                     break
+                self.appear_then_click(assets.PRISON_RAW_TEAM_TAB, offset=OFFSET, interval=1)
 
     def maintain_raw_workshops(self, staff=True):
         """Start a raw-material line only when verified product/order needs call for it."""
@@ -679,11 +928,13 @@ class ResonancePrison(ResonanceProfile):
             if not self.raw_room(category):
                 continue
             image = self.device.image
-            workers = prison_fraction(RAW_WORKERS.ocr(image))
+            workers = _read_raw_workers(image)
             can_collect = self.appear(assets.PRISON_RAW_CLAIM, offset=OFFSET)
-            if can_collect or workers is None or '开始生产' not in RAW_START.ocr(image).replace(' ', ''):
+            if can_collect or workers is None or not _raw_action_startable(RAW_START.ocr(image)):
                 continue
+            self._mark_raw_idle(category)
             if self.select_raw_recipe(material):
+                self._raw_workers_max = workers[1]
                 if staff and workers[0] < workers[1]:
                     self._fill_raw_tab(workers[1], is_backup=False)
                 if staff and backup_staff:
@@ -691,6 +942,7 @@ class ResonancePrison(ResonanceProfile):
                     if backup and backup[0] < backup[1]:
                         self._fill_raw_tab(backup[1], is_backup=True)
                 if self.start_raw_batch(material):
+                    self._mark_raw_started(category, material, getattr(self, '_last_raw_amount', 0))
                     started = True
         return started
 
@@ -770,11 +1022,13 @@ class ResonancePrison(ResonanceProfile):
             return True
         return False
 
-    def start_raw_batch(self, material):
+    def start_raw_batch(self, material, known_max=None):
         image = self.device.image
-        workers = prison_fraction(RAW_WORKERS.ocr(image))
+        if known_max is None:
+            known_max = getattr(self, '_raw_workers_max', None)
+        workers = _read_raw_workers(image, known_max=known_max)
         storage = prison_fraction(RAW_WAREHOUSE.ocr(image))
-        power = prison_fraction(POWER.ocr(image))
+        power = _read_power(image)
         power_cost = prison_number(RAW_POWER_COST.ocr(image))
         balance = prison_number(RAW_DEPOSIT.ocr(image))
         cost = prison_number(RAW_CYCLE_COST.ocr(image))
@@ -797,14 +1051,38 @@ class ResonancePrison(ResonanceProfile):
                 amount = prison_number(RAW_YIELD.ocr(image))
         if not (balance is not None and 0 < cost <= balance and amount and amount <= free):
             return False
-        if self.appear(assets.PRISON_RAW, offset=OFFSET) and '开始生产' in RAW_START.ocr(image).replace(' ', ''):
+        if self.appear(assets.PRISON_RAW, offset=OFFSET) and _raw_action_startable(RAW_START.ocr(image)):
             self.device.click(prison_button('PRISON_RAW_START', (200, 655, 349, 692)))
+            non_startable = 0
+            confirmed = False
             for _ in self.loop(skip_first=False, timeout=8):
                 if self.appear(assets.PRISON_RAW, offset=OFFSET):
-                    action = RAW_START.ocr(self.device.image)
-                    if any(word in action for word in ('停止', '生产中', '加速')):
+                    cur_img = self.device.image
+                    action = RAW_START.ocr(cur_img)
+                    if any(word in action for word in ('停止', '生产中', '加速', '取消')):
+                        confirmed = True
+                    elif not _raw_action_startable(action):
+                        if (getattr(cur_img, 'shape', (0, 0))[0] >= 694
+                                and getattr(cur_img, 'shape', (0, 0))[1] >= 482):
+                            split_labels = PRISON_FIELD.ocr(
+                                [cur_img[652:694, 52:255], cur_img[652:694, 270:482]],
+                                direct_ocr=True,
+                            )
+                            if any(
+                                word in label
+                                for label in split_labels
+                                for word in ('停止', '生产中', '加速', '取消')
+                            ):
+                                confirmed = True
+                        if not confirmed:
+                            non_startable += 1
+                            confirmed = non_startable >= 3
+                    else:
+                        non_startable = 0
+                    if confirmed:
                         logger.info('原料车间已开始生产 %s，预计 %d 件', material, amount)
                         self._planned_raw = getattr(self, '_planned_raw', 0) + amount
+                        self._last_raw_amount = amount
                         return True
         return False
 
@@ -852,9 +1130,15 @@ class ResonancePrison(ResonanceProfile):
                         self.device.click(button)
                         if self.verify_procurement_start(x):
                             started = True
+            if not spend and storage[1] - storage[0] <= 0:
+                break
             if self.appear(assets.PRISON_PROCURE, offset=OFFSET):
+                prev_view = self.device.image[93:680:8, 600:1246:8].astype(np.int16)
                 self.device.swipe((1170, 398), (710, 398), duration=0.45, name='PRISON_PROCURE_SCROLL')
                 self.wait_until_still((600, 93, 1246, 148), timeout=3, skip_first_screenshot=False)
+                cur_view = self.device.image[93:680:8, 600:1246:8].astype(np.int16)
+                if cur_view.shape == prev_view.shape and float(np.abs(cur_view - prev_view).mean()) < 2.0:
+                    break
         return started
 
     def procurement_fits(self, x, storage, reserved, raw_needs=None):
@@ -865,9 +1149,14 @@ class ResonancePrison(ResonanceProfile):
         amount = prison_number(amount_text)
         inputs = PROCURE_INPUTS.get(name)
         needs = raw_needs if raw_needs is not None else self._material_needs
-        if not inputs or not (needs.get(name) or self._material_needs.get(name)) or not amount:
+        is_needed = bool(needs.get(name) or self._material_needs.get(name))
+        is_value = name in PROCURE_VALUE_ITEMS
+        if not inputs or not (is_needed or is_value) or not amount:
             return False
-        if amount > storage[1] - storage[0] - getattr(self, '_planned_raw', 0):
+        free_raw = storage[1] - storage[0] - getattr(self, '_planned_raw', 0)
+        if amount > free_raw:
+            return False
+        if not is_needed and free_raw - amount < max(100, int(storage[1] * 0.15)):
             return False
         counts = []
         for left in (x - 136, x - 47, x + 42):
@@ -943,7 +1232,9 @@ class ResonancePrison(ResonanceProfile):
     def deliver_daily_orders(self, reserved=None, delete_bad=False):
         """Fulfill covered daily orders, optionally delete non-leveling ones, and return unmet recipes."""
         wanted = []
+        self._daily_deficits = {}
         self.ui_ensure(page_resonance_prison_daily, skip_first_screenshot=False)
+        self.wait_until_still((602, 164, 1049, 206), timeout=1.5, skip_first_screenshot=False)
         index = 0
         for _ in range(16):
             if index >= 8:
@@ -954,7 +1245,8 @@ class ResonancePrison(ResonanceProfile):
             if not list_visible:
                 break
             row = ORDER_ROW.ocr([image[y:y + 34, 1096:1220]], direct_ocr=True)[0].strip()
-            if not row or any(word in row for word in ('解锁', '调度中', '暂无')) or ('调' in row and '中' in row):
+            if (len(re.sub(r'[^\u4e00-\u9fffA-Za-z]', '', row)) < 2
+                    or any(word in row for word in ('解锁', '调度中', '暂无')) or ('调' in row and '中' in row)):
                 index += 1
                 continue
             if self.appear(assets.PRISON_DAILY, offset=OFFSET):
@@ -967,10 +1259,24 @@ class ResonancePrison(ResonanceProfile):
             name = ORDER_NAMES.ocr(image).strip().replace(' ', '')
             stock = prison_number(ORDER_STOCK.ocr(image))
             available = None if stock is None else max(0, stock - (reserved or {}).get(name, 0))
-            if not name or not order_is_deliverable(prison_number(ORDER_AMOUNT.ocr(image)), available,
-                                                    ORDER_ACTION.ocr(image)):
+            action = ORDER_ACTION.ocr(image)
+            deliver_labels = ('提交', '递交', '交付', '完成订单')
+            if not any(label in action for label in deliver_labels):
+                dark_action = ORDER_ACTION_DARK.ocr(image)
+                if any(label in dark_action for label in deliver_labels):
+                    action = dark_action
+                else:
+                    bright_action = ORDER_ACTION_BRIGHT.ocr(image)
+                    if any(label in bright_action for label in deliver_labels):
+                        action = bright_action
+                    elif _daily_action_blue(image) or _daily_action_gold(image):
+                        action = '交付订单'
+            amount = prison_number(ORDER_AMOUNT.ocr(image))
+            if not name or not order_is_deliverable(amount, available, action):
                 if name in LEVELING_RECIPES:
                     wanted.append(name)
+                    deficit = max(1, (amount or 1) - (available or 0))
+                    self._daily_deficits[name] = self._daily_deficits.get(name, 0) + deficit
                 elif delete_bad and name and self._delete_bad_daily_order(index, name):
                     continue
                 index += 1
@@ -1007,10 +1313,15 @@ class ResonancePrison(ResonanceProfile):
             name = WEEKLY_NAME.ocr(image).replace(' ', '')
             progress = prison_fraction(WEEKLY_PROGRESS.ocr(image))
             stock = prison_number(WEEKLY_STOCK.ocr(image))
+            if stock is None and getattr(image, 'shape', (0, 0))[0] >= 540:
+                stock_crop = cv2.resize(image[506:534, 820:868], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+                stock = prison_number(_ocr_first(WEEKLY_STOCK.ocr([stock_crop], direct_ocr=True)))
             step = re.search(r'\d+', WEEKLY_STEP.ocr(image))
             accept = self.appear(assets.PRISON_WEEKLY_ACCEPT, offset=OFFSET)
             deliver = self.appear(assets.PRISON_WEEKLY_DELIVER, offset=OFFSET)
             action = WEEKLY_ACTION.ocr(image).replace(' ', '')
+            if stock is None and not deliver and (accept or '不足' in action):
+                stock = 0
             if name and progress and stock is not None and step and (accept or deliver or '交付' in action):
                 return WeeklyOrder(name, stock, progress[0], progress[1], int(step.group()), not accept)
         return None
@@ -1104,7 +1415,14 @@ class ResonancePrison(ResonanceProfile):
                     live = self.weekly_row(index)
                 if live:
                     rows[index] = live
-        return reserve_orders(rows.values())
+        reserved = reserve_orders(rows.values())
+        stock_map = {r.name: r.stock for r in rows.values()}
+        self._weekly_deficits = {
+            name: need - stock_map.get(name, 0)
+            for name, need in reserved.items()
+            if need - stock_map.get(name, 0) > 0
+        }
+        return reserved
 
     def current_workshop_index(self):
         return parse_workshop_index(WORKSHOP_HEADER.ocr(self.device.image))
@@ -1133,7 +1451,9 @@ class ResonancePrison(ResonanceProfile):
         for _ in self.loop(skip_first=False, timeout=4):
             if not self._workshop_nav_open(self.device.image):
                 return True
-            if close_timer.reached() and self.appear(assets.PRISON_WORKSHOP, offset=OFFSET):
+            if (close_timer.reached() and self._workshop_nav_open(self.device.image)
+                    and (self.appear(assets.PRISON_WORKSHOP, offset=OFFSET)
+                         or self.appear(assets.OP_BACK, offset=OFFSET))):
                 self.device.click(blank)
                 close_timer.reset()
         return not self._workshop_nav_open(self.device.image)
@@ -1143,6 +1463,38 @@ class ResonancePrison(ResonanceProfile):
             return self.ui_page_appear(page, offset=OFFSET)
         buttons = page.check_button if isinstance(page.check_button, (list, tuple)) else (page.check_button,)
         return any(btn.match(self.device.image, offset=OFFSET) for btn in buttons)
+
+    @staticmethod
+    def _workshop_actions_non_empty(image):
+        boxes = [(x, 671, x + 76, 710) for x in (1000, 1095, 1190)]
+        labels = WORKSHOP_ACTIONS.ocr([image[y0:y1, x0:x1] for x0, y0, x1, y1 in boxes], direct_ocr=True)
+        return any(re.search(r'[\u4e00-\u9fff]', label) for label in labels)
+
+    def _wait_workshop_actions_ready(self, timeout=1.5):
+        if self._workshop_actions_non_empty(self.device.image):
+            return True
+        for _ in self.loop(skip_first=False, timeout=timeout):
+            if self._workshop_actions_non_empty(self.device.image):
+                return True
+        return False
+
+    def _trim_selected_workers(self, selected_workers, target_count):
+        while len(selected_workers) > target_count:
+            if self.appear(assets.PRISON_PRODUCTION, offset=OFFSET):
+                self.device.click(selected_workers[-1])
+                expected = len(selected_workers) - 1
+                popped = False
+                for _ in self.loop(skip_first=False, timeout=2):
+                    checked = self._selected_workers(self.device.image)
+                    if checked and checked[0] == expected:
+                        selected_workers.pop()
+                        popped = True
+                        break
+                if not popped:
+                    return False
+            else:
+                return False
+        return True
 
     def switch_workshop_via_nav(self, index):
         """Switch directly to 0-based manufacturing workshop `index` via 车间导航 modal."""
@@ -1166,22 +1518,31 @@ class ResonancePrison(ResonanceProfile):
             logger.info('车间导航显示 %d号生产车间暂未开启', index + 1)
             return False
         x0, _, x1, _ = workshop_nav_card_box(index)
-        if self.appear(assets.PRISON_WORKSHOP, offset=OFFSET):
+        if (self._workshop_nav_open(self.device.image)
+                and (self.appear(assets.PRISON_WORKSHOP, offset=OFFSET)
+                     or self.appear(assets.OP_BACK, offset=OFFSET))):
             self.device.click(prison_button(f'PRISON_WORKSHOP_NAV_{index + 1}', (x0 + 20, 315, x1 - 20, 420)))
         else:
             return False
-        wait_close = Timer(2.0)
+        wait_close = Timer(2.0).start()
+        fallback_timer = Timer(3.0).start()
         for _ in self.loop(skip_first=False, timeout=6):
             image = self.device.image
             if not self._workshop_nav_open(image) and self._page_visible(page_resonance_prison_workshop):
                 cur = self.current_workshop_index()
-                if cur is None or cur == index:
+                if cur == index:
+                    self._wait_workshop_actions_ready(timeout=1.5)
+                    self._workshop_missing = False
+                    return True
+                if cur is None and fallback_timer.reached() and self._workshop_actions_non_empty(image):
+                    self._wait_workshop_actions_ready(timeout=1.5)
                     self._workshop_missing = False
                     return True
             if wait_close.reached() and self._workshop_nav_open(image):
                 self._close_workshop_nav()
                 if (self._page_visible(page_resonance_prison_workshop)
                         and self.current_workshop_index() == index):
+                    self._wait_workshop_actions_ready(timeout=1.5)
                     self._workshop_missing = False
                     return True
                 return False
@@ -1196,6 +1557,7 @@ class ResonancePrison(ResonanceProfile):
             self.ui_ensure(page_resonance_prison_workshop, skip_first_screenshot=False)
         if self._page_visible(page_resonance_prison_workshop):
             if not self._workshop_nav_open(self.device.image) and self.current_workshop_index() == index:
+                self._wait_workshop_actions_ready(timeout=1.5)
                 self._workshop_missing = False
                 return True
             return self.switch_workshop_via_nav(index)
@@ -1219,7 +1581,14 @@ class ResonancePrison(ResonanceProfile):
                 break
         if not entered:
             return False
+        hdr_timer = Timer(2.5).start()
         cur = self.current_workshop_index()
+        if cur is None:
+            for _ in self.loop(skip_first=False, timeout=2.5):
+                cur = self.current_workshop_index()
+                if cur is not None or hdr_timer.reached():
+                    break
+        self._wait_workshop_actions_ready(timeout=1.5)
         if cur == index or (index == 0 and cur is None):
             self._workshop_missing = False
             return True
@@ -1244,17 +1613,50 @@ class ResonancePrison(ResonanceProfile):
                 return prison_button('PRISON_WORKSHOP_PRODUCE', (x + 12, 610, x + 64, 661))
         return None
 
+    def handle_workshop_medical(self):
+        """Click the red '医疗处理' button if present to dispatch sick prisoners to the infirmary."""
+        if not _has_medical_event(self.device.image):
+            return False
+        handled = False
+        click_timer = Timer(1.2)
+        clicks = 0
+        for _ in self.loop(skip_first=False, timeout=8):
+            if not _has_medical_event(self.device.image) or clicks >= 6:
+                break
+            if click_timer.reached() and self.ui_page_appear(page_resonance_prison_workshop, offset=OFFSET):
+                self.device.click(prison_button('PRISON_MEDICAL_HANDLE', (320, 615, 375, 665)))
+                clicks += 1
+                handled = True
+                click_timer.reset()
+        if handled:
+            logger.info('车间医疗处理已点击（处理 %d 次），病患已送往医务室', clicks)
+        return handled
+
+    def _workshop_action_labels(self):
+        image = self.device.image
+        boxes = [(x, 671, x + 76, 710) for x in (905, 1000, 1095, 1190)]
+        return WORKSHOP_ACTIONS.ocr([image[y0:y1, x0:x1] for x0, y0, x1, y1 in boxes], direct_ocr=True)
+
     def collect_workshop_products(self, index=0):
         if not self.open_first_workshop(index):
             return False
+        self.handle_workshop_medical()
         button = self.workshop_collection_button()
+        if button is None:
+            labels = [lbl.replace(' ', '') for lbl in self._workshop_action_labels()]
+            has_idle = any(k in lbl for lbl in labels for k in ('编辑', '生产', '车编'))
+            has_active = any(k in lbl for lbl in labels for k in ('领', '取', '加速', '取消', '生产中', '速'))
+            if has_idle and not has_active:
+                self._mark_workshop_idle(index)
         if button and self.ui_page_appear(page_resonance_prison_workshop, offset=OFFSET):
             self.device.click(button)
             claimed = False
+            overflowed = False
             settled = 0
             for _ in self.loop(skip_first=False, timeout=8):
                 if self.appear_then_click(assets.PRISON_OVERFLOW, offset=OFFSET, interval=2):
-                    claimed = True
+                    overflowed = True
+                    self._product_overflowed = True
                     settled = 0
                     continue
                 if self.appear_then_click(assets.TAP_BLANK_EXIT, offset=(40, 100), similarity=0.80, interval=2):
@@ -1267,14 +1669,19 @@ class ResonancePrison(ResonanceProfile):
                     continue
                 if self.ui_page_appear(page_resonance_prison_workshop, offset=OFFSET):
                     settled += 1
+                    if overflowed and settled >= 2:
+                        logger.info('成品仓库剩余空间不足，%d号生产车间待领成品暂留车间', index + 1)
+                        return True
                     if self.workshop_collection_button() is None and (claimed or settled >= 4):
+                        self._mark_workshop_idle(index)
                         return True
                 else:
                     settled = 0
-            logger.info('未确认成品领取完成，本次不重复提交')
+            if not overflowed:
+                logger.info('未确认成品领取完成，本次不重复提交')
         return True
 
-    def _read_picker_card(self, image, row_y, col, role_char, page_idx=0, detailed=False):
+    def _read_picker_card(self, image, row_y, col, role_char, page_idx=0, detailed=False, raw=False):
         x = 28 + 207 * col
         if row_y + 207 > image.shape[0] or x + 186 > image.shape[1]:
             return None
@@ -1283,7 +1690,7 @@ class ResonancePrison(ResonanceProfile):
             return None
         banner = card[136:164, 10:176]
         yellow = ((banner[:, :, 0] > 180) & (banner[:, :, 1] > 140) & (banner[:, :, 2] < 60)).mean()
-        if yellow > 0.15:
+        if yellow > 0.15 or _is_picker_card_stationed(card):
             return None
         stat = CARD_STATUS.ocr([cv2.resize(card[102:132, 70:162], None, fx=2, fy=2)], direct_ocr=True)[0]
         if any(word in stat for word in ('生产中', '生病', '已选中', '工位')):
@@ -1291,7 +1698,11 @@ class ResonancePrison(ResonanceProfile):
         days = prison_number(CARD_DAYS.ocr([cv2.resize(card[4:30, 128:168], None, fx=2, fy=2)], direct_ocr=True)[0])
         if days is None or days <= 1:
             return None
-        role_text = CARD_ROLE.ocr([card[116:146, 30:90]], direct_ocr=True)[0]
+        role_text = '' if (raw or not role_char) else CARD_ROLE.ocr([card[116:146, 30:90]], direct_ocr=True)[0]
+        hp = 0
+        if raw:
+            hp_crop = cv2.resize(card[34:58, 34:72], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+            hp = prison_number(re.sub(r'\D', '', CARD_HP.ocr([hp_crop], direct_ocr=True)[0])) or 0
         trait = parse_trait(CARD_TRAIT.ocr([card[116:144, 102:176]], direct_ocr=True)[0])
         if not trait:
             for y0, y1, x0, x1 in ((116, 142, 102, 148), (118, 144, 114, 178)):
@@ -1303,8 +1714,9 @@ class ResonancePrison(ResonanceProfile):
             return {
                 'trait': trait,
                 'role': role_text,
-                'role_match': role_char in role_text,
+                'role_match': bool(role_char and role_char in role_text),
                 'days': days,
+                'hp': hp,
                 'id': '',
                 'job': '',
                 'rate': 0,
@@ -1327,17 +1739,18 @@ class ResonancePrison(ResonanceProfile):
             'key': key,
             'trait': trait,
             'role': role_text,
-            'role_match': role_char in role_text,
+            'role_match': bool(role_char and role_char in role_text),
             'days': days,
+            'hp': hp,
             'job': job,
             'rate': rate,
             'area': area,
             'payload': key,
         }
 
-    def _scan_picker_candidates(self, raw=False, max_pages=6, detailed=True):
+    def _scan_picker_candidates(self, raw=False, max_pages=6, detailed=True, role_char=None):
         """Scan visible and scrolled pages of the prisoner picker, returning unique candidates."""
-        role_char = '织' if raw else '剪'
+        role_char = '' if raw else (role_char or '剪')
         pool = []
         seen = set()
         pages_scrolled = 0
@@ -1350,7 +1763,9 @@ class ResonancePrison(ResonanceProfile):
             page_added = 0
             for row_y in find_picker_rows(image):
                 for col in range(6):
-                    entry = self._read_picker_card(image, row_y, col, role_char, page_idx=page_idx, detailed=detailed)
+                    entry = self._read_picker_card(
+                        image, row_y, col, role_char, page_idx=page_idx, detailed=detailed, raw=raw,
+                    )
                     if entry is None or entry['key'] in seen:
                         continue
                     seen.add(entry['key'])
@@ -1379,7 +1794,7 @@ class ResonancePrison(ResonanceProfile):
             else:
                 break
 
-    def fill_team_picker(self, limit, raw=False):
+    def fill_team_picker(self, limit, raw=False, role_char=None):
         image = self.device.image
         current = prison_fraction(PICKED_TEAM.ocr(image))
         if current is None:
@@ -1387,7 +1802,7 @@ class ResonancePrison(ResonanceProfile):
         count = min(limit, current[1]) - current[0]
         if count <= 0:
             return False
-        role_char = '织' if raw else '剪'
+        role_char = '' if raw else (role_char or '剪')
         selected = current[0]
         seen = set()
         member_idx = 0
@@ -1398,18 +1813,27 @@ class ResonancePrison(ResonanceProfile):
             candidates = []
             for row_y in find_picker_rows(image):
                 for col in range(6):
-                    entry = self._read_picker_card(image, row_y, col, role_char, page_idx=page_idx, detailed=False)
+                    entry = self._read_picker_card(
+                        image, row_y, col, role_char, page_idx=page_idx, detailed=False, raw=raw,
+                    )
                     if entry is None:
                         continue
                     key = (entry['trait'], entry['role_match'], entry['days'], row_y, col, page_idx)
                     if key in seen:
                         continue
                     seen.add(key)
-                    candidates.append((entry['trait'], entry['role_match'], entry['days'], entry['area']))
+                    candidates.append({
+                        'trait': entry['trait'],
+                        'role_match': entry['role_match'],
+                        'days': entry['days'],
+                        'hp': entry.get('hp', 0),
+                        'payload': entry['area'],
+                    })
             for area in order_prisoner_candidates(candidates, raw=raw):
                 if count <= 0:
                     break
-                if self.appear(assets.PRISON_TEAM_SELECT, offset=OFFSET):
+                if self.appear(assets.PRISON_TEAM_SELECT, offset=OFFSET) or self.appear(
+                        assets.PRISON_TEAM_CONFIRM, offset=OFFSET):
                     self.device.click(prison_button(f'PRISON_TEAM_MEMBER_{member_idx}', area))
                     member_idx += 1
                     checked = None
@@ -1426,11 +1850,15 @@ class ResonancePrison(ResonanceProfile):
             if count <= 0 or not hasattr(self.device, 'swipe'):
                 break
             prev_image = self.device.image.copy()
-            if self.appear(assets.PRISON_TEAM_SELECT, offset=OFFSET):
+            if (self.appear(assets.PRISON_TEAM_SELECT, offset=OFFSET)
+                    or self.appear(assets.PRISON_TEAM_CONFIRM, offset=OFFSET)):
                 self.device.swipe((640, 480), (640, 230), duration=0.55, name='PRISON_PICKER_SCROLL')
                 self.wait_until_still((28, 85, 1250, 580), timeout=1.8, skip_first_screenshot=False)
                 if _picker_same_view(self.device.image, prev_image):
                     break
+        if raw and count > 0:
+            self._picker_exhausted_raw = True
+            logger.info('未分配原料可用囚犯已耗尽，本轮后续原料车间跳过补人')
         if selected > current[0]:
             return self.appear_then_click(assets.PRISON_TEAM_CONFIRM, offset=OFFSET, interval=2)
         return False
@@ -1443,9 +1871,11 @@ class ResonancePrison(ResonanceProfile):
         image = self.device.image
         boxes = [(x, 671, x + 76, 710) for x in (905, 1000, 1095, 1190)]
         labels = WORKSHOP_ACTIONS.ocr([image[y0:y1, x0:x1] for x0, y0, x1, y1 in boxes], direct_ocr=True)
+        if any(key in label.replace(' ', '') for label in labels for key in ('领取', '取消', '加速', '速')):
+            return None
         for label, (x, _, _, _) in zip(labels, boxes):
             cleaned = label.replace(' ', '')
-            if cleaned == '车' or any(key in cleaned for key in ('车间', '间', '编', '辑')):
+            if any(key in cleaned for key in ('车间', '编辑', '车编', '编', '辑')):
                 return prison_button('PRISON_WORKSHOP_EDIT', (x + 12, 610, x + 64, 661))
         if self.appear(assets.PRISON_WORKSHOP_EDIT, offset=OFFSET):
             return assets.PRISON_WORKSHOP_EDIT
@@ -1490,13 +1920,17 @@ class ResonancePrison(ResonanceProfile):
         }
 
     def read_workshop_grid(self):
-        """Read all 18 workshop editor slots, returning (grid_dict, top_leader_job)."""
+        """Read all unlocked workshop editor slots, returning (grid_dict, top_leader_job)."""
         grid = {}
+        self._editor_locked_cells = set()
         image = self.device.image
         for row in range(3):
             for col in range(6):
                 x, y = 41 + 200 * col, 98 + 120 * row
                 card = image[y:y + 116, x:x + 193]
+                if _is_locked_workshop_card(card):
+                    self._editor_locked_cells.add((row, col))
+                    continue
                 if float(card[20:80, 22:76].std()) < 38.0:
                     continue
                 badge = card[88:115, 102:191]
@@ -1552,9 +1986,8 @@ class ResonancePrison(ResonanceProfile):
                 continue
         return False
 
-    def _pick_single_seat_candidate(self, target_cand):
+    def _pick_single_seat_candidate(self, target_cand, role_char='剪'):
         """Find `target_cand` in single-seat picker across pages and confirm placement."""
-        role_char = '剪'
         seen = set()
         page_fallback = None
         pages_scrolled = 0
@@ -1640,7 +2073,7 @@ class ResonancePrison(ResonanceProfile):
                             return True
         return False
 
-    def staff_and_arrange_workshop(self, target=18):
+    def staff_and_arrange_workshop(self, target=18, workshop_role='剪'):
         if not self._open_workshop_editor():
             return
         changed = False
@@ -1648,43 +2081,82 @@ class ResonancePrison(ResonanceProfile):
                      if hasattr(self, 'config') else True)
         leader_pref = (getattr(self.config, 'ResonancePrison_LeaderRole', 'auto')
                        if hasattr(self, 'config') else 'auto')
-        grid, top_leader = self.read_workshop_grid()
-        violations = grid_violations(grid)
-        removable = set(violations['removable']) if rearrange else set()
-        kept_cells = {pos: cell for pos, cell in grid.items() if pos not in removable}
+        exhausted = bool(getattr(self, '_picker_exhausted_mfg', False))
+        grid = {}
+        top_leader = ''
+        if exhausted:
+            top_text = EDITOR_LEADER_TOP.ocr(self.device.image).replace(' ', '')
+            top_leader = '' if '未设置' in top_text else parse_leader_job(top_text)
+            pref_job = LEADER_ROLE_MAP.get(leader_pref, '')
+            if leader_pref == 'none' or (top_leader and (not pref_job or top_leader == pref_job)):
+                logger.info('未分配可用囚犯已耗尽且车间组长已就绪，跳过扫描与重排')
+            else:
+                self._editor_locked_cells = set()
+                grid, top_leader = self.read_workshop_grid()
+        else:
+            self._editor_locked_cells = set()
+            grid, top_leader = self.read_workshop_grid()
+            locked_cells = getattr(self, '_editor_locked_cells', set())
+            effective_target = min(target, 18 - len(locked_cells))
+            violations = grid_violations(grid)
+            removable = set(violations['removable']) if rearrange else set()
+            kept_cells = {pos: cell for pos, cell in grid.items() if pos not in removable}
 
-        slots_to_fill = [
-            (r, c, (r, c) in grid)
-            for r in range(3) for c in range(6)
-            if (r, c) not in kept_cells
-        ]
-        if slots_to_fill and (len(kept_cells) < target or removable):
-            first_r, first_c, first_occ = slots_to_fill[0]
-            if self._open_seat_picker(first_r, first_c, occupied=first_occ):
-                pool, scrolled = self._scan_picker_candidates(raw=False, max_pages=6, detailed=True)
-                self._rewind_picker_top(steps=scrolled + 1)
-                assignments = plan_workshop_grid(pool, existing_cells=kept_cells, target=target, leader_pref=leader_pref)
-                placed_first = False
-                for idx, (ar, ac, cand) in enumerate(assignments):
-                    if (ar, ac) == (first_r, first_c):
-                        if self._pick_single_seat_candidate(cand):
-                            placed_first = True
+            slots_to_fill = [
+                (r, c, (r, c) in grid)
+                for r in range(3) for c in range(6)
+                if (r, c) not in kept_cells and (r, c) not in locked_cells
+            ]
+            only_bad_adjacent = bool(removable) and not violations['lazy_cells'] and len(grid) >= effective_target
+            skip_for_no_good = only_bad_adjacent and getattr(self, '_picker_no_good_traits', False)
+            if slots_to_fill and (len(kept_cells) < effective_target or removable) and not skip_for_no_good:
+                first_r, first_c, first_occ = slots_to_fill[0]
+                if self._open_seat_picker(first_r, first_c, occupied=first_occ):
+                    pool, scrolled = self._scan_picker_candidates(
+                        raw=False, max_pages=6, detailed=True, role_char=workshop_role,
+                    )
+                    if not any(is_good_trait(c.get('trait', '')) for c in pool):
+                        self._picker_no_good_traits = True
+                    assignments = plan_workshop_grid(
+                        pool,
+                        existing_cells=kept_cells,
+                        target=effective_target,
+                        workshop_role=workshop_role,
+                        leader_pref=leader_pref,
+                        locked_cells=locked_cells,
+                    )
+                    if assignments:
+                        self._rewind_picker_top(steps=scrolled + 1)
+                    placed_first = False
+                    placed_count = 0
+                    for idx, (ar, ac, cand) in enumerate(assignments):
+                        if (ar, ac) == (first_r, first_c):
+                            if self._pick_single_seat_candidate(cand, role_char=workshop_role):
+                                placed_first = True
+                                placed_count += 1
+                                changed = True
+                                grid[(ar, ac)] = dict(cand, busy=False, is_leader=False)
+                                if hasattr(self.device, 'click_record_clear'):
+                                    self.device.click_record_clear()
+                            assignments.pop(idx)
+                            break
+                    if not placed_first and self.appear(assets.PRISON_TEAM_CONFIRM, offset=OFFSET):
+                        self.appear_then_click(assets.OP_BACK, offset=(20, 20), interval=1)
+                        self.wait_until_appear(assets.PRISON_EDITOR, offset=OFFSET, timeout=4, skip_first_screenshot=False)
+                    for ar, ac, cand in assignments:
+                        occ = (ar, ac) in grid
+                        if (self._open_seat_picker(ar, ac, occupied=occ)
+                                and self._pick_single_seat_candidate(cand, role_char=workshop_role)):
+                            placed_count += 1
                             changed = True
                             grid[(ar, ac)] = dict(cand, busy=False, is_leader=False)
                             if hasattr(self.device, 'click_record_clear'):
                                 self.device.click_record_clear()
-                        assignments.pop(idx)
-                        break
-                if not placed_first and self.appear(assets.PRISON_TEAM_CONFIRM, offset=OFFSET):
-                    self.appear_then_click(assets.OP_BACK, offset=(20, 20), interval=1)
-                    self.wait_until_appear(assets.PRISON_EDITOR, offset=OFFSET, timeout=4, skip_first_screenshot=False)
-                for ar, ac, cand in assignments:
-                    occ = (ar, ac) in grid
-                    if self._open_seat_picker(ar, ac, occupied=occ) and self._pick_single_seat_candidate(cand):
-                        changed = True
-                        grid[(ar, ac)] = dict(cand, busy=False, is_leader=False)
-                        if hasattr(self.device, 'click_record_clear'):
-                            self.device.click_record_clear()
+                    usable_count = sum(1 for c in pool if c.get('trait') != '懒惰')
+                    if usable_count == 0 or placed_count >= usable_count:
+                        self._picker_exhausted_mfg = True
+                        logger.info('未分配可用囚犯已耗尽（可用 %d，已派 %d），本轮后续车间跳过选人',
+                                    usable_count, placed_count)
 
         if self.ensure_workshop_leader(grid, top_leader, preference=leader_pref):
             changed = True
@@ -1694,17 +2166,20 @@ class ResonancePrison(ResonanceProfile):
             self.wait_until_still((435, 326, 841, 391), timeout=3, skip_first_screenshot=False)
             logger.info('车间编组调整已应用（在岗 %d 人）', len(grid))
 
-        if self.appear(assets.PRISON_EDITOR, offset=OFFSET):
-            self.appear_then_click(assets.OP_BACK, offset=OFFSET, interval=1)
+        if self.appear(assets.PRISON_EDITOR, offset=OFFSET) or self._unlock_area_modal(self.device.image):
+            if self.appear(assets.PRISON_EDITOR, offset=OFFSET):
+                self.appear_then_click(assets.OP_BACK, offset=OFFSET, interval=1)
             for _ in self.loop(skip_first=False, timeout=4):
                 if self.ui_page_appear(page_resonance_prison_workshop, offset=OFFSET):
                     break
-                if self._unsaved_editor_modal(self.device.image):
+                if self._unlock_area_modal(self.device.image):
+                    self.device.click(prison_button('PRISON_UNLOCK_CANCEL', (200, 535, 440, 580)))
+                elif self._unsaved_editor_modal(self.device.image):
                     self.device.click(prison_button('PRISON_EDITOR_DISCARD', (200, 468, 430, 502)))
         self.ui_ensure(page_resonance_prison_workshop, skip_first_screenshot=False)
 
-    def staff_empty_workshop(self, target=18):
-        self.staff_and_arrange_workshop(target=target)
+    def staff_empty_workshop(self, target=18, workshop_role='剪'):
+        self.staff_and_arrange_workshop(target=target, workshop_role=workshop_role)
 
     def _selected_workers(self, image):
         text = SELECTED.ocr([cv2.resize(image[484:516, 1002:1062], None, fx=2, fy=2)], direct_ocr=True)[0]
@@ -1718,6 +2193,8 @@ class ResonancePrison(ResonanceProfile):
             for col in range(6):
                 x, y = 41 + 200 * col, 98 + 120 * row
                 card = image[y:y + 116, x:x + 193]
+                if _is_locked_workshop_card(card):
+                    continue
                 empty, _ = assets.TEMPLATE_PRISON_MACHINE_EMPTY.match_result(card[40:93, :109])
                 if empty >= 0.87:
                     continue
@@ -1733,21 +2210,8 @@ class ResonancePrison(ResonanceProfile):
             return []
         total_available = len(selected) + len(idle_buttons)
         target = total_available if limit is None else min(limit, total_available)
-        while len(selected) > target:
-            if self.appear(assets.PRISON_PRODUCTION, offset=OFFSET):
-                self.device.click(selected[-1])
-                target_count = len(selected) - 1
-                popped = False
-                for _ in self.loop(skip_first=False, timeout=2):
-                    checked = self._selected_workers(self.device.image)
-                    if checked and checked[0] == target_count:
-                        selected.pop()
-                        popped = True
-                        break
-                if not popped:
-                    return []
-            else:
-                return []
+        if not self._trim_selected_workers(selected, target):
+            return []
         for button in idle_buttons:
             if len(selected) >= target:
                 break
@@ -1778,6 +2242,7 @@ class ResonancePrison(ResonanceProfile):
         if not opened:
             return None
         recipes = {}
+        match_order = sorted(preferred, key=len, reverse=True)
         for _ in range(3):
             image = self.device.image
             candidates = []
@@ -1791,7 +2256,7 @@ class ResonancePrison(ResonanceProfile):
             if candidates:
                 labels = RECIPE_LABELS.ocr([card for _, _, card in candidates], direct_ocr=True)
                 for (x, y, _), text in zip(candidates, labels):
-                    name = next((key for key in preferred if key in text.replace(' ', '')), None)
+                    name = next((key for key in match_order if key in text.replace(' ', '')), None)
                     if name:
                         recipes[name] = prison_button('PRISON_RECIPE', (x + 36, y + 34, x + 114, y + 108))
             button = next((recipes[name] for name in preferred if name in recipes), None)
@@ -1802,6 +2267,7 @@ class ResonancePrison(ResonanceProfile):
                 self.interval_clear(assets.PRISON_FOLD)
                 for _ in self.loop(skip_first=False, timeout=6):
                     if self.appear(assets.PRISON_EXPAND, offset=OFFSET):
+                        self.wait_until_still((1130, 560, 1235, 615), timeout=1.0, skip_first_screenshot=False)
                         return recipe
                     if self.appear_then_click(assets.PRISON_FOLD, offset=OFFSET, interval=2):
                         continue
@@ -1820,28 +2286,41 @@ class ResonancePrison(ResonanceProfile):
     def start_batch(self, preferred, staff=False, index=0, limit=None):
         if not self.open_first_workshop(index):
             return False
+        self.handle_workshop_medical()
         if self.workshop_collection_button():
             if not self.collect_workshop_products(index):
                 return False
+            if self.workshop_collection_button() is not None:
+                return False
         if staff:
-            self.staff_empty_workshop()
+            self.staff_empty_workshop(workshop_role=workshop_role_for_recipes(preferred))
+        entered_prod = False
+        overflowed = False
         prod_timer = Timer(1.5)
         for _ in self.loop(skip_first=False, timeout=8):
             if self.ui_page_appear(page_resonance_prison_production, offset=OFFSET):
+                entered_prod = True
                 break
-            if self.ui_page_appear(page_resonance_prison_workshop, offset=OFFSET) and prod_timer.reached():
-                prod_btn = self.workshop_production_button()
-                if prod_btn is not None:
-                    self.device.click(prod_btn)
-                    prod_timer.reset()
-                    continue
-                if self.appear_then_click(assets.PRISON_PRODUCE_ACTIVE, offset=OFFSET, interval=2):
-                    prod_timer.reset()
-                    continue
-                if self.appear_then_click(assets.PRISON_PRODUCTION_ENTRY, offset=OFFSET, interval=2):
-                    prod_timer.reset()
-                    continue
-        self.ui_ensure(page_resonance_prison_production, skip_first_screenshot=False)
+            if self.appear_then_click(assets.PRISON_OVERFLOW, offset=OFFSET, interval=2):
+                overflowed = True
+                continue
+            if self.ui_page_appear(page_resonance_prison_workshop, offset=OFFSET):
+                if overflowed or self.workshop_collection_button() is not None:
+                    return False
+                if prod_timer.reached():
+                    prod_btn = self.workshop_production_button()
+                    if prod_btn is not None:
+                        self.device.click(prod_btn)
+                        prod_timer.reset()
+                        continue
+                    if self.appear_then_click(assets.PRISON_PRODUCE_ACTIVE, offset=OFFSET, interval=2):
+                        prod_timer.reset()
+                        continue
+        if not entered_prod:
+            return False
+        for _ in self.loop(skip_first=True, timeout=3):
+            if self._selected_workers(self.device.image) is not None:
+                break
         all_idle = self.choose_idle_workers(limit=limit)
         if not all_idle:
             return False
@@ -1852,7 +2331,10 @@ class ResonancePrison(ResonanceProfile):
         selected_workers = list(all_idle)
         chosen_recipe = None
         chosen_tier = 'short'
-        for attempt in range(3):
+        fallback_recipes = []
+        active_preferred = list(preferred)
+        using_fallback = False
+        for attempt in range(4):
             if attempt > 0 and len(selected_workers) < len(all_idle):
                 for button in all_idle[len(selected_workers):]:
                     if self.appear(assets.PRISON_PRODUCTION, offset=OFFSET):
@@ -1863,7 +2345,11 @@ class ResonancePrison(ResonanceProfile):
                             if checked and checked[0] == target_count:
                                 selected_workers.append(button)
                                 break
-            selected = self.select_recipe(preferred)
+            if fallback_recipes and (not active_preferred or attempt == 3):
+                active_preferred = fallback_recipes
+                fallback_recipes = []
+                using_fallback = True
+            selected = self.select_recipe(tuple(active_preferred))
             if not selected:
                 return False
             chosen_recipe = selected
@@ -1875,32 +2361,51 @@ class ResonancePrison(ResonanceProfile):
                     break
             if not matched:
                 self._select_duration_tier('short')
-                while len(selected_workers) > 1 and not self.verify_batch():
-                    materials = self.batch_materials()
-                    if any(pair is not None and pair[1] > 0 and pair[0] * len(selected_workers) < pair[1]
-                           for pair in materials):
-                        break
-                    if self.appear(assets.PRISON_PRODUCTION, offset=OFFSET):
-                        self.device.click(selected_workers[-1])
-                        target_count = len(selected_workers) - 1
-                        popped = False
-                        for _ in self.loop(skip_first=False, timeout=2):
-                            checked = self._selected_workers(self.device.image)
-                            if checked and checked[0] == target_count:
-                                selected_workers.pop()
-                                popped = True
-                                break
-                        if not popped:
+                materials = self.batch_materials()
+                image = self.device.image
+                warehouse = prison_fraction(PRODUCT_WAREHOUSE.ocr(image))
+                if warehouse:
+                    self._product_warehouse = warehouse
+                output = prison_number(OUTPUT.ocr(image))
+                free_wh = (max(0, warehouse[1] - warehouse[0] - getattr(self, '_planned_product', 0))
+                           if warehouse else None)
+                power = _read_power(image)
+                batch_power = prison_number(BATCH_POWER.ocr(image))
+                reserve = getattr(self, '_raw_power_reserve', 0)
+                free_pwr = max(0, power[1] - power[0] - reserve) if power else None
+                feasible = max_feasible_workers(
+                    len(selected_workers), materials, output, free_wh,
+                    batch_power=batch_power, free_power=free_pwr,
+                )
+                if feasible <= 0:
+                    chosen_tier = 'short'
+                elif (not using_fallback and feasible * 2 < len(selected_workers)
+                      and attempt < 2 and len(active_preferred) > 1):
+                    for material, amount in material_deficits(selected, materials).items():
+                        self._material_needs[material] = max(amount, self._material_needs.get(material, 0))
+                    active_preferred = [name for name in active_preferred if name != selected]
+                    fallback_recipes.append(selected)
+                    continue
+                else:
+                    if 0 < feasible < len(selected_workers):
+                        if not self._trim_selected_workers(selected_workers, feasible):
+                            return False
+                    for _ in range(2):
+                        if len(selected_workers) <= 1 or self.verify_batch():
                             break
-                    else:
-                        return False
+                        trim_mats = self.batch_materials()
+                        if any(pair is not None and pair[1] > 0 and pair[0] * len(selected_workers) < pair[1]
+                               for pair in trim_mats):
+                            break
+                        if not self._trim_selected_workers(selected_workers, len(selected_workers) - 1):
+                            return False
                 chosen_tier = 'short'
             count = self._selected_workers(self.device.image)
             if count and count[0] == len(selected_workers) and self.verify_batch():
                 break
             for material, amount in material_deficits(selected, self.batch_materials()).items():
                 self._material_needs[material] = max(amount, self._material_needs.get(material, 0))
-            preferred = tuple(name for name in preferred if name != selected)
+            active_preferred = [name for name in active_preferred if name != selected]
         else:
             logger.info('当前原料、电力或成品仓容量不足，暂缓排产')
             return False
@@ -1912,6 +2417,8 @@ class ResonancePrison(ResonanceProfile):
             self._planned_product = getattr(self, '_planned_product', 0) + output
             self._last_started_recipe = chosen_recipe
             self._last_started_tier = chosen_tier
+            self._last_started_output = output
+            self._mark_workshop_started(index, chosen_recipe, output, chosen_tier)
             logger.info('整顿中心已安排 %s 名囚犯生产 %s（%s 档）', len(selected_workers), chosen_recipe, chosen_tier)
             return True
         logger.warning('整顿中心排产结果未确认')
@@ -1944,14 +2451,17 @@ class ResonancePrison(ResonanceProfile):
         )
         if not duration_verified:
             return False
-        power = prison_fraction(POWER.ocr(image))
+        power = _read_power(image)
         warehouse = prison_fraction(PRODUCT_WAREHOUSE.ocr(image))
+        if warehouse:
+            self._product_warehouse = warehouse
         output = prison_number(OUTPUT.ocr(image))
         batch_power = prison_number(BATCH_POWER.ocr(image))
         planned = getattr(self, '_planned_product', 0)
         if not power or not warehouse or not output or output > warehouse[1] - warehouse[0] - planned:
             return False
-        if batch_power is not None and power[0] + batch_power > power[1]:
+        reserve = getattr(self, '_raw_power_reserve', 0)
+        if batch_power is not None and power[0] + batch_power + reserve > power[1]:
             return False
         return affordable_materials(self.batch_materials())
 
@@ -1969,34 +2479,68 @@ class ResonancePrison(ResonanceProfile):
                 red = (r - g > 60) & (r - b > 60)
                 crop[red, 1] = crop[red, 0]
                 crop[red, 2] = crop[red, 0]
-                materials.append(crop)
+                materials.append(cv2.resize(crop, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC))
         counts = MATERIAL.ocr(materials, direct_ocr=True) if materials else []
         return [parse_fraction_text(count) for count in counts]
+
+    def _pan_to_transfer_room(self):
+        box = _find_transfer_room_box(self.device.image)
+        if box is None and hasattr(self.device, 'swipe') and self.appear(assets.PRISON_CENTER, offset=OFFSET):
+            self.device.swipe((1050, 480), (250, 220), duration=0.8, name='PRISON_PAN_TRANSFER')
+            self.wait_until_still((520, 540, 750, 580), timeout=2.0, skip_first_screenshot=False)
+            box = _find_transfer_room_box(self.device.image)
+        if box is None and hasattr(self.device, 'swipe') and self.appear(assets.PRISON_CENTER, offset=OFFSET):
+            self.device.swipe((1050, 480), (250, 480), duration=0.8, name='PRISON_PAN_TRANSFER_X')
+            self.wait_until_still((520, 540, 750, 580), timeout=2.0, skip_first_screenshot=False)
+            box = _find_transfer_room_box(self.device.image)
+        return box
 
     def open_transfer_center(self):
         self.ui_ensure(page_resonance_prison, skip_first_screenshot=False)
         if self.appear(assets.PRISON_CENTER, offset=OFFSET):
-            self.device.swipe((1050, 480), (250, 220), duration=0.8, name='PRISON_PAN_TRANSFER')
-            self.wait_until_still((520, 540, 750, 580), timeout=1.5, skip_first_screenshot=False)
-        if self.appear(assets.PRISON_CENTER, offset=OFFSET):
-            self.device.click(prison_button('PRISON_TRANSFER_ROOM', (735, 592, 768, 620)))
-            self.wait_until_still((700, 290, 885, 415), timeout=1.2, skip_first_screenshot=False)
-            if self.appear(assets.PRISON_ORDER_ENTRY, offset=OFFSET) or self.appear(assets.PRISON_CENTER, offset=OFFSET):
-                self.device.click(prison_button('PRISON_TRANSFER_OPEN', (730, 304, 860, 336)))
-                return self.wait_until_appear(assets.PRISON_TRANSFER, offset=OFFSET, timeout=6,
-                                              skip_first_screenshot=False)
+            box = self._pan_to_transfer_room()
+            target_box = box or (760, 602, 855, 642)
+            room_timer = Timer(2.5).start()
+            open_timer = Timer(2.0)
+            open_grace = Timer(2.5)
+            need_repan = False
+            if self.appear(assets.PRISON_CENTER, offset=OFFSET):
+                self.device.click(prison_button('PRISON_TRANSFER_ROOM', target_box))
+            for _ in self.loop(skip_first=False, timeout=14):
+                if self.appear(assets.PRISON_TRANSFER, offset=OFFSET):
+                    self.wait_until_still((880, 240, 1275, 480), timeout=2.5, skip_first_screenshot=False)
+                    return True
+                if _transfer_open_ready(self.device.image):
+                    if open_timer.reached() and (
+                            self.appear(assets.PRISON_ORDER_ENTRY, offset=OFFSET)
+                            or self.appear(assets.PRISON_CENTER, offset=OFFSET)
+                    ):
+                        self.device.click(prison_button('PRISON_TRANSFER_OPEN', (740, 304, 855, 338)))
+                        open_timer.reset()
+                        open_grace.reset()
+                        room_timer.reset()
+                elif not (self.appear(assets.PRISON_CENTER, offset=OFFSET)
+                          or self.appear(assets.PRISON_ORDER_ENTRY, offset=OFFSET)):
+                    if open_grace.reached() and self.appear_then_click(assets.OP_BACK, offset=OFFSET, interval=1.5):
+                        need_repan = True
+                        room_timer.reset()
+                elif room_timer.reached():
+                    if self.appear(assets.PRISON_CENTER, offset=OFFSET):
+                        found = self._pan_to_transfer_room() if need_repan else _find_transfer_room_box(self.device.image)
+                        need_repan = False
+                        if found:
+                            target_box = found
+                        self.device.click(prison_button('PRISON_TRANSFER_ROOM', target_box))
+                    elif self.appear(assets.PRISON_ORDER_ENTRY, offset=OFFSET):
+                        self.device.click(prison_button('PRISON_ROOM_DISMISS', (1100, 260, 1200, 340)))
+                    room_timer.reset()
         return False
 
-    def read_transfer_routes(self):
-        """Parse unlocked city capacities and check if at least one fleet is ready."""
-        image = self.device.image
+    def _parse_transfer_routes(self, image):
         routes = {}
-        ys = [round(248 + 38.5 * i) for i in range(6)]
-        city_crops = [cv2.resize(image[y:y + 30, 905:1055], None, fx=2, fy=2) for y in ys]
-        cap_crops = [
-            cv2.resize(np.pad(image[y:y + 30, 1192:1280], ((0, 0), (0, 14), (0, 0)), mode='edge'), None, fx=2, fy=2)
-            for y in ys
-        ]
+        ys = [240 + 40 * i for i in range(6)]
+        city_crops = [cv2.resize(image[y:y + 36, 866:1020], None, fx=2, fy=2) for y in ys]
+        cap_crops = [cv2.resize(image[y:y + 36, 1155:1252], None, fx=2, fy=2) for y in ys]
         cities = TRANSFER_ROUTE_CITY.ocr(city_crops, direct_ocr=True)
         caps = TRANSFER_ROUTE_CAP.ocr(cap_crops, direct_ocr=True)
         for raw_city, raw_cap in zip(cities, caps):
@@ -2014,6 +2558,14 @@ class ResonancePrison(ResonanceProfile):
         )
         return routes, idle_fleet
 
+    def read_transfer_routes(self):
+        """Parse unlocked city capacities and check if at least one fleet is ready."""
+        routes, idle_fleet = self._parse_transfer_routes(self.device.image)
+        if not routes and hasattr(self, 'wait_until_still'):
+            self.wait_until_still((880, 240, 1275, 480), timeout=1.5, skip_first_screenshot=False)
+            routes, idle_fleet = self._parse_transfer_routes(self.device.image)
+        return routes, idle_fleet
+
     def transport_prisoners_from_city(self, city, residents, routes, idle_fleet):
         if not (city and city != PRISON_CITY and residents and residents[0] < residents[1]
                 and idle_fleet and city in routes):
@@ -2021,19 +2573,118 @@ class ResonancePrison(ResonanceProfile):
         if self.appear(assets.PRISON_TRANSFER, offset=OFFSET):
             self.device.click(prison_button('PRISON_TRANSFER_PRISONERS', (1080, 630, 1220, 665)))
             self.wait_until_still((320, 300, 960, 420), timeout=1.2, skip_first_screenshot=False)
-            toast = TRANSFER_FIELD.ocr([self.device.image[325:385, 320:960]], direct_ocr=True)[0].replace(' ', '')
-            if any(msg in toast for msg in ('无法', '不在', '暂无')):
-                logger.info('转运中心当前城市暂无可运回囚犯：%s', toast)
-                return False
-            header = TRANSFER_FIELD.ocr([self.device.image[82:118, 460:820]], direct_ocr=True)[0].replace(' ', '')
-            if '囚犯' not in header:
-                return False
+        else:
+            return False
+        toast = _ocr_first(TRANSFER_FIELD.ocr([self.device.image[325:385, 320:960]], direct_ocr=True)).replace(' ', '')
+        if any(msg in toast for msg in ('无法', '不在', '暂无')):
+            logger.info('转运中心当前城市暂无可运回囚犯：%s', toast)
+            return False
+        header = _ocr_first(TRANSFER_FIELD.ocr([self.device.image[82:118, 460:820]], direct_ocr=True)).replace(' ', '')
+        if '囚犯' not in header:
+            return False
+        modal_res = prison_fraction(_ocr_first(TRANSFER_FIELD.ocr([self.device.image[585:616, 355:440]], direct_ocr=True)))
+        confirmed = False
+        if not (modal_res and modal_res[0] >= modal_res[1]):
             if self.appear(assets.PRISON_TRANSFER, offset=OFFSET):
-                self.device.click(prison_button('PRISON_TRANSFER_MODAL_CLOSE', (640, 35, 665, 52)))
+                self.device.click(prison_button('PRISON_TRANSFER_SELECT_ALL', (815, 594, 945, 625)))
+                self.wait_until_still((520, 585, 760, 635), timeout=1.2, skip_first_screenshot=False)
+            if self.appear(assets.PRISON_TRANSFER, offset=OFFSET):
+                self.device.click(prison_button('PRISON_TRANSFER_PRISONERS_CONFIRM', (978, 594, 1110, 625)))
+            for _ in self.loop(skip_first=False, timeout=5):
+                if self.appear(assets.PRISON_WEEKLY_ACCEPT_CONFIRM, offset=OFFSET):
+                    confirm_text = _ocr_first(
+                        TRANSFER_FIELD.ocr([self.device.image[335:385, 340:940]], direct_ocr=True)
+                    ).replace(' ', '')
+                    if '放' in confirm_text:
+                        self.appear_then_click(assets.PRISON_WEEKLY_ACCEPT_CANCEL, offset=OFFSET, interval=1.5)
+                        break
+                    if self.appear_then_click(assets.PRISON_WEEKLY_ACCEPT_CONFIRM, offset=OFFSET, interval=1.5):
+                        confirmed = True
+                        continue
+                if confirmed and self.appear(assets.PRISON_TRANSFER, offset=OFFSET):
+                    after_header = _ocr_first(
+                        TRANSFER_FIELD.ocr([self.device.image[82:118, 460:820]], direct_ocr=True)
+                    ).replace(' ', '')
+                    if '囚犯' not in after_header:
+                        logger.info('转运中心已派发车队从 %s 运回囚犯', city)
+                        return True
+        if self.appear(assets.PRISON_TRANSFER, offset=OFFSET):
+            self.device.click(prison_button('PRISON_TRANSFER_MODAL_CLOSE', (640, 35, 665, 52)))
+            self.wait_until_still((880, 240, 1265, 480), timeout=1.5, skip_first_screenshot=False)
         return False
 
-    def transport_graduate_goods(self, setting, routes, idle_fleet):
-        dest = choose_transfer_city(setting, routes)
+    def _read_fixed_modal_qty(self, image):
+        qty = prison_fraction(STORE_AMOUNT.ocr(image))
+        if qty is None:
+            qty = prison_fraction(WEEKLY_QUANTITY.ocr(image))
+        return qty
+
+    def _pick_transfer_fixed_item(self, reserved):
+        """Select only unreserved excess quantity via the quantitative amount modal."""
+        opened = False
+        for _ in self.loop(skip_first=False, timeout=2.0):
+            if self.appear(assets.PRISON_STORE_AMOUNT, offset=(20, 40)) or self.appear(
+                    assets.PRISON_WEEKLY_AMOUNT, offset=(20, 40)):
+                opened = True
+                break
+        if not opened:
+            return False
+        image = self.device.image
+        name = STORE_NAME.ocr(image).replace(' ', '')
+        if not name:
+            name = RAW_DEPOSIT_TITLE.ocr(image).replace(' ', '')
+        qty = self._read_fixed_modal_qty(image)
+        keep = (reserved or {}).get(name, 0)
+        excess = max(0, qty[1] - keep) if (name and qty) else 0
+        if excess > 0:
+            if excess == qty[1]:
+                max_timer = Timer(0.8)
+                for _ in self.loop(skip_first=False, timeout=2.5):
+                    qty = self._read_fixed_modal_qty(self.device.image)
+                    if qty and qty[0] == excess:
+                        break
+                    if max_timer.reached() and (self.appear(assets.PRISON_STORE_AMOUNT, offset=(20, 40))
+                                                or self.appear(assets.PRISON_WEEKLY_AMOUNT, offset=(20, 40))):
+                        self.device.click(prison_button('PRISON_STORE_MAX', (874, 386, 922, 418)))
+                        max_timer.reset()
+            elif excess != qty[0]:
+                slider_x = 507 + round(267 * (excess - 1) / max(1, qty[1] - 1))
+                if self.appear(assets.PRISON_STORE_AMOUNT, offset=(20, 40)) or self.appear(
+                        assets.PRISON_WEEKLY_AMOUNT, offset=(20, 40)):
+                    self.device.click(prison_button('PRISON_STORE_SLIDER', (slider_x - 2, 399, slider_x + 2, 420)))
+                    self.wait_until_still((596, 371, 689, 401), timeout=1, skip_first_screenshot=False)
+                    qty = self._read_fixed_modal_qty(self.device.image)
+                for _ in range(10):
+                    if not qty or qty[0] == excess:
+                        break
+                    step_btn = (prison_button('PRISON_STORE_PLUS', (812, 386, 852, 418))
+                                if qty[0] < excess else assets.PRISON_STORE_AMOUNT)
+                    if self.appear(assets.PRISON_STORE_AMOUNT, offset=(20, 40)) or self.appear(
+                            assets.PRISON_WEEKLY_AMOUNT, offset=(20, 40)):
+                        self.device.click(step_btn)
+                        self.wait_until_still((596, 371, 689, 401), timeout=0.8, skip_first_screenshot=False)
+                        qty = self._read_fixed_modal_qty(self.device.image)
+                    else:
+                        break
+            if qty and qty[0] == excess:
+                for _ in self.loop(skip_first=False, timeout=4):
+                    if self.appear(assets.PRISON_TRANSFER_GOODS_MODAL, offset=OFFSET):
+                        return True
+                    if self.appear_then_click(assets.PRISON_STORE_CONFIRM, offset=(20, 40), interval=1.5):
+                        continue
+                    if self.appear_then_click(assets.PRISON_WEEKLY_CONFIRM, offset=(20, 40), interval=1.5):
+                        continue
+        for _ in self.loop(skip_first=False, timeout=4):
+            if self.appear(assets.PRISON_TRANSFER_GOODS_MODAL, offset=OFFSET):
+                break
+            if self.appear_then_click(assets.PRISON_STORE_CANCEL, offset=(20, 40), interval=1):
+                continue
+            if self.appear_then_click(assets.PRISON_WEEKLY_CANCEL, offset=(20, 40), interval=1):
+                continue
+        return False
+
+    def transport_graduate_goods(self, setting, routes, idle_fleet, overflow_mode=False, reserved=None):
+        dest = choose_transfer_city(setting, routes, fallback_any=overflow_mode)
         if not dest or not idle_fleet:
             return False
         if self.appear(assets.PRISON_TRANSFER, offset=OFFSET):
@@ -2044,21 +2695,37 @@ class ResonancePrison(ResonanceProfile):
         else:
             return False
         selected_city = False
-        for _ in range(2):
+        for page in range(5):
             image = self.device.image
-            for i in range(5):
-                y = 148 + 75 * i
-                label = TRANSFER_FIELD.ocr([cv2.resize(image[y:y + 34, 240:440], None, fx=2, fy=2)], direct_ocr=True)[0]
+            for y0, y1, is_blue in _find_transfer_modal_city_bands(image):
+                crop = cv2.resize(image[y0:min(y1, y0 + 40), 235:435], None, fx=2, fy=2)
+                if is_blue:
+                    label = _ocr_first(TRANSFER_FIELD.ocr([crop], direct_ocr=True))
+                else:
+                    label = _ocr_first(TRANSFER_MODAL_CITY_DARK.ocr([crop], direct_ocr=True))
+                    if parse_transfer_city(label) != dest:
+                        label = _ocr_first(TRANSFER_FIELD.ocr([crop], direct_ocr=True))
                 if parse_transfer_city(label) == dest:
-                    if self.appear(assets.PRISON_TRANSFER_GOODS_MODAL, offset=OFFSET):
-                        self.device.click(prison_button(f'PRISON_TRANSFER_CITY_{dest}', (240, y, 470, y + 60)))
-                        selected_city = True
-                        break
+                    if not is_blue and self.appear(assets.PRISON_TRANSFER_GOODS_MODAL, offset=OFFSET):
+                        self.device.click(prison_button(f'PRISON_TRANSFER_CITY_{dest}', (240, y0, 470, min(572, y0 + 62))))
+                        self.wait_until_still((160, 140, 515, 570), timeout=1.0, skip_first_screenshot=False)
+                    selected_city = True
+                    break
             if selected_city:
                 break
-            if self.appear(assets.PRISON_TRANSFER_GOODS_MODAL, offset=OFFSET):
-                self.device.swipe((320, 460), (320, 220), duration=0.45, name='PRISON_TRANSFER_CITY_SCROLL')
-                self.wait_until_still((220, 140, 490, 520), timeout=1.5, skip_first_screenshot=False)
+            if page < 4 and self.appear(assets.PRISON_TRANSFER_GOODS_MODAL, offset=OFFSET):
+                before = image[140:570, 160:515].copy()
+                if hasattr(self.device, 'drag'):
+                    self.device.drag(
+                        (320, 460), (320, 260), segments=4, shake=(0, 0),
+                        point_random=(0, 0, 0, 0), shake_random=(0, 0, 0, 0),
+                        hold_duration=0.15, name='PRISON_TRANSFER_CITY_SCROLL',
+                    )
+                else:
+                    self.device.swipe((320, 460), (320, 260), duration=0.45, name='PRISON_TRANSFER_CITY_SCROLL')
+                self.wait_until_still((220, 140, 490, 520), timeout=2.0, skip_first_screenshot=False)
+                if float(cv2.absdiff(before, self.device.image[140:570, 160:515]).mean()) < 2.0:
+                    break
             else:
                 break
         if not selected_city:
@@ -2066,29 +2733,45 @@ class ResonancePrison(ResonanceProfile):
             return False
         if self.appear(assets.PRISON_TRANSFER_GOODS_MODAL, offset=OFFSET):
             self.device.click(prison_button('PRISON_TRANSFER_FIN_TAB', (960, 152, 1105, 188)))
-            self.wait_until_still((520, 195, 1110, 510), timeout=1.2, skip_first_screenshot=False)
+            self.wait_until_still((545, 200, 1125, 505), timeout=1.2, skip_first_screenshot=False)
+            if (float(self.device.image[152:188, 800:910].mean()) > 180.0
+                    and float(self.device.image[152:188, 960:1070].mean()) < 160.0
+                    and self.appear(assets.PRISON_TRANSFER_GOODS_MODAL, offset=OFFSET)):
+                self.device.click(prison_button('PRISON_TRANSFER_FIN_TAB', (960, 152, 1105, 188)))
+                self.wait_until_still((545, 200, 1125, 505), timeout=1.2, skip_first_screenshot=False)
         if self.appear(assets.PRISON_TRANSFER_GOODS_MODAL, offset=OFFSET):
-            self.device.click(prison_button('PRISON_TRANSFER_MAX_RADIO', (678, 160, 704, 185)))
+            use_fixed = bool(overflow_mode and reserved)
+            if not use_fixed:
+                self.device.click(prison_button('PRISON_TRANSFER_MAX_RADIO', (676, 168, 700, 190)))
             image = self.device.image
             picked = False
             for row in range(3):
                 for col in range(6):
-                    x, y = 532 + 95 * col, 200 + 82 * row
-                    if y + 72 > 515 or float(image[y:y + 72, x:x + 84].std()) < 22.0:
+                    x, y = 562 + 91 * col, 216 + 92 * row
+                    if y + 86 > 500 or float(image[y:y + 86, x:x + 86].std()) < 22.0:
                         continue
                     if self.appear(assets.PRISON_TRANSFER_GOODS_MODAL, offset=OFFSET):
                         self.device.click(
-                            prison_button(f'PRISON_TRANSFER_ITEM_{row}_{col}', (x + 12, y + 10, x + 72, y + 62))
+                            prison_button(f'PRISON_TRANSFER_ITEM_{row}_{col}', (x + 12, y + 12, x + 74, y + 74))
                         )
-                        picked = True
-                        self.device.screenshot()
+                        if use_fixed:
+                            if self._pick_transfer_fixed_item(reserved):
+                                picked = True
+                        else:
+                            picked = True
+                            self.device.screenshot()
             if picked:
-                for _ in self.loop(skip_first=False, timeout=5):
+                for _ in self.loop(skip_first=False, timeout=8):
+                    if self.appear_then_click(assets.PRISON_WEEKLY_ACCEPT_CONFIRM, offset=OFFSET, interval=1.5):
+                        continue
                     if self.appear(assets.PRISON_TRANSFER_GOODS_MODAL, offset=OFFSET):
                         self.appear_then_click(assets.PRISON_TRANSFER_CONFIRM, offset=OFFSET, interval=1)
                         continue
                     if self.appear(assets.PRISON_TRANSFER, offset=OFFSET):
-                        logger.info('转运中心已派发毕业成品前往 %s', dest)
+                        if overflow_mode:
+                            logger.info('转运中心已派发多余成品前往 %s（成品仓防爆仓）', dest)
+                        else:
+                            logger.info('转运中心已派发毕业成品前往 %s', dest)
                         return True
         self._clear_prison_overlay()
         return False
@@ -2106,17 +2789,30 @@ class ResonancePrison(ResonanceProfile):
             return
         has_committed_freight = bool(load_trade_state() or _read_json_dict(local_shop_state_path(name)).get('cargo'))
         self._reserved = {}
+        self._weekly_deficits = {}
+        self._daily_deficits = {}
         self._material_needs = {}
         self._planned_raw = 0
         self._planned_product = 0
+        self._raw_power_reserve = 0
+        self._product_warehouse = None
+        self._product_overflowed = False
         self._batch_tier = 'short'
         self._graduate_mode = False
         self._last_started_recipe = None
         self._last_started_tier = 'short'
+        self._last_started_output = 0
+        self._last_raw_amount = 0
+        self._state_name = name if getattr(self.config, 'config_name', '') else ''
+        self._prison_state = load_prison_state(self._state_name) if self._state_name else empty_prison_state()
+        self._prison_state_dirty = prune_stale_entries(self._prison_state)
         self._allow_move = (not has_committed_freight) and bool(
             getattr(self.config, 'ResonancePrison_TransferStorage', True)
         )
         self._workshop_missing = False
+        self._picker_no_good_traits = False
+        self._picker_exhausted_mfg = False
+        self._picker_exhausted_raw = False
         self._clear_prison_overlay()
         city = self.get_current_city()
         started = False
@@ -2160,14 +2856,40 @@ class ResonancePrison(ResonanceProfile):
                 wanted = list(self._reserved) + wanted
                 preferred = expand_recipe_chain(recipe_priority(level, graduate, wanted))
                 auto_staff = bool(getattr(self.config, 'ResonancePrison_AutoStaff', True))
+                start_raw_cfg = bool(getattr(self.config, 'ResonancePrison_StartRaw', True))
+                demands = {}
+                weekly_def = getattr(self, '_weekly_deficits', {})
+                for item, amt in (weekly_def or self._reserved).items():
+                    demands[item] = demands.get(item, 0) + max(0, int(amt or 0))
+                for item, amt in getattr(self, '_daily_deficits', {}).items():
+                    demands[item] = demands.get(item, 0) + max(1, int(amt or 1))
+                for item in wanted:
+                    if item not in demands:
+                        demands[item] = 1
                 scheduled_recipes = []
                 for index in range(6):
-                    order_pref = diversify_recipe_priority(preferred, scheduled_recipes)
+                    state = self._get_prison_state()
+                    in_flight_out = in_flight_recipe_output(state)
+                    in_flight_cnt = in_flight_recipe_counts(state)
+                    for rec in scheduled_recipes:
+                        if rec not in in_flight_cnt:
+                            in_flight_cnt[rec] = in_flight_cnt.get(rec, 0) + 1
+                    order_pref = plan_workshop_recipe_order(preferred, demands, in_flight_out, in_flight_cnt)
+                    self._raw_power_reserve = raw_power_reserve_for_needs(
+                        self._material_needs,
+                        active_raw_cats=active_raw_categories(state),
+                        start_raw_enabled=start_raw_cfg,
+                    )
                     if self.start_batch(order_pref, staff=auto_staff, index=index):
                         started = True
                         started_tiers.append(getattr(self, '_last_started_tier', 'short'))
                         if getattr(self, '_last_started_recipe', None):
                             scheduled_recipes.append(self._last_started_recipe)
+                    self._raw_power_reserve = raw_power_reserve_for_needs(
+                        self._material_needs,
+                        active_raw_cats=active_raw_categories(state),
+                        start_raw_enabled=start_raw_cfg,
+                    )
                     if getattr(self, '_workshop_missing', False):
                         break
                 if not self._material_needs:
@@ -2189,21 +2911,42 @@ class ResonancePrison(ResonanceProfile):
                     and city != PRISON_CITY and residents and residents[0] < residents[1]
                 )
                 sell_setting = getattr(self.config, 'ResonancePrison_TransportSell', 'none')
-                need_sell_tx = bool(graduate and sell_setting != 'none')
+                overflow_sell = bool(
+                    (not graduate)
+                    and getattr(self.config, 'ResonancePrison_TransportOverflowSell', False)
+                    and should_transfer_overflow_products(
+                        getattr(self, '_product_warehouse', None),
+                        overflowed=getattr(self, '_product_overflowed', False),
+                    )
+                )
+                need_sell_tx = bool((graduate and sell_setting != 'none') or overflow_sell)
                 if (need_prisoner_tx or need_sell_tx) and self.open_transfer_center():
                     routes, idle_fleet = self.read_transfer_routes()
-                    if need_prisoner_tx:
-                        self.transport_prisoners_from_city(city, residents, routes, idle_fleet)
+                    prisoner_sent = (self.transport_prisoners_from_city(city, residents, routes, idle_fleet)
+                                     if need_prisoner_tx else False)
                     if need_sell_tx:
-                        routes, idle_fleet = self.read_transfer_routes()
-                        self.transport_graduate_goods(sell_setting, routes, idle_fleet)
+                        if prisoner_sent or not routes:
+                            if hasattr(self.device, 'screenshot'):
+                                self.device.screenshot()
+                            routes, idle_fleet = self.read_transfer_routes()
+                        if overflow_sell:
+                            if self.transport_graduate_goods(
+                                    sell_setting, routes, idle_fleet,
+                                    overflow_mode=True, reserved=self._reserved,
+                            ):
+                                supplied = True
+                        else:
+                            self.transport_graduate_goods(sell_setting, routes, idle_fleet)
             elif has_committed_freight:
                 logger.info('有待售跑商货物，整顿中心本次暂缓交单和排产')
+        self._save_prison_state()
         self.ui_goto_main()
-        if supplied:
-            self.config.task_delay(minute=60)
-        elif started:
-            shortest = min(DURATION_DELAY_MINUTES.get(t, 125) for t in started_tiers) if started_tiers else 125
-            self.config.task_delay(minute=shortest)
+        delay_min = compute_prison_delay_minutes(
+            supplied, started, started_tiers,
+            state=self._get_prison_state(),
+            duration_map=DURATION_DELAY_MINUTES,
+        )
+        if delay_min is not None:
+            self.config.task_delay(minute=delay_min)
         else:
             self.config.task_delay(server_update=True)

@@ -10,6 +10,7 @@ from module.hazeworld import assets
 from module.hazeworld.exercise import HazeworldExercise
 
 HALL_SHOT = 'screenshots/hazeworld/exercise_stuck_20261202_063051.png'
+SETTLE_SHOT = 'screenshots/hazeworld/exercise_settle_20261204.png'
 
 
 def _blank_with(*buttons):
@@ -60,6 +61,20 @@ class TestHazeworldExerciseProxyResult(unittest.TestCase):
         reached, clicked = self._run(_blank_with(assets.EX_BTN_BATTLE_DONE), [settle, hall])
         self.assertTrue(reached)
         self.assertEqual(clicked, ['EX_BTN_BATTLE_DONE', 'EX_PROXY_CONFIRM'])
+
+    def test_settled_popup_screenshot_confirms_and_retries_until_hall(self):
+        if not (os.path.exists(HALL_SHOT) and os.path.exists(SETTLE_SHOT)):
+            self.skipTest('Local exercise screenshots not present')
+
+        hall = load_image(HALL_SHOT)
+        settle = load_image(SETTLE_SHOT)
+        self.assertTrue(assets.EX_PROXY_CONFIRM.match(settle, offset=(20, 20)))
+        self.assertFalse(assets.EX_PROXY_CONFIRM.match(hall, offset=(20, 20)))
+
+        # Simulate initial swallowed tap on the settled dialog, followed by retry -> hall.
+        reached, clicked = self._run(settle, [settle, hall])
+        self.assertTrue(reached)
+        self.assertEqual(clicked, ['EX_PROXY_CONFIRM', 'EX_PROXY_CONFIRM'])
 
 
 if __name__ == '__main__':

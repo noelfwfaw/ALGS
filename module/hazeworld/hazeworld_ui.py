@@ -41,7 +41,8 @@ class HazeworldUI(Claim, Boot, UI):
     pages = (page_main, page_task, page_pass, page_friend, page_mail,
              page_mall, page_expedition, page_room, page_exercise,
              page_profile, page_support, page_battle_resource, page_battle,
-             page_core)
+             page_armor, page_core, page_snow_detail, page_snow_trial,
+             page_snow_hub, page_snow_task)
 
     def open_sidebar_page(self, destination):
         """Open a lobby sidebar panel. False means the pass slot shows Activities."""

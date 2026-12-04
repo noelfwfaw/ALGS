@@ -3,10 +3,11 @@ import cv2
 from module.base.timer import Timer
 from module.exception import GameStuckError
 from module.logger import logger
-from module.ocr.ocr import Ocr
+from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
+from module.resonance.arrest import handle_battle_arrest, new_arrest_state
 from module.resonance.clarity import handle_clarity_recovery
-from module.resonance.page import page_resonance_operations
+from module.resonance.page import page_resonance_operation_detail, page_resonance_operations
 from module.resonance.resonance_ui import ResonanceUI
 
 
@@ -159,13 +160,24 @@ class ResonanceOperations(ResonanceUI):
         raise GameStuckError('Resonance operation battle did not start')
 
     def wait_for_victory(self):
+        arrest = new_arrest_state() if getattr(self.config, 'ResonanceOperations_ArrestPrisoners', False) is True else None
         auto_confirmed = False
         auto_off = Timer(0.5, count=2).start()
         auto_retry = Timer(4)
         for _ in self.loop(timeout=240):
             if self.handle_reward_popup():
                 continue
-            if self.operation_victory_ready():
+            victory_ready = self.operation_victory_ready()
+            if arrest:
+                if handle_battle_arrest(self, arrest, victory_ready):
+                    self.device.stuck_record_clear()
+                    continue
+                if arrest['attempted'] and (
+                    self.ui_page_appear(page_resonance_operation_detail, offset=OFFSET)
+                    or self.ui_page_appear(page_resonance_operations, offset=OFFSET)
+                ):
+                    return
+            if victory_ready:
                 if not auto_confirmed:
                     logger.warning('Resonance operation won before the auto combat switch was confirmed')
                 return

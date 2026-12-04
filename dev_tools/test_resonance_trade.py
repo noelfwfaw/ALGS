@@ -770,3 +770,61 @@ class TestResonanceTrade(unittest.TestCase):
         self.assertEqual(used3, 4)
         self.assertEqual(t3._last_restock_owned, 50)
         self.assertIn(call(assets.TRADE_RESTOCK_CONFIRM), t3.device.click.call_args_list)
+
+    def test_private_warehouse_assets_and_withdraw(self):
+        from module.resonance import assets
+        from module.resonance.trade import OFFSET, ResonanceTrade, _find_warehouse_occupied_slot
+
+        root = Path(__file__).resolve().parents[1]
+        hub_img = load_image(root / 'screenshots' / 'resonance' / 'trade-warehouse' / 'exchange_hub_warehouse.png')
+        wh_img = load_image(root / 'screenshots' / 'resonance' / 'trade-warehouse' / 'exchange_private_warehouse.png')
+        self.assertTrue(assets.TRADE_HUB_WAREHOUSE.match(hub_img, offset=OFFSET))
+        self.assertFalse(assets.TRADE_HUB_WAREHOUSE.match(wh_img, offset=OFFSET))
+        self.assertTrue(assets.TRADE_WAREHOUSE_CHECK.match(wh_img, offset=OFFSET))
+        self.assertFalse(assets.TRADE_WAREHOUSE_CHECK.match(hub_img, offset=OFFSET))
+        self.assertFalse(assets.TRADE_WAREHOUSE_CHECK.match(load_image(FIXTURES / 'trade_hub.png'), offset=OFFSET))
+
+        slot = _find_warehouse_occupied_slot(wh_img)
+        self.assertIsNotNone(slot)
+        self.assertEqual(slot[:2], (0, 0))
+        empty_wh = wh_img.copy()
+        empty_wh[144:235, 887:980] = empty_wh[260:351, 990:1083]
+        self.assertIsNone(_find_warehouse_occupied_slot(empty_wh))
+
+        task = ResonanceTrade.__new__(ResonanceTrade)
+        task.device = Mock()
+        task.device.image = wh_img.copy()
+        task.interval_timer = {}
+        task.enter_exchange = Mock()
+        task.wait_until_still = Mock()
+        self.assertEqual(task.read_warehouse_capacity(), (475, 500))
+
+        # 1) Moving slot (0, 0) clears the pane and reports 1 click
+        task.device.click.side_effect = lambda btn: setattr(task.device, 'image', empty_wh)
+        with patch('module.base.timer.time', side_effect=count(10, 0.5)), \
+                patch.object(task, 'read_warehouse_capacity', side_effect=[(475, 500), (475, 500), (0, 500), (0, 500)]):
+            moved = task.withdraw_private_warehouse(city_name='修格里城')
+        self.assertEqual(moved, 1)
+        self.assertEqual(task.device.click.call_args_list[-1][0][0].name, 'TRADE_WAREHOUSE_ITEM_0_0')
+
+        # 2) Unchanged pane (train cargo full) breaks cleanly with 0 moves
+        task2 = ResonanceTrade.__new__(ResonanceTrade)
+        task2.device = Mock()
+        task2.device.image = wh_img.copy()
+        task2.interval_timer = {}
+        task2.enter_exchange = Mock()
+        task2.wait_until_still = Mock()
+        with patch('module.base.timer.time', side_effect=count(10, 0.5)), \
+                patch.object(task2, 'read_warehouse_capacity', return_value=(475, 500)):
+            self.assertEqual(task2.withdraw_private_warehouse(city_name='修格里城'), 0)
+        self.assertEqual(task2.device.click.call_count, 1)
+
+        # 3) Empty warehouse OCR '0/' (truncated denom) returns (0, 0) and exits with 0 clicks
+        task3 = ResonanceTrade.__new__(ResonanceTrade)
+        task3.device = Mock()
+        task3.device.image = wh_img.copy()
+        task3.enter_exchange = Mock()
+        with patch('module.resonance.trade.WAREHOUSE_CAP_OCR.ocr', return_value='0/'):
+            self.assertEqual(task3.read_warehouse_capacity(), (0, 0))
+            self.assertEqual(task3.withdraw_private_warehouse(city_name='岚心城'), 0)
+        task3.device.click.assert_not_called()

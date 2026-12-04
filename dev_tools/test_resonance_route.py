@@ -600,6 +600,110 @@ class TestResonanceRoute(unittest.TestCase):
             self.assertEqual(deferred, datetime(2026, 12, 1, 12, 10, 0))
             self.assertEqual(record['status'], 'wait')
 
+    def test_scheduler_precheck_boots_for_free_bento_when_market_fails(self):
+        """Free bentos (05/12/18 slots) proactively boot when their threshold is met."""
+        import os
+        import tempfile
+        from datetime import datetime
+        from types import SimpleNamespace
+        from module.resonance.market import (
+            bento_done_for_slot, format_market_summary, load_market_status, precheck_resonance_market,
+            record_live_fatigue,
+        )
+
+        data = _sample_data()
+        parity = {'高利特产': {
+            'buy': {'修格里城': {'price': 1000, 'variation': 100}},
+            'sell': {'七号自由港': {'price': 2000, 'variation': 100}},
+        }}
+        config = SimpleNamespace(
+            config_name='TEST', ResonanceTrade_MarketFilter='great',
+            ResonanceTrade_MarketWaitMinutes=10, ResonanceTrade_RefreshProfile=False,
+            ResonanceTrade_MarketOverflowProtect=True,
+            ResonanceTrade_UseRestArea=True, ResonanceTrade_UseBento=True,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            profile_path = os.path.join(tmp, 'missing-profile.json')
+            status_path = os.path.join(tmp, 'market-status.json')
+            daily_path = os.path.join(tmp, 'daily-state.json')
+            with open(daily_path, 'w', encoding='utf-8') as f:
+                json.dump({'rest_area_date': '2026-12-03'}, f)
+
+            # Before 18:00 with soda already done: 120 < 180 defers; 200 >= 180 boots with status='bento'.
+            t_mid = datetime(2026, 12, 3, 17, 25, 0)
+            record_live_fatigue('TEST', 120, path=status_path, now=t_mid)
+            with patch('module.resonance.market.load_columba_data', return_value=data), \
+                    patch('module.resonance.market.fetch_prices', return_value=parity), \
+                    patch('module.resonance.market.datetime') as clock:
+                clock.now.return_value = t_mid
+                clock.strptime.side_effect = datetime.strptime
+                res_low = precheck_resonance_market(
+                    config, profile_path=profile_path, status_path=status_path, daily_state_path=daily_path)
+            self.assertEqual(res_low, datetime(2026, 12, 3, 17, 35, 0))
+
+            record_live_fatigue('TEST', 200, path=status_path, now=t_mid)
+            with patch('module.resonance.market.load_columba_data', return_value=data), \
+                    patch('module.resonance.market.fetch_prices', return_value=parity), \
+                    patch('module.resonance.market.datetime') as clock:
+                clock.now.return_value = t_mid
+                clock.strptime.side_effect = datetime.strptime
+                res_boot = precheck_resonance_market(
+                    config, profile_path=profile_path, status_path=status_path, daily_state_path=daily_path)
+                rec_boot = load_market_status('TEST', path=status_path)
+            self.assertIsNone(res_boot)
+            self.assertEqual(rec_boot['status'], 'bento')
+            self.assertEqual(format_market_summary(rec_boot)['badge'], '行情不足，先吃便当')
+
+            # Mark :12 slot done -> defers before 18:00; rolls into :18 slot at 18:05 with threshold 60.
+            with open(daily_path, 'w', encoding='utf-8') as f:
+                json.dump({'rest_area_date': '2026-12-03', 'bento_slot': '2026-12-03:12'}, f)
+            with patch('module.resonance.market.load_columba_data', return_value=data), \
+                    patch('module.resonance.market.fetch_prices', return_value=parity), \
+                    patch('module.resonance.market.datetime') as clock:
+                clock.now.return_value = t_mid
+                clock.strptime.side_effect = datetime.strptime
+                res_done = precheck_resonance_market(
+                    config, profile_path=profile_path, status_path=status_path, daily_state_path=daily_path)
+            self.assertEqual(res_done, datetime(2026, 12, 3, 17, 35, 0))
+
+            t_eve = datetime(2026, 12, 3, 18, 5, 0)
+            record_live_fatigue('TEST', 80, path=status_path, now=t_eve)
+            with patch('module.resonance.market.load_columba_data', return_value=data), \
+                    patch('module.resonance.market.fetch_prices', return_value=parity), \
+                    patch('module.resonance.market.datetime') as clock:
+                clock.now.return_value = t_eve
+                clock.strptime.side_effect = datetime.strptime
+                self.assertFalse(bento_done_for_slot(path=daily_path))
+                res_eve = precheck_resonance_market(
+                    config, profile_path=profile_path, status_path=status_path, daily_state_path=daily_path)
+                rec_eve = load_market_status('TEST', path=status_path)
+            self.assertIsNone(res_eve)
+            self.assertEqual(rec_eve['status'], 'bento')
+
+            # Once :18 slot is done, or when UseBento=False, it defers normally.
+            with open(daily_path, 'w', encoding='utf-8') as f:
+                json.dump({'rest_area_date': '2026-12-03', 'bento_slot': '2026-12-03:18'}, f)
+            with patch('module.resonance.market.load_columba_data', return_value=data), \
+                    patch('module.resonance.market.fetch_prices', return_value=parity), \
+                    patch('module.resonance.market.datetime') as clock:
+                clock.now.return_value = t_eve
+                clock.strptime.side_effect = datetime.strptime
+                res_eve_done = precheck_resonance_market(
+                    config, profile_path=profile_path, status_path=status_path, daily_state_path=daily_path)
+            self.assertEqual(res_eve_done, datetime(2026, 12, 3, 18, 15, 0))
+
+            with open(daily_path, 'w', encoding='utf-8') as f:
+                json.dump({'rest_area_date': '2026-12-03'}, f)
+            config.ResonanceTrade_UseBento = False
+            with patch('module.resonance.market.load_columba_data', return_value=data), \
+                    patch('module.resonance.market.fetch_prices', return_value=parity), \
+                    patch('module.resonance.market.datetime') as clock:
+                clock.now.return_value = t_eve
+                clock.strptime.side_effect = datetime.strptime
+                res_disabled = precheck_resonance_market(
+                    config, profile_path=profile_path, status_path=status_path, daily_state_path=daily_path)
+            self.assertEqual(res_disabled, datetime(2026, 12, 3, 18, 15, 0))
+
     def test_market_status_persistence_webui_refresh_and_formatting(self):
         self.addCleanup(server.set_server, server.server)
         server.set_server('resonance')

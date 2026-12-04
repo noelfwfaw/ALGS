@@ -2,6 +2,8 @@ import unittest
 from itertools import count
 from unittest.mock import Mock, call, patch
 
+import numpy as np
+
 from module.base.utils import load_image
 from module.config import server
 from module.exception import GameStuckError
@@ -50,6 +52,7 @@ class TestResonanceOperations(unittest.TestCase):
         ):
             with self.subTest(auto_initially_off=bool(clicks)):
                 task = ResonanceOperations.__new__(ResonanceOperations)
+                task.config = Mock(ResonanceOperations_ArrestPrisoners=False)
                 task.device = Mock()
                 task.interval_timer = {}
                 frames = iter([detail, team] + combat + [fading_auto] * 4 + [dimmed_next, victory // 7, victory])
@@ -66,6 +69,35 @@ class TestResonanceOperations(unittest.TestCase):
                 self.assertEqual(task.device.click.call_args_list, [
                     call(button) for button in [assets.OP_START, assets.OP_TEAM_START] + clicks + [assets.OP_NEXT]
                 ])
+
+    def test_arrest_handles_capture_before_leaving_victory(self):
+        from module.resonance import assets
+        from module.resonance.operations import ResonanceOperations
+
+        def frame_with(*buttons):
+            frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+            for button in buttons:
+                x1, y1, x2, y2 = button.area
+                frame[y1:y2, x1:x2] = load_image(button.file, button.area)
+            return frame
+
+        victory = frame_with(assets.OP_WIN, assets.OP_NEXT, assets.OP_WIN_ARREST)
+        modal = frame_with(assets.ARREST_MODAL, assets.ARREST_MAX, assets.ARREST_CONFIRM)
+        result = frame_with(assets.ARREST_RESULT)
+        hub = frame_with(assets.OP_HUB)
+        task = ResonanceOperations.__new__(ResonanceOperations)
+        task.config = Mock(ResonanceOperations_ArrestPrisoners=True)
+        task.device = Mock(image=victory)
+        task.interval_timer = {}
+        frames = iter([modal, modal, result, hub])
+        task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
+        with patch('module.base.timer.time', side_effect=count(100, 2.0)):
+            task.wait_for_victory()
+        self.assertIs(task.device.image, hub)
+        self.assertEqual(
+            [args[0].name for args, _ in task.device.click.call_args_list],
+            ['OP_WIN_ARREST', 'ARREST_MAX', 'ARREST_CONFIRM', 'ARREST_RESULT'],
+        )
 
     def test_uses_remaining_attempts_as_weekly_budget(self):
         from module.resonance.operations import ResonanceOperations
@@ -195,3 +227,37 @@ class TestResonanceOperations(unittest.TestCase):
                 'FATIGUE_CONFIRM_OK', 'OP_BACK', 'OP_START_WIDE', 'OP_TEAM_START',
             ],
         )
+
+    def test_wait_for_victory_exits_when_arrest_returns_to_operation_detail(self):
+        """Replay 08:45 error frame: battle arrest returned straight to detail screen instead of list."""
+        from pathlib import Path
+        from module.resonance import assets
+        from module.resonance.operations import ResonanceOperations
+
+        detail_img = load_image(
+            Path(__file__).resolve().parents[1] / 'screenshots' / 'resonance' / 'operations_after_arrest_detail.png'
+        )
+        win_img = np.zeros((720, 1280, 3), dtype=np.uint8)
+        arrest_img = np.zeros((720, 1280, 3), dtype=np.uint8)
+        x1, y1, x2, y2 = assets.OP_WIN_ARREST.area
+        arrest_img[y1:y2, x1:x2] = load_image(assets.OP_WIN_ARREST.file, assets.OP_WIN_ARREST.area)
+
+        task = ResonanceOperations.__new__(ResonanceOperations)
+        task.device = Mock()
+        task.device.image = arrest_img
+        task.config = Mock()
+        task.config.ResonanceOperations_ArrestPrisoners = True
+        task.interval_timer = {}
+        frames = iter([arrest_img, detail_img])
+        task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
+
+        def fake_arrest(_task, st, _victory):
+            if not st['attempted']:
+                st['attempted'] = True
+                return True
+            return False
+
+        with patch('module.resonance.operations.handle_battle_arrest', side_effect=fake_arrest) as mock_arrest, \
+                patch('module.base.timer.time', side_effect=count(100, 1.0)):
+            task.wait_for_victory()
+        self.assertEqual(mock_arrest.call_count, 3)

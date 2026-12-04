@@ -9,7 +9,7 @@ from module.base.timer import Timer
 from module.base.utils import load_image
 from module.exception import GamePageUnknownError, GameStuckError
 from module.logger import logger
-from module.ocr.ocr import Ocr
+from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
 from module.resonance.island_exchange import run_island_exchange_ball_purchase
 from module.resonance.island_friends import TOAST_OCR, run_island_friends
@@ -24,14 +24,23 @@ from module.resonance.resonance_ui import ResonanceUI
 from module.resonance.trade_parse import parse_fraction_text
 
 
+class IslandGarbageStorageOcr(Ocr):
+    def pre_process(self, image):
+        # The blue panel stays dark in red, while both red and white digits are bright.
+        return cv2.convertScaleAbs(255 - image[:, :, 0], alpha=255 / self.threshold)
+
+
 OFFSET = (5, 5)
-PROMO_TOURIST_OCR = Ocr((1145, 22, 1268, 44), threshold=128, alphabet='0123456789/', name='Island tourists')
+PROMO_TOURIST_OCR = Ocr((1145, 22, 1268, 44), threshold=128, alphabet='0123456789/',
+                        name='Island tourists', use_preprocess=True)
 PROMO_FLYER_OCR = Ocr((980, 18, 1085, 58), threshold=128, alphabet='0123456789', name='Island flyers')
 PROMO_AD_OCR = Ocr((820, 18, 930, 58), threshold=128, alphabet='0123456789', name='Island ad tickets')
 BEACH_INCOME_OCR = Ocr((125, 650, 248, 686), threshold=128, alphabet='0123456789', name='Island income')
-OWN_GARBAGE_STORAGE_OCR = Ocr((1135, 175, 1245, 210), lang='cnocr', threshold=128,
-                              alphabet='0123456789/', name='Island own garbage storage')
-OWN_GARBAGE_ROI = (0, 480, 320, 720)
+OWN_GARBAGE_STORAGE_OCR = IslandGarbageStorageOcr(
+    (1135, 175, 1245, 210), lang='cnocr', threshold=128,
+    alphabet='0123456789/', name='Island own garbage storage',
+)
+OWN_GARBAGE_ROI = (0, 480, 500, 720)
 
 PROMO_CARD_BOXES = {
     'promotion': (160, 440, 340, 580),
@@ -460,10 +469,16 @@ class ResonanceIsland(ResonanceUI):
             if promo_type != 'none':
                 self.run_promotion()
             if play_vb:
-                if buy_vb_ball and run_island_exchange_ball_purchase(self):
-                    run_beach_volleyball(self, use_ball=True)
-                else:
+                match_limit = getattr(self.config, 'ResonanceIsland_VolleyballMatchesPerDay', 'auto')
+                ball_limit = 0
+                if buy_vb_ball:
+                    ball_limit = int(getattr(self.config, 'ResonanceIsland_VolleyballBallsPerDay', 1))
+                    run_island_exchange_ball_purchase(self, daily_limit=ball_limit)
+                if match_limit == 'auto' and not ball_limit:
                     run_beach_volleyball(self)
+                else:
+                    matches = 3 + ball_limit if match_limit == 'auto' else int(match_limit)
+                    run_beach_volleyball(self, daily_limit=matches, use_stock=True)
             if collect_own or collect_income or friend_fight or friend_clean:
                 self.ui_ensure(page_resonance_island_beach, skip_first_screenshot=False)
                 if collect_own:
@@ -472,6 +487,6 @@ class ResonanceIsland(ResonanceUI):
                     self.collect_daily_income()
                 if friend_fight or friend_clean:
                     run_island_friends(self, fight=friend_fight, clean=friend_clean, arrest=friend_arrest)
-
-        self.ui_goto_main()
+        else:
+            self.ui_goto_main()
         self.config.task_delay(server_update=True)

@@ -7,7 +7,7 @@ import numpy as np
 
 from module.base.timer import Timer
 from module.logger import logger
-from module.ocr.ocr import Ocr
+from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
 from module.resonance.fatigue import ResonanceFatigue
 from module.resonance.map_nav import _make_point_button

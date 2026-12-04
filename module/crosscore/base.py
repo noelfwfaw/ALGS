@@ -29,6 +29,7 @@ boot already knows, so `handle_item_popup()` is reused as the global popup
 state machine instead of adding a third template.
 """
 
+import re
 import time
 
 from module.base.button import Button
@@ -51,7 +52,7 @@ from module.crosscore.page import page_main
 from module.crosscore.utils import (find_all, has_template, image_diff,
                                     template_of)
 from module.logger import logger
-from module.ocr.ocr import Digit
+from module.ocr.ocr import Digit, Ocr
 
 # OCR areas, measured on the spec screenshots (2026-11-08).
 # A single digit's glyph is only ~11 px wide (bbox 1059,216-1070,259), and a
@@ -69,12 +70,11 @@ OCR_BLACKBOX_OWN = (128, 380, 158, 410)
 # the real 460/40 and 38/40 HUD values into 0 or impossible stock jumps.
 # Measured on the 制作素材 list page (screenshots/crosscore/MuMu-20261128-194236-238.png):
 # 压电 344/40 reads 344 from x=530-585, y=630-660.
-OCR_PIEZO_HELD = (530, 630, 585, 660)
-# The old (692, 630, 732, 660) was measured on the craft dialog, but
-# craft_missing() reads the 制作素材 list page, where the same cell sits at
-# y=640-670 and the numerator ends at x~671; the old window read 0 while the
-# real frame shows 21/40. Left edge leaves room for a three-digit numerator.
-OCR_FUSED_HELD = (630, 640, 680, 670)
+OCR_PIEZO_HELD = (526, 636, 585, 668)
+# Same cell pitch (+108 px right of PIEZO): keep matching right margin x=690 so
+# 4-digit stocks like 2064/40 never lose their trailing digit (which caused 2064
+# to read as 206 and triggered unneeded crafting, 2026-12-03 真机).
+OCR_FUSED_HELD = (630, 636, 690, 668)
 
 # Order-card geometry, relative to the top-left of `ORDER_BUILD`'s template
 # (which is the order card's reward icon, padded by 6 px). Measured on
@@ -104,6 +104,29 @@ STAFF_COLUMN = (970, 80, 1060, 645)
 BLACKBOX_PER_ORDER = 10
 PIEZO_PER_BLACKBOX = 40
 FUSED_PER_BLACKBOX = 40
+def parse_craft_stock(text):
+    """Parse numerator from `x/y` (including `K`-abbreviated stocks like `43.6K`)."""
+    head = str(text).split('/')[0].strip().upper()
+    head = (
+        head.replace('I', '1')
+        .replace('L', '1')
+        .replace('|', '1')
+        .replace('D', '0')
+        .replace('O', '0')
+        .replace('S', '5')
+        .replace('B', '8')
+    )
+    if 'K' in head:
+        match = re.search(r'(\d+)(?:[.:](\d+))?\s*K', head)
+        if match:
+            whole = int(match.group(1))
+            frac = int(match.group(2)) / (10 ** len(match.group(2))) if match.group(2) else 0.0
+            return int((whole + frac) * 1000)
+        return 10000
+    match = re.search(r'(\d+)', head)
+    return int(match.group(1)) if match else 0
+
+
 # 合成对话框一次最多合成 99 份（游戏硬上限，2026-11-10 用户确认）。
 # 一张订单缺 10 个黑匣时要补 10*40 = 400 个材料，必须拆成 99/99/99/99/4 五批。
 CRAFT_MAX_PER_BATCH = 99
@@ -1264,11 +1287,12 @@ class CrosscoreBase(CrosscoreUI):
         """
         OCR a 「x/y」 amount that turns red when x is below the requirement.
 
-        The white pass reads the amount when it is sufficient, the red pass
-        reads it when the game paints it red; the other pass returns 0 on that
-        colour, so the maximum is the real number (2026-11-08 真机：熔融石英
-        36/40 是红字，白字 OCR 读成 0).
+        Uses slash-aware parsing (`Ocr` + `parse_craft_stock`) on the white pass
+        so partial `/` or `K`-abbreviated stocks (`43.6K`, `43:6K`) still parse
+        cleanly, while keeping the red `Digit` pass for insufficient stock.
         """
-        white = self.read_number(area, (235, 235, 235), 150, name)
+        raw = Ocr(area, lang='azur_lane', letter=(235, 235, 235),
+                  threshold=150, name=name).ocr(self.device.image)
+        white = parse_craft_stock(raw)
         red = self.read_number(area, (220, 90, 100), 150, name)
         return max(white, red)

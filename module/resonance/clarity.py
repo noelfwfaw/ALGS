@@ -8,9 +8,9 @@ from module.base.button import Button
 from module.base.timer import Timer
 from module.exception import GameStuckError
 from module.logger import logger
-from module.ocr.ocr import Ocr
+from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
-from module.resonance.fatigue import FATIGUE_CONFIRM_QTY_OCR
+from module.resonance.fatigue import FATIGUE_CONFIRM_QTY_OCR, read_fatigue_confirm_qty
 from module.resonance.trade import parse_fraction_text
 
 
@@ -128,7 +128,7 @@ def _adjust_and_confirm_clarity_item(ui, count):
         if ui.appear(assets.CLARITY_CONFIRM_MODAL, offset=OFFSET):
             if confirmed:
                 continue
-            frac = parse_fraction_text(FATIGUE_CONFIRM_QTY_OCR.ocr(ui.device.image))
+            frac = read_fatigue_confirm_qty(ui.device.image, ocr=FATIGUE_CONFIRM_QTY_OCR)
             if frac is None:
                 continue
             cur, max_qty = frac

@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 from module.exception import GameStuckError
-from module.ocr.ocr import Ocr
+from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
 from module.resonance.columba import PRESTIGE_CITIES, load_columba_data
 from module.resonance.crew_scan import (

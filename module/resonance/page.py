@@ -17,7 +17,8 @@ from module.resonance.assets import (
     OP_DETAIL, OP_HUB, OP_TAB, OP_TEAM, PASS_ENTRY, PASS_REWARDS_SELECTED, PASS_TASKS_SELECTED, PREP_CHECK,
     PREP_SURVEY_ENTRY, PREP_TAB, REST_AREA_DRINK_BUY, REST_AREA_DRINK_ENTRY, SHOP_ENTRY, SHOP_HQ, SHOP_HQ_TAB,
     SURVEY_SETTING, TERMINAL_CHECK, TERMINAL_DISPATCH_ENTRY, TRADE_BUY_CHECK, TRADE_BUY_TAB, TRADE_HUB_BUY,
-    TRADE_HUB_CHECK, TRADE_HUB_INVEST, TRADE_HUB_SELL, TRADE_SELL_CHECK, TRADE_SELL_TAB, TRAIN_GARBAGE_ENTRY,
+    TRADE_HUB_CHECK, TRADE_HUB_INVEST, TRADE_HUB_SELL, TRADE_HUB_WAREHOUSE, TRADE_SELL_CHECK, TRADE_SELL_TAB,
+    TRADE_WAREHOUSE_CHECK, TRAIN_GARBAGE_ENTRY,
     TRAIN_FORMATION_CHECK, TRAIN_FORMATION_TAB, TRAIN_MAINT_CHECK,
 )
 from module.ui.page import Page
@@ -53,6 +54,7 @@ page_resonance_trade_hub = Page(TRADE_HUB_CHECK)
 page_resonance_trade_invest = Page(INVEST_CHECK)
 page_resonance_trade_buy = Page(TRADE_BUY_CHECK)
 page_resonance_trade_sell = Page(TRADE_SELL_CHECK)
+page_resonance_trade_warehouse = Page(TRADE_WAREHOUSE_CHECK)
 page_resonance_train_maint = Page(TRAIN_MAINT_CHECK)
 page_resonance_train_formation = Page(TRAIN_FORMATION_CHECK)
 page_resonance_passenger_manage = Page(assets.PASSENGER_MANAGE)
@@ -87,7 +89,7 @@ page_resonance_prison_workshop = Page((assets.PRISON_WORKSHOP, assets.PRISON_WOR
 page_resonance_prison_production = Page(assets.PRISON_PRODUCTION)
 page_resonance_prison_raw = Page(assets.PRISON_RAW)
 page_resonance_prison_editor = Page(assets.PRISON_EDITOR)
-page_resonance_prison_team = Page(assets.PRISON_TEAM_SELECT)
+page_resonance_prison_team = Page((assets.PRISON_TEAM_SELECT, assets.PRISON_TEAM_CONFIRM))
 page_resonance_prison_transfer = Page(assets.PRISON_TRANSFER)
 
 page_main.link(DAILY_ENTRY, page_daily)
@@ -175,6 +177,9 @@ page_resonance_trade_hub.link(OP_BACK, page_resonance_city)
 page_resonance_trade_hub.link(TRADE_HUB_BUY, page_resonance_trade_buy)
 page_resonance_trade_hub.link(TRADE_HUB_SELL, page_resonance_trade_sell)
 page_resonance_trade_hub.link(TRADE_HUB_INVEST, page_resonance_trade_invest)
+page_resonance_trade_hub.link(TRADE_HUB_WAREHOUSE, page_resonance_trade_warehouse)
+page_resonance_trade_warehouse.link(OP_BACK, page_resonance_trade_hub)
+page_resonance_trade_warehouse.link(DAILY_HOME, page_main)
 page_resonance_trade_invest.link(OP_BACK, page_resonance_trade_hub)
 page_resonance_trade_invest.link(DAILY_HOME, page_main)
 page_resonance_trade_buy.link(TRADE_SELL_TAB, page_resonance_trade_sell)

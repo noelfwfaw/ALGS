@@ -224,6 +224,7 @@ class TestResonanceSmartCycle(unittest.TestCase):
                     patch('module.resonance.caravan.load_columba_data', return_value=data), \
                     patch('module.resonance.caravan.MAP_COORDS_05X', {'甲城': (0, 0), '乙城': (1, 1)}), \
                     patch('module.resonance.caravan.save_market_status'), \
+                    patch('module.resonance.caravan.record_market_history', return_value=[]), \
                     patch('module.resonance.caravan.record_trade_profit'), \
                     patch('module.resonance.caravan.load_smart_state', side_effect=lambda c: load_smart_state(c, path=smart_path)), \
                     patch('module.resonance.caravan.update_smart_books', side_effect=lambda c, n: update_smart_books(c, n, path=smart_path)), \
@@ -289,8 +290,10 @@ class TestResonanceSmartCycle(unittest.TestCase):
             one_leg_boom, cfg, 'profit', data, route_mode='smart_cycle', smart_state=smart_state,
         )
         self.assertEqual(mq_parity['index'], 0.0)
-        self.assertEqual(mq_good['index'], 100.0)
-        self.assertGreater(mq_boom['index'], 40.0)
+        self.assertEqual(mq_parity['excess_pct'], 0.0)
+        self.assertEqual(mq_boom['index'], 100.0)
+        self.assertGreater(mq_good['index'], 100.0)
+        self.assertGreater(mq_boom['excess_pct'], 0.0)
         self.assertEqual(mq_good['sort_by'], 'smart_cycle')
         self.assertIn('3城环:', mq_good['route'])
         self.assertIn('→', mq_good['cycle_detail'])
@@ -426,3 +429,87 @@ class TestResonanceSmartCycle(unittest.TestCase):
         )
         self.assertIsNotNone(at_floor)
         self.assertEqual(at_floor['cycle']['total_restock'], 0)
+
+    def test_smart_cycle_history_dedup_pruning_and_percentile_gate(self):
+        from datetime import datetime, timedelta
+        from module.resonance.market import (
+            MARKET_HISTORY_MIN_SAMPLES, attach_market_history_percentile, build_market_status_record,
+            evaluate_market_gate, format_market_summary, load_market_history, record_market_history,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            hist_path = os.path.join(tmpdir, 'resonance_market_history.json')
+            t0 = datetime(2026, 12, 1, 10, 0, 0)
+
+            # 1) Same 30-min bucket overwrites instead of duplicating; different mode stays isolated
+            s1 = record_market_history(
+                '雷索纳斯', 'smart_cycle',
+                {'excess_pct': 8.0, 'live': 10800, 'base': 10000, 'index': 30.0, 'route': 'A'},
+                path=hist_path, now=t0,
+            )
+            s2 = record_market_history(
+                '雷索纳斯', 'smart_cycle',
+                {'excess_pct': 9.5, 'live': 10950, 'base': 10000, 'index': 35.0, 'route': 'A'},
+                path=hist_path, now=t0 + timedelta(minutes=10),
+            )
+            record_market_history(
+                '雷索纳斯', 'auto',
+                {'excess_pct': 25.0, 'live': 12500, 'base': 10000, 'index': 50.0, 'route': 'B'},
+                path=hist_path, now=t0,
+            )
+            self.assertEqual(s1, [10800])
+            self.assertEqual(s2, [10950])
+            self.assertEqual(load_market_history('雷索纳斯', 'auto', path=hist_path, now=t0), [25.0])
+
+            # 2) Records older than 14 days are pruned when writing or loading
+            old_ts = datetime(2026, 11, 10, 10, 0, 0)
+            record_market_history(
+                '雷索纳斯', 'smart_cycle',
+                {'excess_pct': 99.0, 'live': 19900, 'base': 10000, 'index': 100.0, 'route': 'OLD'},
+                path=hist_path, now=old_ts,
+            )
+            cur = load_market_history('雷索纳斯', 'smart_cycle', path=hist_path, now=t0)
+            self.assertEqual(cur, [10950])
+
+            # 3) Cold start (< 48 samples): shows the provisional target in profit per resource unit
+            mq_cold = {
+                'index': 28.0, 'excess_pct': 7.0, 'live': 10700, 'base': 10000, 'good': 12500,
+                'sort_by': 'smart_cycle', 'route': '3城环', 'cycle_detail': '甲→乙→甲',
+            }
+            attach_market_history_percentile(mq_cold, [4.0, 5.0, 6.0, 7.0, 8.0])
+            self.assertEqual(mq_cold['eval_mode'], 'cycle_efficiency')
+            self.assertEqual(mq_cold['history_count'], 5)
+            self.assertEqual(evaluate_market_gate(mq_cold, 'good'), (True, 10625))
+            self.assertEqual(evaluate_market_gate(mq_cold, 'great'), (False, 11000))
+            cold_summary = format_market_summary(build_market_status_record(mq_cold, 'pass', 'good'))
+            self.assertTrue(any('5/%d 个时段' % MARKET_HISTORY_MIN_SAMPLES in l for l in cold_summary['detail_lines']))
+            self.assertIn('每点折算疲劳预计赚 10,700，要求 10,625', cold_summary['overview_line'])
+            self.assertIn('较好行情 28.0', cold_summary['overview_line'])
+            self.assertIn('行情打分：28.0（较好行情 ｜ 当前门槛：较好行情 ≥ 25）', cold_summary['detail_lines'])
+
+            # 4) Mature history (>= 48 samples): uses the observed P50 / P70 / P85 efficiencies
+            samples = list(range(10001, 10001 + MARKET_HISTORY_MIN_SAMPLES))
+            mq_p90 = dict(mq_cold, live=10045, excess_pct=-1.0, index=-2.0)
+            attach_market_history_percentile(mq_p90, samples)
+            self.assertEqual(mq_p90['eval_mode'], 'cycle_efficiency')
+            self.assertGreater(mq_p90['percentile'], 85.0)
+            self.assertEqual(evaluate_market_gate(mq_p90, 'great'), (True, 10041))
+
+            mq_p60 = dict(mq_cold, live=10029)
+            attach_market_history_percentile(mq_p60, samples)
+            self.assertEqual(evaluate_market_gate(mq_p60, 'normal'), (True, 10024))
+            self.assertEqual(evaluate_market_gate(mq_p60, 'good'), (False, 10034))
+
+            # No profitable route must still wait after a history of zero earnings.
+            mq_empty = dict(mq_cold, live=0)
+            attach_market_history_percentile(mq_empty, [0] * MARKET_HISTORY_MIN_SAMPLES)
+            self.assertEqual(evaluate_market_gate(mq_empty, 'normal'), (False, 1))
+            empty_summary = format_market_summary(build_market_status_record(mq_empty, 'wait', 'normal'))
+            self.assertIn('偏低行情', empty_summary['overview_line'])
+
+            pct_rec = build_market_status_record(mq_p90, 'pass', 'great')
+            pct_summary = format_market_summary(pct_rec)
+            self.assertIn('预计赚 10,045，要求 10,041', pct_summary['overview_line'])
+            self.assertIn('大行情', pct_summary['overview_line'])
+            self.assertTrue(any('行情打分：' in l and '大行情 ｜ 当前门槛：大行情 ≥ P85' in l for l in pct_summary['detail_lines']))
+            self.assertTrue(any('近14天' in l for l in pct_summary['detail_lines']))

@@ -4,27 +4,30 @@ import copy
 from datetime import datetime, timedelta
 import json
 import os
+import re
 
 import numpy as np
 from requests import RequestException
 
 from module.exception import GameStuckError, TaskFailed
 from module.logger import logger
-from module.ocr.ocr import Ocr
+from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
 from module.resonance.columba import fetch_prices, load_columba_data, normalize_player_config
 from module.resonance.fatigue import (
-    REST_AREA_MAX_DRINKS, REST_AREA_MIN_FATIGUE, compute_fatigue_recovery_minutes,
-    is_rest_area_done_today, mark_rest_area_done, nearest_rest_area_city, normalize_fatigue_item_mode, server_day_key,
+    REST_AREA_MAX_DRINKS, REST_AREA_MIN_FATIGUE, bento_min_fatigue, bento_slot_key,
+    compute_fatigue_recovery_minutes, is_bento_done_for_slot, is_rest_area_done_today,
+    mark_bento_done, mark_rest_area_done, nearest_rest_area_city, normalize_fatigue_item_mode, server_day_key,
 )
 from module.resonance.invest import ResonanceInvest
 from module.resonance.island_invest import CAPE_CITY
 from module.resonance.map_nav import MAP_COORDS_05X, WILDERNESS_CITY, canonical_city_name, route_passes_wilderness
 from module.resonance.market import (
-    MARKET_FILTER_THRESHOLDS, MARKET_OVERFLOW_FATIGUE, build_market_status_record, clear_fatigue_snapshot,
-    evaluate_market_quality, record_live_fatigue, save_market_status, update_market_planned_leg,
+    MARKET_FILTER_THRESHOLDS, MARKET_OVERFLOW_FATIGUE, attach_market_history_percentile, build_market_status_record,
+    clear_fatigue_snapshot, evaluate_market_gate, evaluate_market_quality, record_live_fatigue, record_market_history,
+    save_market_status, update_market_planned_leg,
 )
-from module.resonance.page import page_main, page_resonance_trade_buy
+from module.resonance.page import page_main, page_resonance_fatigue, page_resonance_trade_buy
 from module.resonance.passenger import ResonancePassenger
 from module.resonance.passenger_state import passenger_state
 from module.resonance.profile import load_profile
@@ -42,6 +45,31 @@ TRADE_STATE_PATH = os.path.join('config', 'state', 'resonance_trade_state.json')
 PROFIT_OCR = Ocr((1050, 534, 1255, 566), lang='cnocr', threshold=128, alphabet='0123456789,+-', name='Sell profit')
 ISLAND_FRIEND_CLEAN = 'ResonanceIsland.ResonanceIsland.FriendClean'
 CAPE_PASSENGER_MIN_PROFIT_RATIO = 0.95
+
+
+def should_sell_warehouse_at(city, setting, prison_transport_sell='none'):
+    """Return True if arrived at a city configured for automatic private-warehouse selling."""
+    canon_city = canonical_city_name(city)
+    text = str(setting or '').strip()
+    if not canon_city or not text:
+        return False
+    tokens = [tok.strip() for tok in re.split(r'[,，、;；\s]+', text) if tok.strip()]
+    if any(tok.lower() in ('all', '全部') for tok in tokens):
+        return True
+    targets = set()
+    for tok in tokens:
+        if tok.lower() in ('prison', '监狱', '監獄'):
+            if prison_transport_sell == 'cape':
+                targets.add('海角城')
+            elif prison_transport_sell == 'lanxin':
+                targets.add('岚心城')
+            else:
+                targets.update(('海角城', '岚心城'))
+        else:
+            canon_tok = canonical_city_name(tok)
+            if canon_tok:
+                targets.add(canon_tok)
+    return canon_city in targets
 
 
 def load_trade_state(path=TRADE_STATE_PATH):
@@ -401,6 +429,23 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
             logger.info('跑商卖出利润: %+d (%s -> %s%s)', profit, from_city or '未知', current_city, tag)
         return True
 
+    def _sell_private_warehouse_at(self, current_city, raise_pct=0, max_batches=3):
+        """Withdraw private warehouse goods into empty cargo and sell them at `current_city`."""
+        setting = getattr(self.config, 'ResonanceTrade_SellWarehouseCities', '')
+        cross_get = getattr(self.config, 'cross_get', None)
+        prison_sell = cross_get('ResonancePrison.TransportSell', 'none') if callable(cross_get) else 'none'
+        if not should_sell_warehouse_at(current_city, setting, prison_transport_sell=prison_sell):
+            return False
+        any_sold = False
+        for _ in range(max_batches):
+            if self.withdraw_private_warehouse(city_name=current_city) <= 0:
+                break
+            if not self._sell_and_record_profit(current_city, {}, raise_target=int(raise_pct)):
+                logger.warning('私人仓库取出的货物在 %s 无法卖出，停止继续取货', current_city)
+                break
+            any_sold = True
+        return any_sold
+
     @staticmethod
     def _estimate_leg_fatigue(leg, bargain_pct, raise_pct, is_reposition, is_return=False, return_bargain=False,
                               drive_fatigue=None):
@@ -423,7 +468,14 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         """Return True if remaining fatigue suffices or can be recovered via items/bento."""
         if max_fatigue - cur_fatigue >= needed_fatigue:
             return True
-        return (use_bento or item_mode != 'none') and self.recover_fatigue(cur_fatigue, max_fatigue, needed_fatigue, item_mode=item_mode, use_bento=use_bento)
+        if not (use_bento or item_mode != 'none'):
+            return False
+        recovered = self.recover_fatigue(
+            cur_fatigue, max_fatigue, needed_fatigue, item_mode=item_mode, use_bento=use_bento,
+        )
+        if use_bento:
+            mark_bento_done()
+        return recovered
 
     def _ensure_fatigue_for_leg(self, cur_fatigue, max_fatigue, needed_fatigue, item_mode, use_bento):
         """Ensure sufficient fatigue to execute the next leg, recovering or delaying if short."""
@@ -527,6 +579,34 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
             mark_rest_area_done()
         return current_city, assist_done
 
+    def _maybe_use_bento(self, player_cfg, state, use_rest_area=True):
+        """Proactively consume free bento for the current 05/12/18 refresh slot."""
+        if is_bento_done_for_slot() or state.get('bought_city'):
+            return False
+        fatigue = self._read_current_fatigue(player_cfg)
+        if fatigue is None:
+            return False
+        cur_f, _max_f = fatigue
+        soda_pending = bool(use_rest_area) and not is_rest_area_done_today()
+        min_f = bento_min_fatigue(soda_pending=soda_pending)
+        slot = bento_slot_key()
+        if cur_f < min_f:
+            logger.info('当前疲劳 %d 低于免费便当阈值 %d（时段 %s），暂不吃便当', cur_f, min_f, slot)
+            return False
+        logger.info('当前疲劳 %d >= %d（时段 %s），前往便当柜领取免费便当', cur_f, min_f, slot)
+        self.ui_ensure(page_resonance_fatigue, skip_first_screenshot=False)
+        after = self.use_bento_cabinet()
+        self.ui_goto_main()
+        config_name = getattr(getattr(self, 'config', None), 'config_name', '') or 'default'
+        if after is not None and after[0] < cur_f:
+            clear_fatigue_snapshot(config_name)
+            record_live_fatigue(config_name, after[0])
+            logger.info('免费便当使用完成: 疲劳 %d -> %d/%d（时段 %s）', cur_f, after[0], after[1], slot)
+        else:
+            logger.info('便当柜当前无可用免费便当（时段 %s），记录已检查', slot)
+        mark_bento_done()
+        return True
+
     def _restock_reserve_books(self):
         return normalize_reserve_books(getattr(self.config, 'ResonanceTrade_RestockReserveBooks', 0))
 
@@ -541,22 +621,46 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         )
         if mq is None:
             return True
-        threshold = MARKET_FILTER_THRESHOLDS.get(market_filter)
+        try:
+            samples = record_market_history(config_name, route_mode, mq)
+        except OSError as e:
+            logger.warning('记录行情历史失败: %s', e)
+            samples = []
+        attach_market_history_percentile(mq, samples)
+        passed, threshold = evaluate_market_gate(mq, market_filter)
         if threshold is None:
             save_market_status(config_name, build_market_status_record(mq, 'open', market_filter, fatigue=cur_fatigue))
             return True
-        if mq['index'] >= threshold:
+        is_pct = (mq.get('eval_mode') == 'percentile' and mq.get('percentile') is not None)
+        if passed:
             save_market_status(config_name, build_market_status_record(mq, 'pass', market_filter, fatigue=cur_fatigue))
-            logger.info('当前行情指数 %.1f >= 门槛 %.0f (实时=%d, 平价基准=%d, 常规上限=%d)，继续跑商', mq['index'], threshold, mq['live'], mq['base'], mq['good'])
+            if is_pct:
+                logger.info(
+                    '当前历史分位 %.1f%% >= 门槛 P%.0f (超额=%+.1f%%, 实时=%d, 平价基准=%d, 样本=%d)，继续跑商',
+                    mq['percentile'], threshold, mq.get('excess_pct') or 0.0,
+                    mq['live'], mq['base'], mq.get('history_count') or 0,
+                )
+            else:
+                logger.info('当前行情指数 %.1f >= 门槛 %.0f (实时=%d, 平价基准=%d, 常规上限=%d)，继续跑商', mq['index'], threshold, mq['live'], mq['base'], mq['good'])
             return True
         if overflow_protect and cur_fatigue <= MARKET_OVERFLOW_FATIGUE:
             save_market_status(config_name, build_market_status_record(mq, 'overflow', market_filter, fatigue=cur_fatigue))
-            logger.info('当前行情指数 %.1f < 门槛 %.0f，但当前疲劳 %d <= %d（防疲劳溢出），放行跑商', mq['index'], threshold, cur_fatigue, MARKET_OVERFLOW_FATIGUE)
+            if is_pct:
+                logger.info('当前历史分位 %.1f%% < 门槛 P%.0f，但当前疲劳 %d <= %d（防疲劳溢出），放行跑商', mq['percentile'], threshold, cur_fatigue, MARKET_OVERFLOW_FATIGUE)
+            else:
+                logger.info('当前行情指数 %.1f < 门槛 %.0f，但当前疲劳 %d <= %d（防疲劳溢出），放行跑商', mq['index'], threshold, cur_fatigue, MARKET_OVERFLOW_FATIGUE)
             return True
         delay_min = max(5, int(wait_min or 30))
         next_check = (datetime.now() + timedelta(minutes=delay_min)).strftime('%Y-%m-%d %H:%M:%S')
         save_market_status(config_name, build_market_status_record(mq, 'wait', market_filter, fatigue=cur_fatigue, next_check=next_check))
-        logger.info('当前行情指数 %.1f < 门槛 %.0f (实时=%d, 平价基准=%d, 常规上限=%d)，暂不跑商，%d 分钟后复查', mq['index'], threshold, mq['live'], mq['base'], mq['good'], delay_min)
+        if is_pct:
+            logger.info(
+                '当前历史分位 %.1f%% < 门槛 P%.0f (超额=%+.1f%%, 实时=%d, 平价基准=%d, 样本=%d)，暂不跑商，%d 分钟后复查',
+                mq['percentile'], threshold, mq.get('excess_pct') or 0.0,
+                mq['live'], mq['base'], mq.get('history_count') or 0, delay_min,
+            )
+        else:
+            logger.info('当前行情指数 %.1f < 门槛 %.0f (实时=%d, 平价基准=%d, 常规上限=%d)，暂不跑商，%d 分钟后复查', mq['index'], threshold, mq['live'], mq['base'], mq['good'], delay_min)
         self.ui_goto_main()
         self.config.task_delay(minute=delay_min)
         return False
@@ -728,8 +832,12 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
                 self._last_negotiate_fatigue = None
             clear_trade_state()
             state.clear()
+            if self._sell_private_warehouse_at(current_city, raise_pct=raise_pct):
+                sold = True
             if use_rest_area:
                 current_city, assist_done = self._maybe_drink_rest_area(current_city, player_cfg, state, use_ramming, assist_done, data)
+            if use_bento:
+                self._maybe_use_bento(player_cfg, state, use_rest_area=use_rest_area)
         if not state and (sold or getattr(self, '_yield_check_ready', False)):
             from module.webui.emulator_queue import should_yield_emulator
             if should_yield_emulator(config_name):
@@ -1033,6 +1141,8 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         pending_via_elsewhere = bool(state.get('via_wilderness')) and state.get('target_city') != current_city
         if use_rest_area and not pending_via_elsewhere:
             current_city, assist_done = self._maybe_drink_rest_area(current_city, player_cfg, state, use_ramming, assist_done, data)
+        if use_bento and not pending_via_elsewhere:
+            self._maybe_use_bento(player_cfg, state, use_rest_area=use_rest_area)
 
         self._yield_check_ready = False
         for _ in range(30):

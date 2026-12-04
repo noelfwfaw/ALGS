@@ -82,9 +82,17 @@
       "name": "Support character",
       "help": "Claim the friendship coins of support characters"
     },
+    "HazeworldArmor": {
+      "name": "Weekly: Armor advancement",
+      "help": "Sweep cleared bosses in 「装甲进阶」 (Niai, Sobek, Leviathan), sharing a 5-run weekly reward cap.\nHigher priority than Core material and Snowstorm: if stamina runs short before finishing the weekly runs, retries after stamina regenerates and defers Core & Snowstorm behind it; schedules to next Monday 05:00 once done."
+    },
     "HazeworldCore": {
       "name": "Core material",
       "help": "Sweep core material stages in the resource dungeon, spends stamina"
+    },
+    "HazeworldSnowstorm": {
+      "name": "Event: 风雪薄明",
+      "help": "Enter limited event 「风雪薄明」, sweep the selected cleared difficulty in 「废墟上的方阵」, then claim daily and achievement rewards in 「预案笔记」.\nPriority order with stamina-spending tasks: Armor advancement > Core material > Snowstorm.\nSweep-only: clear the target difficulty manually beforehand."
     },
     "HazeworldShop": {
       "name": "Elite shop",
@@ -200,7 +208,7 @@
     },
     "BrowndustManager": {
       "name": "Brown Dust: Management",
-      "help": "Claim the accumulated 经营管理 rewards (一键获得)"
+      "help": "Enter the 「每日結算」 page and press 「一鍵進行」 to claim the daily settlement and accumulated rewards; stop when the button turns grey"
     },
     "BrowndustMail": {
       "name": "Brown Dust: Mail",
@@ -729,6 +737,69 @@
       "help": "Open \"支援角色\" in the player profile and claim every support character, 50000 per day at most"
     }
   },
+  "HazeworldArmor": {
+    "_info": {
+      "name": "Armor advancement settings",
+      "help": "Weekly shared limit of 5 reward claims across all 3 bosses. Executes in order Niai -> Sobek -> Leviathan (sweep-only). If stamina runs short, reschedules itself and defers HazeworldCore & HazeworldSnowstorm."
+    },
+    "NiaiCount": {
+      "name": "Niai weekly runs",
+      "help": "Planned weekly sweeps for this boss (0-5; total across all bosses capped at 5 per week)",
+      "0": "0",
+      "1": "1",
+      "2": "2",
+      "3": "3",
+      "4": "4",
+      "5": "5"
+    },
+    "NiaiDifficulty": {
+      "name": "Niai difficulty",
+      "help": "Cleared stage difficulty to sweep for this boss (sweep-only)",
+      "Easy": "1-1 Easy",
+      "Normal": "1-2 Normal",
+      "Hard": "1-3 Hard",
+      "Nightmare": "1-4 Nightmare",
+      "Hell": "1-5 Hell"
+    },
+    "SobekCount": {
+      "name": "Sobek weekly runs",
+      "help": "Planned weekly sweeps for this boss (0-5; total across all bosses capped at 5 per week)",
+      "0": "0",
+      "1": "1",
+      "2": "2",
+      "3": "3",
+      "4": "4",
+      "5": "5"
+    },
+    "SobekDifficulty": {
+      "name": "Sobek difficulty",
+      "help": "Cleared stage difficulty to sweep for this boss (sweep-only)",
+      "Easy": "1-1 Easy",
+      "Normal": "1-2 Normal",
+      "Hard": "1-3 Hard",
+      "Nightmare": "1-4 Nightmare",
+      "Hell": "1-5 Hell"
+    },
+    "LeviathanCount": {
+      "name": "Leviathan weekly runs",
+      "help": "Planned weekly sweeps for this boss (0-5; total across all bosses capped at 5 per week)",
+      "0": "0",
+      "1": "1",
+      "2": "2",
+      "3": "3",
+      "4": "4",
+      "5": "5"
+    },
+    "LeviathanDifficulty": {
+      "name": "Leviathan difficulty",
+      "help": "Cleared stage difficulty to sweep for this boss (sweep-only)",
+      "Easy": "1-1 Easy",
+      "Normal": "1-2 Normal",
+      "Hard": "1-3 Hard",
+      "Nightmare": "1-4 Nightmare",
+      "Hell": "1-5 Hell"
+    }
+  },
   "HazeworldCore": {
     "_info": {
       "name": "Core material settings",
@@ -807,6 +878,25 @@
     "SweepCount": {
       "name": "Sweep count",
       "help": "0 presses \"MAX\" and spends every bit of stamina, a positive number sweeps exactly that many runs. A count the stamina cannot pay for is reduced to what it pays for, and a run without a single run worth of stamina is skipped.\nThe stage is whatever the game has selected, pick it in game first, the script does not change it"
+    }
+  },
+  "HazeworldSnowstorm": {
+    "_info": {
+      "name": "Snowstorm event settings",
+      "help": "Shares the 12-hour schedule and Command Room stamina pull with HazeworldCore; HazeworldCore has higher priority when both are enabled."
+    },
+    "Difficulty": {
+      "name": "Sweep difficulty",
+      "help": "Cleared difficulty to sweep in 「废墟上的方阵」 (sweep-only, does not clear locked stages)",
+      "Easy": "Easy (LV50)",
+      "Normal": "Normal (LV55)",
+      "Hard": "Hard (LV65)",
+      "Nightmare": "Nightmare (LV70)",
+      "Hell": "Hell (LV90)"
+    },
+    "SweepCount": {
+      "name": "Sweep count",
+      "help": "0 presses \"MAX\" to spend all stamina; positive integer caps runs to that count (still claims 「预案笔记」 if stamina < 1 run)"
     }
   },
   "HazeworldShop": {
@@ -1998,6 +2088,10 @@
       "name": "Operations settings",
       "help": "Play battles using the game's remaining reward attempts and enable auto combat in battle. Counts include attempts already used in the period."
     },
+    "ArrestPrisoners": {
+      "name": "Arrest prisoners after battles",
+      "help": "If Arrest is available after a victory, select the maximum and confirm as on the island. Otherwise continue normally."
+    },
     "SiegeRuns": {
       "name": "Operation Siege daily attempts",
       "help": "Play battles using the game's remaining reward attempts and enable auto combat in battle. Counts include attempts already used in the period.",
@@ -2108,9 +2202,31 @@
       "name": "Beach volleyball",
       "help": "Lock in the first two characters and play until daily match rewards are exhausted."
     },
+    "VolleyballMatchesPerDay": {
+      "name": "Volleyball matches per day",
+      "help": "Auto allows 3 matches plus the daily purchase limit if buying is enabled. Choose 1–8 to set your own limit and use stock when reward attempts run out. Matches already started by the task count toward the limit.",
+      "auto": "Auto",
+      "1": "1",
+      "2": "2",
+      "3": "3",
+      "4": "4",
+      "5": "5",
+      "6": "6",
+      "7": "7",
+      "8": "8"
+    },
     "BuyVolleyballBall": {
       "name": "Buy Beach Volleyball Ball",
-      "help": "Exchange for one beach volleyball before the match. After confirming the exchange, use it with the + beside the reward attempts."
+      "help": "Buy balls up to the daily limit. Use balls in stock when reward attempts run out."
+    },
+    "VolleyballBallsPerDay": {
+      "name": "Volleyballs to buy per day",
+      "help": "Choose 1 to 5. Balls already exchanged today count toward the limit.",
+      "1": "1",
+      "2": "2",
+      "3": "3",
+      "4": "4",
+      "5": "5"
     },
     "CollectOwnGarbage": {
       "name": "Collect own island garbage",
@@ -2211,6 +2327,10 @@
       "lanxin": "Lanxin City (岚心城)",
       "auto": "Auto (more free city space)"
     },
+    "TransportOverflowSell": {
+      "name": "Auto-transfer excess finished goods when near full",
+      "help": "Active outside Lv60 Graduate mode: when finished warehouse reaches 85% full (<=120 free) or workshop collection overflows and a fleet is idle, dispatches excess finished goods to a sell city (prefers TransportSell target or Cape/Lanxin, falling back to any unlocked city with space); preserves weekly-order reserved stock via fixed-amount dialog."
+    },
     "Admit": {
       "name": "Admit prisoners while docked at Base",
       "help": "While docked at 云岫桥基地, admits up to 6 prioritized prisoners per batch toward the level target and residents with <=1 day left."
@@ -2224,6 +2344,10 @@
     "_info": {
       "name": "Book Maze Settings",
       "help": "Configure clarity (stamina) item usage when battling in Book Maze; pauses and saves progress if disabled or out of items."
+    },
+    "ArrestPrisoners": {
+      "name": "Arrest prisoners after battles",
+      "help": "If Arrest is available after a victory, select the maximum and confirm as on the island. Otherwise continue normally."
     },
     "UseClarityItem": {
       "name": "Use Clarity Recovery Items",
@@ -2386,11 +2510,11 @@
     },
     "MarketFilter": {
       "name": "Market threshold",
-      "help": "Market index: 0 is normal prices at 100%, 100 is the normal bound at 80% buy and 120% sell. Below the threshold, wait and recheck if fatigue allows.",
+      "help": "Smart cycles compare full-loop profit against travel, negotiation and book costs. After 48 half-hour observations, targets use the last 14 days of cycle earnings. Other routes use market index thresholds of 15, 25 and 40.",
       "all": "all",
-      "normal": "normal",
-      "good": "good",
-      "great": "great"
+      "normal": "Normal or better",
+      "good": "Good",
+      "great": "Great"
     },
     "MarketOverflowProtect": {
       "name": "Prevent wasted fatigue recovery",
@@ -2463,6 +2587,10 @@
     "InvestIslandAtCape": {
       "name": "Invest in Island at Cape City on the way",
       "help": "When on, arriving at Cape City (海角城) during trading visits Island Diary to make one island investment if attempts remain, picking cards by Share (max 35%) > Ticket Price (max 2000) > Tax Rate (max 0%)."
+    },
+    "SellWarehouseCities": {
+      "name": "Auto-sell private warehouse at cities",
+      "help": "Leave blank to disable (keeps private warehouse stock untouched). Enter \"全部\" or \"all\" for every city, \"监狱\" or \"prison\" to match Prison TransportSell (Cape City & Lanxin City by default), or city names separated by commas/newlines (e.g. 海角城, 岚心城). Withdraws and sells after unloading arrived cargo."
     }
   },
   "Storage": {

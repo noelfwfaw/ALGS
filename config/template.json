@@ -179,6 +179,27 @@
       "Storage": {}
     }
   },
+  "HazeworldArmor": {
+    "Scheduler": {
+      "Enable": false,
+      "NextRun": "2020-01-01 00:00:00",
+      "Command": "HazeworldArmor",
+      "SuccessInterval": 0,
+      "FailureInterval": 120,
+      "ServerUpdate": "05:00"
+    },
+    "HazeworldArmor": {
+      "NiaiCount": 2,
+      "NiaiDifficulty": "Hell",
+      "SobekCount": 3,
+      "SobekDifficulty": "Hell",
+      "LeviathanCount": 0,
+      "LeviathanDifficulty": "Hell"
+    },
+    "Storage": {
+      "Storage": {}
+    }
+  },
   "HazeworldCore": {
     "Scheduler": {
       "Enable": false,
@@ -196,6 +217,23 @@
       "Friday": "Burst",
       "Saturday": "None",
       "Sunday": "None",
+      "SweepCount": 0
+    },
+    "Storage": {
+      "Storage": {}
+    }
+  },
+  "HazeworldSnowstorm": {
+    "Scheduler": {
+      "Enable": false,
+      "NextRun": "2020-01-01 00:00:00",
+      "Command": "HazeworldSnowstorm",
+      "SuccessInterval": 0,
+      "FailureInterval": 120,
+      "ServerUpdate": "05:00"
+    },
+    "HazeworldSnowstorm": {
+      "Difficulty": "Hell",
       "SweepCount": 0
     },
     "Storage": {
@@ -1289,6 +1327,7 @@
       "ServerUpdate": "05:00"
     },
     "ResonanceOperations": {
+      "ArrestPrisoners": false,
       "SiegeRuns": 0,
       "SiegeStage": "Order",
       "SupplyRuns": 0,
@@ -1333,7 +1372,9 @@
       "PromotionType": "promotion",
       "PromotionMethod": "flyer",
       "PlayVolleyball": true,
+      "VolleyballMatchesPerDay": "auto",
       "BuyVolleyballBall": false,
+      "VolleyballBallsPerDay": 1,
       "CollectOwnGarbage": true,
       "CollectIncome": true,
       "FriendFight": true,
@@ -1368,6 +1409,7 @@
       "RawDeposit": "none",
       "TransportPrisoners": true,
       "TransportSell": "none",
+      "TransportOverflowSell": false,
       "Admit": false,
       "Graduate": false
     },
@@ -1385,6 +1427,7 @@
       "ServerUpdate": "05:00, 18:00"
     },
     "ResonanceBookMaze": {
+      "ArrestPrisoners": false,
       "UseClarityItem": "none"
     },
     "Storage": {
@@ -1488,7 +1531,8 @@
       "ExcludedCities": "武林源",
       "RefreshProfile": false,
       "RecycleAtWilderness": false,
-      "InvestIslandAtCape": false
+      "InvestIslandAtCape": false,
+      "SellWarehouseCities": ""
     },
     "Storage": {
       "Storage": {}

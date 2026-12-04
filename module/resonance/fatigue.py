@@ -5,12 +5,13 @@ import json
 import math
 import os
 
+import cv2
 import numpy as np
 
 from module.base.timer import Timer
 from module.exception import GameStuckError
 from module.logger import logger
-from module.ocr.ocr import Ocr
+from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
 from module.resonance.map_nav import _make_point_button
 from module.resonance.page import (
@@ -24,6 +25,8 @@ OFFSET = (5, 5)
 FATIGUE_RECOVERY_MIN_PER_POINT = 6
 REST_AREA_MIN_FATIGUE = 300
 REST_AREA_MAX_DRINKS = 6
+BENTO_MIN_FATIGUE = 180
+BENTO_LATE_MIN_FATIGUE = 60
 REST_AREA_CITIES = ('七号自由港', '澄明数据中心', '修格里城', '岚心城', '海角城', '贡露城')
 DAILY_STATE_PATH = os.path.join('config', 'state', 'resonance_daily_state.json')
 BENTO_FATIGUE_AREA = (1185, 23, 1254, 44)
@@ -59,6 +62,10 @@ FATIGUE_CONFIRM_QTY_OCR = Ocr(
     (575, 452, 705, 482), lang='cnocr', threshold=128, alphabet='0123456789/',
     name='Fatigue confirm qty',
 )
+FATIGUE_CONFIRM_QTY_2X_OCR = Ocr(
+    [], lang='cnocr', threshold=128, alphabet='0123456789/',
+    name='Fatigue confirm qty 2x',
+)
 
 
 def normalize_fatigue_item_mode(value):
@@ -71,6 +78,44 @@ def normalize_fatigue_item_mode(value):
     if text in FATIGUE_ITEM_TIERS:
         return text
     return 'none'
+
+
+def parse_fatigue_qty_text(text, known_max=None):
+    """Parse `<cur>/<max>` from confirm dialog, recovering `/` -> `1` misreads when `known_max` is known."""
+    frac = parse_fraction_text(text)
+    if frac is not None:
+        return frac
+    if not known_max or int(known_max) <= 0:
+        return None
+    max_qty = int(known_max)
+    digits = ''.join(ch for ch in str(text or '') if ch.isdigit())
+    max_str = str(max_qty)
+    if digits.endswith(max_str):
+        prefix = digits[:-len(max_str)]
+        if len(prefix) >= 2 and prefix.endswith('1'):
+            cur = int(prefix[:-1])
+            if 1 <= cur <= max_qty:
+                return cur, max_qty
+    return None
+
+
+def read_fatigue_confirm_qty(image, known_max=None, ocr=None):
+    """Read `(cur, max)` from the '请选择补充次数' modal with 2x upscale fallback."""
+    primary = ocr or FATIGUE_CONFIRM_QTY_OCR
+    raw = primary.ocr(image)
+    frac = parse_fraction_text(raw)
+    if frac is not None:
+        return frac
+    raw2 = ''
+    if (image is not None and len(getattr(image, 'shape', ())) >= 2
+            and image.shape[0] >= 482 and image.shape[1] >= 705):
+        up = cv2.resize(image[452:482, 575:705], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        res2 = FATIGUE_CONFIRM_QTY_2X_OCR.ocr([up], direct_ocr=True)
+        raw2 = res2[0] if isinstance(res2, list) and res2 else str(res2 or '')
+        frac = parse_fraction_text(raw2)
+        if frac is not None:
+            return frac
+    return parse_fatigue_qty_text(raw2 or raw, known_max=known_max)
 
 
 def server_day_key(now=None):
@@ -106,6 +151,62 @@ def mark_rest_area_done(path=DAILY_STATE_PATH, now=None):
         except (OSError, ValueError):
             pass
     data['rest_area_date'] = server_day_key(now)
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(data, f, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def bento_slot_key(now=None):
+    """Return '<YYYY-MM-DD>:<05|12|18>' key for the 05:00/12:00/18:00 free bento refresh slots."""
+    current = now or datetime.now()
+    hour = current.hour
+    if 5 <= hour < 12:
+        slot = '05'
+    elif 12 <= hour < 18:
+        slot = '12'
+    else:
+        slot = '18'
+    return '%s:%s' % (server_day_key(current), slot)
+
+
+def bento_min_fatigue(now=None, soda_pending=False):
+    """Return minimum used fatigue required before proactively visiting the bento cabinet."""
+    current = now or datetime.now()
+    if current.hour >= 18 or current.hour < 5:
+        return BENTO_LATE_MIN_FATIGUE
+    if soda_pending:
+        return REST_AREA_MIN_FATIGUE + BENTO_MIN_FATIGUE
+    return BENTO_MIN_FATIGUE
+
+
+def is_bento_done_for_slot(path=DAILY_STATE_PATH, now=None):
+    """Return True if the current refresh slot's free bento check has already been recorded."""
+    if not os.path.exists(path):
+        return False
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        return isinstance(data, dict) and data.get('bento_slot') == bento_slot_key(now)
+    except (OSError, ValueError):
+        return False
+
+
+def mark_bento_done(path=DAILY_STATE_PATH, now=None):
+    """Record the current refresh slot's free bento check while preserving other daily keys."""
+    folder = os.path.dirname(path)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    data = {}
+    if os.path.exists(path):
+        try:
+            with open(path, 'r', encoding='utf-8') as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                data = loaded
+        except (OSError, ValueError):
+            pass
+    data['bento_slot'] = bento_slot_key(now)
     tmp = path + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(data, f, ensure_ascii=False)
@@ -322,7 +423,7 @@ class ResonanceFatigue(ResonanceProfile):
         self.ui_goto_main()
         return drinks, exhausted, latest
 
-    def _adjust_and_confirm_fatigue_item(self, count):
+    def _adjust_and_confirm_fatigue_item(self, count, known_max=None):
         """Set quantity in the open '请选择补充次数' dialog and confirm."""
         self.interval_clear((
             assets.FATIGUE_CONFIRM_MAX, assets.FATIGUE_CONFIRM_PLUS,
@@ -330,7 +431,7 @@ class ResonanceFatigue(ResonanceProfile):
         ))
         for _ in self.loop(timeout=15):
             if self.appear(assets.FATIGUE_CONFIRM_MODAL, offset=OFFSET) and self.appear(assets.FATIGUE_CONFIRM_OK, offset=OFFSET):
-                frac = parse_fraction_text(FATIGUE_CONFIRM_QTY_OCR.ocr(self.device.image))
+                frac = read_fatigue_confirm_qty(self.device.image, known_max=known_max)
                 if frac is None:
                     continue
                 cur, max_qty = frac
@@ -351,12 +452,12 @@ class ResonanceFatigue(ResonanceProfile):
                     self.appear_then_click(assets.FATIGUE_CONFIRM_MINUS, offset=OFFSET, interval=0.8)
         raise GameStuckError('Resonance fatigue quantity adjustment timed out')
 
-    def _use_fatigue_item(self, item_btn, count):
+    def _use_fatigue_item(self, item_btn, count, known_max=None):
         """Click `item_btn` on page_resonance_fatigue and confirm usage."""
         self.interval_clear(item_btn)
         for _ in self.loop(timeout=12):
             if self.appear(assets.FATIGUE_CONFIRM_MODAL, offset=OFFSET):
-                return self._adjust_and_confirm_fatigue_item(count)
+                return self._adjust_and_confirm_fatigue_item(count, known_max=known_max)
             if self.ui_page_appear(page_resonance_fatigue, offset=OFFSET):
                 self.appear_then_click(item_btn, offset=OFFSET, interval=2)
                 continue
@@ -392,7 +493,8 @@ class ResonanceFatigue(ResonanceProfile):
                     return False
                 key, count = plan
                 recover_val = next(r for k, r, _ in FATIGUE_ITEMS if k == key)
-                used = self._use_fatigue_item(FATIGUE_ITEM_BTN[key], count)
+                owned = next((item.get('owned', 0) for item in items if item.get('key') == key), 0)
+                used = self._use_fatigue_item(FATIGUE_ITEM_BTN[key], count, known_max=owned or None)
                 if used <= 0:
                     return False
                 cur_fatigue = max(0, cur_fatigue - used * recover_val)

@@ -32,6 +32,7 @@ from module.crosscore.base import (  # noqa: E402
     ORDER_BUILD_CORE,
     ORDER_GRID,
     CrosscoreBase,
+    parse_craft_stock,
 )
 from module.crosscore.utils import find_all, template_of  # noqa: E402
 
@@ -43,6 +44,7 @@ REAL_ORDER_LIBRARY_SHOT = './screenshots/crosscore/MuMu-20261128-190049-117.png'
 REAL_MATERIAL_LIST_SHOT = './screenshots/crosscore/MuMu-20261128-194236-238.png'
 REAL_FUSED_180_SHOT = './screenshots/crosscore/MuMu-20261128-223228-336.png'
 REAL_INVENTORY_SHOT = './screenshots/crosscore/MuMu-20261128-231129-183.png'
+REAL_STOCK_2064_SHOT = './screenshots/crosscore/craft_stock_2064_2163_20261203.png'
 
 
 def _make_base():
@@ -748,6 +750,69 @@ class TestCrosscoreRealInsufficientShot(unittest.TestCase):
                          'the greyed 确定 button must not be pressed')
         self.assertTrue(_pressed_in(base, CRAFT_BACK),
                         'the short dialog must be left safely')
+
+
+class TestCrosscoreFourDigitAndKStock(unittest.TestCase):
+    def test_parse_craft_stock_variants(self):
+        self.assertEqual(parse_craft_stock('2064'), 2064)
+        self.assertEqual(parse_craft_stock('2I63/40'), 2163)
+        self.assertEqual(parse_craft_stock('344/'), 344)
+        self.assertEqual(parse_craft_stock('43.6K'), 43600)
+        self.assertEqual(parse_craft_stock('43:6K'), 43600)
+        self.assertEqual(parse_craft_stock('76K'), 76000)
+        self.assertEqual(parse_craft_stock(''), 0)
+
+    def test_reads_four_digit_and_k_stocks_on_2064_screenshot(self):
+        if not os.path.exists(REAL_STOCK_2064_SHOT):
+            self.skipTest(f'{REAL_STOCK_2064_SHOT} not archived')
+
+        real_img = load_image(REAL_STOCK_2064_SHOT)
+        base = _make_base()
+        base.device.image = real_img
+
+        self.assertEqual(
+            base.read_craft_stock(OCR_PIEZO_HELD, 'PIEZO', baseline=None), 2064)
+        self.assertEqual(
+            base.read_craft_stock(OCR_FUSED_HELD, 'FUSED', baseline=None), 2163)
+
+        # Direct regression: paste PIEZO's 2064/40 cell into the FUSED slot (+108 px).
+        syn_2064 = real_img.copy()
+        syn_2064[636:668, 630:725] = real_img[636:668, 522:617]
+        base.device.image = syn_2064
+        self.assertEqual(
+            base.read_craft_stock(OCR_FUSED_HELD, 'FUSED', baseline=None), 2064)
+
+        # Sufficient K-abbreviated stock (43.6K) pasted into FUSED must parse >= 10000.
+        syn_k = real_img.copy()
+        syn_k[636:668, 630:725] = real_img[636:668, 418:513]
+        base.device.image = syn_k
+        self.assertGreaterEqual(
+            base.read_craft_stock(OCR_FUSED_HELD, 'FUSED', baseline=None), 10000)
+
+    def test_craft_missing_skips_raw_materials_when_2064_held(self):
+        if not os.path.exists(REAL_STOCK_2064_SHOT):
+            self.skipTest(f'{REAL_STOCK_2064_SHOT} not archived')
+
+        real_img = load_image(REAL_STOCK_2064_SHOT)
+        syn_2064 = real_img.copy()
+        syn_2064[636:668, 630:725] = real_img[636:668, 522:617]
+
+        base = _make_base()
+        base.pending_need = 10
+        base.device.image = syn_2064
+        blackboxes = iter([0, 10])
+        base.read_number = MagicMock(
+            side_effect=lambda area, letter, threshold, name: (
+                next(blackboxes) if name == 'BLACKBOX' else 0
+            )
+        )
+        crafted = []
+        base.craft_item = MagicMock(
+            side_effect=lambda entry, count, **kwargs: crafted.append((entry, count)) or True)
+        base.craft_back = MagicMock(return_value=True)
+
+        self.assertEqual(base.craft_missing(), 'ok')
+        self.assertEqual(crafted, [(CRAFT_BLACKBOX, 10)])
 
 
 if __name__ == '__main__':

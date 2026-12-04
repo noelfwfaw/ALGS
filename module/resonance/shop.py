@@ -5,7 +5,7 @@ import cv2
 
 from module.exception import GameStuckError, TaskFailed
 from module.logger import logger
-from module.ocr.ocr import Ocr
+from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
 from module.resonance.page import page_resonance_shop
 from module.resonance.resonance_ui import ResonanceUI

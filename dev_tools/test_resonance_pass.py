@@ -249,3 +249,24 @@ class TestResonancePass(unittest.TestCase):
         single.open_book.assert_not_called()
         single.claim_book.assert_called_once_with()
         single.config.task_delay.assert_called_once_with(server_update=True)
+
+    def test_shifted_second_book_detection_from_20261204_screenshot(self):
+        from module.resonance.battle_pass import ResonancePass
+
+        task = ResonancePass.__new__(ResonancePass)
+        task.device = Mock(image=load_image('screenshots/resonance/pass_first_selected_20261204.png'))
+        self.assertEqual([task.book_available(0), task.book_available(1)], [True, True])
+        self.assertEqual(task.selected_book(), 0)
+
+    def test_shifted_second_book_selection_synthetic(self):
+        from module.resonance.battle_pass import ResonancePass
+
+        task = ResonancePass.__new__(ResonancePass)
+        img = np.full((720, 1280, 3), (248, 193, 207), dtype=np.uint8)
+        img[120:190, 22:198] = (70, 90, 120)
+        img[196:266, 24:198] = (70, 90, 120)
+        img[196:264, 24:27] = (255, 255, 255)
+        img[196:199, 24:180] = (255, 255, 255)
+        task.device = Mock(image=img)
+        self.assertEqual([task.book_available(0), task.book_available(1)], [True, True])
+        self.assertEqual(task.selected_book(), 1)

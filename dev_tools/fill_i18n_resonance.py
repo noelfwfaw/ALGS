@@ -103,6 +103,10 @@ GROUPS = {
                 'lanxin': '转运至岚心城',
                 'auto': '自动选剩余仓容较大的城市',
             },
+            'TransportOverflowSell': {
+                'name': '成品仓快满时自动转运多余成品',
+                'help': '非毕业期生效：当成品仓占用达到 85% 或剩余空间不足 120 格，或车间收菜遇到爆仓弹窗且有空闲转运车队时，经转运中心将多余成品发往城市待售（优先按「毕业期自动转运成品」目标或海角城/岚心城，均满则自动选剩余仓容最大的已解锁城市）；有周单预留时通过定量弹窗跳过/扣留预留数量，不发走周单库存。',
+            },
             'Admit': {
                 'name': '云岫桥基地顺路办理囚犯入住',
                 'help': '仅当列车停靠云岫桥基地时触发：结合当前中心等级目标人数（按 6/16/26/36/46 级阶梯）与 1 天内即将到期人数，从现有名单按特质优先级办理小批入住（单批最多 6 人）。',
@@ -186,6 +190,10 @@ GROUPS = {
                 'lanxin': '轉運至嵐心城',
                 'auto': '自動選剩餘倉容較大的城市',
             },
+            'TransportOverflowSell': {
+                'name': '成品倉快滿時自動轉運多餘成品',
+                'help': '非畢業期生效：當成品倉占用達 85% 或剩餘空間不足 120 格、或車間收菜觸發爆倉且有空閒車隊時，經轉運中心派發多餘成品至城市待售（優先海角城/嵐心城，否則選剩餘倉容最大城市）；有週單預留時以定量彈窗扣留預留量。',
+            },
         },
         'en-US': {
             'WeeklyOrder': {
@@ -260,6 +268,10 @@ GROUPS = {
                 'cape': 'Cape City (海角城)',
                 'lanxin': 'Lanxin City (岚心城)',
                 'auto': 'Auto (more free city space)',
+            },
+            'TransportOverflowSell': {
+                'name': 'Auto-transfer excess finished goods when near full',
+                'help': 'Active outside Lv60 Graduate mode: when finished warehouse reaches 85% full (<=120 free) or workshop collection overflows and a fleet is idle, dispatches excess finished goods to a sell city (prefers TransportSell target or Cape/Lanxin, falling back to any unlocked city with space); preserves weekly-order reserved stock via fixed-amount dialog.',
             },
         },
         'ja-JP': {
@@ -336,6 +348,10 @@ GROUPS = {
                 'lanxin': '嵐心城へ転送',
                 'auto': '空き枠が多い都市を自動選択',
             },
+            'TransportOverflowSell': {
+                'name': '製品倉庫満杯接近時に余剰完成品を自動転送',
+                'help': '非卒業期に有効：製品倉庫が85%以上（空き120以下）または回収時満杯で待機車両がある場合、余剰完成品を都市へ転送します（海角城/嵐心城優先、空きがない場合は他解放都市）；週間注文予約分は定量モーダルで保護します。',
+            },
         },
     },
     'Task': {
@@ -390,9 +406,18 @@ GROUPS = {
                 'name': '收取自家海岛垃圾',
                 'help': '进入沙滩后先查看并一键收取自家海岛产出的垃圾（独立于好友清扫，开启跑商荒原站顺路清扫时也会正常收取；暂存区为 0 时跳过）。',
             },
+            'VolleyballMatchesPerDay': {
+                'name': '每日排球比赛场数',
+                'help': '自动：最多打 3 场，开启购买时加上每日购买量。也可指定 1～8 场，奖励次数用完后用库存球补。当天任务已进场的场数计入上限。',
+                'auto': '自动',
+            },
             'BuyVolleyballBall': {
                 'name': '购买沙滩比赛用球',
-                'help': '沙滩排球前先到海岛兑换处兑换沙滩比赛用球，确认兑换成功后再点比赛奖励次数旁的＋使用。',
+                'help': '开启后按每日购买量兑换。可单独设置每天打几场。',
+            },
+            'VolleyballBallsPerDay': {
+                'name': '每日购买排球数量',
+                'help': '开启购买后生效。可选 1～5 个，今天已兑换的数量也计入上限。',
             },
             '_info': {
                 'help': '设置海岛日常各子项目。① 开启跑商「启用三客厢客运」时，若当日两趟客运未跑完，海岛宣传会自动推迟以免误用传单/广告券。② 宣传仅在确认游客未满且对应道具有库存时执行。③ 开启跑商「荒原站顺路免费回收垃圾」时，跳过此处的车厢付费清理和好友清扫，但「收取自家海岛垃圾」仍会按开关照常执行。',
@@ -403,9 +428,18 @@ GROUPS = {
                 'name': '收取自家海島垃圾',
                 'help': '進入沙灘後查看並一鍵收取自家海島產出的垃圾（獨立於好友清掃，開啟跑商荒原站順路清掃時也會正常收取；暫存區為 0 時跳過）。',
             },
+            'VolleyballMatchesPerDay': {
+                'name': '每日排球比賽場數',
+                'help': '自動：最多 3 場，開啟購買時加上每日購買量。也可指定 1～8 場，獎勵次數用完後用庫存球補。當天任務已進場的場數計入上限。',
+                'auto': '自動',
+            },
             'BuyVolleyballBall': {
                 'name': '購買沙灘比賽用球',
-                'help': '沙灘排球前先到海島兌換處兌換沙灘比賽用球，確認兌換成功後再點比賽獎勵次數旁的＋使用。',
+                'help': '開啟後按每日購買量兌換。比賽獎勵次數用完時，可用庫存中的球增加次數。',
+            },
+            'VolleyballBallsPerDay': {
+                'name': '每日購買排球數量',
+                'help': '開啟購買後生效。可選 1～5 個，今天已兌換的數量也計入上限。',
             },
         },
         'en-US': {
@@ -413,9 +447,18 @@ GROUPS = {
                 'name': 'Collect own island garbage',
                 'help': 'Check and batch-collect garbage generated on your own island (runs independently of friend cleanup and even when Wasteland recycling is enabled; skips if storage is 0).',
             },
+            'VolleyballMatchesPerDay': {
+                'name': 'Volleyball matches per day',
+                'help': 'Auto allows 3 matches plus the daily purchase limit if buying is enabled. Choose 1–8 to set your own limit and use stock when reward attempts run out. Matches already started by the task count toward the limit.',
+                'auto': 'Auto',
+            },
             'BuyVolleyballBall': {
                 'name': 'Buy Beach Volleyball Ball',
-                'help': 'Exchange for one beach volleyball before the match. After confirming the exchange, use it with the + beside the reward attempts.',
+                'help': 'Buy balls up to the daily limit. Use balls in stock when reward attempts run out.',
+            },
+            'VolleyballBallsPerDay': {
+                'name': 'Volleyballs to buy per day',
+                'help': 'Choose 1 to 5. Balls already exchanged today count toward the limit.',
             },
         },
         'ja-JP': {
@@ -423,9 +466,18 @@ GROUPS = {
                 'name': '自分の島のゴミを回収',
                 'help': 'ビーチで自分の島に溜まったゴミを一括回収します（フレンド清掃や荒野駅回収とは独立して実行され、在庫 0 ならスキップします）。',
             },
+            'VolleyballMatchesPerDay': {
+                'name': '1日のバレーボール試合数',
+                'help': '自動は最大3試合に、購入有効時は購入上限を加えます。1～8試合を指定すると、不足分に所持ボールを使用します。当日にタスクが開始した試合も上限に含みます。',
+                'auto': '自動',
+            },
             'BuyVolleyballBall': {
                 'name': 'ビーチバレーボールを購入',
-                'help': '試合前に海島交換所でビーチバレーボールを1個交換し、交換成功を確認してから報酬回数の横の＋で使います。',
+                'help': '1日の上限まで交換します。報酬回数がなくなったら所持しているボールを使用します。',
+            },
+            'VolleyballBallsPerDay': {
+                'name': '1日の購入数',
+                'help': '1～5個から選択します。当日すでに交換した分も上限に含まれます。',
             },
         },
     },
@@ -433,6 +485,10 @@ GROUPS = {
         'zh-CN': {
             '_info': {
                 'help': '自动扫描货舱、全城市声望与乘员共振，接入实时物价计算最优路线；若当前城市非最佳起点则自动 0 进货书接驳前往。行驶辅助默认强制开启自动进站、自动急行弹丸与自动护卫迎击。开启「启用三客厢客运」后，每日可在卸货后顺路执行两趟客运，重启时优先恢复未完客运行程。',
+            },
+            'MarketFilter': {
+                'help': '智能环路按整圈利润、行驶和议价疲劳、进货书计算每点折算疲劳能赚多少。积累48个半小时时段后，按最近14天的环路收益定门槛。其他路线按行情指数15、25、40分筛选。',
+                'normal': '常态以上', 'good': '较好行情', 'great': '大行情',
             },
             'Passenger': {
                 'name': '启用三客厢客运',
@@ -466,6 +522,12 @@ GROUPS = {
                 'name': '到达海角城顺便投资海岛',
                 'help': '开启后，跑商停靠海角城且剩余海岛投资次数大于 0 时，顺便前往海岛投资一次；'
                         '按 分成(上限35%) > 票价(上限2000) > 税率(上限0%) 优先级自动选择最划算的投资卡片（含复合卡）。',
+            },
+            'SellWarehouseCities': {
+                'name': '到达城市自动取私人仓库卖出',
+                'help': '留空表示关闭（不触碰私人仓库库存）。填「全部」或 all 表示在所有顺路城市尝试从交易所私人仓库取货卖出；'
+                        '填「监狱」或 prison 表示跟随整顿中心「毕业期自动转运成品」目标（默认海角城+岚心城）；'
+                        '也可填逗号、顿号或换行分隔的城市名（如 海角城, 岚心城）。到站售完货舱后取出并按正常抬价策略卖出。',
             },
         },
         'zh-TW': {
@@ -501,6 +563,12 @@ GROUPS = {
                 'name': '到達海角城順便投資海島',
                 'help': '開啟後，跑商停靠海角城且剩餘海島投資次數大於 0 時，順便前往海島投資一次；'
                         '按 分成(上限35%) > 票價(上限2000) > 稅率(上限0%) 優先級自動選擇最划算的投資卡片（含複合卡）。',
+            },
+            'SellWarehouseCities': {
+                'name': '到達城市自動取私人倉庫賣出',
+                'help': '留空表示關閉（不觸碰私人倉庫庫存）。填「全部」或 all 表示在所有停靠城市嘗試從交易所私人倉庫取貨賣出；'
+                        '填「監獄」或 prison 表示跟隨整頓中心「畢業期自動轉運成品」目標（預設海角城+嵐心城）；'
+                        '也可填逗號、頓號或換行分隔的城市名（如 海角城, 嵐心城）。到站售完貨艙後取出並按正常抬價策略賣出。',
             },
         },
         'en-US': {
@@ -539,6 +607,12 @@ GROUPS = {
                 'help': 'When on, arriving at Cape City (海角城) during trading visits Island Diary to make one island investment '
                         'if attempts remain, picking cards by Share (max 35%) > Ticket Price (max 2000) > Tax Rate (max 0%).',
             },
+            'SellWarehouseCities': {
+                'name': 'Auto-sell private warehouse at cities',
+                'help': 'Leave blank to disable (keeps private warehouse stock untouched). Enter "全部" or "all" for every city, '
+                        '"监狱" or "prison" to match Prison TransportSell (Cape City & Lanxin City by default), or city names '
+                        'separated by commas/newlines (e.g. 海角城, 岚心城). Withdraws and sells after unloading arrived cargo.',
+            },
         },
         'ja-JP': {
             'RestockReserveBooks': {
@@ -573,6 +647,12 @@ GROUPS = {
                 'name': 'ケープシティ到着時に島投資を行う',
                 'help': 'オンにすると、交易でケープシティ（海角城）に到着した際、残り投資回数があれば島へ行って1回投資します。'
                         '分配(上限35%) > チケット価格(上限2000) > 税率(上限0%) の優先度でカードを選択します。',
+            },
+            'SellWarehouseCities': {
+                'name': '指定都市の個人倉庫を自動搬出・売却',
+                'help': '空欄で無効（個人倉庫は触りません）。「全部」または all で全寄港都市、「监狱」または prison で'
+                        '整頓センターの転送先（既定は海角城・嵐心城）、または都市名をカンマ/改行区切りで指定します。'
+                        '積荷の売却後に倉庫から最大量で積み出して値上げ売却します。',
             },
         },
     },
@@ -743,10 +823,12 @@ CONFIG_TEXT = {'Task.ResonanceMail.name': ('瑣吶郵件領取', 'Resonance Mail
  'ResonanceTrade.SortBy.name': ('路線排序依據', 'Route ranking metric', '経路の順位付け'),
  'ResonanceTrade.SortBy.help': ('決定全局最優路線的評估指標。', 'Choose how to compare candidate routes.', '候補経路を比較する指標を選択します。'),
  'ResonanceTrade.MarketFilter.name': ('行情過濾門檻', 'Market threshold', '相場しきい値'),
- 'ResonanceTrade.MarketFilter.help': ('按當前配置自適應計算行情指數（0=全圖100%平價基準，100=買80%/賣120%常規上限），不隨艙位、聲望或進貨書數變化；未達門檻且疲勞充足時暫停跑商並定時復查。',
-                                      'Market index: 0 is normal prices at 100%, 100 is the normal bound at 80% buy '
-                                      'and 120% sell. Below the threshold, wait and recheck if fatigue allows.',
-                                      '相場指数は全体の等価100％を0、買値80％・売値120％の通常上限を100とします。しきい値未満では疲労に余裕があれば待機して再確認します。'),
+ 'ResonanceTrade.MarketFilter.help': ('智能環路按整圈利潤、行駛與議價疲勞、進貨書計算收益。累積48個半小時時段後按近14天的環路收益定門檻。其他路線使用行情指數15、25、40。',
+                                      'Smart cycles compare full-loop profit against travel, negotiation and book costs. After 48 half-hour observations, targets use the last 14 days of cycle earnings. Other routes use market index thresholds of 15, 25 and 40.',
+                                      'スマート周回は一周の利益を移動・交渉の疲労と仕入書のコストで評価します。30分枠が48件たまると、直近14日間の周回収益から基準を決めます。他の経路の相場指数は15、25、40が基準です。'),
+ 'ResonanceTrade.MarketFilter.normal': ('常態以上', 'Normal or better', '通常以上'),
+ 'ResonanceTrade.MarketFilter.good': ('較好行情', 'Good', '好相場'),
+ 'ResonanceTrade.MarketFilter.great': ('大行情', 'Great', '大相場'),
  'ResonanceTrade.MarketOverflowProtect.name': ('防疲勞溢出保護', 'Prevent wasted fatigue recovery', '疲労回復のあふれ防止'),
  'ResonanceTrade.MarketOverflowProtect.help': ('開啟後，即使行情未達門檻，只要當前疲勞 ≤ 60（接近自然回滿）也會放行跑一趟，避免疲勞恢復浪費。',
                                                'Allow a trip below the market threshold when fatigue is at most 60.',
@@ -836,6 +918,16 @@ CONFIG_TEXT.update({
                                      'Active only at center level 60: skips daily orders and prioritizes high-yield level-60 graduate recipes and their raw supply lines.',
                                      '整頓センターLv60到達時のみ有効：デイリー注文をスキップし、Lv60向け高収益レシピと原料ラインを優先します。'),
 })
+
+
+for group in ('ResonanceBookMaze', 'ResonanceOperations'):
+    for lang, name, help_text in (
+        ('zh-CN', '战后顺便抓囚犯', '战斗胜利且出现逮捕入口时，按海岛的方式选最大数量并确认。没有入口时照常结算。'),
+        ('zh-TW', '戰後順便抓囚犯', '戰鬥勝利且出現逮捕入口時，按海島的方式選最大數量並確認。沒有入口時照常結算。'),
+        ('en-US', 'Arrest prisoners after battles', 'If Arrest is available after a victory, select the maximum and confirm as on the island. Otherwise continue normally.'),
+        ('ja-JP', '戦闘後に囚人を逮捕', '勝利後に逮捕できる場合は、海島と同じように最大数を選んで確定します。逮捕できない場合は通常通り進みます。'),
+    ):
+        GROUPS.setdefault(group, {}).setdefault(lang, {})['ArrestPrisoners'] = {'name': name, 'help': help_text}
 
 
 def main():

@@ -205,9 +205,10 @@ class AlasConfig(ConfigUpdater, ManualConfig, GeneratedConfig, ConfigWatcher):
         now = datetime.now()
         if AlasConfig.is_hoarding_task:
             now -= self.hoarding
+        archived = set(self.ARCHIVED_TASKS.split())
         for func in self.data.values():
             func = Function(func)
-            if not func.enable:
+            if not func.enable or func.command in archived:
                 continue
             if not isinstance(func.next_run, datetime):
                 error.append(func)

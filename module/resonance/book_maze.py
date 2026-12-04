@@ -10,8 +10,9 @@ from module.base.timer import Timer
 from module.base.utils import load_image
 from module.exception import GameStuckError
 from module.logger import logger
-from module.ocr.ocr import Ocr
+from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
+from module.resonance.arrest import handle_battle_arrest, new_arrest_state
 from module.resonance.clarity import handle_clarity_recovery
 from module.resonance.page import page_resonance_activity
 from module.resonance.resonance_ui import ResonanceUI
@@ -57,6 +58,22 @@ def is_maze_board_bright(image):
     """Distinguish active 书林迷津 map board from dimmed modal overlays like `#03`."""
     x1, y1, x2, y2 = MAZE_MAP_BRIGHT_AREA
     return float(image[y1:y2, x1:x2, 0].mean()) >= 75.0
+
+
+def is_maze_lantern_buff_modal(image):
+    """Detect the centered red-lantern buff showcase overlay (e.g. 迷津之火/渊藏之火)."""
+    if image is None or len(getattr(image, 'shape', ())) < 2 or image.shape[0] < 600 or image.shape[1] < 1000:
+        return False
+    if float(image[10:70, 10:150].mean()) >= 55.0 or float(image[460:540, 340:940].mean()) >= 65.0:
+        return False
+    banner = image[300:390, 420:860].astype(np.int16)
+    red_px = int(((banner[:, :, 0] > 120) & (banner[:, :, 0] - banner[:, :, 1] > 60)
+                  & (banner[:, :, 0] - banner[:, :, 2] > 60)).sum())
+    if red_px < 3000:
+        return False
+    desc = image[460:540, 340:940]
+    white_px = int(((desc[:, :, 0] > 180) & (desc[:, :, 1] > 180) & (desc[:, :, 2] > 180)).sum())
+    return white_px >= 300
 
 
 def detect_maze_nodes(image):
@@ -207,6 +224,7 @@ class ResonanceBookMaze(ResonanceUI):
             )
             or self.appear(assets.BOOK_MAZE_TAP_EXIT, offset=(15, 30))
             or self.appear(assets.BOOK_MAZE_SELECT_CONFIRM, offset=(15, 55))
+            or is_maze_lantern_buff_modal(self.device.image)
         )
 
     def _enter_maze_run(self):
@@ -250,12 +268,14 @@ class ResonanceBookMaze(ResonanceUI):
         if nodes:
             idx = tracker['maze_node_idx'] % len(nodes)
             cx, cy = nodes[idx]
-            target = _box_button((cx - 28, cy - 28, cx + 28, cy + 28), 'BOOK_MAZE_NODE')
+            btn_name = 'BOOK_MAZE_NODE' if idx == 0 else f'BOOK_MAZE_NODE_{idx}'
+            target = _box_button((cx - 28, cy - 28, cx + 28, cy + 28), btn_name)
         else:
             target = _box_button(FALLBACK_NODE_BOX, 'BOOK_MAZE_NODE_CENTER')
+        max_same = 1 if len(nodes) > 1 else 2
         if self._step_click('maze_board', target, 2.0, tracker):
             tracker['maze_same_clicks'] += 1
-            if tracker['maze_same_clicks'] >= 2:
+            if tracker['maze_same_clicks'] >= max_same:
                 tracker['maze_node_idx'] += 1
                 tracker['maze_same_clicks'] = 0
         return True
@@ -326,6 +346,8 @@ class ResonanceBookMaze(ResonanceUI):
             self._step_click('op_team', assets.OP_TEAM_START, 2.0, tracker)
             return 'handled'
         if self.appear(assets.OP_PAUSE, offset=OFFSET):
+            if tracker.get('arrest') and tracker['last_state'] != 'combat':
+                tracker['arrest'] = new_arrest_state()
             tracker['last_state'] = 'combat'
             self.device.stuck_record_clear()
             tracker['stall'].reset()
@@ -343,6 +365,9 @@ class ResonanceBookMaze(ResonanceUI):
             or self.appear(assets.BOOK_MAZE_TAP_EXIT, offset=(15, 30))
         ):
             self._step_click('popup_exit', _box_button(BLANK_TAP_BOX, 'BOOK_MAZE_BLANK_TAP'), 1.5, tracker)
+            return 'handled'
+        if is_maze_lantern_buff_modal(self.device.image):
+            self._step_click('lantern_buff', _box_button(BLANK_TAP_BOX, 'BOOK_MAZE_BLANK_TAP'), 1.5, tracker)
             return 'handled'
         if (
             self.appear(assets.BOOK_MAZE_NEW_LANTERN, offset=OFFSET)
@@ -385,8 +410,8 @@ class ResonanceBookMaze(ResonanceUI):
         if self.appear(assets.BOOK_MAZE_SHOP_CANCEL, offset=OFFSET):
             # A shop card click opens `是否消耗…购买`; cancel it so the run keeps
             # its currency and the dimmed shop page underneath becomes readable.
-            logger.info('书林迷津商店购买确认，取消购买')
-            self._step_click('shop_cancel', assets.BOOK_MAZE_SHOP_CANCEL, 2.0, tracker)
+            if self._step_click('shop_cancel', assets.BOOK_MAZE_SHOP_CANCEL, 2.0, tracker):
+                logger.info('书林迷津商店购买确认，取消购买')
             return 'handled'
         if self.appear(assets.BOOK_MAZE_SHOP_CHECK, offset=OFFSET):
             if self.appear(assets.BOOK_MAZE_BACK, offset=OFFSET):
@@ -447,7 +472,9 @@ class ResonanceBookMaze(ResonanceUI):
 
     def _run_maze_loop(self):
         """Drive one complete 书林迷津 run from entrance doors through final completion."""
+        arrest_enabled = getattr(self.config, 'ResonanceBookMaze_ArrestPrisoners', False) is True
         tracker = {
+            'arrest': new_arrest_state() if arrest_enabled else None,
             'completed': False,
             'last_state': None,
             'upgrade_attempts': 0,
@@ -464,7 +491,7 @@ class ResonanceBookMaze(ResonanceUI):
             'auto_off': Timer(0.5, count=2).start(),
             'auto_retry': Timer(4),
         }
-        for _ in self.loop(timeout=900, skip_first=True):
+        for _ in self.loop(timeout=1800, skip_first=True):
             if (
                 self.appear(assets.CLARITY_PROMPT, offset=OFFSET)
                 or self.appear(assets.CLARITY_RECOVERY_CHECK, offset=OFFSET)
@@ -480,7 +507,8 @@ class ResonanceBookMaze(ResonanceUI):
                 wait_min = compute_clarity_wait_minutes(tracker['last_clarity'], cost=needed)
                 self._pause_leave_maze()
                 return ('no_clarity', wait_min)
-            if self.handle_operation_victory():
+            arrest = tracker['arrest']
+            if (arrest and handle_battle_arrest(self, arrest, self.operation_victory_ready())) or self.handle_operation_victory():
                 tracker['last_state'] = 'victory'
                 tracker['stall'].reset()
                 tracker['unknown_tap'].reset()
@@ -501,4 +529,4 @@ class ResonanceBookMaze(ResonanceUI):
                 else:
                     self.device.click(_box_button(BLANK_TAP_BOX, 'BOOK_MAZE_BLANK_TAP'))
                 tracker['unknown_tap'].reset()
-        raise GameStuckError('Resonance Book Maze exceeded 900s loop timeout')
+        raise GameStuckError('Resonance Book Maze exceeded 1800s loop timeout')

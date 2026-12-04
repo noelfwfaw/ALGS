@@ -46,13 +46,13 @@ from module.browndust.assets import (BOOT_DOWNLOAD_DIALOG, BOOT_PAYMENT_ERROR,
                                      BOOT_RESTART_DIALOG, BOOT_TOUCH_START,
                                      BOOT_UPDATE_NOTICE, EVENT_MISSION_CLAIM,
                                      HUNT_BUTTON, HUNT_REWARD, HUNT_START,
-                                     MAIL_CLAIM, MAIN_HOME_ICON, MAP_HOME_BTN,
-                                     TASK_CLAIM_ALL)
+                                     MAIL_CLAIM, MAIN_HOME_ICON, MANAGER_TITLE,
+                                     MAP_HOME_BTN, TASK_CLAIM_ALL)
 from module.browndust.page import *  # noqa: F401,F403 - the pages, re-exported for the tasks
 from module.browndust.page import (page_event, page_event_battle, page_event_mission,
                                    page_event_story, page_hunt, page_main, page_mail,
-                                   page_map, page_pass, page_shop, page_summon,
-                                   page_task, page_world_boss,
+                                   page_manager, page_map, page_pass, page_shop,
+                                   page_summon, page_task, page_world_boss,
                                    page_world_boss_team)
 from module.ui.ui import UI
 
@@ -119,6 +119,7 @@ class BrowndustUI(UI):
     page_main = page_main
     page_hunt = page_hunt
     page_mail = page_mail
+    page_manager = page_manager
     page_task = page_task
     page_pass = page_pass
     page_event_mission = page_event_mission
@@ -144,8 +145,9 @@ class BrowndustUI(UI):
     # （剧情页标题）0.48~0.52 —— 后者和 `PASS_TITLE` 同位置同尺寸，是这里唯一
     # 需要盯着的一对，实测互相 0.480 / 0.500。
     pages = (page_map, page_hunt, page_summon, page_task, page_pass, page_mail,
-             page_event, page_event_story, page_event_battle, page_world_boss,
-             page_world_boss_team, page_event_mission, page_shop, page_main)
+             page_manager, page_event, page_event_story, page_event_battle,
+             page_world_boss, page_world_boss_team, page_event_mission,
+             page_shop, page_main)
 
     def tap_point(self, x, y):
         """
@@ -217,6 +219,8 @@ class BrowndustUI(UI):
             return self.appear(HUNT_BUTTON, offset=offset, interval=interval) and self.ui_hunt_clean(offset=offset)
         if page is self.page_mail:
             return self.appear(MAIL_CLAIM, offset=offset, interval=interval) and self.ui_reward_clean(offset=offset)
+        if page is self.page_manager:
+            return self.appear(MANAGER_TITLE, offset=offset, interval=interval) and self.ui_reward_clean(offset=offset)
         if page is self.page_task:
             return self.appear(TASK_CLAIM_ALL, offset=offset, interval=interval) and self.ui_reward_clean(offset=offset)
         if page is self.page_event_mission:

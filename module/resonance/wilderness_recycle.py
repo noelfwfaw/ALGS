@@ -6,7 +6,7 @@ from filelock import FileLock
 
 from module.base.button import Button
 from module.logger import logger
-from module.ocr.ocr import Ocr
+from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
 from module.resonance.page import page_main, page_resonance_city
 from module.resonance.resonance_ui import ResonanceUI
@@ -98,6 +98,12 @@ class ResonanceWildernessRecycle(ResonanceUI):
             return _read_digits(GARBAGE_COUNT_OCR, image)
         return None
 
+    def _on_recycle_home(self):
+        # The city and train share MAIN_CHECK. Prefer the more specific city page.
+        if self.ui_page_appear(page_resonance_city, offset=OFFSET):
+            return False
+        return self.ui_page_appear(page_main, offset=OFFSET)
+
     def _return_to_main(self, cleaned):
         for _ in self.loop(skip_first=False, timeout=12):
             image = self.device.image
@@ -106,7 +112,7 @@ class ResonanceWildernessRecycle(ResonanceUI):
                 continue
             if self.handle_reward_popup():
                 continue
-            if self.ui_page_appear(page_main, offset=OFFSET) and self.appear(assets.MAIN_VISIT_CITY, offset=OFFSET):
+            if self._on_recycle_home():
                 return cleaned
             quantity = self._recycle_panel_quantity(image)
             if quantity is not None:
@@ -141,14 +147,11 @@ class ResonanceWildernessRecycle(ResonanceUI):
                 continue
             if self.handle_reward_popup():
                 continue
-            if self.ui_page_appear(page_main, offset=OFFSET) and self.appear(assets.MAIN_VISIT_CITY, offset=OFFSET):
-                if cleaned:
-                    return True
-                if submitted:
-                    return False
+            if self._on_recycle_home():
+                if cleaned or submitted:
+                    return cleaned
                 if not city_clicked:
-                    self.appear_then_click(assets.MAIN_VISIT_CITY, offset=OFFSET, interval=2)
-                    city_clicked = True
+                    city_clicked = self.appear_then_click(assets.MAIN_VISIT_CITY, offset=OFFSET, interval=2)
                 continue
             if self._is_recycle_dialog(image):
                 if cleaned or submitted:

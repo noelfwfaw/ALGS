@@ -267,13 +267,12 @@ def _best_simple_cycle_fixed_lambda(pruned, n, lam, max_len):
     return legs, top_weight
 
 
-def solve_optimal_cycle(edges, cities, book_weight=DEFAULT_BOOK_WEIGHT,
-                        max_len=DEFAULT_MAX_CYCLE_LEN, hop_penalty=HOP_FATIGUE_PENALTY):
-    """Solve exact maximum `(eff_profit / parametric_cost)` simple cycle across active cities."""
-    if len(cities) < 2:
-        return None
-    pruned = _prune_edge_frontier(edges, cities, book_weight, hop_penalty)
+def solve_optimal_cycle_from_pruned(pruned, cities, book_weight=DEFAULT_BOOK_WEIGHT,
+                                    max_len=DEFAULT_MAX_CYCLE_LEN):
+    """Solve exact maximum `(eff_profit / parametric_cost)` simple cycle from a pruned matrix."""
     n = len(cities)
+    if n < 2:
+        return None
     lam = 0.0
     best_legs = None
 
@@ -318,6 +317,15 @@ def solve_optimal_cycle(edges, cities, book_weight=DEFAULT_BOOK_WEIGHT,
         'score': js_round(tot_eff / tot_c),
         'profit_per_fatigue': js_round(tot_profit / tot_f) if tot_f > 0 else 0,
     }
+
+
+def solve_optimal_cycle(edges, cities, book_weight=DEFAULT_BOOK_WEIGHT,
+                        max_len=DEFAULT_MAX_CYCLE_LEN, hop_penalty=HOP_FATIGUE_PENALTY):
+    """Solve exact maximum `(eff_profit / parametric_cost)` simple cycle across active cities."""
+    if len(cities) < 2:
+        return None
+    pruned = _prune_edge_frontier(edges, cities, book_weight, hop_penalty)
+    return solve_optimal_cycle_from_pruned(pruned, cities, book_weight=book_weight, max_len=max_len)
 
 
 def _wrap_leg_plan(chosen, cycle, is_entry, edges, neg_fatigue=None):
@@ -451,4 +459,8 @@ def format_cycle_summary(cycle):
         neg_tag = '不议价' if (bp == 0 and rp == 0) else '%d/%d' % (bp, rp)
         parts.append('%s(%d书·%s)' % (o['from_city'], o['restock'], neg_tag))
     parts.append(cycle['legs'][0]['from_city'])
-    return ' → '.join(parts)
+    if 'total_profit' not in cycle:
+        return ' → '.join(parts)
+    return (' → '.join(parts) + f"。预计整圈赚 {cycle['total_profit']:,}，"
+            f"行驶用 {cycle['total_drive_fatigue']:g} 疲劳，议价约用 {cycle['total_neg_fatigue']:.1f} 疲劳，"
+            f"用 {cycle['total_restock']} 本进货书。")

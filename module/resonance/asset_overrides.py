@@ -62,6 +62,6 @@ VB_ITEM_EMPTY = Button(area={'resonance': (530, 335, 755, 368)}, color={'resonan
 
 VB_ITEM_USE = Button(area={'resonance': (895, 535, 1020, 570)}, color={'resonance': (84, 133, 229)}, button={'resonance': (650, 525, 1265, 580)}, file={'resonance': './assets/resonance/resonance/VB_ITEM_USE.png'})
 
-VB_REWARD_PLUS = Button(area={'resonance': (1070, 600, 1098, 626)}, color={'resonance': (136, 182, 218)}, button={'resonance': (1068, 598, 1100, 628)}, file={'resonance': './assets/resonance/resonance/VB_REWARD_PLUS.png'})
+VB_REWARD_PLUS = Button(area={'resonance': (1072, 585, 1092, 605)}, color={'resonance': (219, 235, 243)}, button={'resonance': (1076, 589, 1088, 601)}, file={'resonance': './assets/resonance/resonance/VB_REWARD_PLUS.png'})
 
 VB_TRAINING_END = Button(area={'resonance': (880, 600, 1038, 642)}, color={'resonance': (231, 163, 196)}, button={'resonance': (880, 600, 1038, 642)}, file={'resonance': './assets/resonance/resonance/VB_TRAINING_END.png'})

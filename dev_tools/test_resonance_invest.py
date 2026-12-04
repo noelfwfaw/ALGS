@@ -297,6 +297,9 @@ class TestResonanceInvest(unittest.TestCase):
 
             with patch('module.resonance.caravan.load_trade_state', return_value={}), \
                     patch('module.resonance.caravan.clear_trade_state'), \
+                    patch('module.resonance.caravan.save_market_status'), \
+                    patch('module.resonance.caravan.record_live_fatigue'), \
+                    patch('module.resonance.caravan.record_market_history', return_value=[]), \
                     patch('module.resonance.caravan.fetch_prices', return_value=prices):
                 caravan.run()
 

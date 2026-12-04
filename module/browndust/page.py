@@ -48,6 +48,7 @@ from module.browndust.assets import (BATTLE_PANEL, EVENT_ENTRY, EVENT_MISSION_CL
                                      EVENT_TAB_SHOP, EVENT_TAB_STORY,
                                      EVENT_TAB_TRACKER, HUNT_BUTTON, HUNT_ENTRY,
                                      MAIL_CLAIM, MAIL_ENTRY, MAIN_HOME_ICON,
+                                     MANAGER_ENTRY, MANAGER_TITLE,
                                      MAP_HOME_BTN, PASS_ENTRY, PASS_TITLE,
                                      SHOP_TITLE, STORY_TITLE, SUMMON_BANNER,
                                      SUMMON_ENTRY, TASK_CLAIM_ALL, TASK_ENTRY,
@@ -87,6 +88,10 @@ page_task = Page(TASK_CLAIM_ALL)
 # 盖着的时候哪儿都认不出来，一直转到 ui_additional 里去。结算页盖着时点左上角
 # 的返回箭头就是"点画面任意处"，会把结算页关掉，下一轮再点一下才真的离开，
 # 收敛得比卡住好。判"按钮能不能按"的地方另有 `pass.py` 里的 HUNT_REWARD 检查。
+# 每日结算（原「经营管理」）。检查点是左上角图标 +「每日结算」标题；在 REWARD
+# 半透明覆盖底下照样 0.992，所以 `BrowndustUI.ui_page_appear()` 会配合
+# `ui_reward_clean()` 一起判。
+page_manager = Page(MANAGER_TITLE)
 page_pass = Page(PASS_TITLE)
 
 # 地图页右上角那个房子就是大厅入口。它已经是 `page_map` 的检查点，所以这条边
@@ -143,6 +148,12 @@ PASS_BACK = Button(area=(124, 24, 152, 56), color=(0, 0, 0),  # alas-lint: allow
 page_main.link(button=PASS_ENTRY, destination=page_pass)
 page_pass.link(button=PASS_BACK, destination=page_main)
 
+# 大厅左侧竖栏「每日结算」图标进、页面左上角箭头出。
+MANAGER_BACK = Button(area=(124, 24, 152, 56), color=(0, 0, 0),  # alas-lint: allow - a click point on the back arrow, there is no image to match
+                      button=(124, 24, 152, 56), name='MANAGER_BACK')
+page_main.link(button=MANAGER_ENTRY, destination=page_manager)
+page_manager.link(button=MANAGER_BACK, destination=page_main)
+
 # ---- 活动（每期换皮的那一套）---------------------------------------------
 #
 # 活动页。检查点是左上角那枚「行程」按钮：它只在这一页上有 —— 点进去的
@@ -168,7 +179,7 @@ EVENT_BACK = Button(area=(124, 24, 152, 56), color=(0, 0, 0),  # alas-lint: allo
                     button=(124, 24, 152, 56), name='EVENT_BACK')
 
 # 大厅右侧那面活动横幅。`EVENT_ENTRY` 取的是横幅上的活动 LOGO（这一期是
-# 「BLOOD ROYALE」那一块），它既当检查点也当点击点 —— 实测点 LOGO 中心就进活动页。
+# 「Honest Clause」那一块），它既当检查点也当点击点 —— 实测点 LOGO 中心就进活动页。
 #
 # 为什么**不**用下面那行小字（BROKEN BONDS 那一期是「魔兽追踪者解锁」）：
 # 这行字会跟着解锁进度变（BLOOD ROYALE 开局是「普通战斗解锁」，解锁新内容后

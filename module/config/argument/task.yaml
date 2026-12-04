@@ -46,9 +46,15 @@ Hazeworld:
     HazeworldSupport:
       - Scheduler
       - HazeworldSupport
+    HazeworldArmor:
+      - Scheduler
+      - HazeworldArmor
     HazeworldCore:
       - Scheduler
       - HazeworldCore
+    HazeworldSnowstorm:
+      - Scheduler
+      - HazeworldSnowstorm
     HazeworldShop:
       - Scheduler
       - HazeworldShop

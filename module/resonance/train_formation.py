@@ -3,7 +3,7 @@
 from module.base.button import Button
 from module.base.timer import Timer
 from module.base.utils import crop
-from module.ocr.ocr import Ocr
+from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
 from module.resonance.page import page_main, page_resonance_train_formation
 from module.resonance.resonance_ui import ResonanceUI

@@ -114,6 +114,98 @@ class TestRoomPullCore(unittest.TestCase):
 
         room.config.task_delay.assert_not_called()
 
+    def test_snowstorm_is_pulled_when_core_disabled(self):
+        room = _make_room(enable=False)
+        room.config.data['HazeworldSnowstorm'] = {
+            'Scheduler': {
+                'Enable': True,
+                'NextRun': datetime.now() + timedelta(hours=6),
+            },
+        }
+        room.room_pull_core(30)
+
+        room.config.task_delay.assert_called_once()
+        self.assertEqual(room.config.task_delay.call_args[1]['task'], 'HazeworldSnowstorm')
+
+    def test_core_takes_priority_over_snowstorm_when_both_enabled(self):
+        room = _make_room(enable=True)
+        room.config.data['HazeworldSnowstorm'] = {
+            'Scheduler': {
+                'Enable': True,
+                'NextRun': datetime.now() + timedelta(hours=6),
+            },
+        }
+        room.room_pull_core(30)
+
+        room.config.task_delay.assert_called_once()
+        self.assertEqual(room.config.task_delay.call_args[1]['task'], 'HazeworldCore')
+
+    def test_snowstorm_is_pulled_when_core_skips_today(self):
+        from module.hazeworld.core import CORE_WEEKDAY_KEYS
+
+        room = _make_room(enable=True)
+        room.config.data['HazeworldCore']['Scheduler']['ServerUpdate'] = '00:00'
+        room.config.data['HazeworldCore']['HazeworldCore'] = {k: 'None' for k in CORE_WEEKDAY_KEYS}
+        room.config.data['HazeworldSnowstorm'] = {
+            'Scheduler': {
+                'Enable': True,
+                'NextRun': datetime.now() + timedelta(hours=6),
+            },
+        }
+        room.room_pull_core(30)
+
+        room.config.task_delay.assert_called_once()
+        self.assertEqual(room.config.task_delay.call_args[1]['task'], 'HazeworldSnowstorm')
+
+    def test_armor_takes_priority_over_core_and_snowstorm_when_pending(self):
+        room = _make_room(enable=True)
+        room.config.data['HazeworldSnowstorm'] = {
+            'Scheduler': {
+                'Enable': True,
+                'NextRun': datetime.now() + timedelta(hours=6),
+            },
+        }
+        room.config.data['HazeworldArmor'] = {
+            'Scheduler': {
+                'Enable': True,
+                'NextRun': datetime.now() + timedelta(hours=2),
+            },
+            'HazeworldArmor': {'NiaiCount': 2, 'SobekCount': 3, 'LeviathanCount': 0},
+        }
+        room.room_pull_core(40)
+
+        room.config.task_delay.assert_called_once()
+        self.assertEqual(room.config.task_delay.call_args[1]['task'], 'HazeworldArmor')
+
+    def test_finished_armor_falls_through_to_core(self):
+        from module.hazeworld.schedule import next_week_refresh
+
+        room = _make_room(enable=True)
+        room.config.data['HazeworldArmor'] = {
+            'Scheduler': {
+                'Enable': True,
+                'NextRun': next_week_refresh(),
+            },
+            'HazeworldArmor': {'NiaiCount': 2, 'SobekCount': 3, 'LeviathanCount': 0},
+        }
+        room.room_pull_core(40)
+
+        room.config.task_delay.assert_called_once()
+        self.assertEqual(room.config.task_delay.call_args[1]['task'], 'HazeworldCore')
+
+    def test_soon_armor_skips_pull_without_falling_through_to_core(self):
+        room = _make_room(enable=True)
+        room.config.data['HazeworldArmor'] = {
+            'Scheduler': {
+                'Enable': True,
+                'NextRun': datetime.now() + timedelta(minutes=2),
+            },
+            'HazeworldArmor': {'NiaiCount': 2, 'SobekCount': 3, 'LeviathanCount': 0},
+        }
+        room.room_pull_core(40)
+
+        room.config.task_delay.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

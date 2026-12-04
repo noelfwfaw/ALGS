@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import unittest
+from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -113,3 +114,59 @@ class AuditRegressionTest(unittest.TestCase):
             ]
             with self.subTest(language=path.stem):
                 self.assertEqual(placeholders, [])
+
+    def test_archived_tasks_are_hidden_from_menu_and_scheduler_but_preserved(self):
+        from module.config.config import AlasConfig
+
+        archived = set(ManualConfig.ARCHIVED_TASKS.split())
+        self.assertIn('Hazeworldevent', archived)
+
+        groups = yaml.safe_load((ROOT / 'module/config/argument/task.yaml').read_text('utf-8'))
+        registered = {
+            name
+            for group in groups.values()
+            for name in group['tasks']
+        }
+        menu = json.loads((ROOT / 'module/config/argument/menu.json').read_text('utf-8'))
+        visible = {
+            task
+            for group in menu.values()
+            for task in group.get('tasks', [])
+        }
+        args = json.loads((ROOT / 'module/config/argument/args.json').read_text('utf-8'))
+        zh_tasks = json.loads((ROOT / 'module/config/i18n/zh-CN.json').read_text('utf-8')).get('Task', {})
+
+        for task in archived:
+            with self.subTest(archived_task=task):
+                self.assertIn(task, registered)
+                self.assertIn(task, args)
+                self.assertTrue(callable(getattr(AlGS, inflection.underscore(task), None)))
+                self.assertIn(task, zh_tasks)
+                self.assertNotIn(task, visible)
+
+        config = AlasConfig.__new__(AlasConfig)
+        config.data = {
+            'Hazeworldevent': {
+                'Scheduler': {
+                    'Enable': True,
+                    'Command': 'Hazeworldevent',
+                    'NextRun': datetime(2020, 1, 1, 0, 0),
+                },
+            },
+            'HazeworldMail': {
+                'Scheduler': {
+                    'Enable': True,
+                    'Command': 'HazeworldMail',
+                    'NextRun': datetime(2020, 1, 1, 0, 0),
+                },
+            },
+        }
+        old_hoarding = AlasConfig.is_hoarding_task
+        AlasConfig.is_hoarding_task = False
+        try:
+            config.get_next_task()
+        finally:
+            AlasConfig.is_hoarding_task = old_hoarding
+
+        self.assertEqual([f.command for f in config.pending_task], ['HazeworldMail'])
+        self.assertEqual(config.waiting_task, [])

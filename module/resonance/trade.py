@@ -1,5 +1,7 @@
 """Exchange buying and selling for 雷索纳斯 (Resonance Solstice)."""
 
+import re
+
 import cv2
 import numpy as np
 
@@ -7,10 +9,13 @@ from module.base.button import Button
 from module.base.timer import Timer
 from module.exception import GameStuckError
 from module.logger import logger
-from module.ocr.ocr import Ocr
+from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
 from module.resonance.map_nav import ResonanceMapNav, canonical_city_name
-from module.resonance.page import page_resonance_city, page_resonance_trade_buy, page_resonance_trade_hub, page_resonance_trade_sell
+from module.resonance.page import (
+    page_resonance_city, page_resonance_trade_buy, page_resonance_trade_hub, page_resonance_trade_sell,
+    page_resonance_trade_warehouse,
+)
 from module.resonance.shop import normalize_name
 from module.resonance.trade_parse import (
     match_buy_target, parse_cargo_text, parse_fatigue_text, parse_fraction_text, parse_pct_text, split_buy_targets,
@@ -32,6 +37,11 @@ SELL_TOTAL_AREA = (1140, 570, 1255, 600)
 SELL_SUMMARY_AREA = (1100, 534, 1255, 600)
 GRONRU_CITY_EXCHANGE = Button(area=(620, 437, 668, 485), color=(0, 0, 0),  # alas-lint: allow - fixed city-map click point, never matched
                               button=(620, 437, 668, 485), name='GRONRU_CITY_EXCHANGE')
+WAREHOUSE_MAX_DOT = (1241, 99, 1252, 110)
+WAREHOUSE_MAX_BTN = Button(area=(1235, 93, 1258, 116), color=(0, 0, 0),  # alas-lint: allow - guarded by page_resonance_trade_warehouse
+                           button=(1235, 93, 1258, 116), name='TRADE_WAREHOUSE_MAX')
+WAREHOUSE_PANE_AREA = (880, 140, 1258, 615)
+WAREHOUSE_GRID = (887, 144, 91, 94, 85, 85, 4, 5)
 
 FATIGUE_OCR = Ocr((940, 16, 1040, 48), lang='cnocr', threshold=128, alphabet='0123456789/', name='Trade fatigue')
 CARGO_OCR = Ocr([], lang='cnocr', threshold=128, alphabet='0123456789/+-', name='Trade cargo')
@@ -40,6 +50,8 @@ BARGAIN_PCT_OCR = Ocr((980, 445, 1058, 480), lang='cnocr', threshold=128, alphab
 RESTOCK_QTY_OCR = Ocr((575, 355, 705, 390), lang='cnocr', threshold=128, alphabet='0123456789/', name='Restock quantity')
 RESTOCK_OWN_OCR = Ocr((585, 305, 695, 335), lang='cnocr', threshold=128, alphabet='0123456789', name='Restock owned')
 GOODS_NAME_OCR = Ocr([], lang='cnocr', threshold=128, name='Trade goods')
+WAREHOUSE_CAP_OCR = Ocr((980, 642, 1110, 675), lang='cnocr', threshold=128, alphabet='0123456789/',
+                        name='Trade warehouse capacity')
 
 
 def find_cyan_card_runs(image):
@@ -74,6 +86,21 @@ def _make_card_button(name, y0, y1):
     """Build a clickable Button for a stocked buy-list card."""
     return Button(area=(500, y0, 852, y1), color=(0, 0, 0), button=(660, y0 + 25, 830, y1 - 25),
                   name='TRADE_CARD_%s_%d' % (name, y0))
+
+
+def _find_warehouse_occupied_slot(image):
+    """Find first occupied `(row, col, Button)` in the private warehouse right-hand 4x5 grid."""
+    x0, y0, dx, dy, w, h, cols, rows = WAREHOUSE_GRID
+    for row in range(rows):
+        for col in range(cols):
+            x, y = x0 + dx * col, y0 + dy * row
+            if float(image[y:y + h, x:x + w].std()) < 22.0:
+                continue
+            btn = Button(area=(x, y, x + w, y + h), color=(0, 0, 0),
+                         button=(x + 12, y + 12, x + w - 12, y + h - 12),
+                         name=f'TRADE_WAREHOUSE_ITEM_{row}_{col}')
+            return row, col, btn
+    return None
 
 
 class ResonanceTrade(ResonanceMapNav):
@@ -166,7 +193,8 @@ class ResonanceTrade(ResonanceMapNav):
     def enter_exchange(self, target_page=page_resonance_trade_sell, city_name=None):
         """Navigate from any recognized screen to the buy or sell exchange page."""
         current = self.ui_get_current_page(skip_first_screenshot=False)
-        if current in (page_resonance_trade_hub, page_resonance_trade_buy, page_resonance_trade_sell):
+        if current in (page_resonance_trade_hub, page_resonance_trade_buy, page_resonance_trade_sell,
+                       page_resonance_trade_warehouse):
             self.ui_ensure(target_page, skip_first_screenshot=True)
             return
 
@@ -546,3 +574,58 @@ class ResonanceTrade(ResonanceMapNav):
             return True
         logger.warning('Resonance buy staged no items for plan')
         return False
+
+    def read_warehouse_capacity(self):
+        """Read `(used, capacity)` from the private warehouse bottom bar, or None."""
+        raw = WAREHOUSE_CAP_OCR.ocr(self.device.image)
+        if isinstance(raw, list):
+            raw = raw[0] if raw else ''
+        frac = parse_fraction_text(raw)
+        if frac is None and re.match(r'^\s*0\s*/', str(raw or '')):
+            return 0, 0
+        return frac
+
+    def ensure_warehouse_max_mode(self):
+        """Ensure the right-hand private warehouse panel uses '最大' mode."""
+        self.interval_clear(WAREHOUSE_MAX_BTN)
+        x0, y0, x1, y1 = WAREHOUSE_MAX_DOT
+        for _ in self.loop(timeout=6):
+            if self.ui_page_appear(page_resonance_trade_warehouse, offset=OFFSET):
+                if float(self.device.image[y0:y1, x0:x1].mean()) > 160.0:
+                    return True
+                if self.interval_is_reached(WAREHOUSE_MAX_BTN, interval=1.5):
+                    self.device.click(WAREHOUSE_MAX_BTN)
+                    self.interval_reset(WAREHOUSE_MAX_BTN)
+        return False
+
+    def withdraw_private_warehouse(self, city_name=None, max_clicks=20):
+        """Move stocked goods from city private warehouse into train cargo; return move count."""
+        self.enter_exchange(page_resonance_trade_warehouse, city_name=city_name)
+        cap = self.read_warehouse_capacity()
+        if cap is not None and cap[0] <= 0:
+            return 0
+        self.ensure_warehouse_max_mode()
+        moved = 0
+        px0, py0, px1, py1 = WAREHOUSE_PANE_AREA
+        for _ in range(max_clicks):
+            cap_before = self.read_warehouse_capacity()
+            if cap_before is not None and cap_before[0] <= 0:
+                break
+            slot = _find_warehouse_occupied_slot(self.device.image)
+            if slot is None:
+                break
+            before = self.device.image[py0:py1, px0:px1].copy()
+            if self.ui_page_appear(page_resonance_trade_warehouse, offset=OFFSET):
+                self.device.click(slot[2])
+                self.wait_until_still(WAREHOUSE_PANE_AREA, timeout=1.5, skip_first_screenshot=False)
+            else:
+                break
+            cap_after = self.read_warehouse_capacity()
+            changed = (
+                float(cv2.absdiff(before, self.device.image[py0:py1, px0:px1]).mean()) >= 1.5
+                or (cap_before is not None and cap_after is not None and cap_after != cap_before)
+            )
+            if not changed:
+                break
+            moved += 1
+        return moved

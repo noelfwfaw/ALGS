@@ -1,5 +1,6 @@
 """Offline unit tests for Chaoszero Ark 災難修復作戰 target & officer setup."""
 
+import os
 from itertools import count
 import unittest
 from unittest.mock import Mock, patch
@@ -121,6 +122,35 @@ class TestChaoszeroArkWarSet(unittest.TestCase):
 
         clicked = [getattr(c[0][0], 'name', str(c[0][0])) for c in task.device.click.call_args_list]
         self.assertEqual(clicked, ['ARK_WAR_AUTO', 'CHAOSZERO_TAP_1046_676'])
+
+    def test_ui_war_ok_ready_handles_gradient_blue_and_gray(self):
+        task = _new_ark_task()
+
+        canvas = np.zeros((720, 1280, 3), dtype=np.uint8)
+        ox1, oy1, ox2, oy2 = ARK_WAR_OK_AREA
+        canvas[oy1:oy2, ox1:ox2] = (45, 115, 190)
+        task.device.image = canvas
+        self.assertTrue(task.ui_war_ok_ready())
+
+        gray = np.zeros((720, 1280, 3), dtype=np.uint8)
+        gray[oy1:oy2, ox1:ox2] = (186, 186, 187)
+        task.device.image = gray
+        self.assertFalse(task.ui_war_ok_ready())
+
+    def test_ui_war_ok_ready_on_captured_screenshots(self):
+        blue_path = 'screenshots/chaoszero/war_target/01_selected_blue.png'
+        gray_path = 'screenshots/chaoszero/war_target/02_unselected_gray.png'
+        if not (os.path.exists(blue_path) and os.path.exists(gray_path)):
+            self.skipTest('Chaoszero war target screenshots not present')
+
+        task = _new_ark_task()
+        task.device.image = load_image(blue_path)
+        self.assertTrue(task.war_target_appear())
+        self.assertTrue(task.ui_war_ok_ready())
+
+        task.device.image = load_image(gray_path)
+        self.assertTrue(task.war_target_appear())
+        self.assertFalse(task.ui_war_ok_ready())
 
 
 if __name__ == '__main__':

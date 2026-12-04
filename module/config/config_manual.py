@@ -66,7 +66,7 @@ class ManualConfig:
     # 原来的位置在同游戏最前面，现在只在核心制造之后、通行证之前。
     SCHEDULER_PRIORITY = """
     Restart
-    > HazeworldMail > HazeworldRoom > HazeworldSupport > HazeworldExercise > HazeworldFriend > HazeworldCore > Hazeworldevent > HazeworldPass > HazeworldTask > HazeworldShop > HazeworldLogistics > HazeworldHonor
+    > HazeworldMail > HazeworldRoom > HazeworldSupport > HazeworldExercise > HazeworldFriend > HazeworldArmor > HazeworldCore > HazeworldSnowstorm > Hazeworldevent > HazeworldPass > HazeworldTask > HazeworldShop > HazeworldLogistics > HazeworldHonor
     > LostswordTreasure > LostswordSummon > LostswordShop > LostswordMail > LostswordGuild > LostswordFriend > LostswordBoss > LostswordDungeon > LostswordCopy > LostswordEvent > LostswordStar > LostswordWorldBoss > LostswordAvalon > LostswordArena > LostswordMaze > LostswordMain > LostswordRound > LostswordAffection > LostswordTask > LostswordRoulette > LostswordSlime > LostswordPass > LostswordRedeem
     > BrowndustSummon > BrowndustHunt > BrowndustManager > BrowndustMail > BrowndustTask > BrowndustEvent > BrowndustPass
     > BrowndustRedeem
@@ -85,6 +85,13 @@ class ManualConfig:
     TOOL_TASKS = """
     Starsavior2
     CrosscoreStory
+    """
+
+    # 已结束的限时活动等归档任务：保留代码、素材、配置定义与翻译（不删除实现），
+    # 但从 WebUI 菜单隐藏，且调度器与「全部运行」自动跳过（即使旧配置曾开启 Enable）。
+    # 活动复刻时从此处移除任务名并运行 config_updater 即可恢复显示与调度。
+    ARCHIVED_TASKS = """
+    Hazeworldevent
     """
 
     """

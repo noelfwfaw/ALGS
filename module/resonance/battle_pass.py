@@ -18,6 +18,10 @@ BOOK_SELECTED_AREAS = (
     ((22, 196, 25, 264), (24, 194, 180, 197)),
 )
 BOOK_EDGE_X = (26, 180)
+BOOK_TOP_Y = ((117, 122), (194, 198))
+BOOK_BOTTOM_Y = ((187, 191), (262, 266))
+BOOK_SELECTED_DX = (-1, 0, 1, 2, 3)
+BOOK_SELECTED_DY = (-1, 0, 1, 2, 3)
 BOOKS = (
     Button(area=BOOK_AREAS[0], color=(), button=(46, 126, 184, 182), name='PASS_FIRST_BOOK'),
     Button(area=BOOK_AREAS[1], color=(), button=(46, 202, 184, 257), name='PASS_SECOND_BOOK'),
@@ -77,15 +81,25 @@ class ResonancePass(ResonanceUI):
         return float(np.mean(diff > 25))
 
     def book_available(self, index):
-        _, y1, _, y2 = BOOK_AREAS[index]
-        return self._book_edge_ratio(y1) >= 0.7 and self._book_edge_ratio(y2) >= 0.7
+        top_min, top_max = BOOK_TOP_Y[index]
+        bot_min, bot_max = BOOK_BOTTOM_Y[index]
+        top_ok = any(self._book_edge_ratio(y) >= 0.7 for y in range(top_min, top_max + 1))
+        bot_ok = any(self._book_edge_ratio(y) >= 0.7 for y in range(bot_min, bot_max + 1))
+        return top_ok and bot_ok
 
     def _book_selected(self, index):
-        left_area, top_area = BOOK_SELECTED_AREAS[index]
-        return (
-            self.book_available(index)
-            and self.image_color_count(left_area, (255, 255, 255), threshold=35, count=90)
-            and self.image_color_count(top_area, (255, 255, 255), threshold=35, count=120)
+        if not self.book_available(index):
+            return False
+        (lx1, ly1, lx2, ly2), (tx1, ty1, tx2, ty2) = BOOK_SELECTED_AREAS[index]
+        left_ok = any(
+            self.image_color_count((lx1 + dx, ly1, lx2 + dx, ly2), (255, 255, 255), threshold=35, count=90)
+            for dx in BOOK_SELECTED_DX
+        )
+        if not left_ok:
+            return False
+        return any(
+            self.image_color_count((tx1, ty1 + dy, tx2, ty2 + dy), (255, 255, 255), threshold=35, count=120)
+            for dy in BOOK_SELECTED_DY
         )
 
     def selected_book(self):
@@ -93,22 +107,21 @@ class ResonancePass(ResonanceUI):
         return selected[0] if len(selected) == 1 else None
 
     def open_book(self, index):
-        if not self.book_available(index):
-            return False
         self._ensure_rewards_view()
-        if self.book_available(index) and self.appear(PASS_REWARDS_SELECTED, offset=OFFSET):
-            confirmed = False
-            retry = Timer(2).start()
-            for _ in self.loop(timeout=8, skip_first=False):
-                if self.appear(PASS_REWARDS_SELECTED, offset=OFFSET) and self.selected_book() == index:
-                    if confirmed:
-                        return True
-                    confirmed = True
-                else:
-                    confirmed = False
-                    if self.book_available(index) and self.appear(PASS_REWARDS_SELECTED, offset=OFFSET) and retry.reached():
-                        self.device.click(BOOKS[index])
-                        retry.reset()
+        if not (self.book_available(index) and self.appear(PASS_REWARDS_SELECTED, offset=OFFSET)):
+            return False
+        confirmed = False
+        retry = Timer(2).start()
+        for _ in self.loop(timeout=8, skip_first=False):
+            if self.appear(PASS_REWARDS_SELECTED, offset=OFFSET) and self.selected_book() == index:
+                if confirmed:
+                    return True
+                confirmed = True
+            else:
+                confirmed = False
+                if self.book_available(index) and self.appear(PASS_REWARDS_SELECTED, offset=OFFSET) and retry.reached():
+                    self.device.click(BOOKS[index])
+                    retry.reset()
         return False
 
     def claim_book(self):

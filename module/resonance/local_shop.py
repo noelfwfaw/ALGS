@@ -11,7 +11,7 @@ from module.base.timer import Timer
 from module.config.utils import filepath_config
 from module.exception import GameStuckError
 from module.logger import logger
-from module.ocr.ocr import Ocr
+from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
 from module.resonance.caravan import read_sell_profit
 from module.resonance.columba import fetch_prices, load_columba_data, normalize_player_config

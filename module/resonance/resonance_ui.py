@@ -37,6 +37,7 @@ from module.resonance.page import (
     page_resonance_passenger_destination, page_resonance_passenger_hub, page_resonance_passenger_manage,
     page_resonance_passenger_leaflet_quantity, page_resonance_passenger_offer, page_resonance_passenger_print_quantity,
     page_resonance_trade_buy, page_resonance_trade_hub, page_resonance_trade_invest, page_resonance_trade_sell,
+    page_resonance_trade_warehouse,
     page_resonance_train_formation, page_resonance_train_maint, page_resonance_world_map,
 )
 from module.ui.ui import UI
@@ -262,6 +263,7 @@ class ResonanceUI(UI):
         page_resonance_crew, page_resonance_mail, page_resonance_world_map, page_resonance_map_station,
         page_resonance_fatigue, page_resonance_bento, page_resonance_rest_area, page_resonance_rest_drink,
         page_resonance_trade_hub, page_resonance_trade_invest, page_resonance_trade_buy, page_resonance_trade_sell,
+        page_resonance_trade_warehouse,
         page_resonance_train_formation, page_resonance_train_maint, page_resonance_garbage, page_resonance_island_hub,
         page_resonance_passenger_leaflet_quantity, page_resonance_passenger_print_quantity,
         page_resonance_passenger_destination, page_resonance_passenger_offer,

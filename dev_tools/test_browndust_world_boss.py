@@ -1,11 +1,13 @@
 """Offline regressions for Brown Dust II World Boss team page recovery and auto battle."""
 
+import glob
 import os
 import unittest
 from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
+from PIL import Image
 
 from module.config import server
 
@@ -13,9 +15,14 @@ _IMPORT_SERVER = server.server
 try:
     server.set_server('browndust')
 
-    from module.browndust.assets import (WB_BATTLE_START, WB_EDIT_TEAM,  # noqa: E402
-                                     WB_RECOMMEND, WB_RECOMMEND_TITLE,
-                                     WB_RESULT_BACK, WB_TEAM_HEADER)
+    from module.browndust.assets import (EVENT_ENTRY, EVENT_SCHEDULE,  # noqa: E402
+                                     EVENT_TAB_CHALLENGE, EVENT_TAB_MISSION,
+                                     EVENT_TAB_NORMAL, EVENT_TAB_SHOP,
+                                     EVENT_TAB_STORY, EVENT_TAB_TRACKER,
+                                     MAIN_HOME_ICON, WB_BATTLE_START,
+                                     WB_EDIT_TEAM, WB_RECOMMEND,
+                                     WB_RECOMMEND_TITLE, WB_RESULT_BACK,
+                                     WB_TEAM_HEADER)
     from module.browndust.browndust_ui import (BrowndustUI, page_event,  # noqa: E402
                                            page_world_boss,
                                            page_world_boss_team)
@@ -38,7 +45,11 @@ class BrowndustWorldBossTest(unittest.TestCase):
         self.task = DummyWorldBoss.__new__(DummyWorldBoss)
         self.task.device = Mock()
         self.task.device.image = np.zeros((720, 1280, 3), dtype=np.uint8)
-        for btn in (WB_EDIT_TEAM, WB_RECOMMEND, WB_RECOMMEND_TITLE, WB_TEAM_HEADER):
+        for btn in (
+            EVENT_ENTRY, EVENT_SCHEDULE, EVENT_TAB_CHALLENGE, EVENT_TAB_MISSION,
+            EVENT_TAB_NORMAL, EVENT_TAB_SHOP, EVENT_TAB_STORY, EVENT_TAB_TRACKER,
+            MAIN_HOME_ICON, WB_EDIT_TEAM, WB_RECOMMEND, WB_RECOMMEND_TITLE, WB_TEAM_HEADER,
+        ):
             self.addCleanup(btn.clear_offset)
 
     def test_team_header_matches_template_and_links_to_world_boss(self):
@@ -191,6 +202,55 @@ class BrowndustWorldBossTest(unittest.TestCase):
         timer_inst.start.assert_called_once()
         self.task.auto_battle_on.assert_not_called()
         self.task.device.click.assert_called_once_with(AUTO_BATTLE)
+
+    def test_event_entry_matches_honest_clause_and_rejects_other_screens(self):
+        self.assertEqual(EVENT_ENTRY.area, (1074, 383, 1163, 428))
+        self.assertEqual(EVENT_ENTRY.button, (1074, 383, 1163, 428))
+
+        lobby_path = 'screenshots/browndust/event_entry_honest_clause.jpg'
+        if os.path.exists(lobby_path):
+            lobby = np.array(
+                Image.open(lobby_path).convert('RGB').resize((1280, 720), Image.LANCZOS)
+            )
+            self.assertTrue(EVENT_ENTRY.match(lobby, offset=(20, 20)))
+            self.assertTrue(MAIN_HOME_ICON.match(lobby, offset=(20, 20)))
+
+        for shot_path in sorted(glob.glob('screenshots/browndust/*.png')):
+            shot = np.array(Image.open(shot_path).convert('RGB'))
+            if shot.shape != (720, 1280, 3):
+                continue
+            with self.subTest(screenshot=shot_path):
+                self.assertFalse(EVENT_ENTRY.match(shot, offset=(20, 20)))
+
+    def test_event_home_tabs_match_honest_clause_and_reject_non_event_screens(self):
+        tabs = (
+            EVENT_TAB_STORY,
+            EVENT_TAB_NORMAL,
+            EVENT_TAB_CHALLENGE,
+            EVENT_TAB_TRACKER,
+            EVENT_TAB_MISSION,
+            EVENT_TAB_SHOP,
+        )
+        event_home_path = 'screenshots/browndust/event_home_honest_clause.jpg'
+        if os.path.exists(event_home_path):
+            event_home = np.array(
+                Image.open(event_home_path).convert('RGB').resize((1280, 720), Image.LANCZOS)
+            )
+            self.assertTrue(EVENT_SCHEDULE.match(event_home, offset=(20, 20)))
+            for tab in tabs:
+                with self.subTest(tab=tab.name):
+                    self.assertTrue(tab.match(event_home, offset=(20, 20)))
+
+        skip_names = {'活动页.png', '活动行程.png'}
+        for shot_path in sorted(glob.glob('screenshots/browndust/*.png')):
+            if os.path.basename(shot_path) in skip_names:
+                continue
+            shot = np.array(Image.open(shot_path).convert('RGB'))
+            if shot.shape != (720, 1280, 3):
+                continue
+            for tab in tabs:
+                with self.subTest(screenshot=shot_path, tab=tab.name):
+                    self.assertFalse(tab.match(shot, offset=(20, 20)))
 
 
 if __name__ == '__main__':
