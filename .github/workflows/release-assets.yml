@@ -115,7 +115,10 @@ jobs:
           gh release view $env:TAG | Out-Null
           if ($LASTEXITCODE -ne 0) {
             Write-Host "Release $env:TAG not found, creating it"
-            gh release create $env:TAG --title "AlGS $env:TAG" --generate-notes
+            # GitHub's --generate-notes only emits the compare link; use the
+            # tagged commit message as the changelog instead.
+            git log -1 --format=%B $env:TAG | Set-Content -Encoding utf8NoBOM release-notes.md
+            gh release create $env:TAG --title "AlGS $env:TAG" --notes-file release-notes.md
             if ($LASTEXITCODE -ne 0) { throw 'failed to create release' }
           }
           $assets = @(
