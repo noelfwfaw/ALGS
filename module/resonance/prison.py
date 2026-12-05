@@ -22,15 +22,16 @@ from module.resonance.page import (
 from module.resonance.prison_plan import (
     ALL_KNOWN_RECIPES, BAD_TRAITS, GOOD_TRAITS, GRADUATE_RECIPES, LEADER_AUTO_ORDER, LEADER_ROLE_MAP,
     LEVELING_FALLBACK_RECIPES, LEVELING_RECIPES, PERSONALITY, RAW_ROOMS, RECIPE_INPUTS, WeeklyOrder,
-    admission_need, batch_net_warehouse_delta, choose_batch_duration_tier, choose_transfer_city,
-    choose_weekly_orders, choose_workshop_leader, compute_intermediate_deficits,
+    admission_need, batch_net_warehouse_delta, choose_batch_duration_tier, choose_idle_raw_material,
+    choose_transfer_city, choose_weekly_orders, choose_workshop_leader, compute_intermediate_deficits,
     compute_prison_delay_minutes, compute_raw_target_quantity, estimate_raw_eta_minutes,
     expand_recipe_chain, grid_violations, is_bad_trait, is_good_trait, match_recipe_label,
     material_deficits, max_feasible_workers, move_for_claim, order_prisoner_candidates,
     parse_order_filter, parse_raw_speed, parse_workshop_index, plan_workshop_grid,
     plan_workshop_recipe_order, product_warehouse_crowded, raw_deposit_slider_x, raw_hourly_rate,
-    raw_power_reserve_for_needs, recipe_ingredient_need, remaining_order_deficits, reserve_orders,
-    resolve_raw_needs, should_stop_raw_workshop, should_transfer_overflow_products, weekly_quantity,
+    raw_power_reserve_for_needs, recipe_ingredient_need, recipe_primary_raw_room,
+    remaining_order_deficits, reserve_orders, resolve_raw_needs, select_overloaded_daily_order_indices,
+    should_stop_raw_workshop, should_transfer_overflow_products, weekly_quantity,
     workers_for_target_output, workshop_nav_card_box, workshop_role_for_recipes,
 )
 from module.resonance.prison_state import (
@@ -106,6 +107,7 @@ WEEKLY_ACTION = Ocr((911, 480, 1035, 511), lang='cnocr', name='Prison weekly act
 WEEKLY_QUANTITY = Ocr((580, 348, 705, 382), lang='cnocr', alphabet='0123456789/', name='Prison weekly quantity')
 WEEKLY_MODAL_TEXT = Ocr((220, 322, 1060, 362), lang='cnocr', letter=(255, 255, 255), threshold=128,
                         name='Prison weekly modal text')
+WEEKLY_ACCEPT_CHECK_OFFSET = (220, 40)
 PRISON_FIELD = Ocr([], lang='cnocr', name='Prison panel fields')
 RAW_WORKERS = Ocr((730, 282, 810, 314), lang='cnocr', letter=(80, 50, 50), threshold=160,
                   alphabet='0123456789/', name='Raw worker count')
@@ -1149,14 +1151,37 @@ class ResonancePrison(ResonanceProfile):
             known_stock=getattr(self, '_known_stock', None),
         )
         tracked_raw = dict(self._get_prison_state().get('raw_workshops') or {})
-        if not raw_needs and not tracked_raw:
+        owned_recipes = (
+            get_owned_recipes(self._get_prison_state())
+            if getattr(self, '_prison_state', None) is not None else set()
+        )
+        power_blocked = bool(getattr(self, '_power_blocked', False))
+        prestock_enabled = bool(owned_recipes) and not power_blocked
+        if not raw_needs and not tracked_raw and not prestock_enabled:
             return False
         started = False
         backup_staff = (bool(getattr(self.config, 'ResonancePrison_RawBackupStaff', True))
                         if hasattr(self, 'config') else False)
         for category, outputs in RAW_ROOMS.items():
+            room_needs = raw_needs
             desired_mat = (max(outputs, key=lambda name: raw_needs.get(name, 0))
                            if any(raw_needs.get(name, 0) > 0 for name in outputs) else None)
+            is_prestock = False
+            if desired_mat is None and prestock_enabled:
+                pre_mat, pre_target = choose_idle_raw_material(
+                    category,
+                    owned_recipes=owned_recipes,
+                    known_stock=getattr(self, '_known_stock', None),
+                    storage=getattr(self, '_raw_warehouse', None),
+                    planned_raw=getattr(self, '_planned_raw', 0),
+                    power_blocked=power_blocked,
+                    ratios=getattr(self, '_recipe_ratios', None),
+                )
+                if pre_mat and pre_target > 0:
+                    desired_mat = pre_mat
+                    room_needs = dict(raw_needs)
+                    room_needs[pre_mat] = pre_target
+                    is_prestock = True
             if desired_mat is None and category not in tracked_raw:
                 continue
             if not self.raw_room(category):
@@ -1165,6 +1190,24 @@ class ResonancePrison(ResonanceProfile):
             storage = prison_fraction(RAW_WAREHOUSE.ocr(image))
             if storage:
                 self._raw_warehouse = storage
+                if is_prestock:
+                    pre_mat, pre_target = choose_idle_raw_material(
+                        category,
+                        owned_recipes=owned_recipes,
+                        known_stock=getattr(self, '_known_stock', None),
+                        storage=storage,
+                        planned_raw=getattr(self, '_planned_raw', 0),
+                        power_blocked=power_blocked,
+                        ratios=getattr(self, '_recipe_ratios', None),
+                    )
+                    if pre_mat and pre_target > 0:
+                        desired_mat = pre_mat
+                        room_needs = dict(raw_needs)
+                        room_needs[pre_mat] = pre_target
+                    else:
+                        desired_mat = None
+                        room_needs = raw_needs
+                        is_prestock = False
             speed = _read_raw_speed(image)
             hourly = raw_hourly_rate(speed)
             if _raw_is_running(image):
@@ -1181,16 +1224,16 @@ class ResonancePrison(ResonanceProfile):
                 unclaimed = max(claim_qty, yield_qty)
                 total_produced = max(prior_claimed + claim_qty, yield_qty)
                 target = compute_raw_target_quantity(
-                    running_mat, raw_needs, storage,
+                    running_mat, room_needs, storage,
                     planned_raw=getattr(self, '_planned_raw', 0), hourly_rate=hourly,
                 )
                 stop, reason = should_stop_raw_workshop(
                     running_mat, total_produced, target, storage=storage,
                     planned_raw=getattr(self, '_planned_raw', 0), hourly_rate=hourly,
                     desired_material=desired_mat,
-                    desired_need=raw_needs.get(desired_mat, 0) if desired_mat else 0,
-                    current_need=raw_needs.get(running_mat, 0),
-                    power_blocked=getattr(self, '_power_blocked', False),
+                    desired_need=room_needs.get(desired_mat, 0) if desired_mat else 0,
+                    current_need=room_needs.get(running_mat, 0),
+                    power_blocked=power_blocked,
                 )
                 if stop:
                     if (self.appear(assets.PRISON_RAW_CLAIM, offset=OFFSET) and unclaimed > 0
@@ -1250,8 +1293,8 @@ class ResonancePrison(ResonanceProfile):
                         known_stock = getattr(self, '_known_stock', None)
                         if isinstance(known_stock, dict):
                             known_stock[claimed_mat] = int(known_stock.get(claimed_mat, 0) or 0) + claimed_qty
-                        desired_mat = (max(outputs, key=lambda name: raw_needs.get(name, 0))
-                                       if any(raw_needs.get(name, 0) > 0 for name in outputs) else None)
+                        desired_mat = (max(outputs, key=lambda name: room_needs.get(name, 0))
+                                       if any(room_needs.get(name, 0) > 0 for name in outputs) else None)
                     image = self.device.image
                     storage = prison_fraction(RAW_WAREHOUSE.ocr(image)) or storage
                     if storage:
@@ -1266,7 +1309,7 @@ class ResonancePrison(ResonanceProfile):
             if not desired_mat:
                 continue
             target = compute_raw_target_quantity(
-                desired_mat, raw_needs, storage,
+                desired_mat, room_needs, storage,
                 planned_raw=getattr(self, '_planned_raw', 0), hourly_rate=hourly,
             )
             if storage and target <= 0:
@@ -1285,7 +1328,7 @@ class ResonancePrison(ResonanceProfile):
                     last_hourly = raw_hourly_rate(last_speed)
                     storage_after = prison_fraction(RAW_WAREHOUSE.ocr(self.device.image)) or storage
                     final_target = compute_raw_target_quantity(
-                        desired_mat, raw_needs, storage_after,
+                        desired_mat, room_needs, storage_after,
                         planned_raw=getattr(self, '_planned_raw', 0), hourly_rate=last_hourly,
                     )
                     eta_min = estimate_raw_eta_minutes(
@@ -1467,7 +1510,11 @@ class ResonancePrison(ResonanceProfile):
             if prison_fraction(PROCURE_CAPACITY.ocr(self.device.image)) is not None:
                 break
         started = False
-        raw_needs = resolve_raw_needs(self._material_needs)
+        raw_needs = resolve_raw_needs(
+            self._material_needs,
+            ratios=getattr(self, '_recipe_ratios', None),
+            known_stock=getattr(self, '_known_stock', None),
+        )
         for _ in range(4):
             for _ in range(3):
                 image = self.device.image
@@ -1490,7 +1537,15 @@ class ResonancePrison(ResonanceProfile):
             if storage is None:
                 break
             if spend:
-                for x, button in self.procurement_cards(assets.TEMPLATE_PRISON_PROCURE_BUY):
+                buy_cards = list(self.procurement_cards(assets.TEMPLATE_PRISON_PROCURE_BUY))
+                if len(buy_cards) > 1 and (raw_needs or self._material_needs):
+                    def _card_deficit(card):
+                        cx = card[0]
+                        title = PROCURE_TITLE.ocr([image[102:136, cx - 120:cx + 120]], direct_ocr=True)[0]
+                        mat = re.sub(r'[^\u4e00-\u9fff]', '', title).replace('订单', '')
+                        return int(raw_needs.get(mat, 0) or 0) + int(self._material_needs.get(mat, 0) or 0)
+                    buy_cards.sort(key=_card_deficit, reverse=True)
+                for x, button in buy_cards:
                     if (self.procurement_fits(x, storage, reserved, raw_needs)
                             and self.appear(assets.PRISON_PROCURE, offset=OFFSET)):
                         self.device.click(button)
@@ -1601,7 +1656,10 @@ class ResonancePrison(ResonanceProfile):
     def deliver_daily_orders(self, reserved=None, delete_bad=False, allowed_recipes=None):
         """Fulfill covered daily orders, optionally delete non-leveling ones, and return unmet recipes."""
         wanted = []
-        scanned_orders = []
+        delivered_orders = []
+        deleted_orders = []
+        unmet_orders = []
+        kept_daily = []
         daily_latest_stock = {}
         daily_unmet_totals = {}
         self._daily_deficits = {}
@@ -1615,8 +1673,9 @@ class ResonancePrison(ResonanceProfile):
         self.ui_ensure(page_resonance_prison_daily, skip_first_screenshot=False)
         self.wait_until_still((602, 164, 1049, 206), timeout=1.5, skip_first_screenshot=False)
         index = 0
+        unlocked_slots = 0
         prev_name = ''
-        for _ in range(16):
+        for _ in range(64):
             if index >= 8:
                 break
             y = 87 + 74 * index
@@ -1625,6 +1684,8 @@ class ResonancePrison(ResonanceProfile):
             if not list_visible:
                 break
             row = ORDER_ROW.ocr([image[y:y + 34, 1096:1220]], direct_ocr=True)[0].strip()
+            if '解锁' not in row:
+                unlocked_slots = max(unlocked_slots, index + 1)
             row_clean = re.sub(r'[^\u4e00-\u9fffA-Za-z]', '', row)
             if (len(row_clean) < 2
                     or any(word in row for word in ('解锁', '调度中', '暂无', '订单调')) or ('调' in row and '中' in row)):
@@ -1684,18 +1745,23 @@ class ResonancePrison(ResonanceProfile):
                     daily_unmet_totals[name] = daily_unmet_totals.get(name, 0) + max(1, int(amount or 1))
                     if amount and amount > 0:
                         self._daily_reserved[name] = self._daily_reserved.get(name, 0) + amount
-                    scanned_orders.append({
+                    unmet_entry = {
                         'name': name, 'amount': int(amount or 0), 'stock': int(stock or 0), 'status': '待生产',
+                    }
+                    unmet_orders.append(unmet_entry)
+                    kept_daily.append({
+                        'index': index, 'name': name, 'amount': int(amount or 0), 'stock': int(stock or 0),
+                        'unmet_entry': unmet_entry, 'deleted': False,
                     })
                 elif delete_bad and name and self._delete_bad_daily_order(index, name):
                     self._daily_deleted_count += 1
-                    scanned_orders.append({
+                    deleted_orders.append({
                         'name': name, 'amount': int(amount or 0), 'stock': int(stock or 0), 'status': '已删除',
                     })
                     prev_name = ''
                     continue
                 elif name:
-                    scanned_orders.append({
+                    unmet_orders.append({
                         'name': name, 'amount': int(amount or 0), 'stock': int(stock or 0), 'status': '跳过',
                     })
                 prev_name = name
@@ -1725,7 +1791,7 @@ class ResonancePrison(ResonanceProfile):
                         break
             else:
                 logger.warning('未确认整顿中心订单已经交付')
-                scanned_orders.append({
+                unmet_orders.append({
                     'name': name, 'amount': int(amount or 0), 'stock': int(stock or 0), 'status': '待交付',
                 })
                 break
@@ -1738,13 +1804,70 @@ class ResonancePrison(ResonanceProfile):
                 daily_latest_stock[name] = post_stock
                 if isinstance(known_stock, dict):
                     known_stock[name] = post_stock
-                scanned_orders.append({
+                delivered_orders.append({
                     'name': name, 'amount': int(amount or 0), 'stock': int(stock or 0), 'status': '已交付',
                 })
+                # Delivering spawns a fresh order at row 0 and re-sorts the list, so rescan from top.
+                wanted.clear()
+                unmet_orders.clear()
+                kept_daily.clear()
+                daily_unmet_totals.clear()
+                self._daily_reserved.clear()
+                unlocked_slots = 0
+                index = 0
+                prev_name = ''
+        if delete_bad and kept_daily:
+            slot_count = max(unlocked_slots, max(e['index'] for e in kept_daily) + 1)
+            overloaded = select_overloaded_daily_order_indices(
+                kept_daily,
+                owned_recipes=owned_recipes,
+                allowed_recipes=explicit_filter,
+                slot_count=slot_count,
+                known_stock=getattr(self, '_known_stock', None),
+                ratios=getattr(self, '_recipe_ratios', None),
+            )
+            by_index = {entry['index']: entry for entry in kept_daily}
+            for idx in sorted(overloaded, reverse=True):
+                entry = by_index.get(idx)
+                if not entry:
+                    continue
+                y = 87 + 74 * idx
+                if self.appear(assets.PRISON_DAILY, offset=OFFSET):
+                    self.device.click(prison_button('PRISON_DAILY_ORDER', (1100, y + 7, 1254, y + 50)))
+                self.wait_until_still((602, 164, 1049, 206), timeout=2.5, skip_first_screenshot=False)
+                if self.appear(assets.PRISON_DAILY, offset=OFFSET):
+                    shown = ORDER_NAMES.ocr(self.device.image).strip().replace(' ', '')
+                    if shown == entry['name']:
+                        room = recipe_primary_raw_room(
+                            entry['name'], ratios=getattr(self, '_recipe_ratios', None),
+                        ) or 'raw'
+                        logger.info('每日订单原料房(%s)过载，删除 %s 等待免费刷新', room, entry['name'])
+                        if self._delete_bad_daily_order(idx, entry['name']):
+                            self._daily_deleted_count += 1
+                            entry['deleted'] = True
+                            deleted_orders.append({
+                                'name': entry['name'], 'amount': entry['amount'],
+                                'stock': entry['stock'], 'status': '已删除',
+                            })
+            if any(entry.get('deleted') for entry in kept_daily):
+                wanted = []
+                daily_unmet_totals = {}
+                self._daily_reserved = {}
+                deleted_entries = {id(entry['unmet_entry']) for entry in kept_daily if entry.get('deleted')}
+                unmet_orders = [item for item in unmet_orders if id(item) not in deleted_entries]
+                for entry in kept_daily:
+                    if entry.get('deleted'):
+                        continue
+                    wanted.append(entry['name'])
+                    amt = int(entry['amount'] or 0)
+                    daily_unmet_totals[entry['name']] = daily_unmet_totals.get(entry['name'], 0) + max(1, amt or 1)
+                    if amt > 0:
+                        self._daily_reserved[entry['name']] = self._daily_reserved.get(entry['name'], 0) + amt
         for item_name, total_need in daily_unmet_totals.items():
             raw_stock = daily_latest_stock.get(item_name)
             net_avail = max(0, raw_stock - (reserved or {}).get(item_name, 0)) if raw_stock is not None else 0
             self._daily_deficits[item_name] = max(1, total_need - net_avail)
+        scanned_orders = delivered_orders + deleted_orders + unmet_orders
         record_daily_orders(self._get_prison_state(), scanned_orders)
         self._prison_state_dirty = True
         self._save_prison_state()
@@ -1775,18 +1898,25 @@ class ResonancePrison(ResonanceProfile):
 
     def accept_weekly(self, require_owned=True):
         if self.appear_then_click(assets.PRISON_WEEKLY_ACCEPT, offset=OFFSET, interval=2):
-            self.wait_until_appear(assets.PRISON_WEEKLY_ACCEPT_CHECK, offset=OFFSET, timeout=5,
+            self.wait_until_appear(assets.PRISON_WEEKLY_ACCEPT_CHECK, offset=WEEKLY_ACCEPT_CHECK_OFFSET, timeout=5,
                                    skip_first_screenshot=False)
-            if self.appear(assets.PRISON_WEEKLY_ACCEPT_CHECK, offset=OFFSET):
-                modal_text = WEEKLY_MODAL_TEXT.ocr(self.device.image).replace(' ', '')
-                if require_owned and '未拥有' in modal_text:
+            if self.appear(assets.PRISON_WEEKLY_ACCEPT_CHECK, offset=WEEKLY_ACCEPT_CHECK_OFFSET):
+                if self.device.image is not None and assets.PRISON_WEEKLY_ACCEPT_CHECK.button[1] > 334:
+                    modal_text = _ocr_first(
+                        WEEKLY_MODAL_TEXT.ocr([self.device.image[340:382, 220:1060]], direct_ocr=True)
+                    ).replace(' ', '')
+                else:
+                    modal_text = WEEKLY_MODAL_TEXT.ocr(self.device.image).replace(' ', '')
+                cancel = bool(require_owned and '未拥有' in modal_text)
+                if cancel:
                     logger.info('周单配方尚未拥有，取消接单避免占用不可撤销名额')
-                    if self.appear_then_click(assets.PRISON_WEEKLY_ACCEPT_CANCEL, offset=OFFSET, interval=2):
-                        self.wait_until_disappear(assets.PRISON_WEEKLY_ACCEPT_CHECK, offset=OFFSET, timeout=5)
-                    return False
-                self.appear_then_click(assets.PRISON_WEEKLY_ACCEPT_CONFIRM, offset=OFFSET, interval=2)
-                return self.wait_until_appear(assets.PRISON_WEEKLY_DELIVER, offset=OFFSET, timeout=7,
-                                               skip_first_screenshot=False)
+                target_btn = assets.PRISON_WEEKLY_ACCEPT_CANCEL if cancel else assets.PRISON_WEEKLY_ACCEPT_CONFIRM
+                self.interval_clear((assets.PRISON_WEEKLY_ACCEPT_CONFIRM, assets.PRISON_WEEKLY_ACCEPT_CANCEL))
+                for _ in self.loop(timeout=7):
+                    if self.appear(assets.PRISON_WEEKLY, offset=OFFSET):
+                        return not cancel
+                    if self.appear_then_click(target_btn, offset=OFFSET, interval=2):
+                        continue
         return False
 
     def deliver_weekly(self, order):

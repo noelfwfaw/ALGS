@@ -2246,7 +2246,7 @@
     },
     "FriendClean": {
       "name": "Clean friends' islands",
-      "help": "Visit friends in cleanup order and tap coin-marked cleanup buttons. Stop if the train waste storage fills."
+      "help": "Visit friends in cleanup order and clean based on the top-right cleanable count (clean when remaining > 0 and off cooldown; otherwise skip to the next friend). Stops if train waste storage fills."
     }
   },
   "ResonancePrison": {
@@ -2264,7 +2264,7 @@
     },
     "DeleteBadDailyOrder": {
       "name": "Delete inefficient daily orders for free refresh",
-      "help": "When enabled alongside DailyOrder (non-graduate mode), deletes unmet non-leveling daily orders so they refresh free after 5 minutes (never spends Prism or renegotiation items)."
+      "help": "When enabled alongside DailyOrder (non-graduate mode), deletes unmet non-leveling daily orders—and trims excess orders from an overloaded primary raw room (plant/animal/artificial) once recipes from multiple raw rooms are unlocked—so they refresh free after 5 minutes (never spends Prism or renegotiation items)."
     },
     "OrderFilter": {
       "name": "Target leveling order whitelist",
@@ -2567,6 +2567,10 @@
     "UseRestArea": {
       "name": "Use a rest area at 300 fatigue",
       "help": "At 300 fatigue or higher, visit the nearest supported rest area if a daily drink remains. Each drink removes 50 fatigue, up to six per city."
+    },
+    "UseSilverBranch": {
+      "name": "Use Silver Branch after free sodas run out",
+      "help": "When the daily free sodas are used up and the rest area asks whether to spend a Silver Branch for one more cup, confirm automatically until fatigue is below 50, branches run short or cannot be read (then none are spent for the rest of the day). When off, that prompt is always cancelled. Only applies with \"Use a rest area at 300 fatigue\" on."
     },
     "UseBento": {
       "name": "Use free lunch boxes first",

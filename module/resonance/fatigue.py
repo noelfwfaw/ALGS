@@ -25,6 +25,8 @@ OFFSET = (5, 5)
 FATIGUE_RECOVERY_MIN_PER_POINT = 6
 REST_AREA_MIN_FATIGUE = 300
 REST_AREA_MAX_DRINKS = 6
+SILVER_MAX_DRINKS = 18
+SILVER_OFFSET = (10, 10)
 BENTO_MIN_FATIGUE = 180
 BENTO_LATE_MIN_FATIGUE = 60
 REST_AREA_CITIES = ('七号自由港', '澄明数据中心', '修格里城', '岚心城', '海角城', '贡露城')
@@ -65,6 +67,10 @@ FATIGUE_CONFIRM_QTY_OCR = Ocr(
 FATIGUE_CONFIRM_QTY_2X_OCR = Ocr(
     [], lang='cnocr', threshold=128, alphabet='0123456789/',
     name='Fatigue confirm qty 2x',
+)
+SILVER_STOCK_OCR = Ocr(
+    (580, 388, 700, 416), lang='cnocr', letter=(255, 255, 255), threshold=128, alphabet='0123456789/',
+    name='Rest silver branch stock',
 )
 
 
@@ -124,20 +130,18 @@ def server_day_key(now=None):
     return (now - timedelta(hours=5)).strftime('%Y-%m-%d')
 
 
-def is_rest_area_done_today(path=DAILY_STATE_PATH, now=None):
-    """Return True if rest-area soda quota is already recorded done for today's 05:00 reset."""
+def _daily_flag_done(key, path, now):
     if not os.path.exists(path):
         return False
     try:
         with open(path, 'r', encoding='utf-8') as f:
             data = json.load(f)
-        return isinstance(data, dict) and data.get('rest_area_date') == server_day_key(now)
+        return isinstance(data, dict) and data.get(key) == server_day_key(now)
     except (OSError, ValueError):
         return False
 
 
-def mark_rest_area_done(path=DAILY_STATE_PATH, now=None):
-    """Record rest-area soda quota as completed for today's 05:00 reset."""
+def _mark_daily_flag(key, path, now):
     folder = os.path.dirname(path)
     if folder:
         os.makedirs(folder, exist_ok=True)
@@ -150,11 +154,31 @@ def mark_rest_area_done(path=DAILY_STATE_PATH, now=None):
                 data = loaded
         except (OSError, ValueError):
             pass
-    data['rest_area_date'] = server_day_key(now)
+    data[key] = server_day_key(now)
     tmp = path + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(data, f, ensure_ascii=False)
     os.replace(tmp, path)
+
+
+def is_rest_area_done_today(path=DAILY_STATE_PATH, now=None):
+    """Return True if rest-area soda quota is already recorded done for today's 05:00 reset."""
+    return _daily_flag_done('rest_area_date', path, now)
+
+
+def mark_rest_area_done(path=DAILY_STATE_PATH, now=None):
+    """Record rest-area soda quota as completed for today's 05:00 reset."""
+    _mark_daily_flag('rest_area_date', path, now)
+
+
+def is_silver_branch_exhausted_today(path=DAILY_STATE_PATH, now=None):
+    """Return True if 银枝 could not pay for another soda today (stock short or unreadable)."""
+    return _daily_flag_done('silver_branch_date', path, now)
+
+
+def mark_silver_branch_exhausted(path=DAILY_STATE_PATH, now=None):
+    """Record that 银枝 sodas are unavailable until the next 05:00 reset."""
+    _mark_daily_flag('silver_branch_date', path, now)
 
 
 def bento_slot_key(now=None):
@@ -345,11 +369,38 @@ class ResonanceFatigue(ResonanceProfile):
             return True, skip_clicks
         return False, skip_clicks
 
-    def _drink_one_soda(self, before):
+    def _handle_silver_modal(self, use_silver):
+        """Answer the 银枝 prompt: None if absent, True if confirmed, False if declined."""
+        if self.appear(assets.REST_AREA_SILVER_MODAL, offset=SILVER_OFFSET):
+            stock = parse_fraction_text(SILVER_STOCK_OCR.ocr(self.device.image))
+            affordable = bool(stock and stock[1] > 0 and stock[0] >= stock[1])
+            if use_silver and affordable:
+                if self.appear_then_click(assets.REST_AREA_SILVER_CONFIRM, offset=SILVER_OFFSET, interval=2):
+                    self._silver_drinks = getattr(self, '_silver_drinks', 0) + 1
+                    logger.info('休息区免费汽水已用完，使用银枝再喝一杯（银枝 %s）', stock)
+                return True
+            if use_silver:
+                logger.warning('银枝不足或无法识别（%s），今日不再使用银枝喝汽水', stock)
+                self._silver_exhausted = True
+                mark_silver_branch_exhausted()
+            else:
+                logger.info('休息区免费汽水已用完，未启用银枝，取消')
+            self.appear_then_click(assets.REST_AREA_SILVER_CANCEL, offset=SILVER_OFFSET, interval=2)
+            return False
+        return None
+
+    def _rest_cup_started(self):
+        return any(
+            self.appear(button, offset=OFFSET)
+            for button in (assets.REST_AREA_SKIP, assets.REST_AREA_DRINK_AGAIN, assets.REST_AREA_SKIP_MODAL)
+        )
+
+    def _drink_one_soda(self, before, use_silver=False):
         """Buy one rest-area drink and skip its cutscene; return (succeeded, latest_fatigue, exited_to_lobby)."""
         self.interval_clear((
             assets.REST_AREA_DRINK_BUY, assets.REST_AREA_DRINK_AGAIN,
             assets.REST_AREA_SKIP, assets.REST_AREA_SKIP_CONFIRM,
+            assets.REST_AREA_SILVER_CONFIRM, assets.REST_AREA_SILVER_CANCEL,
         ))
         skip_timer = Timer(1.2)
         skip_clicks = 0
@@ -357,6 +408,12 @@ class ResonanceFatigue(ResonanceProfile):
         saw_action = False
         latest = before
         for _ in self.loop(skip_first=False, timeout=15):
+            silver = self._handle_silver_modal(use_silver)
+            if silver is False:
+                return False, latest, False
+            if silver is True:
+                saw_action = True
+                continue
             if self.appear_then_click(assets.REST_AREA_DRINK_AGAIN, offset=OFFSET, interval=2):
                 saw_action = True
                 continue
@@ -385,40 +442,147 @@ class ResonanceFatigue(ResonanceProfile):
                     buy_clicks += 1
         return False, latest, False
 
-    def _open_rest_drink(self):
-        """Navigate to rest area, wait for entrance animation, and open the drink menu."""
+    def _open_rest_drink(self, use_silver=False):
+        """Open the drink menu; return 'open', 'done' (silver cup finished in lobby), or False."""
         if self.device.image is not None and self.ui_page_appear(page_resonance_rest_drink, offset=OFFSET):
-            return
+            return 'open'
         self.ui_ensure(page_resonance_rest_area, skip_first_screenshot=False)
         self.wait_until_still((730, 285, 1195, 530), timeout=4, threshold=1.5, skip_first_screenshot=False)
-        self.interval_clear(assets.REST_AREA_DRINK_ENTRY)
-        for _ in self.loop(skip_first=False, timeout=12):
+        self.interval_clear((
+            assets.REST_AREA_DRINK_ENTRY, assets.REST_AREA_SILVER_CONFIRM, assets.REST_AREA_SILVER_CANCEL,
+        ))
+        confirmed = False
+        probed = False
+        cancelling_probe = False
+        lobby_settle = Timer(1.2, count=1)
+        for _ in self.loop(skip_first=False, timeout=18):
             if self.ui_page_appear(page_resonance_rest_drink, offset=OFFSET):
                 self.ui_current = page_resonance_rest_drink
-                return
+                return 'open'
+            if probed:
+                if self.appear(assets.REST_AREA_SILVER_MODAL, offset=SILVER_OFFSET):
+                    if not cancelling_probe:
+                        stock = parse_fraction_text(SILVER_STOCK_OCR.ocr(self.device.image))
+                        if not (stock and stock[1] > 0 and stock[0] >= stock[1]):
+                            logger.warning('银枝不足或无法识别（%s），今日不再使用银枝喝汽水', stock)
+                            self._silver_exhausted = True
+                            mark_silver_branch_exhausted()
+                        self._silver_instant_drink = True
+                        logger.info('使用银枝后已直接返回休息区并完成本杯，取消重复弹窗')
+                    if self.appear_then_click(assets.REST_AREA_SILVER_CANCEL, offset=SILVER_OFFSET, interval=2):
+                        cancelling_probe = True
+                    continue
+                if cancelling_probe and self.ui_page_appear(page_resonance_rest_area, offset=OFFSET):
+                    self.ui_current = page_resonance_rest_area
+                    return 'done'
+                if self._rest_cup_started():
+                    return 'open'
+                if self.handle_reward_popup():
+                    continue
+                if not cancelling_probe:
+                    self.appear_then_click(assets.REST_AREA_DRINK_ENTRY, offset=OFFSET, interval=1.5)
+                continue
+            silver = self._handle_silver_modal(use_silver)
+            if silver is False:
+                return False
+            if silver is True:
+                confirmed = True
+                lobby_settle.clear()
+                continue
+            if confirmed:
+                # Wait for either the drink menu, cutscene, or a settled return to the lobby.
+                if self._rest_cup_started():
+                    return 'open'
+                if self.handle_reward_popup():
+                    lobby_settle.clear()
+                    continue
+                if self.ui_page_appear(page_resonance_rest_area, offset=OFFSET):
+                    if not lobby_settle.started():
+                        lobby_settle.start()
+                    if lobby_settle.reached():
+                        if getattr(self, '_silver_instant_drink', False):
+                            self.ui_current = page_resonance_rest_area
+                            return 'done'
+                        self.interval_clear(assets.REST_AREA_DRINK_ENTRY)
+                        if self.appear_then_click(assets.REST_AREA_DRINK_ENTRY, offset=OFFSET, interval=1.5):
+                            probed = True
+                    continue
+                lobby_settle.clear()
+                continue
             if self.appear_then_click(assets.REST_AREA_DRINK_ENTRY, offset=OFFSET, interval=1.5):
                 continue
         raise GameStuckError('Resonance rest area drink page did not open')
 
-    def drink_rest_area_soda(self, max_drinks=REST_AREA_MAX_DRINKS):
-        """Enter current city's rest area and drink up to `max_drinks` sodas; return (count, exhausted, fatigue)."""
-        self._open_rest_drink()
-        latest = self.read_rest_drink_fatigue()
+    def drink_rest_area_soda(self, max_drinks=REST_AREA_MAX_DRINKS, use_silver=False, start_fatigue=None):
+        """Drink up to `max_drinks` free sodas (plus 银枝 ones if allowed); return (count, exhausted, fatigue)."""
+        self._silver_drinks = 0
+        self._silver_instant_drink = False
+        self._silver_exhausted = False
+
+        def silver_allowed(fatigue):
+            return bool(use_silver and fatigue is not None and fatigue[0] >= 50)
+
+        opened = self._open_rest_drink(silver_allowed(start_fatigue))
+        if not opened:
+            logger.info('休息区免费汽水已用完')
+            self.ui_goto_main()
+            return 0, True, None
+        latest = self.read_rest_drink_fatigue() if opened == 'open' else None
+        if latest is None:
+            latest = start_fatigue
         drinks = 0
         exhausted = False
-        for _ in range(max_drinks):
+        limit = max_drinks + (SILVER_MAX_DRINKS if use_silver else 0)
+        for _ in range(limit):
+            if opened == 'done':
+                drinks += 1
+                self.device.click_record_clear()
+                self.device.stuck_record_clear()
+                if latest is not None:
+                    latest = (max(0, latest[0] - 50), latest[1])
+                if drinks >= limit or self._silver_exhausted or not silver_allowed(latest):
+                    exhausted = True
+                    break
+                opened = self._open_rest_drink(True)
+                if not opened:
+                    exhausted = True
+                    break
+                if opened == 'open':
+                    fresh = self.read_rest_drink_fatigue()
+                    if fresh is not None:
+                        latest = fresh
+                continue
             if latest is not None and latest[0] < 50:
                 break
-            ok, now, exited = self._drink_one_soda(latest)
+            ok, now, exited = self._drink_one_soda(latest, silver_allowed(latest))
             if now is not None:
                 latest = now
             if not ok:
                 exhausted = True
                 break
             drinks += 1
+            self.device.click_record_clear()
+            self.device.stuck_record_clear()
             if exited:
-                exhausted = True
-                break
+                if not use_silver:
+                    exhausted = True
+                    break
+                # A cup that returns to the lobby drops fatigue by 50 without a fresh reading.
+                if latest is not None:
+                    latest = (max(0, latest[0] - 50), latest[1])
+                if drinks >= limit or self._silver_exhausted or not silver_allowed(latest):
+                    exhausted = True
+                    break
+                opened = self._open_rest_drink(True)
+                if not opened:
+                    exhausted = True
+                    break
+                if opened == 'open':
+                    fresh = self.read_rest_drink_fatigue()
+                    if fresh is not None:
+                        latest = fresh
+        if self._silver_drinks:
+            logger.info('本次使用银枝喝水 %d 杯', self._silver_drinks)
         logger.info('休息区喝汽水完成: 本次 %d 杯, 疲劳 %s', drinks, latest)
         self.ui_goto_main()
         return drinks, exhausted, latest

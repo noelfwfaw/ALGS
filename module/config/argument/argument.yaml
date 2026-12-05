@@ -922,6 +922,7 @@ ResonanceTrade:
   AutoInvest: false
   UseRamming: false
   UseRestArea: true
+  UseSilverBranch: false
   UseBento: true
   UseFatigueItem:
     type: select

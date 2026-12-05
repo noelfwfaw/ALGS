@@ -14,6 +14,7 @@ from module.resonance.assets import (
     MAP_ASSIST_PANEL, MAP_DRIVE_ASSIST, NETWORK_RECONNECT_CONFIRM, NETWORK_RECONNECT_MODAL,
     OP_NEXT, OP_PAUSE, OP_WIN, PRESTIGE_MODAL_CHECK, PRESTIGE_MODAL_CONFIRM,
     PASSENGER_LEVEL_UP, PASSENGER_REPORT_LEAFLET, PASSENGER_REVENUE, PRISON_CRAFT_COMPLETE,
+    REST_AREA_SILVER_CANCEL, REST_AREA_SILVER_MODAL,
     SERVER_RETRY_CONFIRM, SERVER_RETRY_MODAL,
     PREP_REWARD_MODAL, SHOP_CANCEL, SHOP_MAX, SHOP_MODAL_PRICE, TAP_BLANK_EXIT, TRADE_BUY_REPORT,
     TRADE_ITEMS_MODAL, TRADE_RESTOCK_CANCEL, TRADE_RESTOCK_MODAL, TRADE_SELL_REPORT,
@@ -447,6 +448,14 @@ class ResonanceUI(UI):
         area=(580, 680, 700, 712), color=(), button=(580, 680, 700, 712), name='LOGIN_REWARD'
     )
 
+    def handle_silver_branch_modal(self):
+        """Safely cancel the rest-area 银枝 prompt; only the drink flow may confirm it."""
+        if self.appear(REST_AREA_SILVER_MODAL, offset=(10, 10)):
+            if self.appear_then_click(REST_AREA_SILVER_CANCEL, offset=(10, 10), interval=2):
+                logger.info('雷索纳斯休息区银枝确认弹窗已取消')
+            return True
+        return False
+
     def handle_reward_popup(self):
         if self.appear_then_click(PASSENGER_REVENUE, offset=(5, 5), interval=2):
             logger.info('雷索纳斯客运已到站结算')
@@ -516,7 +525,8 @@ class ResonanceUI(UI):
     def ui_additional(self):
         if self.handle_network_reconnect():
             return True
-        if (self.handle_update_popup() or self.handle_reward_popup() or self.handle_operation_victory()
+        if (self.handle_update_popup() or self.handle_silver_branch_modal() or self.handle_reward_popup()
+                or self.handle_operation_victory()
                 or self.handle_shop_preview() or self.handle_trade_report() or self.handle_trade_modal()):
             return True
         return any(

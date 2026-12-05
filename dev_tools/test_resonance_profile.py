@@ -454,3 +454,228 @@ class TestResonanceProfile(unittest.TestCase):
             [c[0][0].name for c in fat.device.click.call_args_list],
             ['FATIGUE_CONFIRM_MAX', 'FATIGUE_CONFIRM_OK'],
         )
+
+    def test_drink_rest_area_soda_six_cups_clears_click_record(self):
+        """Drinking all 6 daily sodas must clear click_record after each cup so REST_AREA_DRINK_BUY + SKIP never hits 6+6."""
+        import collections
+        from module.device.device import Device
+        from module.resonance import assets
+        from module.resonance.fatigue import ResonanceFatigue
+
+        drink_page = load_image(assets.REST_AREA_DRINK_BUY.file)
+        skip_page = load_image(assets.REST_AREA_SKIP.file)
+
+        rest = ResonanceFatigue.__new__(ResonanceFatigue)
+        rest.device = Mock()
+        rest.device.click_record = collections.deque(
+            ['MAP_FATIGUE_PLUS', 'FATIGUE_REST_AREA_ENTRY', 'REST_AREA_DRINK_ENTRY'], maxlen=15,
+        )
+        rest.device.click_record_check = lambda: Device.click_record_check(rest.device)
+        clear_calls = []
+
+        def clear_record():
+            clear_calls.append(len(rest.device.click_record))
+            Device.click_record_clear(rest.device)
+
+        rest.device.click_record_clear.side_effect = clear_record
+        rest.device.click.side_effect = lambda btn: (
+            rest.device.click_record.append(str(btn)),
+            rest.device.click_record_check(),
+        )
+        rest.interval_timer = {}
+        rest.ui_ensure = Mock()
+        rest.ui_goto_main = Mock()
+        rest.device.image = drink_page
+
+        # Initial + 6 cups: each cup starts on drink_page (initial before, then BUY->SKIP->next drink_page with -50)
+        fatigue_seq = [
+            (341, 912),
+            (341, 912), (291, 912),
+            (291, 912), (241, 912),
+            (241, 912), (191, 912),
+            (191, 912), (141, 912),
+            (141, 912), (91, 912),
+            (91, 912), (41, 912),
+        ]
+        rest.read_rest_drink_fatigue = Mock(side_effect=fatigue_seq)
+        frames = []
+        for _ in range(6):
+            frames.extend([drink_page, skip_page, drink_page])
+        r_frames = iter(frames)
+        rest.device.screenshot.side_effect = lambda: setattr(rest.device, 'image', next(r_frames))
+
+        with patch('module.base.timer.time', side_effect=count(100, 1.0)):
+            drinks, exhausted, latest = rest.drink_rest_area_soda(max_drinks=6)
+
+        self.assertEqual(drinks, 6)
+        self.assertFalse(exhausted)
+        self.assertEqual(latest, (41, 912))
+        self.assertEqual(len(clear_calls), 6)
+        self.assertEqual(rest.device.stuck_record_clear.call_count, 6)
+
+
+    def test_rest_area_silver_branch_prompt_and_drinks(self):
+        from pathlib import Path
+        from module.resonance import assets
+        from module.resonance.fatigue import ResonanceFatigue, SILVER_STOCK_OCR
+
+        fixture = Path(__file__).parent / 'fixtures' / 'resonance' / 'rest_area_silver_modal.png'
+        modal = load_image(str(fixture))
+        lobby = load_image(assets.REST_AREA_DRINK_ENTRY.file)
+        skip_page = load_image(assets.REST_AREA_SKIP.file)
+        self.assertEqual(modal.shape[:2], (720, 1280))
+        for button in (assets.REST_AREA_SILVER_MODAL, assets.REST_AREA_SILVER_CONFIRM, assets.REST_AREA_SILVER_CANCEL):
+            self.assertTrue(button.match(modal, offset=(10, 10)), button.name)
+        for image in (lobby, skip_page, load_image(assets.REST_AREA_DRINK_BUY.file),
+                      load_image(assets.REST_AREA_SKIP_MODAL.file)):
+            self.assertFalse(assets.REST_AREA_SILVER_MODAL.match(image, offset=(10, 10)))
+
+        def make(frame_after):
+            rest = ResonanceFatigue.__new__(ResonanceFatigue)
+            rest.device = Mock()
+            rest.interval_timer = {}
+            rest.ui_ensure = Mock()
+            rest.ui_goto_main = Mock()
+            rest.wait_until_still = Mock()
+            rest.device.image = lobby
+            rest.read_rest_drink_fatigue = Mock(return_value=None)
+            clicks = []
+            state = {'image': lobby}
+
+            def on_click(button):
+                clicks.append(button.name)
+                state['image'] = frame_after.get(button.name, state['image'])
+
+            rest.device.click.side_effect = on_click
+            rest.device.screenshot.side_effect = lambda: setattr(rest.device, 'image', state['image'])
+            return rest, clicks
+
+        flow = {
+            'REST_AREA_DRINK_ENTRY': modal,
+            'REST_AREA_SILVER_CONFIRM': skip_page,
+            'REST_AREA_SILVER_CANCEL': lobby,
+            'REST_AREA_SKIP': lobby,
+        }
+
+        def timer():
+            return patch('module.base.timer.time', side_effect=count(100, 1.0))
+
+        # 1) Option off: the free sodas are used up, so the prompt is cancelled instead of raising GameStuckError.
+        rest, clicks = make(flow)
+        with timer(), patch('module.resonance.fatigue.mark_silver_branch_exhausted') as mark:
+            self.assertFalse(rest._open_rest_drink(False))
+        self.assertEqual(clicks, ['REST_AREA_DRINK_ENTRY', 'REST_AREA_SILVER_CANCEL'])
+        mark.assert_not_called()
+
+        # 2) Option on but silver branches short: cancel and flag the day as exhausted.
+        rest, clicks = make(flow)
+        with timer(), patch('module.resonance.fatigue.mark_silver_branch_exhausted') as mark, \
+                patch.object(SILVER_STOCK_OCR, 'ocr', return_value='0/1'):
+            self.assertFalse(rest._open_rest_drink(True))
+        self.assertEqual(clicks, ['REST_AREA_DRINK_ENTRY', 'REST_AREA_SILVER_CANCEL'])
+        mark.assert_called_once()
+
+        # 3) Option on with 9/1: pays once and never re-clicks the entry while the cup starts.
+        rest, clicks = make(flow)
+        with timer(), patch('module.resonance.fatigue.mark_silver_branch_exhausted') as mark:
+            self.assertTrue(rest._open_rest_drink(True))
+        self.assertEqual(clicks, ['REST_AREA_DRINK_ENTRY', 'REST_AREA_SILVER_CONFIRM'])
+        mark.assert_not_called()
+
+        # 4) Full run from 150 fatigue: three silver cups (-50 each), then stops without spending blind.
+        rest, clicks = make(flow)
+        with timer(), patch('module.resonance.fatigue.mark_silver_branch_exhausted') as mark:
+            drinks, exhausted, latest = rest.drink_rest_area_soda(
+                max_drinks=6, use_silver=True, start_fatigue=(150, 912))
+        self.assertEqual(drinks, 3)
+        self.assertTrue(exhausted)
+        self.assertEqual(latest, (0, 912))
+        self.assertEqual(rest._silver_drinks, 3)
+        self.assertEqual(clicks.count('REST_AREA_SILVER_CONFIRM'), 3)
+        self.assertEqual(clicks.count('REST_AREA_DRINK_ENTRY'), 3)
+        mark.assert_not_called()
+
+        # 5) drink_rest_area_soda with the option off returns cleanly when only the prompt is available.
+        rest, clicks = make(flow)
+        with timer():
+            result = rest.drink_rest_area_soda(max_drinks=6)
+        self.assertEqual(result, (0, True, None))
+        self.assertEqual(clicks, ['REST_AREA_DRINK_ENTRY', 'REST_AREA_SILVER_CANCEL'])
+        rest.ui_goto_main.assert_called_once()
+
+        # 6) Shared ui handling never spends silver branches: a stray prompt is cancelled.
+        from module.resonance.resonance_ui import ResonanceUI
+        ui = ResonanceUI.__new__(ResonanceUI)
+        ui.device = Mock()
+        ui.device.image = modal
+        ui.interval_timer = {}
+        with timer():
+            self.assertTrue(ui.handle_silver_branch_modal())
+        self.assertEqual([c[0][0].name for c in ui.device.click.call_args_list], ['REST_AREA_SILVER_CANCEL'])
+
+        # 7) Path B: confirming returns directly to lobby and already consumes the cup.
+        lobby_flow = {
+            'REST_AREA_DRINK_ENTRY': modal,
+            'REST_AREA_SILVER_CONFIRM': lobby,
+            'REST_AREA_SILVER_CANCEL': lobby,
+        }
+        rest, clicks = make(lobby_flow)
+        with timer(), patch('module.resonance.fatigue.mark_silver_branch_exhausted') as mark:
+            drinks, exhausted, latest = rest.drink_rest_area_soda(
+                max_drinks=6, use_silver=True, start_fatigue=(150, 912))
+        self.assertEqual(drinks, 3)
+        self.assertTrue(exhausted)
+        self.assertEqual(latest, (0, 912))
+        self.assertEqual(rest._silver_drinks, 3)
+        self.assertEqual(clicks.count('REST_AREA_SILVER_CONFIRM'), 3)
+        self.assertEqual(clicks.count('REST_AREA_SILVER_CANCEL'), 1)
+        self.assertEqual(clicks.count('REST_AREA_DRINK_ENTRY'), 4)
+        mark.assert_not_called()
+
+        # 8) Path B with last 1/1 Silver Branch: probe sees 0/1, counts the paid cup, and marks exhausted.
+        rest, clicks = make(lobby_flow)
+        with timer(), patch('module.resonance.fatigue.mark_silver_branch_exhausted') as mark, \
+                patch.object(SILVER_STOCK_OCR, 'ocr', side_effect=['1/1', '0/1']):
+            drinks, exhausted, latest = rest.drink_rest_area_soda(
+                max_drinks=6, use_silver=True, start_fatigue=(150, 912))
+        self.assertEqual(drinks, 1)
+        self.assertTrue(exhausted)
+        self.assertEqual(latest, (100, 912))
+        self.assertEqual(rest._silver_drinks, 1)
+        self.assertEqual(clicks.count('REST_AREA_SILVER_CONFIRM'), 1)
+        self.assertEqual(clicks.count('REST_AREA_SILVER_CANCEL'), 1)
+        mark.assert_called_once()
+
+        # 9) Path A: confirming returns to lobby first, then clicking drink entry opens the drink page.
+        drink_page = load_image(assets.REST_AREA_DRINK_BUY.file)
+        rest, clicks = make({})
+        unlock_state = {'image': lobby, 'unlocked': False, 'fatigue': 150}
+
+        def on_unlock_click(button):
+            clicks.append(button.name)
+            if button.name == 'REST_AREA_DRINK_ENTRY':
+                unlock_state['image'] = drink_page if unlock_state['unlocked'] else modal
+            elif button.name == 'REST_AREA_SILVER_CONFIRM':
+                unlock_state['unlocked'] = True
+                unlock_state['image'] = lobby
+            elif button.name == 'REST_AREA_DRINK_BUY':
+                unlock_state['unlocked'] = False
+                unlock_state['fatigue'] -= 50
+                unlock_state['image'] = skip_page
+            elif button.name == 'REST_AREA_SKIP':
+                unlock_state['image'] = lobby
+
+        rest.device.click.side_effect = on_unlock_click
+        rest.device.screenshot.side_effect = lambda: setattr(rest.device, 'image', unlock_state['image'])
+        rest.read_rest_drink_fatigue = Mock(side_effect=lambda: (unlock_state['fatigue'], 912))
+        with timer(), patch('module.resonance.fatigue.mark_silver_branch_exhausted') as mark:
+            drinks, exhausted, latest = rest.drink_rest_area_soda(
+                max_drinks=6, use_silver=True, start_fatigue=(150, 912))
+        self.assertEqual(drinks, 3)
+        self.assertTrue(exhausted)
+        self.assertEqual(latest, (0, 912))
+        self.assertEqual(rest._silver_drinks, 3)
+        self.assertEqual(clicks.count('REST_AREA_SILVER_CONFIRM'), 3)
+        self.assertEqual(clicks.count('REST_AREA_DRINK_BUY'), 3)
+        self.assertEqual(clicks.count('REST_AREA_SILVER_CANCEL'), 0)
+        mark.assert_not_called()

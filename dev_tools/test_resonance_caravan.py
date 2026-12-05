@@ -650,6 +650,42 @@ class TestResonanceCaravan(unittest.TestCase):
             caravan.drink_rest_area_soda.assert_called_once_with(max_drinks=6)
             mark_done.assert_called_once()
 
+    def test_rest_area_uses_silver_branch_after_free_sodas(self):
+        from types import SimpleNamespace
+        from module.resonance.caravan import ResonanceCaravan
+
+        def make(use_silver):
+            caravan = ResonanceCaravan.__new__(ResonanceCaravan)
+            caravan.device = Mock()
+            caravan.config = SimpleNamespace(config_name='t', ResonanceTrade_UseSilverBranch=use_silver)
+            caravan._read_current_fatigue = Mock(return_value=(400, 912))
+            caravan.drink_rest_area_soda = Mock(return_value=(3, True, (250, 912)))
+            return caravan
+
+        player_cfg = {'roles': {}}
+        # Free sodas already done today: option off -> no visit; option on -> keeps drinking with silver
+        with patch('module.resonance.caravan.is_rest_area_done_today', return_value=True), \
+                patch('module.resonance.caravan.is_silver_branch_exhausted_today', return_value=False), \
+                patch('module.resonance.caravan.nearest_rest_area_city', return_value=('海角城', 0)), \
+                patch('module.resonance.caravan.clear_fatigue_snapshot'), \
+                patch('module.resonance.caravan.mark_rest_area_done') as mark_done:
+            off = make(False)
+            off._maybe_drink_rest_area('海角城', player_cfg, {}, False, False, {})
+            off.drink_rest_area_soda.assert_not_called()
+
+            on = make(True)
+            on._maybe_drink_rest_area('海角城', player_cfg, {}, False, False, {})
+            on.drink_rest_area_soda.assert_called_once_with(
+                max_drinks=6, use_silver=True, start_fatigue=(400, 912))
+            mark_done.assert_called_once()
+
+        # Silver already declared empty today -> no more trips even when option is on
+        with patch('module.resonance.caravan.is_rest_area_done_today', return_value=True), \
+                patch('module.resonance.caravan.is_silver_branch_exhausted_today', return_value=True):
+            empty = make(True)
+            empty._maybe_drink_rest_area('海角城', player_cfg, {}, False, False, {})
+            empty.drink_rest_area_soda.assert_not_called()
+
     def test_proactive_bento_thresholds_and_slot_marking(self):
         from module.resonance.caravan import ResonanceCaravan
 

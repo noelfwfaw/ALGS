@@ -157,7 +157,7 @@ class TestResonanceIsland(unittest.TestCase):
             ISLAND_CARD_ROI, SIDEBAR_ROI,
         )
         from module.resonance.island_friends import (
-            detect_friend_monsters, find_friend_list_clean_row, has_friend_clean_coin,
+            detect_friend_monsters, find_friend_list_clean_row, is_friend_banner_overlay,
             has_friend_clean_cooldown, has_friend_list_clean_icon, has_friend_list_row,
             is_friend_list_row_current, is_friend_next_enabled, is_friend_sort_active,
             is_garbage_full_toast, read_friend_assist_remaining, read_friend_clean_remaining,
@@ -314,12 +314,13 @@ class TestResonanceIsland(unittest.TestCase):
         self.assertEqual(len(detect_friend_monsters(imgs['f_mon2'])), 5)
         self.assertEqual(len(detect_friend_monsters(imgs['f_clean'])), 0)
         self.assertEqual(len(detect_friend_monsters(imgs['beach'])), 0)
-        self.assertFalse(has_friend_clean_coin(imgs['f_mon1']))
-        self.assertTrue(has_friend_clean_coin(imgs['f_clean']))
+        self.assertFalse(is_friend_banner_overlay(imgs['f_mon1']))
+        self.assertFalse(is_friend_banner_overlay(imgs['f_clean']))
         self.assertFalse(has_friend_clean_cooldown(imgs['f_clean']))
         self.assertFalse(has_friend_clean_cooldown(imgs['f_mon1']))
         self.assertTrue(is_friend_next_enabled(imgs['f_mon1']))
         self.assertFalse(is_garbage_full_toast(imgs['f_clean']))
+        self.assertFalse(is_friend_banner_overlay(imgs['f_toast']))
         self.assertTrue(is_garbage_full_toast(imgs['f_toast']))
         self.assertEqual([has_friend_list_clean_icon(imgs['flist'], r) for r in range(4)], [False, False, False, True])
         self.assertFalse(is_friend_sort_active(imgs['flist'], assets.ISLAND_FRIEND_SORT_CLEAN))
@@ -345,6 +346,7 @@ class TestResonanceIsland(unittest.TestCase):
             f_cd = np.array(Image.open(cooldown_path).convert('RGB'))
             self.assertTrue(assets.ISLAND_FRIEND_CHECK.match(f_cd, offset=(5, 5)))
             self.assertTrue(has_friend_clean_cooldown(f_cd))
+            self.assertTrue(is_friend_banner_overlay(f_cd))
         for key, img in imgs.items():
             self.assertFalse(assets.ISLAND_FRIEND_CLEAN_RESULT.match(img, offset=(5, 5)), key)
 
@@ -734,7 +736,7 @@ class TestResonanceIsland(unittest.TestCase):
         task2.device.image = beach
         frames2 = iter([beach, flist_row1, f_coin, clean_res, f_done, beach])
         task2.device.screenshot.side_effect = lambda: setattr(task2.device, 'image', next(frames2))
-        with patch('module.resonance.island_friends.read_friend_clean_remaining', side_effect=[3, 2]), \
+        with patch('module.resonance.island_friends.read_friend_clean_remaining', side_effect=[3, 2, 0]), \
              patch('module.base.timer.time', side_effect=count(100, 1.5)):
             run_island_friends(task2, fight=False, clean=True)
         clicked2 = [getattr(c[0][0], 'name', str(c[0][0])) for c in task2.device.click.call_args_list]
@@ -766,7 +768,8 @@ class TestResonanceIsland(unittest.TestCase):
             f_coin_cd_last, beach,
         ])
         task3.device.screenshot.side_effect = lambda: setattr(task3.device, 'image', next(frames3))
-        with patch('module.base.timer.time', side_effect=count(100, 1.5)):
+        with patch('module.resonance.island_friends.read_friend_clean_remaining', side_effect=[3, 2]), \
+             patch('module.base.timer.time', side_effect=count(100, 1.5)):
             run_island_friends(task3, fight=False, clean=True)
         clicked3 = [getattr(c[0][0], 'name', str(c[0][0])) for c in task3.device.click.call_args_list]
         self.assertEqual(
@@ -783,7 +786,7 @@ class TestResonanceIsland(unittest.TestCase):
 
     def test_friend_clean_requires_confirmation(self):
         from module.resonance.island_friends import (
-            _clean_current_friend, has_friend_clean_coin, has_friend_clean_cooldown,
+            _clean_current_friend, has_friend_clean_cooldown,
             is_friend_next_enabled, read_friend_clean_remaining,
         )
 
@@ -793,13 +796,12 @@ class TestResonanceIsland(unittest.TestCase):
         if os.path.exists(path):
             original = np.array(Image.open(path).convert('RGB'))
             self.assertEqual(read_friend_clean_remaining(original), 3)
-            self.assertTrue(has_friend_clean_coin(original))
             self.assertFalse(has_friend_clean_cooldown(original))
             self.assertTrue(is_friend_next_enabled(original))
-            cases = [(original, 3, 'unknown')]
+            cases = [(original, 3, 'none')]
         else:
             cases = []
-        cases += [(f_coin, 3, 'unknown'), (f_coin, 2, 'cleaned')]
+        cases += [(f_coin, 3, 'none'), (f_coin, 2, 'cleaned')]
         for image, remaining, expected in cases:
             task = _new_island_task()
             task.device.image = image
@@ -810,6 +812,14 @@ class TestResonanceIsland(unittest.TestCase):
                 self.assertEqual(_clean_current_friend(task), expected)
             self.assertEqual([c[0][0].name for c in task.device.click.call_args_list], ['ISLAND_FRIEND_CLEAN'])
 
+        # 0/3 even WITH floating gold coin pin must skip cleanly without clicking ISLAND_FRIEND_CLEAN
+        task_zero_coin = _new_island_task()
+        task_zero_coin.device.image = f_coin
+        with patch('module.resonance.island_friends.read_friend_clean_remaining', return_value=0), \
+             patch('module.base.timer.time', side_effect=count(100, 1.5)):
+            self.assertEqual(_clean_current_friend(task_zero_coin), 'no_quota')
+        task_zero_coin.device.click.assert_not_called()
+
     def test_friend_clean_unknown_moves_to_later_candidate(self):
         from module.resonance.island_friends import _run_friend_clean_phase
 
@@ -818,28 +828,44 @@ class TestResonanceIsland(unittest.TestCase):
         with patch('module.resonance.island_friends._open_friend_and_visit_first',
                    return_value=True) as m_open, \
              patch('module.resonance.island_friends._clean_current_friend',
-                   side_effect=['unknown', 'cleaned']), \
+                   side_effect=['none', 'cleaned']), \
+             patch('module.resonance.island_friends.read_friend_clean_remaining',
+                   return_value=0), \
              patch('module.resonance.island_friends._advance_next_friend',
                    side_effect=[True, False]) as m_next:
-            self.assertEqual(_run_friend_clean_phase(task), 2)
+            self.assertEqual(_run_friend_clean_phase(task), 1)
         m_open.assert_called_once()
         self.assertEqual(m_next.call_count, 2)
+
+        # 5 consecutive 0/3 ('no_quota') friends must still advance past all 5 to clean the 6th
+        task_skip = _new_island_task()
+        task_skip.device.image = _make_friend_island()
+        with patch('module.resonance.island_friends._open_friend_and_visit_first', return_value=True), \
+             patch('module.resonance.island_friends._clean_current_friend',
+                   side_effect=['no_quota'] * 5 + ['cleaned']) as m_clean_skip, \
+             patch('module.resonance.island_friends.read_friend_clean_remaining', return_value=0), \
+             patch('module.resonance.island_friends._advance_next_friend',
+                   side_effect=[True] * 5 + [False]) as m_next_skip:
+            self.assertEqual(_run_friend_clean_phase(task_skip), 1)
+        self.assertEqual(m_clean_skip.call_count, 6)
+        self.assertEqual(m_next_skip.call_count, 6)
 
     def test_friend_clean_steps_past_cooldowns_and_stops_after_empty_streak(self):
         from module.resonance.island_friends import _run_friend_clean_phase
 
-        # A: 5 cooldown friends + 2 cleaned friends + 3 empty ('none') friends stops early without a 10th advance.
+        # A: 5 cooldown/no_quota friends + 2 cleaned friends + 3 empty ('none') friends stops early without a 10th advance.
         task = _new_island_task()
         task.device.image = _make_friend_island(with_coin=False)
-        outcomes = ['cooldown'] * 5 + ['cleaned'] * 2 + ['none'] * 3
+        outcomes = ['cooldown'] * 3 + ['no_quota'] * 2 + ['cleaned'] * 2 + ['none'] * 3
         with patch('module.resonance.island_friends._open_friend_and_visit_first', return_value=True), \
              patch('module.resonance.island_friends._clean_current_friend', side_effect=outcomes) as m_clean, \
+             patch('module.resonance.island_friends.read_friend_clean_remaining', return_value=0), \
              patch('module.resonance.island_friends._advance_next_friend', return_value=True) as m_next:
             self.assertEqual(_run_friend_clean_phase(task), 2)
         self.assertEqual(m_clean.call_count, 10)
         self.assertEqual(m_next.call_count, 9)
 
-        # B: A friend that stays cleanable (bubble remains, no cooldown) is cleaned twice before advancing once.
+        # B: A friend with remaining > 0 after 1st clean (no cooldown) is cleaned twice before advancing once.
         f_coin = _make_friend_island(with_coin=True)
         plain = _make_friend_island(with_coin=False)
         task_multi = _new_island_task()
@@ -852,6 +878,7 @@ class TestResonanceIsland(unittest.TestCase):
 
         with patch('module.resonance.island_friends._open_friend_and_visit_first', return_value=True), \
              patch('module.resonance.island_friends._clean_current_friend', side_effect=clean_twice) as m_multi, \
+             patch('module.resonance.island_friends.read_friend_clean_remaining', side_effect=[1, 0]), \
              patch('module.resonance.island_friends._advance_next_friend', return_value=False) as m_next_multi:
             self.assertEqual(_run_friend_clean_phase(task_multi), 2)
         self.assertEqual(m_multi.call_count, 2)
@@ -1358,64 +1385,89 @@ class TestResonanceIsland(unittest.TestCase):
         self.assertEqual(m_cd_clean.call_count, 1)
         m_cd_next.assert_called_once_with(phase_task)
 
-    def test_friend_clean_handles_nongold_bubble_delayed_pin_and_1_of_3_fallback(self):
+    def test_friend_clean_uses_top_right_count_and_waits_for_blue_banner(self):
         from module.resonance import assets
         from module.resonance.island_friends import (
-            _clean_current_friend, _run_friend_clean_phase, has_friend_clean_coin,
+            _advance_next_friend, _clean_current_friend, _run_friend_clean_phase,
+            is_friend_banner_overlay, is_friend_next_enabled,
         )
 
-        # 1) Non-gold item inside pink teardrop pin must still be recognized as cleanable
+        # 1) Plain island with no gold coin/pink pin cleans when top-right count is 1/3 -> 0/3
         plain = _make_friend_island(with_coin=False)
-        self.assertFalse(has_friend_clean_coin(plain))
-        pink_nongold = plain.copy()
-        pink_nongold[490:570, 715:765] = (235, 150, 180)
-        pink_nongold[505:545, 725:755] = (120, 120, 125)
-        self.assertTrue(has_friend_clean_coin(pink_nongold))
+        reward = _blank_with(assets.ISLAND_FRIEND_CLEAN_RESULT)
+        task_plain = _new_island_task()
+        task_plain.device.image = plain
+        plain_frames = iter([plain, reward, plain])
+        task_plain.device.screenshot.side_effect = lambda: setattr(task_plain.device, 'image', next(plain_frames))
+        with patch('module.resonance.island_friends.read_friend_clean_remaining', side_effect=[1, 0]), \
+             patch('module.base.timer.time', side_effect=count(100, 0.2)):
+            self.assertEqual(_clean_current_friend(task_plain), 'cleaned')
+        self.assertIn('ISLAND_FRIEND_CLEAN', [c[0][0].name for c in task_plain.device.click.call_args_list])
 
-        # 2) Delayed bubble pop-in waits briefly instead of aborting on the arrival frame
+        # 2) Delayed HUD OCR settle (None on arrival frame -> 1/3 after 0.2s) waits briefly then cleans
         task_delay = _new_island_task()
         task_delay.device.image = plain
-        reward = _blank_with(assets.ISLAND_FRIEND_CLEAN_RESULT)
-        delay_frames = iter([pink_nongold, reward, plain])
+        delay_frames = iter([plain, plain, reward, plain])
         task_delay.device.screenshot.side_effect = lambda: setattr(task_delay.device, 'image', next(delay_frames))
-        with patch('module.resonance.island_friends.read_friend_clean_remaining', side_effect=[1, 0]), \
+        with patch('module.resonance.island_friends.read_friend_clean_remaining', side_effect=[None, 1, 0]), \
              patch('module.base.timer.time', side_effect=count(100, 0.2)):
             self.assertEqual(_clean_current_friend(task_delay), 'cleaned')
         self.assertIn('ISLAND_FRIEND_CLEAN', [c[0][0].name for c in task_delay.device.click.call_args_list])
 
-        # 3) Broom-marked phase (`require_bubble=False`) with 1/3 and no bubble still attempts cleaning;
-        #    0/3 skips without clicking, and a no-op fallback returns 'none' without inflating cleaned_count.
-        task_fallback = _new_island_task()
-        task_fallback.device.image = plain
-        fb_frames = iter([plain, plain, plain, plain, plain, reward, plain])
-        task_fallback.device.screenshot.side_effect = lambda: setattr(task_fallback.device, 'image', next(fb_frames))
-        with patch('module.resonance.island_friends.read_friend_clean_remaining', side_effect=[1, 0]), \
-             patch('module.base.timer.time', side_effect=count(100, 0.3)):
-            self.assertEqual(_clean_current_friend(task_fallback, require_bubble=False), 'cleaned')
-
+        # 3) 0/3 with gold coin pin skips without clicking; unreadable count throughout settle also skips safely
+        f_coin = _make_friend_island(with_coin=True)
         task_zero = _new_island_task()
-        task_zero.device.image = plain
-        z_frames = iter([plain, plain, plain, plain])
-        task_zero.device.screenshot.side_effect = lambda: setattr(task_zero.device, 'image', next(z_frames))
+        task_zero.device.image = f_coin
         with patch('module.resonance.island_friends.read_friend_clean_remaining', return_value=0), \
              patch('module.base.timer.time', side_effect=count(100, 0.3)):
-            self.assertEqual(_clean_current_friend(task_zero, require_bubble=False), 'none')
+            self.assertEqual(_clean_current_friend(task_zero), 'no_quota')
         task_zero.device.click.assert_not_called()
 
-        task_noop = _new_island_task()
-        task_noop.device.image = plain
-        task_noop.device.screenshot.side_effect = lambda: setattr(task_noop.device, 'image', plain)
-        with patch('module.resonance.island_friends.read_friend_clean_remaining', return_value=1), \
-             patch('module.base.timer.time', side_effect=count(100, 0.5)):
-            self.assertEqual(_clean_current_friend(task_noop, require_bubble=False), 'none')
+        task_unreadable = _new_island_task()
+        task_unreadable.device.image = f_coin
+        u_frames = iter([f_coin] * 6)
+        task_unreadable.device.screenshot.side_effect = lambda: setattr(task_unreadable.device, 'image', next(u_frames))
+        with patch('module.resonance.island_friends.read_friend_clean_remaining', return_value=None), \
+             patch('module.base.timer.time', side_effect=count(100, 0.3)):
+            self.assertEqual(_clean_current_friend(task_unreadable), 'none')
+        task_unreadable.device.click.assert_not_called()
 
+        # 4) _run_friend_clean_phase skips 0/3 (even with gold pin) -> steps via 下一位 -> cleans 1/3 friend
+        beach = _blank_with(assets.ISLAND_BEACH_CHECK, assets.ISLAND_FRIEND_TAB)
+        flist = _blank_with(assets.ISLAND_FRIEND_LIST)
+        flist[154:169, 298:328] = (230, 160, 180)
+        flist[210:276, 470:548] = (235, 160, 180)
+        flist[214:230, 434:456] = 250
+        f_last = _make_friend_island(next_enabled=False, with_coin=False)
         phase_task = _new_island_task()
-        phase_task.device.image = plain
-        with patch('module.resonance.island_friends._open_friend_and_visit_first', return_value=True), \
-             patch('module.resonance.island_friends._clean_current_friend', return_value='none') as m_clean, \
-             patch('module.resonance.island_friends._advance_next_friend', return_value=False):
-            self.assertEqual(_run_friend_clean_phase(phase_task), 0)
-        m_clean.assert_called_once_with(phase_task, require_bubble=False)
+        phase_task.device.image = beach
+        p_frames = iter([beach, flist, f_coin, f_last, reward, f_last, f_last])
+        phase_task.device.screenshot.side_effect = lambda: setattr(phase_task.device, 'image', next(p_frames))
+        with patch('module.resonance.island_friends.read_friend_clean_remaining', side_effect=[0, 1, 0, 0]), \
+             patch('module.base.timer.time', side_effect=count(100, 1.5)):
+            self.assertEqual(_run_friend_clean_phase(phase_task), 1)
+        self.assertEqual(
+            [c[0][0].name for c in phase_task.device.click.call_args_list],
+            ['ISLAND_FRIEND_TAB', 'ISLAND_FRIEND_VISIT_0', 'ISLAND_FRIEND_NEXT',
+             'ISLAND_FRIEND_CLEAN', 'ISLAND_FRIEND_CLEAN_RESULT'],
+        )
+
+        # 5) _advance_next_friend waits out full-screen blue notice banner instead of misreading 下一位 as gray
+        blue_banner = plain.copy()
+        blue_banner[648:674, 700:775] = (132, 170, 214)
+        blue_banner[648:674, 1110:1215] = (132, 169, 215)
+        self.assertTrue(is_friend_banner_overlay(blue_banner))
+        self.assertFalse(is_friend_next_enabled(blue_banner))
+        task_banner = _new_island_task()
+        task_banner.device.image = blue_banner
+        b_frames = iter([blue_banner] + [plain] * 6)
+        task_banner.device.screenshot.side_effect = lambda: setattr(task_banner.device, 'image', next(b_frames))
+        with patch('module.base.timer.time', side_effect=count(100, 0.8)):
+            self.assertTrue(_advance_next_friend(task_banner))
+        self.assertEqual(
+            [c[0][0].name for c in task_banner.device.click.call_args_list],
+            ['ISLAND_FRIEND_NEXT'],
+        )
 
     def test_own_garbage_icon_in_wider_beach_toolbar(self):
         from module.resonance.island import find_own_garbage_icon

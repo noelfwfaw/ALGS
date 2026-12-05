@@ -369,6 +369,7 @@ class GeneratedConfig:
     ResonanceTrade_AutoInvest = False
     ResonanceTrade_UseRamming = False
     ResonanceTrade_UseRestArea = True
+    ResonanceTrade_UseSilverBranch = False
     ResonanceTrade_UseBento = True
     ResonanceTrade_UseFatigueItem = 'none'  # none, lollipop, lollipop_gum, all
     ResonanceTrade_ExcludedCities = '武林源'

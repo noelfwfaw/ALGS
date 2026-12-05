@@ -124,6 +124,7 @@ class TestResonancePrison(unittest.TestCase):
                 self.assertEqual(delays, [{'minute': 15}])
 
     def test_accept_weekly_guards_unowned_recipe(self):
+        from itertools import count
         from module.resonance import assets
         from module.resonance.prison import ResonancePrison
 
@@ -134,18 +135,78 @@ class TestResonancePrison(unittest.TestCase):
         ):
             with self.subTest(modal_text=modal_text, require_owned=require_owned):
                 task = ResonancePrison.__new__(ResonancePrison)
-                task.device = SimpleNamespace(image=None)
+                task.interval_timer = {}
+                task.device = SimpleNamespace(image=None, screenshot=lambda: None)
                 clicked = []
+
+                def fake_appear(btn, **kw):
+                    if btn is assets.PRISON_WEEKLY:
+                        return any(b in clicked for b in (
+                            assets.PRISON_WEEKLY_ACCEPT_CONFIRM, assets.PRISON_WEEKLY_ACCEPT_CANCEL,
+                        ))
+                    return btn is assets.PRISON_WEEKLY_ACCEPT_CHECK
+
                 task.appear_then_click = lambda btn, **kw: (clicked.append(btn), True)[1]
                 task.wait_until_appear = lambda btn, **kw: True
-                task.wait_until_disappear = lambda btn, **kw: True
-                task.appear = lambda btn, **kw: btn is assets.PRISON_WEEKLY_ACCEPT_CHECK
-                with patch('module.resonance.prison.WEEKLY_MODAL_TEXT.ocr', return_value=modal_text):
+                task.appear = fake_appear
+                with patch('module.resonance.prison.WEEKLY_MODAL_TEXT.ocr', return_value=modal_text), \
+                        patch('module.base.timer.time', side_effect=count(100, 0.5)):
                     self.assertEqual(task.accept_weekly(require_owned=require_owned), expected)
                 if expected:
                     self.assertIn(assets.PRISON_WEEKLY_ACCEPT_CONFIRM, clicked)
                 else:
                     self.assertIn(assets.PRISON_WEEKLY_ACCEPT_CANCEL, clicked)
+
+    def test_accept_weekly_matches_centered_owned_modal(self):
+        from itertools import count
+        from module.resonance import assets
+        from module.resonance.prison import OFFSET, ResonancePrison, WEEKLY_ACCEPT_CHECK_OFFSET
+
+        live_dir = self.fixtures / 'prison_shots'
+        open_img = load_image(str(live_dir / 'weekly_open.png'))
+        unowned_img = load_image(str(live_dir / 'weekly_accept_modal.png'))
+        owned_img = load_image(str(live_dir / 'weekly_accept_modal_owned.png'))
+        after_img = load_image(str(live_dir / 'weekly_after.png'))
+        # Simulate mid-animation modal frame: text is already visible while confirm button has not settled yet.
+        anim_img = owned_img.copy()
+        anim_img[470:535, 890:1025] = 0
+
+        self.assertTrue(assets.PRISON_WEEKLY_ACCEPT_CHECK.match(unowned_img, offset=WEEKLY_ACCEPT_CHECK_OFFSET))
+        self.assertTrue(assets.PRISON_WEEKLY_ACCEPT_CHECK.match(owned_img, offset=WEEKLY_ACCEPT_CHECK_OFFSET))
+        self.assertTrue(assets.PRISON_WEEKLY_ACCEPT_CHECK.match(anim_img, offset=WEEKLY_ACCEPT_CHECK_OFFSET))
+        self.assertFalse(assets.PRISON_WEEKLY_ACCEPT_CONFIRM.match(anim_img, offset=OFFSET))
+        self.assertFalse(assets.PRISON_WEEKLY_ACCEPT_CHECK.match(open_img, offset=WEEKLY_ACCEPT_CHECK_OFFSET))
+        self.assertFalse(assets.PRISON_WEEKLY.match(owned_img, offset=OFFSET))
+
+        for first_modal_img, settled_modal_img, expected_ok, expected_clicks in (
+            (unowned_img, unowned_img, False, ['PRISON_WEEKLY_ACCEPT', 'PRISON_WEEKLY_ACCEPT_CANCEL']),
+            (owned_img, owned_img, True, ['PRISON_WEEKLY_ACCEPT', 'PRISON_WEEKLY_ACCEPT_CONFIRM']),
+            (anim_img, owned_img, True, ['PRISON_WEEKLY_ACCEPT', 'PRISON_WEEKLY_ACCEPT_CONFIRM']),
+        ):
+            clicks = []
+            task = ResonancePrison.__new__(ResonancePrison)
+            task.interval_timer = {}
+
+            def fake_click(btn):
+                clicks.append(btn.name)
+                if btn is assets.PRISON_WEEKLY_ACCEPT:
+                    task.device.image = first_modal_img
+                elif btn is assets.PRISON_WEEKLY_ACCEPT_CANCEL:
+                    task.device.image = open_img
+                elif btn is assets.PRISON_WEEKLY_ACCEPT_CONFIRM:
+                    task.device.image = after_img
+
+            def fake_screenshot():
+                if task.device.image is anim_img:
+                    task.device.image = settled_modal_img
+
+            task.device = SimpleNamespace(
+                image=open_img, click=fake_click, screenshot=fake_screenshot,
+                stuck_record_add=lambda *a, **kw: None, stuck_record_clear=lambda *a, **kw: None,
+            )
+            with patch('module.base.timer.time', side_effect=count(100, 0.5)):
+                self.assertEqual(task.accept_weekly(require_owned=True), expected_ok)
+            self.assertEqual(clicks, expected_clicks)
 
     def test_open_first_workshop_marks_missing_cleanly(self):
         from module.resonance import assets
@@ -4390,18 +4451,108 @@ class TestResonancePrison(unittest.TestCase):
         t_b.loop = lambda **kw: [0, 1]
         t_b.device = SimpleNamespace(image=blank, click=lambda *a, **kw: None)
         with patch('module.resonance.prison.ORDER_ROW.ocr',
-                   side_effect=[['牛仔裤'], ['牛仔裤']] + [['暂无']] * 7), \
-                patch('module.resonance.prison.ORDER_NAMES.ocr', side_effect=['牛仔裤', '牛仔裤', '空置']), \
-                patch('module.resonance.prison.ORDER_STOCK.ocr', side_effect=['70', '70', '10']), \
-                patch('module.resonance.prison.ORDER_ACTION.ocr', side_effect=['物资不足', '交付订单']), \
+                   side_effect=[['牛仔裤'], ['牛仔裤'], ['牛仔裤']] + [['暂无']] * 7), \
+                patch('module.resonance.prison.ORDER_NAMES.ocr', side_effect=['牛仔裤', '牛仔裤', '空置', '牛仔裤']), \
+                patch('module.resonance.prison.ORDER_STOCK.ocr', side_effect=['70', '70', '10', '10']), \
+                patch('module.resonance.prison.ORDER_ACTION.ocr', side_effect=['物资不足', '交付订单', '物资不足']), \
                 patch('module.resonance.prison.ORDER_ACTION_DARK.ocr', return_value='物资不足'), \
                 patch('module.resonance.prison.ORDER_ACTION_BRIGHT.ocr', return_value='物资不足'), \
-                patch('module.resonance.prison.ORDER_AMOUNT.ocr', side_effect=['120', '60']):
+                patch('module.resonance.prison.ORDER_AMOUNT.ocr', side_effect=['120', '60', '120']):
             wanted_b = t_b.deliver_daily_orders(reserved={}, delete_bad=False)
         self.assertEqual(wanted_b, ['牛仔裤'])
         self.assertEqual(t_b._daily_deficits['牛仔裤'], 110)
         self.assertEqual(t_b._daily_reserved['牛仔裤'], 120)
         self.assertEqual(t_b._known_stock['牛仔裤'], 10)
+
+    def test_daily_orders_rescan_from_top_after_delivery(self):
+        import numpy as np
+        from module.resonance import assets
+        from module.resonance.prison import ResonancePrison
+        from module.resonance.prison_state import empty_prison_state
+
+        blank = np.zeros((720, 1280, 3), dtype=np.uint8)
+        t = ResonancePrison.__new__(ResonancePrison)
+        t._prison_state = empty_prison_state()
+        t._known_stock = {}
+        t._get_prison_state = lambda: t._prison_state
+        t._save_prison_state = lambda: None
+        t.ui_ensure = lambda *a, **kw: True
+        t.wait_until_still = lambda *a, **kw: None
+        t.appear = lambda btn, **kw: btn is assets.PRISON_DAILY
+        t.appear_then_click = lambda btn, **kw: False
+        t.handle_reward_popup = lambda: False
+        t.loop = lambda **kw: [0]
+        row_clicks = []
+
+        def fake_click(btn):
+            if btn.name == 'PRISON_DAILY_ORDER':
+                row_clicks.append(btn.area[1])
+
+        t.device = SimpleNamespace(image=blank, click=fake_click, screenshot=lambda: None)
+
+        with patch('module.resonance.prison.ORDER_ROW.ocr',
+                   side_effect=[
+                       ['纯棉布料'], ['牛仔裤'],
+                       ['棉花枕头'], ['纯棉布料'], ['灯芯绒休闲裤'],
+                   ] + [['暂无']] * 5), \
+                patch('module.resonance.prison.ORDER_NAMES.ocr',
+                      side_effect=['纯棉布料', '牛仔裤', '棉花枕头', '棉花枕头', '纯棉布料', '灯芯绒休闲裤']), \
+                patch('module.resonance.prison.ORDER_STOCK.ocr',
+                      side_effect=['0', '80', '0', '0', '0', '0']), \
+                patch('module.resonance.prison.ORDER_ACTION.ocr',
+                      side_effect=['物资不足', '交付订单', '物资不足', '物资不足', '物资不足']), \
+                patch('module.resonance.prison.ORDER_ACTION_DARK.ocr', return_value='物资不足'), \
+                patch('module.resonance.prison.ORDER_ACTION_BRIGHT.ocr', return_value='物资不足'), \
+                patch('module.resonance.prison.ORDER_AMOUNT.ocr', return_value='60'):
+            wanted = t.deliver_daily_orders(reserved={}, delete_bad=False)
+
+        self.assertEqual(wanted, ['棉花枕头', '纯棉布料', '灯芯绒休闲裤'])
+        self.assertEqual(t._daily_reserved, {'棉花枕头': 60, '纯棉布料': 60, '灯芯绒休闲裤': 60})
+        self.assertEqual(t._daily_deficits, {'棉花枕头': 60, '纯棉布料': 60, '灯芯绒休闲裤': 60})
+        # Clicked row 0 (94), row 1 (168) -> delivered -> restarted at row 0 (94), row 1 (168), row 2 (242)
+        self.assertEqual(row_clicks, [94, 168, 94, 168, 242])
+        self.assertEqual(
+            [(o['name'], o['status']) for o in t._prison_state['orders']['daily']],
+            [
+                ('牛仔裤', '已交付'),
+                ('棉花枕头', '待生产'),
+                ('纯棉布料', '待生产'),
+                ('灯芯绒休闲裤', '待生产'),
+            ],
+        )
+
+        # Rescan after delivery with delete_bad=True also catches newly spawned unowned row-0 orders
+        t_del = ResonancePrison.__new__(ResonancePrison)
+        t_del._prison_state = {'workshops': {}, 'raw_workshops': {}, 'owned_recipes': ['纯棉布料', '牛仔裤']}
+        t_del._known_stock = {}
+        t_del._get_prison_state = lambda: t_del._prison_state
+        t_del._save_prison_state = lambda: None
+        t_del.ui_ensure = lambda *a, **kw: True
+        t_del.wait_until_still = lambda *a, **kw: None
+        t_del.appear = lambda btn, **kw: btn is assets.PRISON_DAILY
+        t_del.appear_then_click = lambda btn, **kw: False
+        t_del.handle_reward_popup = lambda: False
+        t_del.loop = lambda **kw: [0]
+        t_del.device = SimpleNamespace(image=blank, click=lambda *a, **kw: None, screenshot=lambda: None)
+        deleted = []
+        t_del._delete_bad_daily_order = lambda idx, nm: (deleted.append((idx, nm)), True)[1]
+
+        with patch('module.resonance.prison.ORDER_ROW.ocr',
+                   side_effect=[['纯棉布料'], ['牛仔裤'], ['蕾丝花边'], ['纯棉布料']] + [['暂无']] * 7), \
+                patch('module.resonance.prison.ORDER_NAMES.ocr',
+                      side_effect=['纯棉布料', '牛仔裤', '新订单', '蕾丝花边', '纯棉布料']), \
+                patch('module.resonance.prison.ORDER_STOCK.ocr',
+                      side_effect=['0', '80', '0', '0', '0']), \
+                patch('module.resonance.prison.ORDER_ACTION.ocr',
+                      side_effect=['物资不足', '交付订单', '物资不足', '物资不足']), \
+                patch('module.resonance.prison.ORDER_ACTION_DARK.ocr', return_value='物资不足'), \
+                patch('module.resonance.prison.ORDER_ACTION_BRIGHT.ocr', return_value='物资不足'), \
+                patch('module.resonance.prison.ORDER_AMOUNT.ocr', return_value='60'):
+            wanted_del = t_del.deliver_daily_orders(reserved={}, delete_bad=True)
+
+        self.assertEqual(deleted, [(0, '蕾丝花边')])
+        self.assertEqual(wanted_del, ['纯棉布料'])
+        self.assertEqual(t_del._daily_deleted_count, 1)
 
     def test_committed_freight_keeps_orders_and_workshops_running_and_caps_delay(self):
         import time
@@ -4468,3 +4619,149 @@ class TestResonancePrison(unittest.TestCase):
         self.assertNotIn(('procure', True), events)
         self.assertNotIn('transfer', events)
         self.assertEqual(delays, [{'minute': 15}])
+
+    def test_daily_order_raw_room_balancing(self):
+        import numpy as np
+        from module.resonance import assets
+        from module.resonance.prison import ResonancePrison
+        from module.resonance.prison_plan import (
+            recipe_primary_raw_room, select_overloaded_daily_order_indices,
+        )
+
+        # User's 5-order plant overload board: 棉花枕头, 纯棉布料, 灯芯绒休闲裤 x2, 牛仔裤
+        orders = [
+            {'index': 0, 'name': '棉花枕头', 'amount': 60, 'stock': 0},
+            {'index': 1, 'name': '纯棉布料', 'amount': 60, 'stock': 4},
+            {'index': 2, 'name': '灯芯绒休闲裤', 'amount': 60, 'stock': 0},
+            {'index': 3, 'name': '灯芯绒休闲裤', 'amount': 60, 'stock': 0},
+            {'index': 4, 'name': '牛仔裤', 'amount': 60, 'stock': 0},
+        ]
+        three_room_owned = {'棉花枕头', '纯棉布料', '灯芯绒休闲裤', '牛仔裤', '法兰绒', '尼龙晴雨伞'}
+        self.assertEqual(recipe_primary_raw_room('棉花枕头'), 'plant')
+        self.assertEqual(recipe_primary_raw_room('法兰绒'), 'animal')
+        self.assertEqual(recipe_primary_raw_room('尼龙晴雨伞'), 'artificial')
+
+        # 3 rooms owned, 5 slots -> cap=2 per room; keeps 牛仔裤 (4 亚麻) & one 灯芯绒休闲裤 (18 棉花), deletes 0/1/3
+        overloaded = select_overloaded_daily_order_indices(
+            orders, owned_recipes=three_room_owned, slot_count=5,
+        )
+        self.assertEqual(overloaded, [0, 1, 3])
+
+        # Single-room owned pool or unknown owned_recipes disables cross-room deletion safely
+        self.assertEqual(
+            select_overloaded_daily_order_indices(orders, owned_recipes={'棉花枕头', '纯棉布料', '牛仔裤'}, slot_count=5),
+            [],
+        )
+        self.assertEqual(select_overloaded_daily_order_indices(orders, owned_recipes=None, slot_count=5), [])
+
+        # Order >=35% stocked or backed by stocked intermediate 灯芯绒 is protected over lighter orders
+        overloaded_prot = select_overloaded_daily_order_indices(
+            [
+                {'index': 0, 'name': '棉花枕头', 'amount': 60, 'stock': 30},
+                {'index': 1, 'name': '纯棉布料', 'amount': 60, 'stock': 0},
+                {'index': 2, 'name': '灯芯绒休闲裤', 'amount': 60, 'stock': 0},
+                {'index': 3, 'name': '牛仔裤', 'amount': 60, 'stock': 0},
+            ],
+            owned_recipes=three_room_owned, slot_count=5, known_stock={'灯芯绒': 30},
+        )
+        # Index 2 (0 net room raw with 30 灯芯绒) and index 0 (50% stocked) are kept; index 1 & 3 are excess
+        self.assertEqual(overloaded_prot, [1, 3])
+
+        # Integration in deliver_daily_orders(delete_bad=True): deletes 3, 1, 0 in descending order
+        blank = np.zeros((720, 1280, 3), dtype=np.uint8)
+        t = ResonancePrison.__new__(ResonancePrison)
+        t._prison_state = {'workshops': {}, 'raw_workshops': {}, 'owned_recipes': sorted(three_room_owned)}
+        t._known_stock = {'纯棉布料': 4}
+        t._get_prison_state = lambda: t._prison_state
+        t._save_prison_state = lambda: None
+        t.ui_ensure = lambda *a, **kw: True
+        t.wait_until_still = lambda *a, **kw: None
+        t.appear = lambda btn, **kw: btn is assets.PRISON_DAILY
+        t.loop = lambda **kw: [0]
+        t.device = SimpleNamespace(image=blank, click=lambda *a, **kw: None, screenshot=lambda: None)
+        deleted = []
+        t._delete_bad_daily_order = lambda idx, nm: (deleted.append((idx, nm)), True)[1]
+
+        row_seq = ['棉花枕头', '纯棉布料', '灯芯绒休闲裤', '灯芯绒休闲裤', '牛仔裤', '整顿中心解锁', '整顿中心解锁', '整顿中心解锁']
+        # Initial scan reads names for rows 0..4, then descending overloaded deletion verifies rows 3, 1, 0
+        name_seq = ['棉花枕头', '纯棉布料', '灯芯绒休闲裤', '灯芯绒休闲裤', '牛仔裤', '灯芯绒休闲裤', '纯棉布料', '棉花枕头']
+        stock_seq = ['0', '4', '0', '0', '0']
+        with patch('module.resonance.prison.ORDER_ROW.ocr', side_effect=[[r] for r in row_seq]), \
+                patch('module.resonance.prison.ORDER_NAMES.ocr', side_effect=name_seq), \
+                patch('module.resonance.prison.ORDER_STOCK.ocr', side_effect=stock_seq), \
+                patch('module.resonance.prison.ORDER_AMOUNT.ocr', return_value='60'), \
+                patch('module.resonance.prison.ORDER_ACTION.ocr', return_value='物资不足'), \
+                patch('module.resonance.prison.ORDER_ACTION_DARK.ocr', return_value='物资不足'), \
+                patch('module.resonance.prison.ORDER_ACTION_BRIGHT.ocr', return_value='物资不足'):
+            wanted = t.deliver_daily_orders(reserved={}, delete_bad=True)
+
+        self.assertEqual(deleted, [(3, '灯芯绒休闲裤'), (1, '纯棉布料'), (0, '棉花枕头')])
+        self.assertEqual(t._daily_deleted_count, 3)
+        self.assertEqual(wanted, ['灯芯绒休闲裤', '牛仔裤'])
+        self.assertEqual(t._daily_reserved, {'灯芯绒休闲裤': 60, '牛仔裤': 60})
+
+    def test_weekly_orders_diversify_primary_raw_rooms(self):
+        from module.resonance.prison_plan import WeeklyOrder, choose_weekly_orders
+
+        # Accepted plant order -> equal milestone candidates prefer animal/artificial over another plant order
+        orders = [
+            WeeklyOrder('灯芯绒休闲裤', 0, 120, 1200, 60, True),
+            WeeklyOrder('棉花枕头', 120, 0, 1200, 60, False),
+            WeeklyOrder('法兰绒', 120, 0, 1200, 60, False),
+            WeeklyOrder('无纺布', 120, 0, 1200, 60, False),
+        ]
+        chosen = choose_weekly_orders(orders, remaining_slots=2, daily_reserve={}, leveling_only=True)
+        self.assertEqual([o.name for o in chosen], ['法兰绒', '无纺布'])
+
+        # Full-covered orders still beat partial cross-room milestones
+        orders_full = [
+            WeeklyOrder('灯芯绒休闲裤', 0, 120, 1200, 60, True),
+            WeeklyOrder('纯棉布料', 1200, 0, 1200, 60, False),
+            WeeklyOrder('法兰绒', 120, 0, 1200, 60, False),
+        ]
+        chosen_full = choose_weekly_orders(orders_full, remaining_slots=1, daily_reserve={}, leveling_only=True)
+        self.assertEqual([o.name for o in chosen_full], ['纯棉布料'])
+
+    def test_idle_raw_room_prestocking(self):
+        import numpy as np
+        from module.resonance import assets
+        from module.resonance.prison import ResonancePrison
+        from module.resonance.prison_plan import choose_idle_raw_material
+        from module.resonance.prison_state import empty_prison_state
+
+        owned = {'棉花枕头', '纯棉布料', '法兰绒', '西服', '尼龙晴雨伞'}
+        mat, tgt = choose_idle_raw_material('animal', owned_recipes=owned, known_stock={}, storage=(300, 1000))
+        self.assertEqual((mat, tgt), ('羊毛', 60))
+        # Warehouse >=55%, power_blocked, or stock >=120 stops prestocking cleanly
+        self.assertEqual(choose_idle_raw_material('animal', owned_recipes=owned, storage=(560, 1000)), (None, 0))
+        self.assertEqual(choose_idle_raw_material('animal', owned_recipes=owned, power_blocked=True, storage=(300, 1000)), (None, 0))
+        self.assertEqual(choose_idle_raw_material('animal', owned_recipes=owned, known_stock={'羊毛': 120}, storage=(300, 1000)), (None, 0))
+        self.assertEqual(choose_idle_raw_material('animal', owned_recipes=set(), storage=(300, 1000)), (None, 0))
+
+        # Integration in maintain_raw_workshops: plant busy on 棉花, idle animal pre-stocks 羊毛
+        blank = np.zeros((720, 1280, 3), dtype=np.uint8)
+        t = ResonancePrison.__new__(ResonancePrison)
+        t._state_name = ''
+        t._prison_state = empty_prison_state()
+        t._prison_state['owned_recipes'] = sorted(owned)
+        t._known_stock = {'棉花': 0, '羊毛': 10}
+        t._material_needs = {'棉花枕头': 60}
+        t._raw_warehouse = (300, 1000)
+        t._power_blocked = False
+        t.config = SimpleNamespace(ResonancePrison_RawBackupStaff=False)
+        t._get_prison_state = lambda: t._prison_state
+        t._save_prison_state = lambda: None
+        t.device = SimpleNamespace(image=blank, screenshot=lambda: None)
+        t.appear = lambda btn, **kw: False
+        started_mats = []
+        t.raw_room = lambda cat: cat in ('plant', 'animal')
+        t.select_raw_recipe = lambda m: True
+        t.start_raw_batch = lambda m: (started_mats.append(m), True)[1]
+
+        with patch('module.resonance.prison.RAW_WAREHOUSE.ocr', return_value='300/1000'), \
+                patch('module.resonance.prison.RAW_WORKERS.ocr', return_value='2/2'), \
+                patch('module.resonance.prison.RAW_START.ocr', return_value='开始生产'), \
+                patch('module.resonance.prison._read_raw_speed', return_value=(12, 1)), \
+                patch('module.resonance.prison.compute_prison_delay_minutes', return_value=60):
+            self.assertTrue(t.maintain_raw_workshops(staff=False))
+        self.assertEqual(started_mats, ['棉花', '羊毛'])

@@ -56,6 +56,8 @@ RAW_ROOMS = {
     'sewing': ('缝纫工具包', '绣线'),
     'artificial': ('太空棉', '芳纶纤维', '雪纺', '尼龙', '涤纶'),
 }
+PRIMARY_RAW_ROOMS = ('plant', 'animal', 'artificial')
+RAW_TO_ROOM = {material: category for category, materials in RAW_ROOMS.items() for material in materials}
 RAW_MATERIALS = {material for materials in RAW_ROOMS.values() for material in materials}
 
 LEVELING_RECIPES = (
@@ -170,14 +172,19 @@ def weekly_quantity(order, reserve=0):
 
 
 def choose_weekly_orders(orders, remaining_slots, daily_reserve, leveling_only=True, allowed_recipes=None):
-    """Commit new weekly slots to covered/milestone leveling orders, filtering out bad orders."""
+    """Commit new weekly slots to covered/milestone leveling orders while diversifying raw rooms."""
     if remaining_slots <= 0:
         return []
     whitelist = set(allowed_recipes or ())
     stock = {}
+    room_load = {}
     for order in orders:
         if order.accepted:
             stock[order.name] = stock.get(order.name, order.stock) - max(0, order.total - order.progress)
+            if order.progress < order.total:
+                room = recipe_primary_raw_room(order.name)
+                if room:
+                    room_load[room] = room_load.get(room, 0) + 1
     candidates = []
     for order in orders:
         if order.accepted or order.total <= 0 or order.step <= 0:
@@ -191,18 +198,144 @@ def choose_weekly_orders(orders, remaining_slots, daily_reserve, leveling_only=T
         full = available >= order.total
         milestone = leveling_only and available >= order.step
         if full or milestone:
-            batches = min(order.total, available) // order.step
-            candidates.append((full, batches, -order.total, order.name, order))
+            candidates.append(order)
     selected = []
-    for full, _, _, _, order in sorted(candidates, reverse=True):
-        if len(selected) >= remaining_slots:
+    used = set()
+    for _ in range(remaining_slots):
+        best = None
+        best_key = None
+        for idx, order in enumerate(candidates):
+            if idx in used:
+                continue
+            remaining = stock.get(order.name, order.stock) - daily_reserve.get(order.name, 0)
+            full = remaining >= order.total
+            milestone = leveling_only and remaining >= order.step
+            if not (full or milestone):
+                continue
+            batches = min(order.total, remaining) // order.step
+            room = recipe_primary_raw_room(order.name)
+            load_penalty = room_load.get(room, 0) if (not full and room) else 0
+            key = (full, -load_penalty, batches, -order.total, order.name)
+            if best_key is None or key > best_key:
+                best_key = key
+                best = (idx, order, full, remaining, room)
+        if best is None:
             break
-        remaining = stock.setdefault(order.name, order.stock) - daily_reserve.get(order.name, 0)
-        need = order.total if full else order.step
-        if remaining >= need:
-            selected.append(order)
-            stock[order.name] -= min(order.total, remaining) if full else (remaining // order.step * order.step)
+        idx, order, full, remaining, room = best
+        used.add(idx)
+        selected.append(order)
+        stock[order.name] = stock.get(order.name, order.stock) - (
+            min(order.total, remaining) if full else (remaining // order.step * order.step)
+        )
+        if room:
+            room_load[room] = room_load.get(room, 0) + 1
     return selected
+
+
+def recipe_primary_raw_room(recipe, ratios=None):
+    """Return dominant primary raw room (`plant`/`animal`/`artificial`) for `recipe`, or None."""
+    if not recipe or recipe not in RECIPE_INPUTS:
+        return None
+    raw = resolve_raw_needs({recipe: 60}, ratios=ratios)
+    best_room = None
+    best_qty = 0
+    for room in PRIMARY_RAW_ROOMS:
+        qty = sum(raw.get(mat, 0) for mat in RAW_ROOMS[room])
+        if qty > best_qty:
+            best_qty = qty
+            best_room = room
+    return best_room
+
+
+def select_overloaded_daily_order_indices(orders, owned_recipes=None, allowed_recipes=None,
+                                          slot_count=5, known_stock=None, ratios=None):
+    """Return row indices to delete from overloaded primary raw rooms to balance daily orders."""
+    if allowed_recipes:
+        pool = set(allowed_recipes)
+    elif owned_recipes:
+        pool = set(owned_recipes) & set(LEVELING_RECIPES)
+    else:
+        return []
+    available_rooms = {
+        room for room in (recipe_primary_raw_room(r, ratios=ratios) for r in pool) if room
+    }
+    if len(available_rooms) < 2:
+        return []
+    room_cap = max(2, int(math.ceil(float(max(1, int(slot_count or 5))) / float(len(available_rooms)))))
+    grouped = {}
+    for entry in orders or ():
+        name = entry.get('name', '') if isinstance(entry, dict) else getattr(entry, 'name', '')
+        room = recipe_primary_raw_room(name, ratios=ratios)
+        if room:
+            grouped.setdefault(room, []).append(entry)
+    inter_stock = {
+        k: int(v) for k, v in (known_stock or {}).items()
+        if k in RECIPE_INPUTS and v and int(v) > 0
+    }
+    overloaded = []
+    for room, group in grouped.items():
+        if len(group) <= room_cap:
+            continue
+        ranked = []
+        for entry in group:
+            idx = int(entry['index'] if isinstance(entry, dict) else entry.index)
+            name = entry['name'] if isinstance(entry, dict) else entry.name
+            amount = max(1, int((entry.get('amount') if isinstance(entry, dict) else entry.amount) or 60))
+            stock = max(0, int((entry.get('stock') if isinstance(entry, dict) else entry.stock) or 0))
+            deficit = max(0, amount - stock)
+            raw = resolve_raw_needs({name: deficit}, ratios=ratios, known_stock=inter_stock)
+            net_room_raw = sum(raw.get(mat, 0) for mat in RAW_ROOMS[room])
+            progress_ratio = float(stock) / float(amount)
+            keep_key = (
+                0 if net_room_raw == 0 else 1,
+                0 if progress_ratio >= 0.35 else 1,
+                -progress_ratio if progress_ratio >= 0.35 else 0.0,
+                net_room_raw,
+                idx,
+            )
+            ranked.append((keep_key, idx, net_room_raw))
+        ranked.sort(key=lambda item: item[0])
+        for _, idx, net_room_raw in ranked[room_cap:]:
+            if net_room_raw > 0:
+                overloaded.append(idx)
+    return sorted(overloaded)
+
+
+def choose_idle_raw_material(category, owned_recipes=None, known_stock=None, storage=None, planned_raw=0,
+                             power_blocked=False, ratios=None, max_fill_ratio=0.55,
+                             stock_ceiling=120, batch_target=60):
+    """Pick `(material, target)` to pre-stock an idle raw room when storage & power have headroom."""
+    if power_blocked or category not in RAW_ROOMS or not owned_recipes:
+        return None, 0
+    if storage and len(storage) >= 2 and storage[1] > 0:
+        cap_limit = int(storage[1] * float(max_fill_ratio))
+        room_budget = cap_limit - int(storage[0]) - int(planned_raw or 0)
+        if room_budget < 15:
+            return None, 0
+        target = min(int(batch_target), room_budget)
+    else:
+        target = int(batch_target)
+    pool = set(owned_recipes) & set(LEVELING_RECIPES)
+    if not pool:
+        return None, 0
+    stock_map = dict(known_stock or {})
+    recipe_raw = {r: resolve_raw_needs({r: 60}, ratios=ratios) for r in pool}
+    best_mat = None
+    best_key = None
+    for idx, mat in enumerate(RAW_ROOMS[category]):
+        cur_stock = int(stock_map.get(mat, 0) or 0)
+        if cur_stock >= int(stock_ceiling):
+            continue
+        score = sum(1 for reqs in recipe_raw.values() if reqs.get(mat, 0) > 0)
+        if score <= 0:
+            continue
+        key = (score, -cur_stock, -idx)
+        if best_key is None or key > best_key:
+            best_key = key
+            best_mat = mat
+    if best_mat is None:
+        return None, 0
+    return best_mat, target
 
 
 def material_deficits(recipe, counters):

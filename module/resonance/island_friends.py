@@ -17,7 +17,7 @@ from module.resonance.arrest import handle_battle_arrest, new_arrest_state
 OFFSET = (5, 5)
 FRIEND_ASSIST_OCR = Ocr((815, 88, 940, 134), threshold=128, alphabet='0123456789/', name='Friend assists')
 FRIEND_CLEAN_OCR = Ocr((955, 88, 1070, 134), threshold=128, alphabet='0123456789/', name='Friend clean')
-FRIEND_MONSTER_OCR = Ocr((325, 650, 385, 678), letter=(30, 30, 50), threshold=128, alphabet='0123456789', name='Friend monsters')
+FRIEND_MONSTER_OCR = Ocr((325, 650, 385, 678), letter=(30, 30, 50), threshold=128, alphabet='0123456789xX', name='Friend monsters')
 TOAST_OCR = Ocr((420, 336, 860, 384), lang='cnocr', threshold=140, name='Island toast')
 FRIEND_ROW_Y0 = 207
 FRIEND_ROW_PITCH = 124
@@ -80,15 +80,10 @@ def detect_friend_monsters(image):
     return [(tx, ty) for _, tx, ty in candidates]
 
 
-def has_friend_clean_coin(image):
-    """Return True when the clean bubble (pink teardrop pin or gold icon) sits above 清扫."""
-    roi = image[470:560, 705:780]
-    r, g, b = roi[:, :, 0].astype(np.int16), roi[:, :, 1].astype(np.int16), roi[:, :, 2].astype(np.int16)
-    if int(((r > 130) & (g > 100) & (b < 60) & ((r - b) > 90)).sum()) >= 120:
-        return True
-    pin = image[480:595, 700:785]
-    pr, pg, pb = pin[:, :, 0].astype(np.int16), pin[:, :, 1].astype(np.int16), pin[:, :, 2].astype(np.int16)
-    return int(((pr > 210) & (pr - pg >= 55) & (pb - pg >= 10) & (pb > 130)).sum()) >= 400
+def is_friend_banner_overlay(image):
+    """Return True when a full-screen blue notice banner washes out the bottom toolbar."""
+    patch = image[648:674, 700:775]
+    return float(patch[:, :, 2].mean() - patch[:, :, 0].mean()) > 35.0
 
 
 def has_friend_clean_cooldown(image):
@@ -295,24 +290,27 @@ def _click_and_fight_monster(ui, target, arrest=False):
     return False
 
 
-def _clean_current_friend(ui, require_bubble=True):
-    """Click 清扫 once and require positive evidence before reporting it cleaned."""
-    if not has_friend_clean_cooldown(ui.device.image) and not has_friend_clean_coin(ui.device.image):
-        # Allow island fade-in / floating bubble pop-in to settle after visiting a friend.
-        for _ in ui.loop(timeout=0.8):
-            if has_friend_clean_cooldown(ui.device.image) or has_friend_clean_coin(ui.device.image):
-                break
+def _clean_current_friend(ui):
+    """Clean current friend when top-right 可被清理 count > 0 and not on cooldown."""
     if has_friend_clean_cooldown(ui.device.image):
         logger.info('[Friend clean] 当前好友处于清理冷却中，跳过')
         return 'cooldown'
-    bubble_seen = has_friend_clean_coin(ui.device.image)
-    if not bubble_seen and require_bubble:
-        logger.info('[Friend clean] 未检测到清扫气泡，跳过')
-        return 'none'
     before_remaining = read_friend_clean_remaining(ui.device.image)
-    if not bubble_seen and before_remaining is not None and before_remaining <= 0:
-        logger.info('[Friend clean] 当前好友可被清理次数为 0，跳过')
+    if before_remaining is None:
+        # Allow island fade-in / header HUD to settle after visiting a friend.
+        for _ in ui.loop(timeout=0.8):
+            if has_friend_clean_cooldown(ui.device.image):
+                logger.info('[Friend clean] 当前好友处于清理冷却中，跳过')
+                return 'cooldown'
+            before_remaining = read_friend_clean_remaining(ui.device.image)
+            if before_remaining is not None:
+                break
+    if before_remaining is None:
+        logger.info('[Friend clean] 未读取到右上角可被清理次数，跳过')
         return 'none'
+    if before_remaining <= 0:
+        logger.info('[Friend clean] 当前好友可被清理次数为 0，跳过')
+        return 'no_quota'
     clicked = False
     reward_seen = False
     settle = Timer(0.8).start()
@@ -337,7 +335,7 @@ def _clean_current_friend(ui, require_bubble=True):
             remaining = read_friend_clean_remaining(ui.device.image) if clicked else None
             if clicked and (
                 reward_seen
-                or (before_remaining is not None and remaining is not None and remaining < before_remaining)
+                or (remaining is not None and remaining < before_remaining)
             ):
                 return 'cleaned'
             if has_friend_clean_cooldown(ui.device.image):
@@ -352,8 +350,6 @@ def _clean_current_friend(ui, require_bubble=True):
         return 'cleaned'
     if has_friend_clean_cooldown(ui.device.image):
         return 'cooldown'
-    if clicked:
-        return 'unknown' if bubble_seen else 'none'
     return 'none'
 
 
@@ -364,7 +360,10 @@ def _advance_next_friend(ui):
     for _ in ui.loop(timeout=12):
         if ui.appear(assets.ISLAND_FRIEND_CHECK, offset=OFFSET):
             if not clicked:
+                if is_friend_banner_overlay(ui.device.image):
+                    continue
                 if not is_friend_next_enabled(ui.device.image):
+                    logger.info('[Friend clean] 下一位按钮不可用，结束好友遍历')
                     return False
                 ui.device.click(assets.ISLAND_FRIEND_NEXT)
                 ui.device.click_record_clear()
@@ -405,20 +404,16 @@ def _clear_monsters_on_friend(ui, assists, arrest=False):
     return assists
 
 
-def _run_friend_fight_phase(ui, allow_clean, arrest=False):
+def _run_friend_fight_phase(ui, arrest=False):
     """Visit friends sorted by 治安 and fight daily monster assists (up to 5)."""
     if not _open_friend_and_visit_first(ui, assets.ISLAND_FRIEND_SORT_SEC):
-        return False
-    garbage_full = False
+        return
     no_monster_streak = 0
     for _ in range(25):
         assists = read_friend_assist_remaining(ui.device.image)
         if assists is not None and assists <= 0:
             logger.info('好友助力次数已用完 (0/5)')
             break
-        if allow_clean and not garbage_full and has_friend_clean_coin(ui.device.image):
-            if _clean_current_friend(ui) == 'garbage_full':
-                garbage_full = True
         before_assists = assists if assists is not None else 5
         after_assists = _clear_monsters_on_friend(ui, before_assists, arrest=arrest)
         if after_assists <= 0:
@@ -433,7 +428,6 @@ def _run_friend_fight_phase(ui, allow_clean, arrest=False):
             break
         if not _advance_next_friend(ui):
             break
-    return garbage_full
 
 
 def _run_friend_clean_phase(ui):
@@ -445,11 +439,10 @@ def _run_friend_clean_phase(ui):
     no_clean_streak = 0
     for _ in range(30):
         friend_cleaned = False
-        friend_unknown = False
-        friend_cooldown = False
+        friend_skip = False
         garbage_full = False
         for _ in range(3):
-            res = _clean_current_friend(ui, require_bubble=False)
+            res = _clean_current_friend(ui)
             if res == 'garbage_full':
                 cleaned_count = max(cleaned_count, 1)
                 garbage_full = True
@@ -457,22 +450,20 @@ def _run_friend_clean_phase(ui):
             if res == 'cleaned':
                 cleaned_count += 1
                 friend_cleaned = True
-                if has_friend_clean_coin(ui.device.image) and not has_friend_clean_cooldown(ui.device.image):
-                    continue
+                if not has_friend_clean_cooldown(ui.device.image):
+                    rem = read_friend_clean_remaining(ui.device.image)
+                    if rem is not None and rem > 0:
+                        continue
                 break
-            if res == 'unknown':
-                cleaned_count += 1
-                friend_unknown = True
-                break
-            if res == 'cooldown':
-                friend_cooldown = True
+            if res in ('cooldown', 'no_quota'):
+                friend_skip = True
                 break
             break
         if garbage_full:
             break
-        if friend_cleaned or friend_unknown:
+        if friend_cleaned:
             no_clean_streak = 0
-        elif not friend_cooldown:
+        elif not friend_skip:
             no_clean_streak += 1
             if no_clean_streak >= 3:
                 logger.info('连续多名好友无可清扫垃圾，结束好友清扫')
@@ -502,13 +493,10 @@ def _exit_friend_island(ui):
 
 def run_island_friends(ui, fight=True, clean=True, arrest=False):
     """Perform friend island monster combat and garbage cleaning."""
-    garbage_full = False
     cleaned_count = 0
     if fight:
-        garbage_full = _run_friend_fight_phase(ui, allow_clean=clean, arrest=arrest)
-        if clean and garbage_full:
-            cleaned_count = 1
-    if clean and not garbage_full:
+        _run_friend_fight_phase(ui, arrest=arrest)
+    if clean:
         cleaned_count = _run_friend_clean_phase(ui)
     _exit_friend_island(ui)
     return cleaned_count

@@ -40,7 +40,7 @@ GROUPS = {
             },
             'DeleteBadDailyOrder': {
                 'name': '删除低效每日订单等待免费刷新',
-                'help': '开启后，检查到非冲级配方的低效每日订单时自动点击「删除订单」等待 5 分钟后免费刷新（绝不会消耗桦石或「再交涉请求书」）。仅在启用「自动交付每日订单」且未启用毕业配方时生效。',
+                'help': '开启后，检查到非冲级配方的低效每日订单，或已解锁多间原料房但同主原料房（植物/动物/人造）订单过载时，自动点击「删除订单」等待 5 分钟后免费刷新（绝不会消耗桦石或「再交涉请求书」）。仅在启用「自动交付每日订单」且未启用毕业配方时生效。',
             },
             'OrderFilter': {
                 'name': '指定冲级订单白名单',
@@ -135,7 +135,7 @@ GROUPS = {
             },
             'DeleteBadDailyOrder': {
                 'name': '刪除低效每日訂單等待免費刷新',
-                'help': '開啟後，檢測到非衝級配方的低效每日訂單時自動點擊「刪除訂單」等待 5 分鐘免費刷新（不消耗樺石或「再交涉請求書」）。',
+                'help': '開啟後，檢測到非衝級配方的低效每日訂單，或已解鎖多間原料房但同主原料房（植物/動物/人造）訂單過載時，自動點擊「刪除訂單」等待 5 分鐘免費刷新（不消耗樺石或「再交涉請求書」）。',
             },
             'OrderFilter': {
                 'name': '指定衝級訂單白名單',
@@ -222,7 +222,7 @@ GROUPS = {
             },
             'DeleteBadDailyOrder': {
                 'name': 'Delete inefficient daily orders for free refresh',
-                'help': 'When enabled alongside DailyOrder (non-graduate mode), deletes unmet non-leveling daily orders so they refresh free after 5 minutes (never spends Prism or renegotiation items).',
+                'help': 'When enabled alongside DailyOrder (non-graduate mode), deletes unmet non-leveling daily orders—and trims excess orders from an overloaded primary raw room (plant/animal/artificial) once recipes from multiple raw rooms are unlocked—so they refresh free after 5 minutes (never spends Prism or renegotiation items).',
             },
             'OrderFilter': {
                 'name': 'Target leveling order whitelist',
@@ -309,7 +309,7 @@ GROUPS = {
             },
             'DeleteBadDailyOrder': {
                 'name': '非効率なデイリー注文を削除して無料更新',
-                'help': '有効時、育成対象外のデイリー注文を自動削除して5分後の無料更新を待ちます（樺石や再交渉アイテムは消費しません）。',
+                'help': '有効時、育成対象外のデイリー注文や、複数の原料ルームを解放済みで同じ主要原料ルーム（植物/動物/人造）に注文が偏りすぎた余剰分を自動削除して5分後の無料更新を待ちます（樺石や再交渉アイテムは消費しません）。',
             },
             'OrderFilter': {
                 'name': '育成注文ホワイトリスト指定',
@@ -438,6 +438,10 @@ GROUPS = {
                 'name': '收取自家海岛垃圾',
                 'help': '进入沙滩后先查看并一键收取自家海岛产出的垃圾（独立于好友清扫，开启跑商荒原站顺路清扫时也会正常收取；暂存区为 0 时跳过）。',
             },
+            'FriendClean': {
+                'name': '好友清扫垃圾',
+                'help': '按「清扫」排序拜访好友海岛，按右上角「可被清理」次数判断是否清扫（有次数且未冷却则清扫，0 次或冷却中直接切下一位）；若列车垃圾暂存区已满则提前停止。',
+            },
             'VolleyballMatchesPerDay': {
                 'name': '每日排球比赛场数',
                 'help': '自动：最多打 3 场，开启购买时加上每日购买量。也可指定 1～8 场，奖励次数用完后用库存球补。当天任务已进场的场数计入上限。',
@@ -534,6 +538,10 @@ GROUPS = {
                         '③ 剩余疲劳不够跑最远站时会等待恢复或按设置吃便当/用疲劳道具，不会降级跑近程短途；'
                         '④ 当日两趟未完成前「海岛宣传」会自动推迟以免误耗传单/广告券，未完客运期间整顿中心也会避让。',
             },
+            'UseSilverBranch': {
+                'name': '免费汽水喝完后使用银枝继续喝',
+                'help': '开启后，每日免费汽水次数用完、休息区弹出「是否使用银枝让亚莉奈再制作一杯银枝气泡水」时自动确认继续喝，直到疲劳低于 50、银枝不足或无法识别（当日不再使用银枝）。关闭则一律取消该弹窗。仅在启用「疲劳满 300 先去最近休息区喝汽水」时生效。',
+            },
             'PassengerReprint': {
                 'name': '客运传单不足时付费加印',
                 'help': '第二趟杂志+传单补座时，若仍有空座但传单库存不足 10 张，是否在每周 250 张额度内按 300 铁盟币/张付费加印；关闭后只用现有传单库存。',
@@ -583,6 +591,10 @@ GROUPS = {
                         '③ 剩餘疲勞不夠跑最遠站時會等待恢復或按設置吃便當/用疲勞道具，不會降級跑近程短途；'
                         '④ 當日兩趟未完成前「海島宣傳」會自動推遲以免誤耗傳單/廣告券，未完客運期間整頓中心也會避讓。',
             },
+            'UseSilverBranch': {
+                'name': '免費汽水喝完後使用銀枝繼續喝',
+                'help': '開啟後，每日免費汽水次數用完、休息區彈出「是否使用銀枝讓亞莉奈再製作一杯銀枝氣泡水」時自動確認繼續喝，直到疲勞低於 50、銀枝不足或無法辨識（當日不再使用銀枝）。關閉則一律取消該彈窗。僅在啟用「疲勞滿 300 先去最近休息區喝汽水」時生效。',
+            },
             'PassengerReprint': {
                 'name': '客運傳單不足時付費加印',
                 'help': '第二趟補座仍有空位且傳單不足 10 張時，在每週 250 張額度內按 300 鐵盟幣/張付費加印；關閉則僅用現有庫存。',
@@ -631,6 +643,10 @@ GROUPS = {
                         '(2) Do not manually edit train cars or drive to another city while a passenger checkpoint is active; '
                         '(3) If remaining fatigue cannot reach the farthest city, it waits/recovers (using bento/fatigue items if enabled) rather than downgrading to short hops; '
                         '(4) Island Promotion defers until both daily passenger legs finish, and Reforming Center yields to active passenger checkpoints.',
+            },
+            'UseSilverBranch': {
+                'name': 'Use Silver Branch after free sodas run out',
+                'help': 'When the daily free sodas are used up and the rest area asks whether to spend a Silver Branch for one more cup, confirm automatically until fatigue is below 50, branches run short or cannot be read (then none are spent for the rest of the day). When off, that prompt is always cancelled. Only applies with "Use a rest area at 300 fatigue" on.',
             },
             'PassengerReprint': {
                 'name': 'Pay to reprint passenger leaflets when low',
@@ -687,6 +703,10 @@ GROUPS = {
                         '② 旅客進行中は手動で車両編成を変更したり他都市へ移動しないでください（整合性エラーで停止します）；'
                         '③ 残り疲労が最遠都市に足りない場合は回復や弁当・疲労アイテムを待ち、近距離便へ妥協しません；'
                         '④ 当日2便の完了前は島物語の宣伝が自動延期され、再開待ち中は整頓センターも譲歩します。',
+            },
+            'UseSilverBranch': {
+                'name': '無料ソーダ終了後に銀枝を使用',
+                'help': '1日の無料ソーダを飲み切った後、休憩所で銀枝を使って1杯追加するか確認された場合に自動で承認し、疲労が50未満・銀枝不足・認識失敗まで続けます（その日は以後使用しません）。オフでは常にキャンセルします。「疲労300で休憩所を利用」が有効な場合のみ動作します。',
             },
             'PassengerReprint': {
                 'name': '旅客チラシ不足時に有料で追加印刷',
@@ -850,10 +870,11 @@ CONFIG_TEXT = {'Task.ResonanceMail.name': ('瑣吶郵件領取', 'Resonance Mail
                                       'to five times daily.',
                                       '治安順にフレンドの島を訪れ、マーク付きの敵を自動討伐します。1日最大5回です。'),
  'ResonanceIsland.FriendClean.name': ('好友清掃垃圾', "Clean friends' islands", 'フレンドの島を清掃'),
- 'ResonanceIsland.FriendClean.help': ('按「清掃」排序拜訪好友海島，點擊帶金幣標記的「清掃」；若列車垃圾暫存區已滿則提前停止。',
-                                      'Visit friends in cleanup order and tap coin-marked cleanup buttons. Stop if the '
-                                      'train waste storage fills.',
-                                      '清掃順に訪問し、コインマーク付きの清掃ボタンを押します。列車のごみ保管庫が満杯になると停止します。'),
+ 'ResonanceIsland.FriendClean.help': ('按「清掃」排序拜訪好友海島，依右上角「可被清理」次數判斷是否清掃（有次數且未冷卻則清掃，0 次或冷卻中直接切下一位）；若列車垃圾暫存區已滿則提前停止。',
+                                      'Visit friends in cleanup order and clean based on the top-right cleanable count '
+                                      '(clean when remaining > 0 and off cooldown; otherwise skip to the next friend). '
+                                      'Stops if train waste storage fills.',
+                                      '清掃順に訪問し、右上の「可被清理」回数を基準に清掃します（残り回数がありクールダウン外なら清掃し、0回やクールダウン中は次へ移動）。列車のごみ保管庫が満杯になると停止します。'),
  'ResonanceDispatch._info.name': ('派遣委托設置', 'Dispatch settings', '派遣依頼設定'),
  'ResonanceDispatch._info.help': ('進入鐵安協同終端右上角「派遣委托」，自動領取已完成委托的獎勵並按設置派出最多兩支隊伍（每隊自動選 5 人）。',
                                   'Open Dispatch at the top right of the operations terminal, claim completed rewards '

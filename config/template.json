@@ -1528,6 +1528,7 @@
       "AutoInvest": false,
       "UseRamming": false,
       "UseRestArea": true,
+      "UseSilverBranch": false,
       "UseBento": true,
       "UseFatigueItem": "none",
       "ExcludedCities": "武林源",

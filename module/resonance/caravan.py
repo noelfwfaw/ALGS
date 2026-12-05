@@ -17,6 +17,7 @@ from module.resonance.columba import fetch_prices, load_columba_data, normalize_
 from module.resonance.fatigue import (
     REST_AREA_MAX_DRINKS, REST_AREA_MIN_FATIGUE, bento_min_fatigue, bento_slot_key,
     compute_fatigue_recovery_minutes, is_bento_done_for_slot, is_rest_area_done_today,
+    is_silver_branch_exhausted_today,
     mark_bento_done, mark_rest_area_done, nearest_rest_area_city, normalize_fatigue_item_mode, server_day_key,
 )
 from module.resonance.invest import ResonanceInvest
@@ -550,7 +551,9 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
 
     def _maybe_drink_rest_area(self, current_city, player_cfg, state, use_ramming, assist_done, data):
         """Visit nearest rest area to drink sodas when fatigue >= 300 and daily quota remains."""
-        if is_rest_area_done_today() or state.get('bought_city') == current_city:
+        use_silver = getattr(getattr(self, 'config', None), 'ResonanceTrade_UseSilverBranch', False) is True
+        silver_open = use_silver and not is_silver_branch_exhausted_today()
+        if (is_rest_area_done_today() and not silver_open) or state.get('bought_city') == current_city:
             return current_city, assist_done
         fatigue = self._read_current_fatigue(player_cfg)
         if fatigue is None:
@@ -573,7 +576,10 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
             current_city = rest_city
             assist_done = True
 
-        drinks, exhausted, _ = self.drink_rest_area_soda(max_drinks=REST_AREA_MAX_DRINKS)
+        drink_kwargs = {'max_drinks': REST_AREA_MAX_DRINKS}
+        if silver_open:
+            drink_kwargs.update(use_silver=True, start_fatigue=(cur_f, max_f))
+        drinks, exhausted, _ = self.drink_rest_area_soda(**drink_kwargs)
         if drinks > 0:
             clear_fatigue_snapshot(getattr(getattr(self, 'config', None), 'config_name', '') or 'default')
         if exhausted or drinks >= REST_AREA_MAX_DRINKS:
