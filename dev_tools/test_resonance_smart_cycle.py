@@ -512,4 +512,12 @@ class TestResonanceSmartCycle(unittest.TestCase):
             self.assertIn('预计赚 10,045，要求 10,041', pct_summary['overview_line'])
             self.assertIn('大行情', pct_summary['overview_line'])
             self.assertTrue(any('行情打分：' in l and '大行情 ｜ 当前门槛：大行情 ≥ P85' in l for l in pct_summary['detail_lines']))
-            self.assertTrue(any('近14天' in l for l in pct_summary['detail_lines']))
+            self.assertTrue(any(
+                '近14天' in l and 'P85' in l and '前 15%' in l and 'P50' in l and 'P70' in l
+                for l in pct_summary['detail_lines']
+            ))
+            all_pct_summary = format_market_summary(build_market_status_record(mq_p90, 'open', 'all'))
+            self.assertTrue(any(
+                '分位说明：' in l and 'P50' in l and 'P70' in l and 'P85' in l
+                for l in all_pct_summary['detail_lines']
+            ))

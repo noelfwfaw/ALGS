@@ -48,7 +48,7 @@ TASK_CLAIM_COLOR_THRESHOLD = 30
 TASK_TAB_YELLOW_PIXELS = 3000
 
 # Event-exclusive pass plaque on the bottom-right of `page_event` (title rotates per event).
-EVENT_PASS_ENTRY_AREA = (945, 622, 1135, 670)
+EVENT_PASS_ENTRY_AREA = (985, 128, 1240, 176)
 EVENT_PASS_CLAIM_COLOR_THRESHOLD = 30
 
 # Suitcase item grid on 活动商店. Unsold cream/white cards sit on a dark grey-brown

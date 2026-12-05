@@ -257,8 +257,15 @@ class ResonancePassenger(ResonanceTrainFormation):
             journal['ad_done'] = True
             self.save_passenger(journal)
             return
-        costs = [_digits(text) for text in OFFER_COSTS.ocr(self.device.image)]
-        if any(cost is None for cost in costs):
+        button = MODES[mode][3]
+        costs = None
+        for _ in self.loop(skip_first=False, timeout=5):
+            if self.appear(button, offset=(-6, -5, 6, 5)):
+                parsed = [_digits(text) for text in OFFER_COSTS.ocr(self.device.image)]
+                if all(cost is not None for cost in parsed):
+                    costs = parsed
+                    break
+        if costs is None:
             raise GameStuckError('Passenger advertisement costs unreadable')
         row = choose_offer(costs, stock)
         if row is None:
@@ -266,7 +273,6 @@ class ResonancePassenger(ResonanceTrainFormation):
             journal.pop('action', None)
             self.save_passenger(journal)
             return
-        button = MODES[mode][3]
         shift = row * 197
         offset = (-6, shift - 5, 6, shift + 5)
         available = self.appear(button, offset=offset)
@@ -286,8 +292,16 @@ class ResonancePassenger(ResonanceTrainFormation):
             raise GameStuckError('Passenger leaflet counters unreadable')
         return values
 
+    def _wait_modal_settled(self, controls, timeout=5):
+        """Wait until modal body controls settle after opening animation."""
+        for _ in self.loop(skip_first=False, timeout=timeout):
+            if all(self.appear(control, offset=OFFSET) for control in controls):
+                return True
+        return False
+
     def passenger_print(self, amount, journal, stock, quota):
-        if not self.passenger_press(assets.PASSENGER_LEAFLET_PRINT, assets.PASSENGER_PRINT_QUANTITY):
+        if not (self.passenger_press(assets.PASSENGER_LEAFLET_PRINT, assets.PASSENGER_PRINT_QUANTITY)
+                and self._wait_modal_settled((assets.PASSENGER_PRINT_MAX, assets.PASSENGER_PRINT_SEND))):
             raise GameStuckError('Passenger leaflet printing dialog unavailable')
         quantity = parse_fraction_text(PRINT_AMOUNT.ocr(self.device.image))
         if quantity is None or quantity[1] <= 0:
@@ -357,13 +371,20 @@ class ResonancePassenger(ResonanceTrainFormation):
             self.device.click(Button(place, (), place, name='PASSENGER_LEAFLET_SITE'))
         if not self.passenger_wait(assets.PASSENGER_LEAFLET_NEXT, timeout=3):
             raise GameStuckError('Could not select a leaflet distribution site')
-        if not self.passenger_press(assets.PASSENGER_LEAFLET_NEXT, assets.PASSENGER_LEAFLET_QUANTITY):
+        if not (self.passenger_press(assets.PASSENGER_LEAFLET_NEXT, assets.PASSENGER_LEAFLET_QUANTITY)
+                and self._wait_modal_settled((assets.PASSENGER_LEAFLET_MAX, assets.PASSENGER_LEAFLET_SEND))):
             raise GameStuckError('Could not open the leaflet distribution quantity')
-        if self.appear_then_click(assets.PASSENGER_LEAFLET_MAX, offset=OFFSET, interval=1):
-            self.device.screenshot()
-        quantity = parse_fraction_text(LEAFLET_AMOUNT.ocr(self.device.image))
-        if (quantity is None or not 0 < quantity[0] <= stock[0]
-                or quantity[0] not in (quantity[1], quantity[1] - quantity[1] % 10)):
+        quantity = None
+        for _ in self.loop(skip_first=False, timeout=5):
+            parsed = parse_fraction_text(LEAFLET_AMOUNT.ocr(self.device.image))
+            if (parsed is not None and 0 < parsed[0] <= stock[0]
+                    and parsed[0] in (parsed[1], parsed[1] - parsed[1] % 10)):
+                if self.appear(assets.PASSENGER_LEAFLET_SEND, offset=OFFSET):
+                    quantity = parsed
+                    break
+            if self.appear(assets.PASSENGER_LEAFLET_MAX, offset=OFFSET):
+                self.appear_then_click(assets.PASSENGER_LEAFLET_MAX, offset=OFFSET, interval=1)
+        if quantity is None:
             raise GameStuckError('Could not verify selected leaflet quantity')
         journal['action'] = {'kind': 'leaflet', 'stock': stock[0], 'seats': seats[0]}
         self.save_passenger(journal)

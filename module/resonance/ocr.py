@@ -6,6 +6,7 @@ with `onnxruntime` offline inference and constrained-alphabet CTC decoding.
 Falls back to `module.ocr.ocr.Ocr` if the ONNX model or `onnxruntime` is absent.
 """
 
+import json
 import os
 import time
 
@@ -114,9 +115,12 @@ class ResonanceRecOcr:
         return [self.line(image, alphabet=alphabet) for image in images]
 
     def decode(self, output, alphabet=None):
-        """Optional logit masking by `alphabet`, then argmax -> CTC collapse."""
+        """Optional logit masking by `alphabet` (suppressing strong CJK spikes), then CTC collapse."""
         logits = output[0]
+        raw_indices = None
         if alphabet:
+            if not any('\u4e00' <= ch <= '\u9fff' for ch in alphabet):
+                raw_indices = logits.argmax(axis=1)
             mask = self._allowed_mask(alphabet, logits.shape[1])
             logits = logits.copy()
             logits[:, ~mask] = -1e9
@@ -124,10 +128,16 @@ class ResonanceRecOcr:
         result = []
         last = -1
         blank = self.blank
-        for item in indices:
+        n_chars = len(self.chars)
+        for t, item in enumerate(indices):
             item = int(item)
+            if raw_indices is not None and item != blank:
+                raw_idx = int(raw_indices[t])
+                if raw_idx < n_chars and '\u4e00' <= self.chars[raw_idx] <= '\u9fff':
+                    if float(output[0, t, raw_idx] - output[0, t, item]) > 3.0:
+                        item = blank
             if item != last and item != blank:
-                if item < len(self.chars):
+                if item < n_chars:
                     result.append(self.chars[item])
             last = item
         return ''.join(result)
@@ -207,14 +217,19 @@ class ResonanceOcr:
             image_list = [self.pre_process(crop(image, area)) for area in self.buttons]
 
         result_list = []
+        dump_dir = os.environ.get('RESONANCE_OCR_DUMP_DIR', '').strip()
         for img in image_list:
+            proc_img = img
             if self.use_preprocess and getattr(img, 'ndim', 0) == 2 and img.size:
                 cols = np.where((img < 240).any(axis=0))[0]
                 if len(cols) == 0:
                     result_list.append(self.after_process(''))
                     continue
-                img = img[:, max(0, int(cols[0]) - 6):min(img.shape[1], int(cols[-1]) + 7)]
-            result_list.append(self.after_process(rec.line(img, alphabet=self.alphabet)))
+                proc_img = img[:, max(0, int(cols[0]) - 6):min(img.shape[1], int(cols[-1]) + 7)]
+            text = self.after_process(rec.line(proc_img, alphabet=self.alphabet))
+            if dump_dir and self.alphabet and getattr(proc_img, 'size', 0):
+                self._dump_sample(dump_dir, proc_img, text)
+            result_list.append(text)
 
         if len(self.buttons) == 1:
             result_list = result_list[0]
@@ -222,3 +237,17 @@ class ResonanceOcr:
             logger.attr(name='%s %ss' % (self.name, float2str(time.time() - start_time)),
                         text=str(result_list))
         return result_list
+
+    def _dump_sample(self, dump_dir, img, text):
+        try:
+            os.makedirs(dump_dir, exist_ok=True)
+            stamp = int(time.time() * 1000)
+            fname = f'{stamp}_{abs(hash((self.name, text))) % 100000:05d}.png'
+            out_img = cv2.cvtColor(img, cv2.COLOR_RGB2BGR) if img.ndim == 3 else img
+            cv2.imwrite(os.path.join(dump_dir, fname), out_img)
+            with open(os.path.join(dump_dir, 'meta.jsonl'), 'a', encoding='utf-8') as f:
+                f.write(json.dumps({
+                    'file': fname, 'name': self.name, 'alphabet': self.alphabet, 'pred': text,
+                }, ensure_ascii=False) + '\n')
+        except Exception:
+            pass

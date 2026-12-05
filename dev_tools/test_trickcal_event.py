@@ -57,6 +57,7 @@ from module.trickcal.event import (  # noqa: E402
     _toggle_is_on,
 )
 from module.trickcal.event_extra import (  # noqa: E402
+    EVENT_PASS_ENTRY_AREA,
     EVENT_TASK_TABS,
     STORY_NEW_OFFSET,
     _shop_card_buy_area,
@@ -944,11 +945,7 @@ class TestTrickcalEvent(unittest.TestCase):
 
         ev.ui_ensure.assert_called_once_with(page_event)
         self.assertEqual([c[0] for c in clicks], ['EVENT_PASS_ENTRY', 'EVENT_PASS_CLAIM_ALL', 'EVENT_SHOP_REWARD'])
-        ex1, ey1, ex2, ey2 = clicks[0][1]
-        self.assertGreaterEqual(ex1, 945)
-        self.assertLessEqual(ex2, 1135)
-        self.assertGreaterEqual(ey1, 622)
-        self.assertLessEqual(ey2, 670)
+        self.assertEqual(clicks[0][1], EVENT_PASS_ENTRY_AREA)
 
     def test_event_battle_wait_dismisses_level_up_via_reward_popup(self):
         ev = _make_event()

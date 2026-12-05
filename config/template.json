@@ -1398,6 +1398,8 @@
       "WeeklyOrder": true,
       "DailyOrder": true,
       "DeleteBadDailyOrder": true,
+      "OrderFilter": "",
+      "OrderOnlyProduction": false,
       "Procure": true,
       "TransferStorage": true,
       "AutoStaff": true,

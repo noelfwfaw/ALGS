@@ -62,6 +62,133 @@ class TestResonanceTrade(unittest.TestCase):
         with patch.object(OVERVIEW_OCR, 'ocr', return_value=['34500/39060', '0/192', '931/839']):
             self.assertIsNone(read_formation_overview(image))
 
+    def test_inspect_formation_tail_scrolls_to_actual_tail(self):
+        from module.resonance import assets, train_formation
+
+        def _fake_cars(slots):
+            return {slot: (name, Mock()) for slot, name in slots.items()}
+
+        windows = [
+            _fake_cars({1: '标准客厢', 2: '标准客厢', 3: '重型货厢'}),
+            _fake_cars({4: '重型货厢', 5: '标准货厢', 6: '标准货厢'}),
+            _fake_cars({7: '标准货厢', 8: '重型货厢', 9: '重型货厢2'}),
+            _fake_cars({8: '重型货厢', 9: '重型货厢2', 10: '重型货厢1'}),
+        ]
+        state = {'idx': 0}
+
+        task = train_formation.ResonanceTrainFormation.__new__(train_formation.ResonanceTrainFormation)
+        task.device = Mock()
+        task.device.image = object()
+        task.ui_ensure = Mock()
+        task.ui_additional = Mock(return_value=False)
+        task.appear = Mock(side_effect=lambda btn, **kwargs: btn is assets.TRAIN_FORMATION_APPLY)
+        task.appear_then_click = Mock(return_value=False)
+        task.loop = Mock(side_effect=lambda **kwargs: iter(range(12)))
+
+        def swipe(*args, **kwargs):
+            if state['idx'] < len(windows) - 1:
+                state['idx'] += 1
+
+        task.device.swipe = Mock(side_effect=swipe)
+        garage = [('标准客厢', Mock()), ('标准客厢', Mock()), ('标准货厢', Mock()), ('标准货厢', Mock())]
+
+        class InstantTimer:
+            def __init__(self, limit, count=0):
+                self._count = count
+                self._polls = 0
+
+            def start(self):
+                return self
+
+            def clear(self):
+                self._polls = 0
+                return self
+
+            def reached(self):
+                self._polls += 1
+                return self._polls >= max(1, self._count)
+
+        with patch.object(train_formation, 'Timer', InstantTimer), \
+                patch.object(train_formation, 'read_formation_cars',
+                             side_effect=lambda image: windows[state['idx']]), \
+                patch.object(train_formation, 'read_formation_garage', return_value=garage):
+            result = task.inspect_formation_tail()
+
+        self.assertEqual(result, (
+            9,
+            ['重型货厢2', '重型货厢1'],
+            ['标准客厢', '标准客厢', '标准货厢', '标准货厢'],
+        ))
+        self.assertEqual(task.device.swipe.call_count, 4)
+
+    def test_open_formation_tail_target_slot_behavior(self):
+        from module.resonance import assets, train_formation
+
+        def _fake_cars(slots):
+            return {slot: (name, Mock()) for slot, name in slots.items()}
+
+        task = train_formation.ResonanceTrainFormation.__new__(train_formation.ResonanceTrainFormation)
+        task.device = Mock()
+        task.device.image = object()
+        task.ui_ensure = Mock()
+        task.ui_additional = Mock(return_value=False)
+        task.appear = Mock(side_effect=lambda btn, **kwargs: btn is assets.TRAIN_FORMATION_APPLY)
+        task.appear_then_click = Mock(return_value=False)
+        task.loop = Mock(side_effect=lambda **kwargs: iter(range(10)))
+
+        # 1. Already at tail {8, 9, 10} -> 0 swipes needed
+        at_tail = _fake_cars({8: '标准货厢', 9: '标准客厢', 10: '标准客厢'})
+        task.device.swipe = Mock()
+        with patch.object(task, '_read_settled_cars', return_value=at_tail):
+            self.assertTrue(task.open_formation_tail(target_slot=9))
+        task.device.swipe.assert_not_called()
+
+        # 2. Starting at {1, 2, 3} -> stops as soon as {9, 10} are visible
+        seq = [
+            _fake_cars({1: '标准客厢', 2: '标准客厢', 3: '重型货厢'}),
+            _fake_cars({5: '标准货厢', 6: '标准货厢', 7: '标准货厢'}),
+            _fake_cars({8: '重型货厢', 9: '标准客厢', 10: '标准客厢'}),
+        ]
+        idx = {'i': 0}
+        task.device.swipe = Mock(side_effect=lambda *a, **kw: idx.__setitem__('i', idx['i'] + 1))
+        with patch.object(task, '_read_settled_cars', side_effect=lambda **kw: seq[idx['i']]):
+            self.assertTrue(task.open_formation_tail(target_slot=9))
+        self.assertEqual(task.device.swipe.call_count, 2)
+
+        # 3. Boundary reached at slot 6 before target_slot=9 -> returns False
+        short = [
+            _fake_cars({1: '标准客厢', 2: '标准客厢', 3: '标准货厢'}),
+            _fake_cars({4: '标准货厢', 5: '标准货厢', 6: '标准货厢'}),
+            _fake_cars({4: '标准货厢', 5: '标准货厢', 6: '标准货厢'}),
+        ]
+        idx['i'] = 0
+        task.device.swipe = Mock(side_effect=lambda *a, **kw: idx.__setitem__('i', min(len(short) - 1, idx['i'] + 1)))
+        with patch.object(task, '_read_settled_cars', side_effect=lambda **kw: short[idx['i']]):
+            self.assertFalse(task.open_formation_tail(target_slot=9))
+
+    def test_passenger_level_up_popup_dismissed_by_handle_reward_popup(self):
+        from module.resonance import assets
+        from module.resonance.resonance_ui import ResonanceUI
+
+        frame = load_image(assets.PASSENGER_LEVEL_UP.file)
+        self.assertTrue(assets.PASSENGER_LEVEL_UP.match(frame, offset=(10, 10), similarity=0.78))
+        self.assertFalse(assets.PASSENGER_LEVEL_UP.match(load_image(FIXTURES / 'trade_city.png'),
+                                                         offset=(10, 10), similarity=0.78))
+        self.assertFalse(assets.PASSENGER_LEVEL_UP.match(load_image(FIXTURES / 'formation_tail.png'),
+                                                         offset=(10, 10), similarity=0.78))
+
+        live_shot = Path('screenshots/resonance/passenger_level_up_20261205.png')
+        if live_shot.exists():
+            live = load_image(live_shot)
+            self.assertTrue(assets.PASSENGER_LEVEL_UP.match(live, offset=(10, 10), similarity=0.78))
+
+        ui = ResonanceUI.__new__(ResonanceUI)
+        ui.device = Mock(image=frame)
+        ui.appear_then_click = Mock(side_effect=lambda btn, **kwargs: btn is assets.PASSENGER_LEVEL_UP)
+        ui.appear = Mock(return_value=False)
+        self.assertTrue(ui.handle_reward_popup())
+        ui.appear_then_click.assert_any_call(assets.PASSENGER_LEVEL_UP, offset=(10, 10), similarity=0.78, interval=2)
+
     def test_passenger_ad_prefers_most_expensive_affordable_offer(self):
         from module.resonance.passenger import choose_offer
 
@@ -69,6 +196,106 @@ class TestResonanceTrade(unittest.TestCase):
         self.assertEqual(choose_offer([5, 6, 6], 5), 0)
         self.assertIsNone(choose_offer([5, None, 3], 9))
         self.assertIsNone(choose_offer([5, 6, 3], 1))
+
+    def test_passenger_ad_waits_for_offer_cards_to_settle(self):
+        from module.resonance import assets
+        from module.resonance.passenger import AD_NUMBERS, OFFER_COSTS, ResonancePassenger
+
+        task = ResonancePassenger.__new__(ResonancePassenger)
+        frames = ['mid_slide_frame', 'settled_frame']
+        idx = {'i': 0}
+
+        def frames_loop(**kwargs):
+            for i in range(len(frames)):
+                idx['i'] = i
+                task.device.image = frames[i]
+                yield None
+
+        task.device = Mock(image=frames[0])
+        task.loop = Mock(side_effect=frames_loop)
+        task.passenger_mode = Mock(return_value=True)
+        task.passenger_select_destination = Mock(return_value=True)
+        task.save_passenger = Mock()
+        task.passenger_wait = Mock(return_value=True)
+        task.appear = Mock(side_effect=lambda btn, **kwargs: (
+            btn is assets.PASSENGER_POST_MAGAZINE and task.device.image == 'settled_frame'
+        ))
+        task.appear_then_click = Mock(return_value=True)
+        journal = {'day': '2026-12-05'}
+
+        with patch.object(AD_NUMBERS, 'ocr', return_value=['1/1', '2264', '0/192']), \
+                patch.object(OFFER_COSTS, 'ocr',
+                             side_effect=lambda img: ['x1', 'x2', 'x1'] if img == 'settled_frame' else ['', '', '']):
+            task.passenger_ad('magazine', '汇流塔', journal)
+
+        self.assertEqual(journal['action'], {'kind': 'magazine', 'seats': 0, 'remaining': 1, 'stock': 2264})
+        task.appear_then_click.assert_called_once_with(
+            assets.PASSENGER_POST_MAGAZINE, offset=(-6, 192, 6, 202), interval=1,
+        )
+
+        mid_shot = Path('log/error/1796455750612/2026-12-05_15-29-10-595316.png')
+        settled_shot = Path('screenshots/resonance/passenger-guide/live_08.png')
+        if mid_shot.exists() and settled_shot.exists():
+            self.assertFalse(assets.PASSENGER_POST_MAGAZINE.match(
+                load_image(mid_shot), offset=(-6, -5, 6, 5),
+            ))
+            assets.PASSENGER_POST_MAGAZINE.clear_offset()
+            settled_img = load_image(settled_shot)
+            self.assertTrue(assets.PASSENGER_POST_MAGAZINE.match(settled_img, offset=(-6, -5, 6, 5)))
+            assets.PASSENGER_POST_MAGAZINE.clear_offset()
+            self.assertEqual(OFFER_COSTS.ocr(settled_img), ['x3', 'x1', 'x1'])
+
+    def test_passenger_leaflets_waits_for_modal_settle_and_max_update(self):
+        from module.resonance import assets
+        from module.resonance.passenger import LEAFLET_AMOUNT, OFFSET, ResonancePassenger
+
+        task = ResonancePassenger.__new__(ResonancePassenger)
+        frames = iter(['mid_modal', 'settled_10', 'settled_10', 'settled_max'])
+        task.device = Mock(image='place_screen')
+        task.passenger_mode = Mock(return_value=True)
+        task.passenger_leaflet_numbers = Mock(return_value=((475, 500), (42, 192), 1249))
+        task.passenger_select_destination = Mock(return_value=True)
+        task.save_passenger = Mock()
+        task.passenger_wait = Mock(return_value=True)
+        task.passenger_press = Mock(return_value=True)
+
+        def loop_frames(**kwargs):
+            for _ in range(4):
+                try:
+                    task.device.image = next(frames)
+                except StopIteration:
+                    return
+                yield None
+
+        task.loop = Mock(side_effect=loop_frames)
+        task.appear = Mock(side_effect=lambda btn, **kwargs: (
+            btn in (assets.PASSENGER_LEAFLET_MAX, assets.PASSENGER_LEAFLET_SEND)
+            and task.device.image in ('settled_10', 'settled_max')
+        ))
+        task.appear_then_click = Mock(return_value=True)
+        journal = {'day': '2026-12-05'}
+
+        with patch.object(LEAFLET_AMOUNT, 'ocr',
+                          side_effect=lambda img: '470/475' if img == 'settled_max' else '10/475'):
+            self.assertFalse(task.passenger_leaflets('汇流塔', journal))
+
+        self.assertEqual(journal['action'], {'kind': 'leaflet', 'stock': 475, 'seats': 42})
+        task.appear_then_click.assert_any_call(assets.PASSENGER_LEAFLET_MAX, offset=OFFSET, interval=1)
+        task.appear_then_click.assert_any_call(assets.PASSENGER_LEAFLET_SEND, offset=OFFSET, interval=1)
+
+        mid_shot = Path('log/error/1796456195800/2026-12-05_15-36-35-779946.png')
+        settled_shot = Path('screenshots/resonance/passenger-guide/live_71.png')
+        if mid_shot.exists() and settled_shot.exists():
+            mid_img = load_image(mid_shot)
+            self.assertFalse(assets.PASSENGER_LEAFLET_MAX.match(mid_img, offset=OFFSET))
+            assets.PASSENGER_LEAFLET_MAX.clear_offset()
+            self.assertFalse(assets.PASSENGER_LEAFLET_SEND.match(mid_img, offset=OFFSET))
+            assets.PASSENGER_LEAFLET_SEND.clear_offset()
+            settled_img = load_image(settled_shot)
+            self.assertTrue(assets.PASSENGER_LEAFLET_MAX.match(settled_img, offset=OFFSET))
+            assets.PASSENGER_LEAFLET_MAX.clear_offset()
+            self.assertTrue(assets.PASSENGER_LEAFLET_SEND.match(settled_img, offset=OFFSET))
+            assets.PASSENGER_LEAFLET_SEND.clear_offset()
 
     def test_restart_does_not_repost_consumed_passenger_ad(self):
         from module.resonance.fatigue import server_day_key
@@ -828,3 +1055,72 @@ class TestResonanceTrade(unittest.TestCase):
             self.assertEqual(task3.read_warehouse_capacity(), (0, 0))
             self.assertEqual(task3.withdraw_private_warehouse(city_name='岚心城'), 0)
         task3.device.click.assert_not_called()
+
+    def test_restock_own_ocr_config_and_prefixed_parsing(self):
+        from PIL import Image, ImageDraw, ImageFont
+        from module.resonance import assets
+        from module.resonance.trade import RESTOCK_OWN_OCR, RESTOCK_QTY_OCR, ResonanceTrade
+        from module.resonance.trade_parse import parse_restock_owned_text
+
+        self.assertTrue(RESTOCK_OWN_OCR.use_preprocess)
+        self.assertIsNone(RESTOCK_OWN_OCR.alphabet)
+
+        expected_cases = [
+            ('282', 282),
+            ('0', 0),
+            ('拥有282', 282),
+            ('持有: 282', 282),
+            ('×282', 282),
+            ('8 282', 282),
+            ('', None),
+            ('拥有', None),
+        ]
+        for raw, expected in expected_cases:
+            self.assertEqual(parse_restock_owned_text(raw), expected, msg=raw)
+
+        buy_frame = load_image(assets.TRADE_BUY_CHECK.file) + load_image(assets.TRADE_USE_ITEM.file)
+        items_frame = load_image(assets.TRADE_ITEMS_MODAL.file) + load_image(assets.TRADE_ITEM_RESTOCK_USE.file)
+        restock_frame = (
+            load_image(assets.TRADE_RESTOCK_MODAL.file)
+            + load_image(assets.TRADE_RESTOCK_PLUS.file)
+            + load_image(assets.TRADE_RESTOCK_CONFIRM.file)
+            + load_image(assets.TRADE_RESTOCK_CANCEL.file)
+        )
+        for prefix_text in ('拥有 282', '×282'):
+            task = ResonanceTrade.__new__(ResonanceTrade)
+            task.device = Mock()
+            task.device.image = buy_frame
+            task.interval_timer = {}
+            frames = iter([items_frame, restock_frame, restock_frame, buy_frame, buy_frame])
+            task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
+            with patch('module.base.timer.time', side_effect=count(100, 0.6)), \
+                    patch.object(RESTOCK_OWN_OCR, 'ocr', return_value=prefix_text), \
+                    patch.object(RESTOCK_QTY_OCR, 'ocr', side_effect=['1/10', '2/10']):
+                used = task.use_restock_books(2)
+            self.assertEqual(used, 2)
+            self.assertEqual(task._last_restock_owned, 280)
+
+        font_path = r'C:\Windows\Fonts\msyh.ttc'
+        font = ImageFont.truetype(font_path, size=18)
+
+        def make_crop(text, with_icon=False):
+            img = Image.new('RGB', (110, 30), (25, 28, 34))
+            draw = ImageDraw.Draw(img)
+            if with_icon:
+                draw.rectangle([4, 2, 46, 28], fill=(160, 110, 45))
+                draw.rectangle([10, 6, 40, 24], outline=(230, 190, 90), width=2)
+                draw.text((52, 4), text, font=font, fill=(245, 245, 245))
+            else:
+                draw.text((10, 4), text, font=font, fill=(245, 245, 245))
+            return np.array(img)
+
+        full_img = np.zeros((720, 1280, 3), dtype=np.uint8)
+        for label, crop_img in (
+            ('282', make_crop('282')),
+            ('×282', make_crop('×282')),
+            ('拥有 282', make_crop('拥有 282')),
+            ('icon+282', make_crop('282', with_icon=True)),
+        ):
+            full_img[305:335, 585:695] = crop_img
+            text = RESTOCK_OWN_OCR.ocr(full_img)
+            self.assertEqual(parse_restock_owned_text(text), 282, msg=f'{label} -> {text!r}')

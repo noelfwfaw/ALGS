@@ -312,6 +312,8 @@ class GeneratedConfig:
     ResonancePrison_WeeklyOrder = True
     ResonancePrison_DailyOrder = True
     ResonancePrison_DeleteBadDailyOrder = True
+    ResonancePrison_OrderFilter = ''
+    ResonancePrison_OrderOnlyProduction = False
     ResonancePrison_Procure = True
     ResonancePrison_TransferStorage = True
     ResonancePrison_AutoStaff = True

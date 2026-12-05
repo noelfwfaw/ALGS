@@ -23,9 +23,10 @@ from module.resonance.invest import ResonanceInvest
 from module.resonance.island_invest import CAPE_CITY
 from module.resonance.map_nav import MAP_COORDS_05X, WILDERNESS_CITY, canonical_city_name, route_passes_wilderness
 from module.resonance.market import (
-    MARKET_FILTER_THRESHOLDS, MARKET_OVERFLOW_FATIGUE, attach_market_history_percentile, build_market_status_record,
-    clear_fatigue_snapshot, evaluate_market_gate, evaluate_market_quality, record_live_fatigue, record_market_history,
-    save_market_status, update_market_planned_leg,
+    MARKET_BASE_BUY_V, MARKET_BASE_SELL_V, MARKET_FILTER_THRESHOLDS, MARKET_GOOD_BUY_V, MARKET_GOOD_SELL_V,
+    MARKET_OVERFLOW_FATIGUE, attach_market_history_percentile, build_market_status_record, build_scaled_prices,
+    clear_fatigue_snapshot, evaluate_market_gate, evaluate_market_quality, load_market_history, record_live_fatigue,
+    record_market_history, save_market_status, update_market_planned_leg,
 )
 from module.resonance.page import page_main, page_resonance_fatigue, page_resonance_trade_buy
 from module.resonance.passenger import ResonancePassenger
@@ -35,9 +36,9 @@ from module.resonance.profit_log import parse_sell_profit_text, record_restock_u
 from module.resonance.route import SORT_ALIASES, _calc_fatigue, recommend_routes
 from module.resonance.shop import filter_names
 from module.resonance.smart_cycle import (
-    DRIVE_FATIGUE_BUFFER, format_cycle_short, format_cycle_summary, leg_atomic_fatigue_budget, load_smart_state,
-    normalize_reserve_books, plan_smart_cycle_leg, plan_smart_endgame_leg, record_negotiation_fatigue,
-    record_zero_book_buy, safe_negotiation_budget, update_smart_books,
+    DRIVE_FATIGUE_BUFFER, build_edge_options, compute_book_weight, format_cycle_short, format_cycle_summary,
+    leg_atomic_fatigue_budget, load_smart_state, normalize_reserve_books, plan_smart_cycle_leg, plan_smart_endgame_leg,
+    record_negotiation_fatigue, record_zero_book_buy, safe_negotiation_budget, update_smart_books,
 )
 from module.resonance.wilderness_recycle import ResonanceWildernessRecycle
 
@@ -701,28 +702,149 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         cities = manual_cities or [target for target in MAP_COORDS_05X if target not in excluded]
         candidates = [(_calc_fatigue(city, target, roles, data), target)
                       for target in cities if target in MAP_COORDS_05X and target != city]
-        eligible = [(cost, target) for cost, target in candidates
-                    if 0 < cost <= fatigue[1] - fatigue[0] - DRIVE_FATIGUE_BUFFER]
+        max_cap = int(fatigue[1]) - DRIVE_FATIGUE_BUFFER
+        eligible = [(cost, target) for cost, target in candidates if 0 < cost <= max_cap]
         if not eligible:
             return None
-        _, target = min(eligible) if manual_cities else max(eligible)
+        _, target = max(eligible)
         return {'from_city': city, 'to_city': target, 'leg': _empty_leg(city, target, roles, data),
-                'is_reposition': True, 'is_return': False}
+                'is_reposition': True, 'is_return': False, 'is_passenger': True}
 
     def _passenger_reprice(self, plan, prices, player_cfg, data, available, sort_by):
         city, target = plan['from_city'], plan['to_city']
         cfg = copy.deepcopy(player_cfg)
         cfg['maxLot'] = available
-        if plan.get('is_reposition'):
+        is_passenger = bool(plan.get('is_passenger'))
+        upgraded = bool(plan.get('passenger_upgraded'))
+        if plan.get('is_reposition') or (is_passenger and not upgraded):
             cfg['bargain'] = dict(cfg['bargain'], disabled=True)
         elif plan.get('is_return'):
             cfg['bargain'] = dict(cfg['returnBargain'])
-        max_restock = plan.get('leg', {}).get('restock')
+        max_restock = 0 if (is_passenger and not upgraded) else plan.get('leg', {}).get('restock')
         routes = recommend_routes(prices, player_config=cfg, data=data, sort_by=sort_by, max_restock=max_restock,
                                   go_and_return=False, from_city=city, to_city=target, limit=1) if available > 0 else []
         leg = routes[0]['go'] if routes and routes[0]['profit'] > 0 else _empty_leg(city, target, cfg['roles'], data)
         return {'from_city': city, 'to_city': target, 'leg': leg, 'is_return': plan.get('is_return', False),
-                'is_reposition': plan.get('is_reposition', False)}
+                'is_reposition': plan.get('is_reposition', False), 'is_passenger': is_passenger}
+
+    def _plan_passenger_cargo(self, plan, prices, player_cfg, data, available, sort_by, route_mode, config_name,
+                              market_filter, bargain_pct, raise_pct, fatigue, via_wilderness):
+        """Attach 0-book cargo on a passenger leg, or upgrade to books/negotiation if profitable above threshold."""
+        if not prices or available <= 0:
+            return plan
+        from_city, to_city = plan['from_city'], plan['to_city']
+        base_req = dict(plan, is_reposition=True, is_return=False, is_passenger=True)
+        free_plan = self._passenger_reprice(base_req, prices, player_cfg, data, available, sort_by)
+        free_profit = int(free_plan['leg'].get('profit', 0))
+        drive = self._leg_drive_fatigue(free_plan, player_cfg, data, via_wilderness)
+        remaining_fatigue = max(0, int(fatigue[1]) - int(fatigue[0]))
+
+        if route_mode == 'smart_cycle':
+            smart_state = load_smart_state(config_name)
+            reserve = self._restock_reserve_books()
+            owned = smart_state.get('owned_books') if isinstance(smart_state, dict) else None
+            spendable = max(0, int(owned) - reserve) if owned is not None else None
+            book_weight, max_books = compute_book_weight(owned, reserve_books=reserve)
+            samples = load_market_history(config_name, route_mode)
+            mq = evaluate_market_quality(
+                prices, player_cfg, sort_by, data, route_mode='smart_cycle',
+                smart_state=smart_state, reserve_books=reserve, history_samples=samples,
+            )
+            if mq is None:
+                return free_plan
+            _, threshold = evaluate_market_gate(mq, market_filter)
+            target_eff = threshold if threshold is not None else max(1, int(mq.get('base', 0)))
+            cfg_avail = copy.deepcopy(player_cfg)
+            cfg_avail['maxLot'] = available
+            neg_map = smart_state.get('neg_fatigue') if isinstance(smart_state, dict) else None
+            _, edges = build_edge_options(
+                prices, cfg_avail, data, cities=[from_city, to_city],
+                max_books=max_books, neg_fatigue=neg_map, cooled_cities={},
+            )
+            best_opt = None
+            best_surplus = 0.0
+            for opt in edges.get((from_city, to_city), ()):
+                restock = int(opt.get('restock', 0))
+                bp = int(opt.get('bargain_pct', 0))
+                rp = int(opt.get('raise_pct', 0))
+                if restock == 0 and bp == 0 and rp == 0:
+                    continue
+                if spendable is not None and restock > spendable:
+                    continue
+                if int(opt.get('profit', 0)) <= free_profit:
+                    continue
+                if (drive + safe_negotiation_budget(bp) + safe_negotiation_budget(rp)
+                        + DRIVE_FATIGUE_BUFFER > remaining_fatigue):
+                    continue
+                extra_cost = float(opt.get('neg_fatigue', 0.0)) + float(book_weight) * restock
+                if extra_cost <= 0:
+                    continue
+                surplus = (int(opt['profit']) - free_profit) - float(target_eff) * extra_cost
+                if surplus > best_surplus:
+                    best_surplus = surplus
+                    best_opt = opt
+            if best_opt is not None:
+                extra_cost = float(best_opt['neg_fatigue']) + float(book_weight) * int(best_opt['restock'])
+                marginal_eff = int(round((int(best_opt['profit']) - free_profit) / extra_cost))
+                logger.info(
+                    '客运段 %s -> %s 投书/议价达标（边际效率 %d >= 门槛 %d，书=%d，砍%d/抬%d，预计利润=%d vs 0书=%d）',
+                    from_city, to_city, marginal_eff, int(target_eff), best_opt['restock'],
+                    best_opt['bargain_pct'], best_opt['raise_pct'], best_opt['profit'], free_profit,
+                )
+                return {
+                    'from_city': from_city, 'to_city': to_city, 'leg': best_opt['leg'],
+                    'is_reposition': False, 'is_return': False, 'is_passenger': True,
+                    'passenger_upgraded': True,
+                    'bargain_target': best_opt['bargain_pct'], 'raise_target': best_opt['raise_pct'],
+                    'expected_neg_fatigue': round(float(best_opt['neg_fatigue']), 1),
+                }
+            return free_plan
+
+        cfg_avail = copy.deepcopy(player_cfg)
+        cfg_avail['maxLot'] = available
+        live_routes = recommend_routes(
+            prices, player_config=cfg_avail, data=data, sort_by=sort_by,
+            go_and_return=False, from_city=from_city, to_city=to_city, limit=1,
+        )
+        if not live_routes:
+            return free_plan
+        best_leg = live_routes[0]['go']
+        if int(best_leg.get('profit', 0)) <= free_profit:
+            return free_plan
+        if (drive + safe_negotiation_budget(bargain_pct) + safe_negotiation_budget(raise_pct)
+                + DRIVE_FATIGUE_BUFFER > remaining_fatigue):
+            return free_plan
+        threshold = MARKET_FILTER_THRESHOLDS.get(market_filter)
+        if threshold is not None:
+            sort_key = SORT_ALIASES.get(sort_by, 'general_profit_index')
+            base_prices = build_scaled_prices(data, prices, MARKET_BASE_BUY_V, MARKET_BASE_SELL_V)
+            good_prices = build_scaled_prices(data, prices, MARKET_GOOD_BUY_V, MARKET_GOOD_SELL_V)
+            base_r = recommend_routes(
+                base_prices, player_config=cfg_avail, data=data, sort_by=sort_by,
+                go_and_return=False, from_city=from_city, to_city=to_city, limit=1,
+            )
+            good_r = recommend_routes(
+                good_prices, player_config=cfg_avail, data=data, sort_by=sort_by,
+                go_and_return=False, from_city=from_city, to_city=to_city, limit=1,
+            )
+            base_s = base_r[0][sort_key] if base_r else 0
+            good_s = good_r[0][sort_key] if good_r else 0
+            if good_s <= base_s:
+                return free_plan
+            leg_index = (live_routes[0][sort_key] - base_s) / float(good_s - base_s) * 100.0
+            if leg_index < threshold:
+                return free_plan
+        logger.info(
+            '客运段 %s -> %s 投书/议价达标（书=%d，砍%d/抬%d，预计利润=%d vs 0书=%d）',
+            from_city, to_city, best_leg.get('restock', 0), bargain_pct, raise_pct,
+            best_leg.get('profit', 0), free_profit,
+        )
+        return {
+            'from_city': from_city, 'to_city': to_city, 'leg': best_leg,
+            'is_reposition': False, 'is_return': False, 'is_passenger': True,
+            'passenger_upgraded': True,
+            'bargain_target': bargain_pct, 'raise_target': raise_pct,
+        }
 
     def _cape_passenger_plan(self, plan, via_wilderness, prices, player_cfg, data, available, sort_by):
         """Prefer Cape City for a comparable passenger leg if the island has spare capacity."""
@@ -805,6 +927,26 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
             self._finish_passenger_leg(city)
         return city, drove
 
+    def _should_yield_to_prison(self):
+        """Return True when empty non-passenger caravan should yield to due ResonancePrison."""
+        passenger = getattr(self, '_passenger', None) or {}
+        if passenger.get('target') or passenger.get('formation'):
+            return False
+        cross_get = getattr(getattr(self, 'config', None), 'cross_get', None)
+        if not callable(cross_get) or not cross_get('ResonancePrison.Scheduler.Enable', False):
+            return False
+        next_run = cross_get('ResonancePrison.Scheduler.NextRun', None)
+        if isinstance(next_run, datetime):
+            due = next_run
+        elif isinstance(next_run, str) and next_run.strip():
+            try:
+                due = datetime.strptime(next_run.strip()[:19], '%Y-%m-%d %H:%M:%S')
+            except ValueError:
+                return False
+        else:
+            return False
+        return due <= datetime.now()
+
     def _execute_one_leg(self, current_city, prices, player_cfg, state, opts):
         """Sell arrived cargo, plan next leg, buy if needed, and travel to next city."""
         (sort_by, bargain_pct, raise_pct, return_bargain, use_ramming, item_mode,
@@ -846,6 +988,11 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
                 self.ui_goto_main()
                 self.config.task_delay(minute=1)
                 return None, assist_done
+            if self._should_yield_to_prison():
+                logger.info('整顿中心排期已到，本腿卸货完成后礼貌让出')
+                self.ui_goto_main()
+                self.config.task_delay(minute=0)
+                return None, assist_done
         if current_city != CAPE_CITY:
             self._cape_island_invested = False
         if auto_invest and invest_state.get('city') != current_city and state.get('bought_city') != current_city:
@@ -862,39 +1009,24 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
             return None, assist_done
         passenger = not state and self._passenger_enabled_today()
         allow_empty = bool(getattr(self.config, 'ResonanceTrade_PassengerAllowEmpty', True))
-        market_open = state.get('bought_city') == current_city or (prices is not None and self._check_market_gate(
-            prices, player_cfg, sort_by, manual_cities, fatigue[0], market_filter, overflow_protect, wait_min,
-            data, route_mode=route_mode))
-        if not market_open and not (passenger and allow_empty):
-            if prices is None:
-                self.config.task_delay(minute=wait_min)
-            return None, assist_done
-        plan = self._plan_leg_for_mode(
-            current_city, prices, player_cfg, sort_by, manual_cities, route_mode, config_name, data) if market_open else None
-        if plan is None and passenger and allow_empty:
+        market_open = None
+        plan = None
+        via_wilderness = False
+        if passenger:
+            if not allow_empty:
+                market_open = state.get('bought_city') == current_city or (prices is not None and self._check_market_gate(
+                    prices, player_cfg, sort_by, manual_cities, fatigue[0], market_filter, overflow_protect, wait_min,
+                    data, route_mode=route_mode))
+                if not market_open:
+                    if prices is None:
+                        self.config.task_delay(minute=wait_min)
+                    return None, assist_done
             plan = self._passenger_empty_plan(current_city, player_cfg, data, fatigue, manual_cities)
-        if plan is None:
-            logger.warning('琐呐跑商未找到盈利路线，30 分钟后重试')
-            self.ui_goto_main()
-            self.config.task_delay(minute=30)
-            return None, assist_done
-        via_wilderness = self._wilderness_stop_for_plan(plan, config_name)
-        needed = self._plan_needed_fatigue(
-            plan, player_cfg, data, via_wilderness, bargain_pct, raise_pct, return_bargain,
-        )
-        if not self._has_or_recover_fatigue(fatigue[0], fatigue[1], needed, item_mode, use_bento):
-            endgame = None
-            if plan.get('is_smart_cycle'):
-                if use_bento or item_mode != 'none':
-                    fatigue = self._read_current_fatigue(player_cfg) or fatigue
-                endgame = plan_smart_endgame_leg(
-                    current_city, plan.get('_edges'), plan.get('cycle'),
-                    max(0, fatigue[1] - fatigue[0]), book_weight=plan['cycle']['book_weight'],
-                )
-            if endgame is None:
-                self._schedule_fatigue_wait(fatigue[0], fatigue[1], needed)
+            if plan is None:
+                logger.warning('琐呐跑商未找到可执行的最远客运路线，30 分钟后重试')
+                self.ui_goto_main()
+                self.config.task_delay(minute=30)
                 return None, assist_done
-            plan = endgame
             via_wilderness = self._wilderness_stop_for_plan(plan, config_name)
             needed = self._plan_needed_fatigue(
                 plan, player_cfg, data, via_wilderness, bargain_pct, raise_pct, return_bargain,
@@ -902,22 +1034,15 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
             if not self._has_or_recover_fatigue(fatigue[0], fatigue[1], needed, item_mode, use_bento):
                 self._schedule_fatigue_wait(fatigue[0], fatigue[1], needed)
                 return None, assist_done
-
-        if passenger:
+            if fatigue[0] + needed > fatigue[1]:
+                fatigue = self._read_current_fatigue(player_cfg) or fatigue
             cargo = self.mount_passenger_formation(self._passenger)
-            passenger = cargo is not None
-            if passenger:
-                if market_open:
-                    available = cargo[1] - cargo[0]
-                    prefer_cape = route_mode == 'auto' and not (plan.get('best_route') or {}).get('go_and_return')
-                    plan = self._passenger_reprice(plan, prices, player_cfg, data, available, sort_by)
-                    refreshed = self._plan_needed_fatigue(
-                        plan, player_cfg, data, via_wilderness, bargain_pct, raise_pct, return_bargain)
-                    if refreshed > needed:
-                        plan['leg'] = _empty_leg(current_city, plan['to_city'], player_cfg['roles'], data)
-                    elif prefer_cape:
-                        plan, via_wilderness = self._cape_passenger_plan(
-                            plan, via_wilderness, prices, player_cfg, data, available, sort_by)
+            if cargo is not None:
+                available = max(0, cargo[1] - cargo[0])
+                plan = self._plan_passenger_cargo(
+                    plan, prices, player_cfg, data, available, sort_by, route_mode, config_name,
+                    market_filter, bargain_pct, raise_pct, fatigue, via_wilderness,
+                )
                 self._passenger.update(origin=current_city, target=plan['to_city'], via=via_wilderness)
                 self.save_passenger(self._passenger)
                 self.recruit_passengers(self._passenger)
@@ -932,10 +1057,50 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
                     if not plan['leg'].get('combinations'):
                         return current_city, assist_done
                 self.ui_goto_main()
-            elif not market_open:
+            else:
+                passenger = False
+                plan = None
+
+        if plan is None:
+            if market_open is None:
+                market_open = state.get('bought_city') == current_city or (prices is not None and self._check_market_gate(
+                    prices, player_cfg, sort_by, manual_cities, fatigue[0], market_filter, overflow_protect, wait_min,
+                    data, route_mode=route_mode))
+            if not market_open:
                 if prices is None:
                     self.config.task_delay(minute=wait_min)
                 return None, assist_done
+            plan = self._plan_leg_for_mode(
+                current_city, prices, player_cfg, sort_by, manual_cities, route_mode, config_name, data)
+            if plan is None:
+                logger.warning('琐呐跑商未找到盈利路线，30 分钟后重试')
+                self.ui_goto_main()
+                self.config.task_delay(minute=30)
+                return None, assist_done
+            via_wilderness = self._wilderness_stop_for_plan(plan, config_name)
+            needed = self._plan_needed_fatigue(
+                plan, player_cfg, data, via_wilderness, bargain_pct, raise_pct, return_bargain,
+            )
+            if not self._has_or_recover_fatigue(fatigue[0], fatigue[1], needed, item_mode, use_bento):
+                endgame = None
+                if plan.get('is_smart_cycle'):
+                    if use_bento or item_mode != 'none':
+                        fatigue = self._read_current_fatigue(player_cfg) or fatigue
+                    endgame = plan_smart_endgame_leg(
+                        current_city, plan.get('_edges'), plan.get('cycle'),
+                        max(0, fatigue[1] - fatigue[0]), book_weight=plan['cycle']['book_weight'],
+                    )
+                if endgame is None:
+                    self._schedule_fatigue_wait(fatigue[0], fatigue[1], needed)
+                    return None, assist_done
+                plan = endgame
+                via_wilderness = self._wilderness_stop_for_plan(plan, config_name)
+                needed = self._plan_needed_fatigue(
+                    plan, player_cfg, data, via_wilderness, bargain_pct, raise_pct, return_bargain,
+                )
+                if not self._has_or_recover_fatigue(fatigue[0], fatigue[1], needed, item_mode, use_bento):
+                    self._schedule_fatigue_wait(fatigue[0], fatigue[1], needed)
+                    return None, assist_done
 
         buy_bargain, next_negotiate_sell, next_sell_raise = self._log_planned_leg(plan, bargain_pct, raise_pct, return_bargain)
         sell_r = next_sell_raise if next_sell_raise is not None else (raise_pct if next_negotiate_sell else 0)
@@ -1016,6 +1181,26 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
 
     def _log_planned_leg(self, plan, bargain_pct, raise_pct, return_bargain):
         """Log planned leg details, sync to market status, and return `(buy_bargain, next_negotiate_sell, next_sell_raise)`."""
+        if plan.get('is_passenger'):
+            if plan.get('passenger_upgraded'):
+                buy_b = int(plan.get('bargain_target', bargain_pct))
+                sell_r = int(plan.get('raise_target', raise_pct))
+                leg_kind = '客运(达标投书/议价)'
+                leg_text = '%s -> %s (书=%d, 砍%d/抬%d, 预计利润=%d, 路程疲劳=%d)' % (
+                    plan['from_city'], plan['to_city'], plan['leg'].get('restock', 0), buy_b, sell_r,
+                    plan['leg'].get('profit', 0), plan['leg'].get('fatigue', 0),
+                )
+                logger.info('琐呐跑商[%s]: %s', leg_kind, leg_text)
+                self._sync_planned_leg_status('[%s] %s' % (leg_kind, leg_text))
+                return buy_b, sell_r > 0, sell_r
+            leg_kind = '客运(0本不议价)'
+            leg_text = '%s -> %s (进货书=0, 预计利润=%d, 路程疲劳=%d)' % (
+                plan['from_city'], plan['to_city'],
+                plan['leg'].get('profit', 0), plan['leg'].get('fatigue', 0),
+            )
+            logger.info('琐呐跑商[%s]: %s', leg_kind, leg_text)
+            self._sync_planned_leg_status('[%s] %s' % (leg_kind, leg_text))
+            return 0, False, None
         if plan.get('is_smart_cycle'):
             buy_bargain, next_sell_raise = int(plan.get('bargain_target', 0)), int(plan.get('raise_target', 0))
             leg_text = '%s -> %s (书=%d, 砍%d/抬%d, 预计利润=%d, 疲劳=%d+%d)' % (

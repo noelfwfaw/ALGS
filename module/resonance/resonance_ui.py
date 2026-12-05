@@ -13,7 +13,7 @@ from module.resonance.assets import (
     LOGIN_UPDATE_CONFIRM, LOGIN_UPDATE_MODAL,
     MAP_ASSIST_PANEL, MAP_DRIVE_ASSIST, NETWORK_RECONNECT_CONFIRM, NETWORK_RECONNECT_MODAL,
     OP_NEXT, OP_PAUSE, OP_WIN, PRESTIGE_MODAL_CHECK, PRESTIGE_MODAL_CONFIRM,
-    PASSENGER_REPORT_LEAFLET, PASSENGER_REVENUE,
+    PASSENGER_LEVEL_UP, PASSENGER_REPORT_LEAFLET, PASSENGER_REVENUE, PRISON_CRAFT_COMPLETE,
     SERVER_RETRY_CONFIRM, SERVER_RETRY_MODAL,
     PREP_REWARD_MODAL, SHOP_CANCEL, SHOP_MAX, SHOP_MODAL_PRICE, TAP_BLANK_EXIT, TRADE_BUY_REPORT,
     TRADE_ITEMS_MODAL, TRADE_RESTOCK_CANCEL, TRADE_RESTOCK_MODAL, TRADE_SELL_REPORT,
@@ -451,11 +451,19 @@ class ResonanceUI(UI):
         if self.appear_then_click(PASSENGER_REVENUE, offset=(5, 5), interval=2):
             logger.info('雷索纳斯客运已到站结算')
             return True
+        if self.appear_then_click(PASSENGER_LEVEL_UP, offset=(10, 10), similarity=0.78, interval=2):
+            logger.info('雷索纳斯客运等级提升弹窗已关闭')
+            return True
         if self.appear_then_click(PASSENGER_REPORT_LEAFLET, offset=(5, 5), interval=2):
             return True
         if self.appear_then_click(LOGIN_REWARD, offset=(5, 5), interval=2):
             return True
         if self.appear(LOGIN_REWARD, offset=(30, 140), similarity=0.78, interval=2):
+            self.device.click(self._reward_close_btn)
+            return True
+        if self.appear_then_click(PRISON_CRAFT_COMPLETE, offset=(5, 5), interval=2):
+            return True
+        if self.appear(PRISON_CRAFT_COMPLETE, offset=(30, 140), similarity=0.78, interval=2):
             self.device.click(self._reward_close_btn)
             return True
         if self.appear(BENTO_RESULT_MODAL, offset=(10, 10), similarity=0.75, interval=2):

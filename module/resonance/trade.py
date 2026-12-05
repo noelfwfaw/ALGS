@@ -18,7 +18,8 @@ from module.resonance.page import (
 )
 from module.resonance.shop import normalize_name
 from module.resonance.trade_parse import (
-    match_buy_target, parse_cargo_text, parse_fatigue_text, parse_fraction_text, parse_pct_text, split_buy_targets,
+    match_buy_target, parse_cargo_text, parse_fatigue_text, parse_fraction_text, parse_pct_text,
+    parse_restock_owned_text, split_buy_targets,
 )
 
 OFFSET = (5, 5)
@@ -48,7 +49,8 @@ CARGO_OCR = Ocr([], lang='cnocr', threshold=128, alphabet='0123456789/+-', name=
 SELL_TOTAL_OCR = Ocr([], lang='cnocr', threshold=128, alphabet='0123456789', name='Trade sell total')
 BARGAIN_PCT_OCR = Ocr((980, 445, 1058, 480), lang='cnocr', threshold=128, alphabet='0123456789.%', name='Trade bargain pct')
 RESTOCK_QTY_OCR = Ocr((575, 355, 705, 390), lang='cnocr', threshold=128, alphabet='0123456789/', name='Restock quantity')
-RESTOCK_OWN_OCR = Ocr((585, 305, 695, 335), lang='cnocr', threshold=128, alphabet='0123456789', name='Restock owned')
+RESTOCK_OWN_OCR = Ocr((585, 305, 695, 335), lang='cnocr', threshold=128,
+                      name='Restock owned', use_preprocess=True)
 GOODS_NAME_OCR = Ocr([], lang='cnocr', threshold=128, name='Trade goods')
 WAREHOUSE_CAP_OCR = Ocr((980, 642, 1110, 675), lang='cnocr', threshold=128, alphabet='0123456789/',
                         name='Trade warehouse capacity')
@@ -267,8 +269,7 @@ class ResonanceTrade(ResonanceMapNav):
         self.interval_clear((assets.TRADE_RESTOCK_MAX, assets.TRADE_RESTOCK_PLUS, assets.TRADE_RESTOCK_MINUS, assets.TRADE_RESTOCK_CONFIRM))
         for _ in self.loop(timeout=15):
             if self.appear(assets.TRADE_RESTOCK_MODAL, offset=OFFSET) and self.appear(assets.TRADE_RESTOCK_CONFIRM, offset=OFFSET):
-                own_text = normalize_name(RESTOCK_OWN_OCR.ocr(self.device.image))
-                owned = int(own_text) if own_text.isdigit() else None
+                owned = parse_restock_owned_text(RESTOCK_OWN_OCR.ocr(self.device.image))
                 if owned == 0:
                     self._last_restock_owned = 0
                     logger.warning('Resonance trade has 0 restock books left')

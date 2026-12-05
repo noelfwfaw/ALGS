@@ -3,6 +3,7 @@
 import math
 import re
 from typing import NamedTuple
+import unicodedata
 
 
 # Ingredient order follows the game's production preview.
@@ -17,7 +18,7 @@ RECIPE_INPUTS = {
     '灯芯绒': ('棉花',),
     '羊毛布料': ('羊毛',),
     '法兰绒': ('羊毛',),
-    '灯芯绒休闲裤': ('灯芯绒', '绣线'),
+    '灯芯绒休闲裤': ('灯芯绒', '缝纫工具包'),
     '法兰绒靠垫': ('纯棉布料', '法兰绒', '绣线'),
     '轻奢女装': ('纯棉布料', '雪纺', '绣线'),
     '法兰绒睡衣': ('法兰绒', '绣线'),
@@ -31,6 +32,22 @@ RECIPE_INPUTS = {
     '真丝睡衣': ('丝绸布料', '绣线'),
     '羊绒衫': ('羊绒', '绣线'),
     '阿妮塔连体衣': ('太空棉', '芳纶纤维', '缝纫工具包'),
+}
+
+# Empirically verified per-worker 2h (input_needs_tuple, output_qty) ratios.
+RECIPE_IO_RATIOS = {
+    '尼龙晴雨伞': ((2, 2), 6),
+    '牛仔布': ((2,), 10),
+    '牛仔裤': ((2, 2), 6),
+    '无纺布': ((4,), 4),
+    '纯棉布料': ((2,), 4),
+    '纯棉T恤': ((2, 2), 8),
+    '棉花枕头': ((3, 3, 3), 10),
+    '灯芯绒': ((2,), 3),
+    '羊毛布料': ((2,), 3),
+    '法兰绒': ((2,), 3),
+    '灯芯绒休闲裤': ((4, 4), 9),
+    '法兰绒靠垫': ((4, 4, 4), 9),
 }
 
 RAW_ROOMS = {
@@ -63,6 +80,63 @@ CLOTH_RECIPES = frozenset({
     '牛仔布', '无纺布', '纯棉布料', '灯芯绒', '羊毛布料', '法兰绒',
     '蕾丝花边', '西服面料', '丝绸布料', '花呢', '岚心锦',
 })
+ALL_KNOWN_RECIPES = tuple(dict.fromkeys(
+    list(RECIPE_INPUTS) + list(WEEKLY_LEVELING_RECIPES) + list(GRADUATE_RECIPES) + list(CLOTH_RECIPES)
+))
+RECIPE_MARQUEE_TOKENS = {
+    '尼龙晴雨伞': ('晴雨伞', '雨伞', '尼龙晴'),
+    '灯芯绒休闲裤': ('休闲裤', '闲裤', '剪裁法灯芯绒'),
+    '法兰绒靠垫': ('绒靠垫', '靠垫', '缝制法法兰绒'),
+    '法兰绒睡衣': ('绒睡衣', '睡衣', '剪裁法法兰绒'),
+    '蕾丝连衣裙': ('连衣裙', '衣裙'),
+    '阿妮塔连体衣': ('连体衣', '体衣'),
+    '棉花枕头': ('枕头',),
+    '轻奢女装': ('奢女装',),
+    '花呢上衣': ('上衣', '剪裁法花呢'),
+    '纯棉T恤': ('T恤',),
+}
+
+
+def parse_order_filter(text):
+    """Parse comma/newline separated target recipe whitelist into unique ordered tokens."""
+    normalized = unicodedata.normalize('NFKC', str(text or ''))
+    tokens = []
+    seen = set()
+    for part in re.split(r'[,，、;；\r\n]+', normalized):
+        cleaned = ''.join(part.split())
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            tokens.append(cleaned)
+    return tuple(tokens)
+
+
+def match_recipe_label(text, candidates=ALL_KNOWN_RECIPES):
+    """Match a card's OCR label against `candidates`, handling left-clipped or marquee-scrolled text."""
+    cleaned = ''.join(unicodedata.normalize('NFKC', str(text or '')).split())
+    if not cleaned:
+        return None
+    ordered_keys = sorted(candidates or (), key=len, reverse=True)
+    wrapped_clothes = {
+        key for key in ordered_keys
+        if key in CLOTH_RECIPES and any((prefix + key) in cleaned for prefix in ('裁法', '制法'))
+    }
+    for key in ordered_keys:
+        if key in wrapped_clothes:
+            continue
+        if key in cleaned:
+            return key
+    for key in ordered_keys:
+        if key in wrapped_clothes:
+            continue
+        if len(key) >= 4 and key[1:] in cleaned:
+            return key
+    for key in ordered_keys:
+        if any(token in cleaned for token in RECIPE_MARQUEE_TOKENS.get(key, ())):
+            return key
+    for key in wrapped_clothes:
+        if key in cleaned:
+            return key
+    return None
 
 LEADER_ROLE_MAP = {
     'foreman': '包工头',
@@ -95,10 +169,11 @@ def weekly_quantity(order, reserve=0):
     return available // order.step * order.step
 
 
-def choose_weekly_orders(orders, remaining_slots, daily_reserve, leveling_only=True):
+def choose_weekly_orders(orders, remaining_slots, daily_reserve, leveling_only=True, allowed_recipes=None):
     """Commit new weekly slots to covered/milestone leveling orders, filtering out bad orders."""
     if remaining_slots <= 0:
         return []
+    whitelist = set(allowed_recipes or ())
     stock = {}
     for order in orders:
         if order.accepted:
@@ -107,7 +182,10 @@ def choose_weekly_orders(orders, remaining_slots, daily_reserve, leveling_only=T
     for order in orders:
         if order.accepted or order.total <= 0 or order.step <= 0:
             continue
-        if leveling_only and order.name not in WEEKLY_LEVELING_RECIPES:
+        if whitelist:
+            if order.name not in whitelist:
+                continue
+        elif leveling_only and order.name not in WEEKLY_LEVELING_RECIPES:
             continue
         available = stock.get(order.name, order.stock) - daily_reserve.get(order.name, 0)
         full = available >= order.total
@@ -134,23 +212,88 @@ def material_deficits(recipe, counters):
     return {name: need - have for name, (have, need) in zip(inputs, counters) if have < need}
 
 
-def resolve_raw_needs(material_needs):
-    """Recursively expand intermediate product deficits into leaf raw materials."""
+def recipe_ingredient_need(recipe, output_qty, ratios=None):
+    """Scale target `output_qty` of `recipe` into exact ingredient counts via known or observed ratios."""
+    qty = int(output_qty or 0)
+    if qty <= 0:
+        return {}
+    inputs = RECIPE_INPUTS.get(recipe, ())
+    if not inputs:
+        return {}
+    io = (ratios or {}).get(recipe) or RECIPE_IO_RATIOS.get(recipe)
+    if io and len(io) == 2 and len(io[0]) == len(inputs) and io[1] > 0:
+        in_tuple, out_unit = io
+        return {
+            ing: max(1, int(math.ceil(qty * float(in_num) / float(out_unit))))
+            for ing, in_num in zip(inputs, in_tuple)
+        }
+    return {ing: qty for ing in inputs}
+
+
+def _deduct_available(need, item, avail):
+    have = avail.get(item, 0)
+    if have <= 0:
+        return need
+    used = min(need, have)
+    avail[item] = have - used
+    return need - used
+
+
+def resolve_raw_needs(material_needs, ratios=None, known_stock=None, in_flight=None):
+    """Expand product/intermediate deficits into leaf raw materials using true IO ratios and stock."""
+    avail = {}
+    for src in (known_stock, in_flight):
+        for k, v in (src or {}).items():
+            if v and int(v) > 0:
+                avail[k] = avail.get(k, 0) + int(v)
     raw = {}
-    pending = [(name, amount, frozenset()) for name, amount in (material_needs or {}).items() if amount and amount > 0]
+    pending = [(name, int(amount), frozenset()) for name, amount in (material_needs or {}).items() if amount and amount > 0]
     while pending:
         name, amount, seen = pending.pop()
-        if name in seen:
+        if name in seen or amount <= 0:
             continue
         if name in RAW_MATERIALS:
-            raw[name] = max(amount, raw.get(name, 0))
+            raw[name] = raw.get(name, 0) + amount
             continue
-        inputs = RECIPE_INPUTS.get(name, ())
-        if inputs:
+        req_map = recipe_ingredient_need(name, amount, ratios=ratios)
+        if req_map:
             branch = seen | {name}
-            for item in inputs:
-                pending.append((item, amount, branch))
+            for item, req in req_map.items():
+                rem = _deduct_available(req, item, avail) if (known_stock is not None or in_flight is not None) else req
+                if rem > 0:
+                    pending.append((item, rem, branch))
     return raw
+
+
+def compute_intermediate_deficits(demands, in_flight_output=None, known_stock=None, ratios=None):
+    """Compute net deficits for craftable intermediate goods required by remaining `demands`."""
+    dmap = dict(demands or {})
+    avail = {}
+    for k, v in (known_stock or {}).items():
+        if k not in dmap and v and int(v) > 0:
+            avail[k] = avail.get(k, 0) + int(v)
+    for k, v in (in_flight_output or {}).items():
+        spare = max(0, int(v or 0) - int(dmap.get(k, 0) or 0))
+        if spare > 0:
+            avail[k] = avail.get(k, 0) + spare
+    needed = {}
+    pending = [(name, int(amt), frozenset()) for name, amt in dmap.items() if amt and int(amt) > 0]
+    while pending:
+        name, amt, seen = pending.pop()
+        if name in seen or amt <= 0:
+            continue
+        req_map = recipe_ingredient_need(name, amt, ratios=ratios)
+        if not req_map:
+            continue
+        branch = seen | {name}
+        for ing, req in req_map.items():
+            if ing not in RECIPE_INPUTS:
+                continue
+            rem = _deduct_available(req, ing, avail)
+            if rem > 0:
+                needed[ing] = needed.get(ing, 0) + rem
+                pending.append((ing, rem, branch))
+    return needed
 
 
 def expand_recipe_chain(recipes):
@@ -633,6 +776,18 @@ def max_feasible_workers(worker_count, materials, output, free_warehouse, batch_
     return max(0, min(worker_count, cap))
 
 
+def batch_net_warehouse_delta(recipe, output, materials=None):
+    """Return net finished-warehouse space added after deducting immediately consumed intermediates."""
+    if output is None or output <= 0:
+        return output
+    consumed = 0
+    inputs = RECIPE_INPUTS.get(recipe, ())
+    for ing, pair in zip(inputs, materials or ()):
+        if ing in RECIPE_INPUTS and pair is not None and len(pair) >= 2 and pair[1] and pair[1] > 0:
+            consumed += int(pair[1])
+    return max(0, int(output) - consumed)
+
+
 def remaining_order_deficits(demands, in_flight_output=None):
     """Subtract active in-flight batch output from unmet order quantities."""
     flight = dict(in_flight_output or {})
@@ -644,42 +799,88 @@ def remaining_order_deficits(demands, in_flight_output=None):
     return remaining
 
 
-def plan_workshop_recipe_order(base_priority, demands=None, in_flight_output=None, in_flight_counts=None):
-    """Rank workshop recipes by unmet order deficits, active coverage, and cross-workshop diversity."""
-    demands_map = dict(demands or {})
-    remaining = remaining_order_deficits(demands_map, in_flight_output)
-    counts = dict(in_flight_counts or {})
+def workers_for_target_output(worker_count, current_output, target_output):
+    """Scale selected worker count down to the minimum needed to hit `target_output`."""
+    if worker_count <= 1 or not current_output or current_output <= 0 or target_output is None or target_output <= 0:
+        return max(0, int(worker_count))
+    per_worker = float(current_output) / float(worker_count)
+    needed = int(math.ceil(float(target_output) / per_worker))
+    return max(1, min(int(worker_count), needed))
 
-    needed_intermediates = set()
-    pending = [(name, frozenset()) for name in remaining]
-    while pending:
-        cur, trail = pending.pop()
-        if cur in trail:
-            continue
-        branch = trail | {cur}
-        for dep in RECIPE_INPUTS.get(cur, ()):
-            if dep in RECIPE_INPUTS:
-                if dep not in remaining:
-                    needed_intermediates.add(dep)
-                pending.append((dep, branch))
+
+def product_warehouse_crowded(warehouse, planned_product=0, ratio=0.65):
+    """Return True when finished warehouse (including in-flight output) reaches equilibrium threshold."""
+    if warehouse and len(warehouse) >= 2 and warehouse[1] > 0:
+        return (int(warehouse[0]) + max(0, int(planned_product or 0))) / float(warehouse[1]) >= float(ratio)
+    return False
+
+
+def plan_workshop_recipe_order(base_priority, demands=None, in_flight_output=None, in_flight_counts=None,
+                               material_needs=None, abundant_materials=None, order_only=False,
+                               intermediate_deficits=None, known_stock=None, allow_fallback=True):
+    """Rank workshop recipes by unmet order deficits, proven intermediate shortages, and diversity."""
+    demands_map = dict(demands or {})
+    flight = dict(in_flight_output or {})
+    remaining = remaining_order_deficits(demands_map, flight)
+    counts = dict(in_flight_counts or {})
+    abundant = set(abundant_materials or ())
+    stock_map = dict(known_stock or {})
+
+    if intermediate_deficits is not None:
+        needed_intermediates = {
+            dep for dep, need in intermediate_deficits.items()
+            if dep in RECIPE_INPUTS and dep not in remaining and int(need or 0) > 0
+        }
+        for dep, need in (material_needs or {}).items():
+            if (dep in RECIPE_INPUTS and dep not in remaining and dep not in abundant
+                    and int(need or 0) > int(flight.get(dep, 0) or 0)
+                    and int(stock_map.get(dep, 0) or 0) < int(need or 0)):
+                needed_intermediates.add(dep)
+    else:
+        needed_intermediates = {
+            dep for dep, need in (material_needs or {}).items()
+            if dep in RECIPE_INPUTS and dep not in remaining
+            and int(need or 0) > int(flight.get(dep, 0) or 0)
+        }
 
     bucketed = ([], [], [], [])
+    seen = set()
     for idx, name in enumerate(base_priority or ()):
+        seen.add(name)
         cnt = int(counts.get(name, 0) or 0)
+        unverified_inter = 0
         if name in remaining and cnt == 0:
             tier = 0
         elif name in remaining or name in needed_intermediates:
             tier = 1
-        elif name not in demands_map and cnt == 0:
+            if (name not in remaining and name in needed_intermediates
+                    and name not in stock_map
+                    and int((material_needs or {}).get(name, 0) or 0) <= 0):
+                unverified_inter = 1
+        elif order_only or not allow_fallback:
+            continue
+        elif known_stock is not None and (
+                name in demands_map or name in abundant or int(stock_map.get(name, 0) or 0) >= 60):
+            continue
+        elif name not in demands_map and name not in abundant and cnt == 0:
             tier = 2
         else:
             tier = 3
-        bucketed[tier].append((cnt, idx, name))
+        bucketed[tier].append((unverified_inter, cnt, idx, name))
+
+    extra_idx = len(base_priority or ())
+    for name in sorted(needed_intermediates):
+        if name not in seen:
+            unverified = (
+                1 if (name not in stock_map and int((material_needs or {}).get(name, 0) or 0) <= 0) else 0
+            )
+            bucketed[1].append((unverified, int(counts.get(name, 0) or 0), extra_idx, name))
+            extra_idx += 1
 
     ordered = []
     for bucket in bucketed:
-        bucket.sort(key=lambda item: (item[0], item[1]))
-        ordered.extend(item[2] for item in bucket)
+        bucket.sort(key=lambda item: (item[0], item[1], item[2]))
+        ordered.extend(item[3] for item in bucket)
     return tuple(ordered)
 
 
@@ -700,15 +901,103 @@ def raw_power_reserve_for_needs(material_needs, active_raw_cats=(), start_raw_en
     return min(int(max_reserve), reserve) if reserve > 0 else 0
 
 
-def compute_prison_delay_minutes(supplied, started, started_tiers, state=None, now=None, duration_map=None):
-    """Compute delay minutes until next raw/workshop completion, or None for server update."""
+def compute_prison_delay_minutes(supplied, started, started_tiers, state=None, now=None,
+                                 duration_map=None, deleted_refresh=False):
+    """Compute delay minutes until next raw/workshop completion, 6m free-refresh check, or None."""
     from module.resonance.prison_state import next_completion_minutes
 
     dmap = duration_map or {'short': 125, 'medium': 245, 'long': 485}
     earliest = next_completion_minutes(state, now=now) if state else None
     if supplied:
-        return min(60, earliest) if earliest is not None else 60
-    if started:
+        delay = min(60, earliest) if earliest is not None else 60
+    elif started:
         tier_min = min(dmap.get(t, 125) for t in started_tiers) if started_tiers else 125
-        return min(tier_min, earliest) if earliest is not None else tier_min
-    return earliest
+        delay = min(tier_min, earliest) if earliest is not None else tier_min
+    else:
+        delay = earliest
+    if deleted_refresh:
+        return min(6, delay) if delay is not None else 6
+    return delay
+
+
+def parse_raw_speed(text):
+    """Parse raw workshop speed string like '9/1小时' or '9/1' into `(qty, hours)`."""
+    match = re.search(r'(\d+)\s*/\s*(\d+)', str(text or ''))
+    if not match:
+        return None
+    qty, hours = int(match.group(1)), int(match.group(2))
+    return (qty, hours) if qty >= 0 and hours > 0 else None
+
+
+def raw_hourly_rate(speed):
+    """Convert `(qty, hours)` raw speed tuple into units produced per hour."""
+    if speed and len(speed) >= 2 and speed[0] > 0 and speed[1] > 0:
+        return float(speed[0]) / float(speed[1])
+    return 0.0
+
+
+def raw_warehouse_margin(capacity):
+    """Return safety headroom kept free in raw storage to avoid overflowing on harvest."""
+    return max(30, int(capacity * 0.08)) if capacity and capacity > 0 else 0
+
+
+def compute_raw_target_quantity(material, raw_needs, storage, planned_raw=0, hourly_rate=0.0):
+    """Compute desired output for `material`, floored for setup overhead and capped by safe free storage."""
+    need = int((raw_needs or {}).get(material, 0) or 0)
+    if need <= 0:
+        return 0
+    floor_target = max(24, int(math.ceil(hourly_rate * 2))) if hourly_rate and hourly_rate > 0 else 24
+    desired = max(need, floor_target)
+    if storage and len(storage) >= 2 and storage[1] > 0:
+        used, cap = int(storage[0]), int(storage[1])
+        free = max(0, cap - used - int(planned_raw or 0))
+        safe_free = max(0, free - raw_warehouse_margin(cap))
+        return min(desired, safe_free) if safe_free > 0 else 0
+    return desired
+
+
+def estimate_raw_eta_minutes(target, produced, hourly_rate, storage=None, planned_raw=0,
+                             default_minutes=60, max_minutes=1440):
+    """Estimate minutes until a running raw workshop reaches `target` or safe warehouse ceiling."""
+    if not hourly_rate or hourly_rate <= 0:
+        return int(default_minutes)
+    rem_target = max(0, int(target) - int(produced or 0)) if target and int(target) > 0 else None
+    rem_space = None
+    if storage and len(storage) >= 2 and storage[1] > 0:
+        cap = int(storage[1])
+        rem_space = max(
+            0,
+            cap - raw_warehouse_margin(cap) - int(storage[0]) - int(planned_raw or 0) - int(produced or 0),
+        )
+    rems = [r for r in (rem_target, rem_space) if r is not None]
+    if not rems:
+        return int(default_minutes)
+    rem = min(rems)
+    if rem <= 0:
+        return 10
+    mins = int(math.ceil(rem / float(hourly_rate) * 60.0))
+    return max(15, min(int(max_minutes), mins))
+
+
+def should_stop_raw_workshop(material, produced, target, storage=None, planned_raw=0, hourly_rate=0.0,
+                             desired_material=None, desired_need=0, current_need=0, power_blocked=False):
+    """Decide whether a running raw workshop should stop to prevent overflow or switch material."""
+    if storage and len(storage) >= 2 and storage[1] > 0:
+        used, cap = int(storage[0]), int(storage[1])
+        margin = raw_warehouse_margin(cap)
+        projected = used + int(planned_raw or 0) + int(produced or 0)
+        if projected >= cap - margin:
+            return True, '原料仓防爆仓'
+        if hourly_rate > 0 and projected + float(hourly_rate) >= cap - max(20, int(cap * 0.05)):
+            return True, '下周期将满仓，提前终止'
+    if target > 0 and produced >= target:
+        return True, f'已达目标产量 {produced}/{target}'
+    if (desired_material and desired_material != material
+            and int(desired_need or 0) > int(current_need or 0)
+            and (target <= 0 or produced >= max(1, target // 2))):
+        return True, f'切换生产更急需原料 {desired_material}'
+    if target <= 0 and (
+            produced > 0 or power_blocked
+            or (storage and len(storage) >= 2 and storage[1] > 0 and storage[0] / storage[1] >= 0.70)):
+        return True, '当前无订单需求，终止省电防爆仓'
+    return False, ''

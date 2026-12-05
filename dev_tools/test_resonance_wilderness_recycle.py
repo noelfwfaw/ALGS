@@ -10,7 +10,10 @@ from PIL import Image
 from module.config import server
 
 
-SCREENSHOT_DIR = os.environ.get('RESONANCE_WILDERNESS_RECYCLE_SCREENSHOT_DIR')
+SCREENSHOT_DIR = (
+    os.environ.get('RESONANCE_WILDERNESS_RECYCLE_SCREENSHOT_DIR')
+    or 'screenshots/resonance/wilderness_return'
+)
 SCREENSHOT_NAMES = (
     'MuMu-20261127-134944-873.png',
     'MuMu-20261127-135009-014.png',
@@ -281,6 +284,8 @@ class TestWildernessRecycleReplay(unittest.TestCase):
             task.device.image = image
             self.assertFalse(task._garbage_npc_visible())
         self.assertTrue(task._is_wilderness_city(city))
+        self.assertEqual(wilderness_recycle.CITY_NAME_OCR.ocr(city), '荒原站')
+        self.assertFalse(task._is_wilderness_city(menu))
         self.assertTrue(task._is_recycle_dialog(menu))
         task.device.image = panel
         self.assertEqual(task._recycle_panel_quantity(panel), 317)

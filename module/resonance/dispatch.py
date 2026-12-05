@@ -104,6 +104,22 @@ def count_active_cards(image):
     return sum(1 for idx in range(len(CARD_XRANGES)) if classify_card_state(image, idx) == 'active')
 
 
+def is_card_selected(image, card_idx):
+    """Return True if card_idx displays the white outer selection corner brackets."""
+    cx1, cx2 = CARD_XRANGES[card_idx]
+    corners = (
+        image[72:84, max(0, cx1 - 12):cx1 + 12],
+        image[72:84, cx2 - 12:min(image.shape[1], cx2 + 12)],
+        image[368:382, max(0, cx1 - 12):cx1 + 12],
+        image[368:382, cx2 - 12:min(image.shape[1], cx2 + 12)],
+    )
+    white = sum(
+        int(np.count_nonzero((c[:, :, 0] > 220) & (c[:, :, 1] > 220) & (c[:, :, 2] > 220)))
+        for c in corners
+    )
+    return white >= 80
+
+
 def find_idle_task_slot(image, task_key):
     """Find the slot index (0..4) of an idle card matching task_key via icon+title template."""
     tpl = _load_task_template(task_key)
@@ -173,25 +189,28 @@ class ResonanceDispatch(ResonanceUI):
     """Claim finished dispatches and send up to 2 squads on configured commissions."""
 
     def _select_card(self, card_idx):
-        """Tap one of the 5 top dispatch task cards."""
+        """Tap one of the 5 top dispatch cards and wait until its white selection brackets appear."""
         cx1, cx2 = CARD_XRANGES[card_idx]
         card_btn = _box_button((cx1 + 30, 140, cx2 - 30, 320), f'DISPATCH_CARD_{card_idx}')
-        clicked = False
-        wait = Timer(0.6)
-        for _ in self.loop(timeout=6):
+        retry = Timer(1.2)
+        for _ in self.loop(timeout=8):
             if self.handle_reward_popup() or self.appear_then_click(assets.DISPATCH_REPORT, offset=OFFSET, interval=2):
+                # Popups swallow card clicks during transitions; re-click immediately once clear.
+                retry = Timer(1.2)
                 continue
             if self.ui_page_appear(page_resonance_dispatch, offset=OFFSET):
-                if not clicked:
+                if is_card_selected(self.device.image, card_idx):
+                    return True
+                if retry.reached():
                     self.device.click(card_btn)
-                    clicked = True
-                    wait.reset()
-                elif wait.reached():
-                    return
+                    retry.reset()
+        logger.warning('Resonance dispatch card %d was not selected', card_idx)
+        return False
 
     def _inspect_and_claim_card(self, card_idx):
         """Select a non-idle card; return ('running', minutes) or claim it and return ('claimed', None)."""
-        self._select_card(card_idx)
+        if not self._select_card(card_idx):
+            return 'idle', None
         if self.appear(assets.DISPATCH_RECALL, offset=OFFSET) or is_recall_red_visible(self.device.image):
             return 'running', parse_card_remaining_minutes(self.device.image, card_idx)
         if classify_card_state(self.device.image, card_idx) == 'idle':
@@ -202,6 +221,7 @@ class ResonanceDispatch(ResonanceUI):
         retry = Timer(2)
         settle = Timer(1.2)
         claimed = False
+        clicked_claim = False
         for _ in self.loop(timeout=12):
             if self.handle_reward_popup() or self.appear_then_click(assets.DISPATCH_REPORT, offset=OFFSET, interval=2):
                 claimed = True
@@ -215,9 +235,15 @@ class ResonanceDispatch(ResonanceUI):
                 if self.appear(assets.DISPATCH_RECALL, offset=OFFSET) or is_recall_red_visible(self.device.image):
                     return 'running', parse_card_remaining_minutes(self.device.image, card_idx)
                 if classify_card_state(self.device.image, card_idx) == 'idle':
+                    if clicked_claim:
+                        # Claiming resets the card header right before DISPATCH_REPORT pops up.
+                        claimed = True
+                        settle.reset()
+                        continue
                     return 'claimed', None
                 if retry.reached():
                     self.device.click(CLAIM_BTN)
+                    clicked_claim = True
                     retry.reset()
         return 'idle', None
 
@@ -332,12 +358,16 @@ class ResonanceDispatch(ResonanceUI):
         if card_idx is None:
             return None
         active_before = count_active_cards(self.device.image)
-        self._select_card(card_idx)
+        if not self._select_card(card_idx):
+            return None
         if classify_card_state(self.device.image, card_idx) != 'idle':
             return None
         self._select_duration(duration)
         picked = self._pick_five_crew()
         self._close_crew_drawer()
+        if not is_card_selected(self.device.image, card_idx):
+            logger.warning('琐呐派遣委托 %s (槽位%d) 未保持选中状态，放弃派遣', task_key, card_idx)
+            return None
         if picked < 1:
             logger.warning('琐呐派遣委托 %s 未选到可用队员，跳过', task_key)
             return None

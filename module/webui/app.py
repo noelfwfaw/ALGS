@@ -325,6 +325,8 @@ class AlasGUI(RogueSettingsPanel, Frame):
 
         if task == "ResonanceTrade":
             self._init_resonance_market_card()
+        elif task == "ResonancePrison":
+            self._init_resonance_prison_card()
 
         config = self.alas_config.read_file(self.alas_name)
         for group, arg_dict in deep_iter(self.ALAS_ARGS[task], depth=1):
@@ -738,6 +740,12 @@ class AlasGUI(RogueSettingsPanel, Frame):
                         col_items.append(
                             put_text(ps["overview_line"]).style("--arg-help--")
                         )
+                elif func.command == "ResonancePrison" and self.alas_name:
+                    from module.resonance.prison_state import format_prison_status, load_prison_state
+
+                    p_status = format_prison_status(load_prison_state(self.alas_name))
+                    for line in p_status["overview_lines"]:
+                        col_items.append(put_text(line).style("--arg-help--"))
                 put_column(col_items, size="auto " * len(col_items))
                 put_button(
                     label=t("Gui.Button.Setting"),
@@ -944,7 +952,7 @@ class AlasGUI(RogueSettingsPanel, Frame):
     def _on_click_check_resonance_market(self) -> None:
         if not self.alas_name:
             return
-        from module.resonance.market import format_market_gate, load_market_status, refresh_market_status_for_webui
+        from module.resonance.market import load_market_status, refresh_market_status_for_webui
 
         clear("resonance_market_body")
         with use_scope("resonance_market_body"):
@@ -957,8 +965,12 @@ class AlasGUI(RogueSettingsPanel, Frame):
             record = refresh_market_status_for_webui(self.alas_name, trade_cfg)
             self._render_resonance_market_body(record)
             if record:
+                if record.get("eval_mode") == "percentile" and record.get("percentile") is not None:
+                    msg = f"历史分位 {record['percentile']:.1f}%（超额 {record.get('excess_pct') or 0.0:+.1f}%）已更新"
+                else:
+                    msg = f"行情指数 {record['index']:.1f} 已更新"
                 toast(
-                    format_market_gate(record, record.get("threshold")),
+                    msg,
                     duration=2,
                     position="right",
                     color="success",
@@ -967,6 +979,122 @@ class AlasGUI(RogueSettingsPanel, Frame):
             logger.exception(e)
             self._render_resonance_market_body(load_market_status(self.alas_name))
             toast(f"行情检测失败: {e}", duration=3, position="right", color="error")
+
+    def _init_resonance_prison_card(self) -> None:
+        """Render live ResonancePrison orders and active production card with polling."""
+        from module.resonance.prison_state import load_prison_state
+
+        with use_scope("groups"):
+            put_scope(
+                "group_ResonancePrisonStatus",
+                [
+                    put_text("整顿中心状态（订单与在产）").style(
+                        "font-size: 1.25rem; font-weight: 500; margin: 0 .25rem;"
+                    ),
+                    put_html('<hr class="hr-group">'),
+                    put_scope("resonance_prison_body"),
+                ],
+            ).style("--group-card--")
+        self._render_resonance_prison_body(load_prison_state(self.alas_name))
+        self.task_handler.add(self._alas_update_resonance_prison_status(), 3, True)
+
+    def _render_resonance_prison_body(self, state) -> None:
+        from module.resonance.prison_state import format_prison_status
+
+        clear("resonance_prison_body")
+        with use_scope("resonance_prison_body"):
+            status = format_prison_status(state)
+            if not status["has_data"]:
+                put_text("暂无整顿中心运行记录，运行一次整顿中心任务后将自动显示订单与生产进度。").style(
+                    "--arg-help--"
+                )
+                return
+
+            meta_parts = []
+            if status["meta_line"]:
+                meta_parts.append(status["meta_line"])
+            if status["updated_text"]:
+                meta_parts.append(f"更新于 {status['updated_text']}")
+            if meta_parts:
+                put_text(" ｜ ".join(meta_parts)).style("--arg-help--")
+
+            prod_rows = [
+                [
+                    w["room"],
+                    w["item"],
+                    f"{w['output']:,}" if w["output"] else "—",
+                    f"生产 · {w['tier_label']}",
+                    w["eta"],
+                ]
+                for w in status["active_workshops"]
+            ] + [
+                [
+                    r["room"],
+                    r["item"],
+                    r.get("qty_text") or (f"{r['output']:,}" if r["output"] else "—"),
+                    r.get("speed_label") or "原料 · 1小时/轮",
+                    r["eta"],
+                ]
+                for r in status["active_raw"]
+            ]
+            put_text("正在生产").style("--arg-title--")
+            if prod_rows:
+                put_table(prod_rows, header=["车间", "生产物品", "预计数量", "类型 / 档位", "预计完工"])
+            else:
+                put_text("当前无在产车间").style("--arg-help--")
+
+            accepted_weekly = [w for w in status["weekly_orders"] if w["accepted"]]
+            unaccepted_weekly = [w for w in status["weekly_orders"] if not w["accepted"]]
+            order_rows = [
+                ["周单", w["name"], w["progress_text"], f"{w['stock']:,}", w["status"]]
+                for w in accepted_weekly
+            ] + [
+                [
+                    "日单",
+                    d["name"],
+                    f"需 {d['amount']:,}" if d["amount"] else "—",
+                    f"{d['stock']:,}",
+                    d["status"],
+                ]
+                for d in status["daily_orders"]
+            ]
+            put_text("当前订单").style("--arg-title--")
+            if order_rows:
+                put_table(order_rows, header=["类型", "订单货物", "需求 / 进度", "当前库存", "状态"])
+            else:
+                put_text("暂无已接周单或待处理日单记录").style("--arg-help--")
+            if unaccepted_weekly:
+                cand_rows = [
+                    [w["name"], w["progress_text"], f"{w['stock']:,}", w["status"]]
+                    for w in unaccepted_weekly
+                ]
+                put_collapse(
+                    f"未接周单候选（{len(cand_rows)} 项）",
+                    [put_table(cand_rows, header=["货物", "总进度", "当前库存", "状态"])],
+                    open=False,
+                )
+
+    def _alas_update_resonance_prison_status(self):
+        """Return a 3s polling callback refreshing ResonancePrison orders & production card."""
+        from module.resonance.prison_state import load_prison_state
+
+        last = {
+            "state": load_prison_state(self.alas_name),
+            "minute": int(time.time() // 60),
+        }
+
+        def _update():
+            if not self.alas_name or not self.visible or self.page != "ResonancePrison":
+                return
+            state = load_prison_state(self.alas_name)
+            cur_min = int(time.time() // 60)
+            has_running = bool(state.get("workshops") or state.get("raw_workshops"))
+            if state != last["state"] or (has_running and cur_min != last["minute"]):
+                last["state"] = state
+                last["minute"] = cur_min
+                self._render_resonance_prison_body(state)
+
+        return _update
 
     def alas_game_groups(self) -> List[str]:
         """

@@ -2,6 +2,7 @@
 
 from difflib import SequenceMatcher
 import re
+import unicodedata
 
 from module.resonance.shop import normalize_name
 
@@ -103,6 +104,12 @@ def parse_pct_text(text):
     """Parse percentage string like '13.0%' into float."""
     match = re.fullmatch(r'(\d+(?:\.\d+)?)%', normalize_name(text or ''))
     return float(match.group(1)) if match else None
+
+
+def parse_restock_owned_text(text):
+    """Parse owned restock-book count from OCR text (tolerating non-digit or spaced prefixes)."""
+    groups = re.findall(r'\d+', unicodedata.normalize('NFKC', str(text or '')))
+    return int(groups[-1]) if groups else None
 
 
 def split_buy_targets(plan_or_items):

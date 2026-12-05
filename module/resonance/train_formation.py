@@ -120,7 +120,7 @@ class ResonanceTrainFormation(ResonanceUI):
         """Stage two tail replacements in order. The caller owns apply or discard."""
         if first_slot < 5 or len(before) != 2 or len(after) != 2 or set(before) & set(after):
             return False
-        if not self.open_formation_tail():
+        if not self.open_formation_tail(target_slot=first_slot):
             return False
 
         initial = self._wait_formation_tail(first_slot, before)
@@ -155,22 +155,67 @@ class ResonanceTrainFormation(ResonanceUI):
                 return False
         return self._wait_formation_tail(first_slot, after, count) is not None
 
-    def open_formation_tail(self):
-        self.ui_ensure(page_resonance_train_formation, skip_first_screenshot=False)
-        for _ in self.loop(skip_first=False, timeout=6):
+    def _read_settled_cars(self, settle_time=0.65, timeout=3.5):
+        """Wait until at least two visible formation slots settle on screen."""
+        settle = Timer(settle_time, count=2)
+        previous = ()
+        for _ in self.loop(skip_first=False, timeout=timeout):
             if self.ui_additional():
+                settle.clear()
+                previous = ()
                 continue
+            cars = read_formation_cars(self.device.image)
+            slots = tuple(sorted(cars))
+            if len(slots) < 2 or slots != previous:
+                previous = slots
+                settle.clear()
+                continue
+            if settle.start().reached():
+                return cars
+        return {}
+
+    def open_formation_tail(self, target_slot=None, max_swipes=6):
+        """Open formation edit mode and scroll all the way to the train tail."""
+        in_editor = False
+        if getattr(self.device, 'image', None) is not None and self.appear(assets.TRAIN_FORMATION_APPLY, offset=OFFSET):
+            in_editor = True
+        else:
+            self.ui_ensure(page_resonance_train_formation, skip_first_screenshot=False)
+            for _ in self.loop(skip_first=False, timeout=6):
+                if self.ui_additional():
+                    continue
+                if self.appear(assets.TRAIN_FORMATION_APPLY, offset=OFFSET):
+                    in_editor = True
+                    break
+                self.appear_then_click(assets.TRAIN_FORMATION_EDIT, offset=OFFSET, interval=1)
+        if not in_editor:
+            return False
+
+        cars = self._read_settled_cars(settle_time=0.35, timeout=2.5)
+        if target_slot is not None and target_slot in cars and target_slot + 1 in cars:
+            return True
+        prev_highest = max(cars) if cars else 0
+        for _ in range(max_swipes):
             if self.appear(assets.TRAIN_FORMATION_APPLY, offset=OFFSET):
                 self.device.swipe((200, 383), (1160, 383), duration=(0.35, 0.45), name='TRAIN_FORMATION_TAIL')
+            else:
+                return False
+            cars = self._read_settled_cars(settle_time=0.65, timeout=3.5)
+            if not cars:
+                continue
+            if target_slot is not None and target_slot in cars and target_slot + 1 in cars:
                 return True
-            self.appear_then_click(assets.TRAIN_FORMATION_EDIT, offset=OFFSET, interval=1)
-        return False
+            highest = max(cars)
+            if highest <= prev_highest and highest > 0:
+                return True if target_slot is None else (target_slot in cars and target_slot + 1 in cars)
+            prev_highest = highest
+        return (target_slot in cars and target_slot + 1 in cars) if target_slot is not None else bool(cars)
 
     def inspect_formation_tail(self):
         """Return two consecutive trailing cars and all visible garage names."""
         if not self.open_formation_tail():
             return None
-        settle = Timer(0.75, count=2).start()
+        settle = Timer(0.35, count=2).start()
         for _ in self.loop(skip_first=False, timeout=6):
             if not settle.reached():
                 continue

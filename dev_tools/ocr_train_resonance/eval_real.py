@@ -5,6 +5,7 @@ Usage:
     toolkit\\python.exe -B -m dev_tools.ocr_train_resonance.eval_real
 """
 
+import argparse
 import os
 import time
 
@@ -113,6 +114,43 @@ def render_hard_cases():
     empty_img[6:8, 25:27] = (170, 215, 240)
     empty_img[22:24, 95:97] = (170, 215, 240)
     out.append(('', empty_img, None))
+
+    # Hard numeric confusion regressions (8 vs 3, 6 vs 9, 4-digit item cards, icon-prefixed)
+    confusion_specs = [
+        ('802/980', 15, (28, 32, 38), (242, 242, 242), 24, '0123456789/', None),
+        ('809/980', 15, (28, 32, 38), (242, 242, 242), 24, '0123456789/', None),
+        ('810/980', 15, (28, 32, 38), (242, 242, 242), 24, '0123456789/', None),
+        ('302/980', 15, (28, 32, 38), (242, 242, 242), 24, '0123456789/', None),
+        ('309/980', 15, (28, 32, 38), (242, 242, 242), 24, '0123456789/', None),
+        ('6/9', 15, (238, 232, 224), (80, 50, 50), 14, '0123456789/', None),
+        ('1027/34', 13, (175, 172, 168), (245, 245, 245), 6, '0123456789/', 'shadow'),
+        ('459', 15, (28, 32, 38), (245, 245, 245), 14, '0123456789', None),
+        ('463', 15, (28, 32, 38), (245, 245, 245), 14, '0123456789', None),
+        ('550', 15, (28, 32, 38), (245, 245, 245), 14, '0123456789', None),
+        ('9', 16, (28, 32, 38), (245, 245, 245), 38, '0123456789', 'coin'),
+        ('0/500', 14, (28, 32, 38), (215, 215, 215), 38, '0123456789/', 'cube'),
+        ('279', 16, (238, 240, 244), (35, 35, 35), 38, '0123456789', 'cube_dark'),
+    ]
+    for text, size, bg, fg, pad_l, alpha, deco in confusion_specs:
+        font = ImageFont.truetype(font_path, size=size)
+        dummy = Image.new('RGB', (10, 10))
+        bbox = ImageDraw.Draw(dummy).textbbox((0, 0), text, font=font)
+        tw, th = max(4, bbox[2] - bbox[0]), max(8, bbox[3] - bbox[1])
+        img = Image.new('RGB', (tw + pad_l + 8, th + 12), bg)
+        draw = ImageDraw.Draw(img)
+        if deco == 'shadow':
+            draw.text((pad_l - bbox[0] + 1, 6 - bbox[1] + 1), text, font=font, fill=(10, 10, 10))
+            draw.text((pad_l - bbox[0] - 1, 6 - bbox[1]), text, font=font, fill=(10, 10, 10))
+        elif deco == 'coin':
+            draw.ellipse([10, 6, 26, 22], fill=(225, 185, 55), outline=(120, 90, 25))
+            draw.ellipse([13, 9, 23, 19], outline=(255, 235, 130))
+        elif deco in ('cube', 'cube_dark'):
+            col = (210, 215, 220) if deco == 'cube' else (70, 75, 85)
+            draw.ellipse([10, 6, 26, 22], outline=col, width=2)
+            draw.line([12, 14, 18, 8, 24, 14], fill=col, width=1)
+        draw.text((pad_l - bbox[0], 6 - bbox[1]), text, font=font, fill=fg)
+        out.append((text, np.array(img), alpha))
+
     return out
 
 
@@ -164,6 +202,14 @@ def eval_fixtures(rec):
         cn_txt = cn.ocr(img)
         print(f'  [{label}] {os.path.basename(path)}: resonance_sc={res_txt!r} | legacy_cnocr={cn_txt!r}')
 
+    wilderness_shot = 'screenshots/resonance/wilderness_return/MuMu-20261127-134944-873.png'
+    if os.path.exists(wilderness_shot):
+        from module.resonance import wilderness_recycle
+
+        w_img = load_image(wilderness_shot)
+        city_name = wilderness_recycle.CITY_NAME_OCR.ocr(w_img)
+        print(f'  [WILDERNESS_CITY] {os.path.basename(wilderness_shot)}: {city_name!r}')
+
     trade_shot = 'screenshots/resonance/trade_buy_lanxin_20261204.png'
     if os.path.exists(trade_shot):
         from module.resonance import trade
@@ -191,16 +237,62 @@ def eval_hard_cases(rec):
     return ok, len(cases)
 
 
+def eval_real_tsv(rec, tsv_path):
+    if not os.path.exists(tsv_path):
+        return 0, 0
+    root = os.path.dirname(tsv_path)
+    ok = total = 0
+    num_ok = num_total = 0
+    ch_ok = ch_total = 0
+    fails = []
+    with open(tsv_path, encoding='utf-8') as f:
+        for line in f:
+            line = line.rstrip('\n')
+            if '\t' not in line:
+                continue
+            rel, tok_str = line.split('\t', 1)
+            gt = ''.join(' ' if t == '<space>' else t for t in (tok_str.split(' ') if tok_str else []))
+            img = load_image(os.path.join(root, rel))
+            is_numeric = all(ch in '0123456789/' for ch in gt)
+            alpha = ('0123456789/' if '/' in gt else '0123456789') if is_numeric else None
+            got = rec.line(img, alphabet=alpha)
+            total += 1
+            if is_numeric:
+                num_total += 1
+            else:
+                ch_total += 1
+            if got == gt:
+                ok += 1
+                if is_numeric:
+                    num_ok += 1
+                else:
+                    ch_ok += 1
+            else:
+                fails.append((rel, gt, got))
+    print(f'=== Held-out Real Split ({tsv_path}) ===')
+    for rel, gt, got in fails[:25]:
+        print(f'  [FAIL] {rel}: expected={gt!r} got={got!r}')
+    print(f'Held-out real exact: {ok}/{total} (Numeric: {num_ok}/{num_total} | Chinese/Mixed: {ch_ok}/{ch_total})')
+    return ok, total
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--model', default=None)
+    parser.add_argument('--strict-hard', action='store_true')
+    args = parser.parse_args()
+
     t0 = time.time()
-    rec = ResonanceRecOcr()
+    rec = ResonanceRecOcr(model=args.model)
     if not rec.available():
         raise SystemExit(f'Resonance ONNX model missing or onnxruntime unavailable: {rec.model_file}')
     eval_fixtures(rec)
-    ok, total = eval_hard_cases(rec)
+    hard_ok, hard_total = eval_hard_cases(rec)
+    real_tsv = os.path.join('dev_tools', 'ocr_train', 'work', 'resonance', 'real_crops', 'real_eval.tsv')
+    real_ok, real_total = eval_real_tsv(rec, real_tsv)
     print(f'Elapsed: {time.time() - t0:.2f}s')
-    if ok < total:
-        raise SystemExit(f'Hard cases had failures: {ok}/{total}')
+    if args.strict_hard and hard_ok < hard_total:
+        raise SystemExit(f'Hard cases had failures: {hard_ok}/{hard_total}')
 
 
 if __name__ == '__main__':

@@ -104,6 +104,24 @@ class TestResonanceOcr(unittest.TestCase):
         logits[0, 2, rec.char_to_idx['/']] = 2.0
         self.assertEqual(rec.decode(logits, alphabet='0123456789/'), '1/')
 
+        # Strong CJK logit spike collapses to blank rather than forcing a fake digit,
+        # while ASCII lookalike 'O' still maps cleanly to '0'.
+        logits_cjk = np.full((1, 4, len(rec.chars) + 1), -5.0, dtype=np.float32)
+        logits_cjk[0, 0, rec.blank] = -2.0
+        logits_cjk[0, 0, rec.char_to_idx['8']] = 0.0
+        logits_cjk[0, 0, rec.char_to_idx['岚']] = 6.0
+        logits_cjk[0, 1, rec.char_to_idx['O']] = 6.0
+        logits_cjk[0, 1, rec.char_to_idx['0']] = 0.0
+        logits_cjk[0, 1, rec.blank] = -2.0
+        logits_cjk[0, 2, rec.char_to_idx['/']] = 2.0
+        logits_cjk[0, 3, rec.char_to_idx['9']] = 2.0
+        self.assertEqual(rec.decode(logits_cjk, alphabet='0123456789/'), '0/9')
+
+        # Hard numeric 8<->3 & icon-distractor regressions
+        for expected in ('802/980', '809/980', '302/980', '309/980'):
+            patch_img = _render_synthetic(expected, size=15, bg=(28, 32, 38), fg=(242, 242, 242), pad_left=20)
+            self.assertEqual(rec.line(patch_img, alphabet='0123456789/'), expected)
+
     def test_return_type_contract_and_fallback(self):
         from module.resonance.ocr import ResonanceOcr, ResonanceRecOcr
 

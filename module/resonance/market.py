@@ -999,13 +999,20 @@ def format_market_summary(record):
         score_line = f'行情打分：{score_tag}（{grade} ｜ 当前门槛：{filter_txt}）'
         overview = f'{badge}｜{grade} {score_tag}｜{metric_brief}（{route}）'
         lines = [score_line, metric_brief, '当前最优路线：%s' % route]
-        if threshold is not None:
-            count = int(history_count or 0)
-            if count >= MARKET_HISTORY_MIN_SAMPLES:
-                rank = SMART_CYCLE_PERCENTILE_THRESHOLDS[market_filter]
-                lines.append(f'按近14天的 {count} 次估算定门槛，选收益排在前 {100 - rank:.0f}% 左右的环路。')
+        count = int(history_count or 0)
+        rank = SMART_CYCLE_PERCENTILE_THRESHOLDS.get(market_filter)
+        if count >= MARKET_HISTORY_MIN_SAMPLES:
+            if threshold is not None and rank is not None:
+                lines.append(
+                    f'分位说明：P{rank:.0f} 表示超过近14天 {count} 次采样中 {rank:.0f}% 的时段（只跑前 {100 - rank:.0f}%）；'
+                    '四档为 不限 / 常态≥P50(前50%) / 较好≥P70(前30%) / 大行情≥P85(前15%)。'
+                )
             else:
-                lines.append(f'已记录 {count}/{MARKET_HISTORY_MIN_SAMPLES} 个时段，暂用平价和单段涨价的环路估算门槛。')
+                lines.append(
+                    f'分位说明：按近14天 {count} 次采样排序，分位越高行情越好（常态≥P50前50% ｜ 较好≥P70前30% ｜ 大行情≥P85前15%）。'
+                )
+        elif threshold is not None:
+            lines.append(f'已记录 {count}/{MARKET_HISTORY_MIN_SAMPLES} 个时段，暂用平价和单段涨价的环路估算门槛。')
         lines.append(f'计算时把进货书折成疲劳，每段另计 {HOP_FATIGUE_PENALTY:g} 点停站成本。')
     if record.get('planned_leg'):
         lines.append('当前执行行程：%s' % record['planned_leg'])

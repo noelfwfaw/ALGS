@@ -202,20 +202,33 @@ def main():
     parser.add_argument('--workers', type=int, default=4)
     parser.add_argument('--no-pretrained', action='store_true')
     parser.add_argument('--resume-weights', default=None)
+    parser.add_argument('--dataset-dir', default=os.path.join(WORK, 'dataset'))
     parser.add_argument('--ckpt-name', default='best.pt')
     parser.add_argument('--out-onnx', default=os.path.join(ROOT, 'bin', 'ocr_models', 'resonance_sc_rec.onnx'))
     args = parser.parse_args()
 
     vocab_fp = os.path.join(WORK, 'vocab.txt')
-    ds_dir = os.path.join(WORK, 'dataset')
+    ds_dir = args.dataset_dir
     ckpt_dir = os.path.join(WORK, 'checkpoints')
     os.makedirs(ckpt_dir, exist_ok=True)
 
-    vocab, _ = read_charset(vocab_fp)
+    prev = None
+    if args.resume_weights and os.path.exists(args.resume_weights):
+        prev = torch.load(args.resume_weights, map_location='cpu', weights_only=False)
+        vocab = prev.get('vocab') or read_charset(vocab_fp)[0]
+    else:
+        vocab, _ = read_charset(vocab_fp)
+    vocab_set = set(vocab)
     print(f'Vocab size: {len(vocab)} (CTC classes: {len(vocab) + 1})')
 
-    train_items = read_tsv_utf8(os.path.join(ds_dir, 'train.tsv'), ds_dir)
-    val_items = read_tsv_utf8(os.path.join(ds_dir, 'dev.tsv'), ds_dir)
+    train_items = [
+        item for item in read_tsv_utf8(os.path.join(ds_dir, 'train.tsv'), ds_dir)
+        if all(t in vocab_set for t in item[1])
+    ]
+    val_items = [
+        item for item in read_tsv_utf8(os.path.join(ds_dir, 'dev.tsv'), ds_dir)
+        if all(t in vocab_set for t in item[1])
+    ]
     print(f'Dataset: {len(train_items)} train / {len(val_items)} val')
 
     train_loader = DataLoader(
@@ -242,8 +255,7 @@ def main():
 
     model = OcrModel.from_name(args.model_name, vocab)
     has_pretrained = False
-    if args.resume_weights and os.path.exists(args.resume_weights):
-        prev = torch.load(args.resume_weights, map_location='cpu', weights_only=False)
+    if prev is not None:
         model.load_state_dict(prev['state_dict'])
         print(f'Resumed full weights from {args.resume_weights} (epoch {prev.get("epoch")})')
     elif not args.no_pretrained:
@@ -291,7 +303,7 @@ def main():
             optimizer.step()
             scheduler.step()
             train_loss += loss.item()
-            if step % 300 == 0 or step == len(train_loader):
+            if step % 100 == 0 or step == len(train_loader):
                 print(f'  Epoch {epoch:02d} step {step}/{len(train_loader)} loss={train_loss / step:.4f}')
 
         val_loss, char_acc, line_acc = evaluate(model, val_loader, device)

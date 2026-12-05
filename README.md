@@ -24,6 +24,8 @@ AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)
 
 当前支持 8 个游戏、88 个任务，另有 2 个不参与排期的独立工具。各游戏的页面导航相互独立，切换游戏时不会误用其它游戏的页面路径。
 
+各游戏支持的服务器版本见 [游戏服务器适配说明](docs/游戏服务器适配说明.md)。
+
 ## 📖 目录
 
 - [支持的游戏](#games)
@@ -199,7 +201,7 @@ AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)
 | 琐呐行动汇总 | 按游戏剩余奖励次数打「利刃围剿」「全境特供」「私贩追缴」三类关卡，开战后开启自动战斗。次数按本周期已用次数累计，中途手动打过也不会多打 |
 | 琐呐全域整备 | 进入「构析勘探」按配置勾选紫 / 彩 / 白 / 红树并开启自动讨伐至体力不足或无目标，随后领取「本周奖励」进度里程碑 |
 | 琐呐海岛物语 | 日常按 `CollectOwnGarbage` 收取自家海岛垃圾，并按设置执行宣传、沙滩排球、收取今日收益及好友治安和清扫。跑商到达海角城时可按 `InvestIslandAtCape` 顺手投资一次。开启跑商的荒原站回收后，海岛跳过车厢付费清理 |
-| 琐呐整顿中心 | 从作战终端进入。支持分项开关控制周单（`WeeklyOrder`，冲级期过滤低效差货并含冲锋衣）、日单（`DailyOrder` / `DeleteBadDailyOrder`）、采购（`Procure`）、双仓调拨（`TransferStorage`）、自动补人与 3×6 性格棋盘重排（`AutoStaff` / `RearrangeWorkshop`）、车间组长（`LeaderRole`）、排产时长（`BatchDuration`）与多车间错开排产、原料车间替补名单与自动预存（`StartRaw` / `RawBackupStaff` / `RawDeposit`）、转运中心运回囚犯与毕业成品外运（`TransportPrisoners` / `TransportSell`）、成品仓将满时自动转运多余成品（`TransportOverflowSell`），以及云岫桥基地顺路入住（`Admit`）和 60 级毕业配方（`Graduate`） |
+| 琐呐整顿中心 | 从作战终端进入。支持分项开关控制周单（`WeeklyOrder`，冲级期过滤低效差货并含冲锋衣）、日单（`DailyOrder` / `DeleteBadDailyOrder`，可用 `OrderFilter` 限定订单货名，`OrderOnlyProduction` 仅生产已刷出的订单）、采购（`Procure`）、双仓调拨（`TransferStorage`）、自动补人与 3×6 性格棋盘重排（`AutoStaff` / `RearrangeWorkshop`）、车间组长（`LeaderRole`）、排产时长（`BatchDuration`）与多车间错开排产、原料车间替补名单与自动预存（`StartRaw` / `RawBackupStaff` / `RawDeposit`）、转运中心运回囚犯与毕业成品外运（`TransportPrisoners` / `TransportSell`）、成品仓将满时自动转运多余成品（`TransportOverflowSell`），以及云岫桥基地顺路入住（`Admit`）和 60 级毕业配方（`Graduate`） |
 | 琐呐书林迷津 | 限时活动「书林迷津」自动消耗门票推进迷宫、选灯、战斗与领奖；`UseClarityItem` 可按配置使用棒棒糖/口香糖补澄明度，不足时暂离保留进度并按恢复时间排期，遇到放弃或行动点耗尽会结算退出，默认关闭 |
 | 琐呐通行证领取 | 领取各本「环游手册」的每日任务、每周任务与已解锁的等级奖励。面板里有两本手册时逐本切换领取 |
 | 琐呐总部商店 | 逐件买到金币商品的可购上限。`Include` 留空＝买全部金币商品，`Exclude` 优先级更高 |
@@ -373,13 +375,13 @@ AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)
 - 行动汇总：`SiegeRuns` / `SupplyRuns` 分别设「利刃围剿」「全境特供」的每日次数，`WeeklyRuns` 设「私贩追缴」的每周次数，填 `0` 表示跳过该类别。`SiegeStage` / `SupplyStage` 选关卡偏好，`Auto` 表示自动挑当前开放的关卡。次数按游戏内本周期已用次数累计，手动打过的不会重复打。
 - 全域整备：`FightPurple` / `FightRainbow` / `FightWhite` / `FightRed` 分别勾选构析勘探的紫（桦树浮标）/ 彩（混响浮标）/ 白（异构厄枝）/ 红（乱序根须）树并自动讨伐至体力不足或无目标，随后自动领取「本周奖励」进度里程碑。
 - 海岛物语：可配置海岛宣传类型与宣传方式（`PromotionType` / `PromotionMethod`，传单或广告券；当日客运尚未跑完时会自动推迟宣传）、收取自家海岛垃圾（`CollectOwnGarbage`，默认开启，独立于好友清扫）、沙滩排球（`PlayVolleyball`，`VolleyballMatchesPerDay` 可设每天 1～8 场，设为自动则最多 3 场加上启用的每日购买量）、购买并使用沙滩比赛用球（`BuyVolleyballBall`，默认关闭；`VolleyballBallsPerDay` 默认每天 1 个，可选 1～5 个，当日已兑换的数量计入上限）、收取今日收益（`CollectIncome`），以及好友治安打怪（`FriendFight`）与清扫垃圾（`FriendClean`）。
-- 整顿中心：各环节均可在设置里独立开关，包括周单自动接取交付（`WeeklyOrder`）、日单交付（`DailyOrder`）、采购领单与下单（`Procure`）、原料爆仓双仓调拨（`TransferStorage`）、自动补齐车间编组（`AutoStaff`）、缺料自动启动原料车间（`StartRaw`）、云岫桥基地顺路办理囚犯入住（`Admit`）、60 级毕业配方（`Graduate`），以及非毕业期成品仓将满时自动转运多余成品（`TransportOverflowSell`）；车上有待售跑商/扫货货物或待恢复客运时自动避让。
+- 整顿中心：各环节均可在设置里独立开关，包括周单自动接取交付（`WeeklyOrder`）、日单交付（`DailyOrder`）、采购领单与下单（`Procure`）、原料爆仓双仓调拨（`TransferStorage`）、自动补齐车间编组（`AutoStaff`）、缺料自动启动原料车间（`StartRaw`）、云岫桥基地顺路办理囚犯入住（`Admit`）、60 级毕业配方（`Graduate`），以及非毕业期成品仓将满时自动转运多余成品（`TransportOverflowSell`）；`OrderFilter` 可指定只接/只产的订单货名（留空不限制，其余日单会删除并等待 5 分钟免费刷新），`OrderOnlyProduction` 开启后只生产当前已刷出且未覆盖的订单（含缺少的中间成品）；车上有待售跑商/扫货货物或待恢复客运时自动避让。WebUI 会显示在产车间、原料与订单进度。
 - 总部商店：`Include` 填只买哪些道具（留空＝全部金币商品），`Exclude` 填要跳过的道具，两者都按游戏内道具全名匹配，逗号、顿号或换行分隔，排除优先。逐件买到金币商品的可购上限。
 - 赴命商店：`Include` 填要兑换的道具全名，默认已含「进货采买书」「追加注资申请书」两件，留空则跳过这个任务。每种按单笔可兑上限兑换。
 - 本地黑月商店：开启任务后按周扫货。有货时核对金币余额和订单合计，并确认购买结果。需要重扫时，勾选 `Rescan` 并手动运行任务。任务开始时会清除本周城市记录并自动关闭该选项。
 - 邮件领取、每日活跃与通行证不需要额外配置：邮箱有未领附件时一键领取，活跃领完后再逐本领取「环游手册」的每日、每周与等级奖励。
 - 跑商：
-  - **三客厢客运**：在跑商设置开启「启用三客厢客运」（`Passenger`）。保留自带基础客厢，在车库备妥两节以「标准客厢」开头的客厢，并让车尾两节货厢的名称可区分（名含「货」「厢」，如在尾部货厢原名末尾加 1/2）。每日第一趟使用频道广告，第二趟使用杂志广告和传单，库存用完仍有空座时按 `PassengerReprint`（默认开启）在每周额度内付费加印；开启 `PassengerPreferCape`（默认开启）且海岛尚有空位、改走海角城收益相近时优先飞海角城；开启 `PassengerAllowEmpty`（默认开启）时行情未达门槛也会空车发客运。出发前按实际货舱容量判断是否顺带进货，到站后复核乘客下车并恢复原货厢。当前识别覆盖车库卡片能在一屏完整显示、换装时有空位卸下一节车厢的编组。
+  - **三客厢客运**：在跑商设置开启「启用三客厢客运」（`Passenger`）。准备时未跑客运的车只保留自带基础客厢；车库内备好恰好两节以「标准客厢」开头的客厢，车库车厢总数 ≤ 6 且留 1 格空位；列车总编组至少 6 节（支持滑到 10+ 节车尾），车尾最后两节货厢各自改名区分（名称含「货」「厢」，如重型货厢1 / 重型货厢2），且不与车库内任何车厢重名。每天 05:00 重置后优先跑两趟满疲劳可达的最远客运（第一趟频道广播，第二趟杂志广告 + 传单补满 192 人），完成后自动换回原货厢。换厢后的剩余货舱顺路带货：默认 0 进货书不议价，仅当该客运段达到所设行情门槛且剩余疲劳与保底留书充足时，升级为投书与砍/抬价。中途重启可按断点续传（已挂客厢直接复用、已扣次的广告不重复发、完成或异常退出自动还原；续传发车时本趟不再补买顺路货）。传单不足时按 `PassengerReprint` 在每周 250 张额度内付费加印；`PassengerPreferCape` 且海岛尚有空位、改走海角城收益相近时优先海角城；`PassengerAllowEmpty` 开启时行情未达门槛也会空车发客运。
   - **私人仓库卖货**：`SellWarehouseCities` 留空＝关闭；填「全部」/ `all` 在所有顺路城市尝试；填「监狱」/ `prison` 跟随整顿中心的毕业转运目标；也可填城市名（逗号、顿号或换行分隔）。到站卖完货舱后自动从交易所「私人仓库」取货继续卖，并计入跑商利润记录。
   - **列车垃圾清理**：`RecycleAtWilderness` 默认关闭，由海岛物语在车厢付费清理。开启后，海岛跳过付费步骤；跑商确认路线经过荒原站时先停靠回收，再驶往原终点。已停在荒原站时，先回收再出发。两种方式共用每日一次的记录，05:00 重置。
   - **路线与档案**：首次运行自动读取货舱上限、所有城市声望及乘员共振并缓存（勾选 `RefreshProfile` 可下次强制重扫）；支持 `RouteMode` 在「自动最优」与「手动双城往返（`ManualCityA` ↔ `ManualCityB`）」间切换。自动模式接入实时物价后按 `SortBy` 选择全局最优路线（当前城市非最佳起点时使用 0 本进货书接驳过去），可配置 `RoundTrip`、`RestockBooks`、`ExcludedCities`、`BargainPercent`、`RaisePercent`、`ReturnBargain`、到达顺便投资交易品（`AutoInvest`），以及护卫迎击是否使用撞击武器（`UseRamming`）。

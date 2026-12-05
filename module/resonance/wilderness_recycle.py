@@ -32,7 +32,7 @@ NPC_MENU_SECOND_ROW = Button(area=(733, 367, 1192, 433), color=(), button=(),  #
 RECYCLE_ALL_CHECK = Button(area=(996, 107, 1225, 160), color=(), button=(),  # alas-lint: allow - colour-only ROI; no image asset is generated
                            name='RECYCLE_ALL_CHECK')
 
-CITY_NAME_OCR = Ocr((170, 515, 450, 550), lang='cnocr', threshold=128, name='WILDERNESS_CITY_NAME')
+CITY_NAME_OCR = Ocr((168, 518, 340, 560), lang='cnocr', threshold=128, name='WILDERNESS_CITY_NAME')
 DIALOG_STATION_OCR = Ocr((940, 220, 1030, 250), lang='cnocr', threshold=128, name='GARBAGE_DIALOG_STATION')
 RECYCLE_OPTION_OCR = Ocr((785, 308, 890, 345), lang='cnocr', threshold=128, name='GARBAGE_RECYCLE_OPTION')
 PANEL_LABEL_OCR = Ocr((748, 158, 900, 190), lang='cnocr', threshold=128, name='GARBAGE_PANEL_LABEL')

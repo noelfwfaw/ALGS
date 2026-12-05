@@ -2266,6 +2266,14 @@
       "name": "Delete inefficient daily orders for free refresh",
       "help": "When enabled alongside DailyOrder (non-graduate mode), deletes unmet non-leveling daily orders so they refresh free after 5 minutes (never spends Prism or renegotiation items)."
     },
+    "OrderFilter": {
+      "name": "Target leveling order whitelist",
+      "help": "Leave empty to follow unlocked leveling recipes automatically; when set (comma or newline separated, e.g. 纯棉布料, 牛仔裤, 法兰绒), only whitelisted orders are kept/accepted and other daily orders are deleted for the 5m free refresh (never spends Prism or renegotiation items)."
+    },
+    "OrderOnlyProduction": {
+      "name": "Only start production for active orders",
+      "help": "When enabled, workshops only produce items needed by current uncovered orders (and their genuinely missing intermediates), staying idle if none match; if non-target daily orders were deleted with idle capacity and spare power, schedules ~6m later for the free refresh."
+    },
     "Procure": {
       "name": "Claim and place procurement orders",
       "help": "Claims completed procurement batches when warehouse space fits, then places needed procurement orders including 西服面料 and 丝绸布料 while avoiding the 缝纫工具包→蚕丝 trap."
@@ -2428,11 +2436,11 @@
   "ResonanceTrade": {
     "_info": {
       "name": "Trading settings",
-      "help": "Use cargo, city reputation, crew resonance and live prices to plan routes (repositioning with 0 restock books). Auto arrival, express bullets, and escort interception stay on. Enabling Passenger runs two daily passenger legs and recovers active passenger checkpoints first."
+      "help": "Use cargo, city reputation, crew resonance and live prices to plan routes (repositioning with 0 restock books). Auto arrival, express bullets, and escort interception stay on. Enabling Passenger runs the two farthest daily passenger legs first, restores freight cars, then resumes normal trading; restarts recover active passenger checkpoints first."
     },
     "Passenger": {
       "name": "Enable 3-car passenger service",
-      "help": "Prep: keep only the 64-seat base car aboard, two \"标准客厢\" cars in the single-screen garage, one free garage slot, and give the two tail freight cars distinct names containing 货 and 厢. Runs two daily legs (channel ad, then magazine ad + leaflets), carries cargo in remaining space, and restores original freight cars on arrival."
+      "help": "Prep: (1) Keep only the built-in base passenger car aboard (0/64 with 0 passengers) when idle — do NOT manually swap in passenger cars beforehand; (2) Keep exactly two \"标准客厢*\" passenger cars in the garage with at most 6 total garage cars and at least 1 free slot (single-screen view holds up to 7 cards and needs 1 visible slot to unload); (3) Total formation must be >= 6 cars (supports scrolling to 10+ tail cars); give the last two tail freight cars distinct names containing both \"货\" and \"厢\" (e.g. 重型货厢1, 重型货厢2) that do not collide with any garage car name, and avoid placing permanent furniture such as pet villas in those two tail cars. Flow: Resets daily at 05:00; runs the two farthest reachable passenger legs first (leg 1 channel ad, leg 2 magazine ad + leaflets up to 192 seats), restores the original tail freight cars, then resumes normal trading. Remaining cargo space carries profitable goods along the way (0 restock books and no negotiation by default; automatically upgrades to restock books + bargain/raise only when this leg meets your market threshold and has enough fatigue and reserve-safe books). Notes: (1) Safe to stop or restart mid-run without swapping cars manually — checkpoints reuse mounted cars, skip already-consumed ads, and auto-restore freight cars when finished/exiting (note: resumed trips in progress depart without extra cargo shopping); (2) Do not manually edit train cars or drive to another city while a passenger checkpoint is active; (3) If remaining fatigue cannot reach the farthest city, it waits/recovers (using bento/fatigue items if enabled) rather than downgrading to short hops; (4) Island Promotion defers until both daily passenger legs finish, and Reforming Center yields to active passenger checkpoints."
     },
     "PassengerReprint": {
       "name": "Pay to reprint passenger leaflets when low",
@@ -2444,7 +2452,7 @@
     },
     "PassengerAllowEmpty": {
       "name": "Dispatch empty passenger legs below market gate",
-      "help": "When on, still runs remaining daily passenger legs empty to the farthest reachable city even when market prices fail or sleep below the threshold; when off, only carries passengers on open trade legs."
+      "help": "When on (default), always runs today's two daily passenger legs to the farthest reachable city (or the other endpoint in manual mode) regardless of market gate or unavailable prices; when off, runs passenger legs only when the market passes the threshold."
     },
     "RouteMode": {
       "name": "Route mode",
@@ -2510,7 +2518,7 @@
     },
     "MarketFilter": {
       "name": "Market threshold",
-      "help": "Smart cycles compare full-loop profit against travel, negotiation and book costs. After 48 half-hour observations, targets use the last 14 days of cycle earnings. Other routes use market index thresholds of 15, 25 and 40.",
+      "help": "Smart cycles compare full-loop profit against travel, negotiation and book costs. After 48 half-hour samples, percentile thresholds beat that share of the last 14 days (P50 top 50%, P70 top 30%, P85 top 15%). Other routes use index 15, 25 and 40.",
       "all": "all",
       "normal": "Normal or better",
       "good": "Good",

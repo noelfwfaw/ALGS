@@ -5617,6 +5617,15 @@
         "type": "checkbox",
         "value": true
       },
+      "OrderFilter": {
+        "type": "textarea",
+        "value": "",
+        "valuetype": "str"
+      },
+      "OrderOnlyProduction": {
+        "type": "checkbox",
+        "value": false
+      },
       "Procure": {
         "type": "checkbox",
         "value": true

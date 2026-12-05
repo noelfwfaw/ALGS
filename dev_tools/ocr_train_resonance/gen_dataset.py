@@ -119,6 +119,7 @@ def render_one(args):
     rng = random.Random(seed + idx * 1009)
 
     is_empty = not text
+    large_title = False
     if is_empty:
         font_size = rng.randint(14, 22)
         ascii_only = False
@@ -126,12 +127,15 @@ def render_one(args):
         h = rng.randint(20, 42)
         tx = ty = 0
     else:
+        ascii_only = all(32 <= ord(ch) < 127 for ch in text)
+        large_title = (not ascii_only) and 2 <= len(text) <= 8 and rng.random() < 0.12
+        if large_title:
+            font_size = rng.randint(26, 36)
         # Bias toward small HUD font sizes (11..17) where `/` and narrow digits fail most
-        if rng.random() < 0.55:
+        elif rng.random() < 0.55:
             font_size = rng.randint(11, 17)
         else:
             font_size = rng.randint(17, 26)
-        ascii_only = all(32 <= ord(ch) < 127 for ch in text)
         font = get_font(rng, font_size, ascii_only=ascii_only)
 
         dummy = Image.new('RGB', (10, 10))
@@ -148,7 +152,12 @@ def render_one(args):
         pad_top = rng.randint(2, 10)
         pad_bottom = rng.randint(2, 8)
         align_roll = rng.random()
-        if align_roll < 0.35:
+        if large_title:
+            pad_left = rng.randint(4, 24)
+            pad_right = rng.randint(8, 64)
+            pad_top = rng.randint(3, 10)
+            pad_bottom = rng.randint(3, 10)
+        elif align_roll < 0.35:
             # Tight crop
             pad_left = rng.randint(2, 8)
             pad_right = rng.randint(2, 8)
@@ -186,7 +195,24 @@ def render_one(args):
             roll = 0.96  # btn_yellow / btn_blue
     else:
         roll = rng.random()
-    if roll < 0.30 or (roll < 0.50 and not WorkerState.bgs):
+    if large_title:
+        if WorkerState.bgs and rng.random() < 0.55:
+            src = rng.choice(WorkerState.bgs)
+            sh, sw = src.shape[:2]
+            if sw < w or sh < h:
+                src = cv2.resize(src, (max(sw, w + 8), max(sh, h + 8)), interpolation=cv2.INTER_LINEAR)
+                sh, sw = src.shape[:2]
+            y0 = rng.randint(0, sh - h)
+            x0 = rng.randint(0, sw - w)
+            patch = src[y0:y0 + h, x0:x0 + w].copy()
+            mode = 'art_dark'
+            alpha = rng.uniform(0.28, 0.72)
+            bg = (patch.astype(np.float32) * alpha).astype(np.uint8)
+        else:
+            mode = 'dark'
+            base = np.array([rng.randint(18, 56), rng.randint(20, 60), rng.randint(24, 68)], dtype=np.int16)
+            bg = np.clip(np.broadcast_to(base, (h, w, 3)).copy() + rng.randint(-4, 4), 0, 255).astype(np.uint8)
+    elif roll < 0.30 or (roll < 0.50 and not WorkerState.bgs):
         # 1. Dark UI panel
         mode = 'dark'
         base = np.array([rng.randint(16, 62), rng.randint(18, 66), rng.randint(20, 74)], dtype=np.int16)
@@ -227,13 +253,21 @@ def render_one(args):
             mode = 'art_light'
             alpha = rng.uniform(0.55, 0.85)
             bg = np.clip(patch.astype(np.float32) * (1.0 - alpha) + 245.0 * alpha, 0, 255).astype(np.uint8)
-    elif roll < 0.92:
+    elif roll < 0.85:
         # 4. Binarized mask domain (compatible with `extract_letters` crops)
         invert = rng.random() < 0.65
         mode = 'mask_bw' if invert else 'mask_wb'
         bg = np.full((h, w, 3), 255 if invert else 0, dtype=np.uint8)
+    elif roll < 0.92:
+        # 5. Light/textured item-card bottom edge for white/red `have/need` fractions
+        mode = 'item_card'
+        base = np.array([rng.randint(155, 220), rng.randint(155, 215), rng.randint(150, 210)], dtype=np.int16)
+        bg = np.clip(np.broadcast_to(base, (h, w, 3)).copy(), 0, 255).astype(np.uint8)
+        for sx in range(0, w, rng.randint(4, 9)):
+            bg[:, sx:min(w, sx + 2)] = np.clip(bg[:, sx:min(w, sx + 2)].astype(np.int16) - rng.randint(10, 35), 0, 255).astype(np.uint8)
+        bg[-max(3, h // 3):, :] = np.clip(bg[-max(3, h // 3):, :].astype(np.int16) - rng.randint(25, 60), 0, 255).astype(np.uint8)
     else:
-        # 5. Colored yellow / blue action buttons
+        # 6. Colored yellow / blue action buttons
         if rng.random() < 0.55:
             mode = 'btn_yellow'
             base = np.array([rng.randint(225, 250), rng.randint(185, 215), rng.randint(55, 95)], dtype=np.uint8)
@@ -245,6 +279,33 @@ def render_one(args):
     pil_img = Image.fromarray(bg)
     draw = ImageDraw.Draw(pil_img)
 
+    # Left-side UI icon distractor (coin/cube/circle 4-12px left of numeric/fraction text)
+    if (not is_empty) and (ascii_only and any(ch.isdigit() for ch in text)) and mode != 'item_card':
+        if tx >= 24 and rng.random() < 0.15:
+            icon_gap = rng.randint(4, 12)
+            icon_sz = rng.randint(12, max(12, min(20, h - 4)))
+            ix1 = max(2, tx - icon_gap)
+            ix0 = max(1, ix1 - icon_sz)
+            iy0 = max(1, (h - (ix1 - ix0)) // 2)
+            iy1 = min(h - 2, iy0 + (ix1 - ix0))
+            kind = rng.random()
+            if kind < 0.4:
+                # Warm gold coin circle with inner arc (target remains number only)
+                coin_col = (rng.randint(210, 245), rng.randint(170, 210), rng.randint(40, 80))
+                draw.ellipse([ix0, iy0, ix1, iy1], fill=coin_col, outline=(120, 90, 25))
+                draw.ellipse([ix0 + 3, iy0 + 3, ix1 - 3, iy1 - 3], outline=(255, 235, 130))
+            elif kind < 0.8:
+                # Bright cube/circle capacity badge
+                cube_col = (rng.randint(185, 235), rng.randint(190, 240), rng.randint(200, 245))
+                draw.ellipse([ix0, iy0, ix1, iy1], outline=cube_col, width=2)
+                cx_m, cy_m = (ix0 + ix1) // 2, (iy0 + iy1) // 2
+                draw.line([ix0 + 2, cy_m, cx_m, iy0 + 2, ix1 - 2, cy_m], fill=cube_col, width=1)
+                draw.line([cx_m, iy0 + 2, cx_m, iy1 - 2], fill=cube_col, width=1)
+            else:
+                # Solid vertical card border bar
+                bar_col = (rng.randint(130, 200), rng.randint(135, 205), rng.randint(145, 210))
+                draw.rectangle([ix1 - 2, 1, ix1, h - 2], fill=bar_col)
+
     if mode in ('dark', 'art_dark') and rng.random() < 0.20:
         for _ in range(rng.randint(2, 6)):
             sx = rng.randint(0, max(0, w - 2))
@@ -254,10 +315,13 @@ def render_one(args):
             draw.rectangle([sx, sy, min(w - 1, sx + sw - 1), min(h - 1, sy + sw - 1)], fill=sp_c)
 
     if not is_empty:
-        if mode in ('dark', 'art_dark', 'btn_blue'):
-            if rng.random() < 0.65:
+        if mode in ('dark', 'art_dark', 'btn_blue', 'item_card'):
+            if rng.random() < (0.85 if mode == 'item_card' else 0.65):
                 shadow = (rng.randint(0, 22), rng.randint(0, 22), rng.randint(0, 22))
                 draw.text((tx + 1, ty + 1), text, font=font, fill=shadow)
+                if mode == 'item_card':
+                    draw.text((tx - 1, ty), text, font=font, fill=shadow)
+                    draw.text((tx, ty - 1), text, font=font, fill=shadow)
 
             # Model Resonance shortage fraction: red numerator + white `/denom` on dark UI
             if _is_shortage_fraction(text) and rng.random() < 0.35:
@@ -342,15 +406,26 @@ def main():
     parser.add_argument('--train', type=int, default=80000)
     parser.add_argument('--val', type=int, default=4000)
     parser.add_argument('--seed', type=int, default=42)
+    parser.add_argument('--out-dir', default=os.path.join(WORK, 'dataset'))
+    parser.add_argument('--numeric-only', action='store_true')
+    parser.add_argument('--include-unique', action='store_true', default=True)
+    parser.add_argument('--no-unique', dest='include_unique', action='store_false')
     parser.add_argument('--workers', type=int, default=max(2, (os.cpu_count() or 4) - 2))
     args = parser.parse_args()
 
     corpus_path = os.path.join(WORK, 'corpus.tsv')
     lines, weights = load_corpus(corpus_path)
+    if args.numeric_only:
+        filtered = [
+            (l, w) for l, w in zip(lines, weights)
+            if all(ch in '0123456789/+-.,%:' for ch in l)
+        ]
+        lines = [l for l, _ in filtered]
+        weights = [w for _, w in filtered]
     font_specs = discover_fonts()
     bg_paths = sorted(glob.glob(os.path.join(WORK, 'backgrounds', '*.png')))
 
-    ds_dir = os.path.join(WORK, 'dataset')
+    ds_dir = args.out_dir
     img_dir = os.path.join(ds_dir, 'images')
     os.makedirs(img_dir, exist_ok=True)
 
@@ -360,7 +435,7 @@ def main():
     n_text_train = args.train - n_empty_train
     n_text_val = args.val - n_empty_val
     unique_lines = list(dict.fromkeys(lines))
-    if n_text_train >= len(unique_lines):
+    if args.include_unique and n_text_train >= len(unique_lines):
         rest = rng.choices(lines, weights=weights, k=n_text_train - len(unique_lines))
         train_texts = unique_lines + rest + [''] * n_empty_train
     else:

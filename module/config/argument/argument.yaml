@@ -793,6 +793,11 @@ ResonancePrison:
   WeeklyOrder: true
   DailyOrder: true
   DeleteBadDailyOrder: true
+  OrderFilter:
+    type: textarea
+    value: ''
+    valuetype: str
+  OrderOnlyProduction: false
   Procure: true
   TransferStorage: true
   AutoStaff: true

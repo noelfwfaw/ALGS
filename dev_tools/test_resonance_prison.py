@@ -80,7 +80,7 @@ class TestResonancePrison(unittest.TestCase):
         self.assertEqual(material_deficits('纯棉T恤', [(5, 10), (2, 1)]), {'纯棉布料': 5})
         self.assertEqual(
             resolve_raw_needs({'纯棉T恤': 5, '蕾丝连衣裙': 3}),
-            {'棉花': 5, '绣线': 5, '亚麻': 3, '缝纫工具包': 3},
+            {'棉花': 1, '绣线': 5, '亚麻': 3, '缝纫工具包': 3},
         )
         chain = expand_recipe_chain(('纯棉T恤', '牛仔裤'))
         self.assertEqual(chain[:2], ('纯棉T恤', '牛仔裤'))
@@ -1019,7 +1019,7 @@ class TestResonancePrison(unittest.TestCase):
         rows = iter(['o', '牛仔布'] + ['暂无'] * 8)
         names = iter(['牛仔布', '棉花枕头'])
         stocks = iter(['80', '20'])
-        with patch('module.resonance.prison.ORDER_ROW.ocr', side_effect=lambda *a, **kw: [next(rows)]), \
+        with patch('module.resonance.prison.ORDER_ROW.ocr', side_effect=lambda *a, **kw: [next(rows, '暂无')]), \
                 patch('module.resonance.prison.ORDER_NAMES.ocr', side_effect=lambda *a: next(names)), \
                 patch('module.resonance.prison.ORDER_STOCK.ocr', side_effect=lambda *a: next(stocks)), \
                 patch('module.resonance.prison.ORDER_AMOUNT.ocr', return_value='60'), \
@@ -2421,7 +2421,10 @@ class TestResonancePrison(unittest.TestCase):
                     return True
 
                 run1.start_batch = start_ws0
-                with patch('module.resonance.prison.LEVEL.ocr', return_value='27'), \
+                with patch('module.resonance.caravan.load_trade_state', return_value={}), \
+                        patch('module.resonance.smart_state._read_json_dict', return_value={}), \
+                        patch('module.resonance.passenger_state.passenger_state', return_value={}), \
+                        patch('module.resonance.prison.LEVEL.ocr', return_value='27'), \
                         patch('module.resonance.prison.RESIDENTS.ocr', return_value='20/132'):
                     run1.run()
 
@@ -2451,7 +2454,10 @@ class TestResonancePrison(unittest.TestCase):
                 )
                 run2.ui_goto_main = lambda: None
                 run2.start_batch = lambda order_pref, **kw: run2_orders.append(order_pref) or False
-                with patch('module.resonance.prison.LEVEL.ocr', return_value='27'), \
+                with patch('module.resonance.caravan.load_trade_state', return_value={}), \
+                        patch('module.resonance.smart_state._read_json_dict', return_value={}), \
+                        patch('module.resonance.passenger_state.passenger_state', return_value={}), \
+                        patch('module.resonance.prison.LEVEL.ocr', return_value='27'), \
                         patch('module.resonance.prison.RESIDENTS.ocr', return_value='20/132'):
                     run2.run()
                 self.assertEqual(run2_orders[0][0], '纯棉布料')
@@ -2485,11 +2491,1974 @@ class TestResonancePrison(unittest.TestCase):
         task_vb._raw_power_reserve = 900
         task_vb.appear = lambda *a, **kw: True
         task_vb.batch_materials = lambda: [(500, 10)]
-        with patch('module.resonance.prison._read_power', return_value=(25600, 27000)), \
+        with patch('module.resonance.prison._read_power', return_value=(26200, 27000)), \
                 patch('module.resonance.prison.PRODUCT_WAREHOUSE.ocr', return_value='500/1300'), \
-                patch('module.resonance.prison.OUTPUT.ocr', return_value='20'), \
-                patch('module.resonance.prison.BATCH_POWER.ocr', return_value='600'):
-            # 25600 + 600 + 900 = 27100 > 27000 -> rejected until trimmed or reserve=0
+                patch('module.resonance.prison.OUTPUT.ocr', return_value='20'):
+            # previewed 26200 (= base 25600 + batch 600) + reserve 900 = 27100 > 27000 -> rejected until reserve=0
             self.assertFalse(task_vb.verify_batch())
             task_vb._raw_power_reserve = 0
             self.assertTrue(task_vb.verify_batch())
+        with patch('module.resonance.prison._read_power', return_value=(26950, 27000)), \
+                patch('module.resonance.prison.PRODUCT_WAREHOUSE.ocr', return_value='500/1300'), \
+                patch('module.resonance.prison.OUTPUT.ocr', return_value='20'):
+            # Previewed power already includes batch_power (25650 + 1300 = 26950 <= 27000); must not double-count
+            task_vb._raw_power_reserve = 0
+            self.assertTrue(task_vb.verify_batch())
+            task_vb._raw_power_reserve = 900
+            self.assertFalse(task_vb.verify_batch())
+
+    def test_power_crop_raw_yield_collect_rong_raw_retry_and_transfer_goods_retry(self):
+        import numpy as np
+        from module.base.button import Button
+        from module.resonance import assets
+        from module.resonance.prison import POWER, ResonancePrison, _read_power
+
+        # 1. Tight POWER crop reads prison_preview.png and synthetic '000' power strings without zero collapse
+        preview = load_image(str(self.fixtures / 'prison_preview.png'))
+        self.assertEqual(POWER.ocr(preview), '21450/25800')
+        self.assertEqual(_read_power(preview), (21450, 25800))
+        bg = preview[18:51, 1106:1116].copy()
+        glyphs = {
+            '0': preview[18:51, 1168:1177],
+            '2': preview[18:51, 1131:1140],
+            '5': preview[18:51, 1159:1168],
+            '/': preview[18:51, 1177:1184],
+        }
+        for target_str, expected in (('20000/25000', (20000, 25000)), ('25000/25000', (25000, 25000))):
+            synthetic = preview.copy()
+            canvas = np.tile(bg, (1, 14, 1))[:, :129].copy()
+            x = 25
+            for ch in target_str:
+                patch_img = glyphs[ch]
+                canvas[:, x:x + patch_img.shape[1]] = patch_img
+                x += patch_img.shape[1]
+            synthetic[18:51, 1106:1235] = canvas
+            self.assertEqual(_read_power(synthetic), expected)
+
+        # 2. start_raw_batch allows multi-hour total yield > free raw storage, but blocks when warehouse is full
+        t_raw = ResonancePrison.__new__(ResonancePrison)
+        t_raw.config = SimpleNamespace(ResonancePrison_RawDeposit='none')
+        t_raw.device = SimpleNamespace(image=np.zeros((720, 1280, 3), dtype=np.uint8), click=lambda btn: None)
+        t_raw.appear = lambda btn, **kw: btn is assets.PRISON_RAW
+        t_raw.loop = lambda **kw: range(4)
+        t_raw._planned_raw = 0
+        t_raw._planned_procure_raw = 0
+        t_raw._raw_workers_max = 9
+        with patch('module.resonance.prison.RAW_WORKERS.ocr', return_value='9/9'), \
+                patch('module.resonance.prison.RAW_WAREHOUSE.ocr', return_value='741/1300'), \
+                patch('module.resonance.prison.POWER.ocr', return_value='20000/27000'), \
+                patch('module.resonance.prison.RAW_POWER_COST.ocr', return_value='900'), \
+                patch('module.resonance.prison.RAW_DEPOSIT.ocr', return_value='1500000'), \
+                patch('module.resonance.prison.RAW_CYCLE_COST.ocr', return_value='9'), \
+                patch('module.resonance.prison.RAW_YIELD.ocr', return_value='2055'), \
+                patch('module.resonance.prison.RAW_START.ocr', side_effect=['开始生产', '生产中']):
+            self.assertTrue(t_raw.start_raw_batch('绣线'))
+        with patch('module.resonance.prison.RAW_WORKERS.ocr', return_value='9/9'), \
+                patch('module.resonance.prison.RAW_WAREHOUSE.ocr', return_value='1300/1300'), \
+                patch('module.resonance.prison.POWER.ocr', return_value='20000/27000'), \
+                patch('module.resonance.prison.RAW_POWER_COST.ocr', return_value='900'), \
+                patch('module.resonance.prison.RAW_DEPOSIT.ocr', return_value='1500000'), \
+                patch('module.resonance.prison.RAW_CYCLE_COST.ocr', return_value='9'), \
+                patch('module.resonance.prison.RAW_YIELD.ocr', return_value='2055'), \
+                patch('module.resonance.prison.RAW_START.ocr', return_value='开始生产'):
+            self.assertFalse(t_raw.start_raw_batch('绣线'))
+
+        # 3. Workshop action OCR handles '绒' truncation of '领' in both collection and edit guard
+        t_rong = ResonancePrison.__new__(ResonancePrison)
+        t_rong.device = SimpleNamespace(image=np.zeros((720, 1280, 3), dtype=np.uint8))
+        t_rong.appear = lambda *a, **kw: False
+        with patch('module.resonance.prison.WORKSHOP_ACTIONS.ocr', return_value=['', '', '绒']):
+            btn = t_rong.workshop_collection_button()
+            self.assertIsNotNone(btn)
+            self.assertEqual(btn.name, 'PRISON_COLLECT_PRODUCTS')
+        with patch('module.resonance.prison.WORKSHOP_ACTIONS.ocr', return_value=['', '车编', '生产', '绒']):
+            self.assertIsNone(t_rong.workshop_edit_button())
+
+        # 4. raw_room retries clicking raw room on PRISON_CENTER when first click didn't open bubble
+        matched_btn = Button(area={'resonance': (120, 400, 220, 420)}, color={'resonance': (0, 0, 0)},
+                             button={'resonance': (120, 400, 220, 420)}, name='TEMPLATE_PRISON_RAW_SEWING')
+        retry_clicks = []
+        room_state = {'entered': False}
+
+        def click_retry(btn):
+            retry_clicks.append(btn.name)
+            if len(retry_clicks) >= 2:
+                room_state['entered'] = True
+
+        t_retry = ResonancePrison.__new__(ResonancePrison)
+        t_retry.device = SimpleNamespace(
+            image=np.zeros((720, 1280, 3), dtype=np.uint8),
+            swipe=lambda *a, **kw: None,
+            click=click_retry,
+        )
+        t_retry.ui_ensure = lambda *a, **kw: True
+        t_retry.wait_until_still = lambda *a, **kw: None
+        t_retry.loop = lambda **kw: [0, 1]
+        t_retry.appear = lambda btn, **kw: btn is assets.PRISON_RAW if room_state['entered'] else btn is assets.PRISON_CENTER
+        t_retry.appear_then_click = lambda *a, **kw: False
+        with patch('module.resonance.prison.Timer.reached', return_value=True), \
+                patch.object(assets.TEMPLATE_PRISON_RAW_SEWING, 'match_result', return_value=(0.99, matched_btn)):
+            self.assertTrue(t_retry.raw_room('sewing'))
+        self.assertGreaterEqual(len(retry_clicks), 2)
+
+        # 5. Transfer busy-fleet exclusion + goods modal retry/toast abort
+        t_fleet = ResonancePrison.__new__(ResonancePrison)
+        t_fleet.device = SimpleNamespace(image=np.full((720, 1280, 3), 210, dtype=np.uint8))
+        with patch('module.resonance.prison.TRANSFER_ROUTE_CITY.ocr', return_value=['海角城', '', '', '', '', '']), \
+                patch('module.resonance.prison.TRANSFER_ROUTE_CAP.ocr', return_value=['341/350', '', '', '', '', '']), \
+                patch('module.resonance.prison.TRANSFER_FIELD.ocr', return_value=['运―去程', '运―去']):
+            _, idle_busy = t_fleet._parse_transfer_routes(t_fleet.device.image)
+            self.assertFalse(idle_busy)
+        with patch('module.resonance.prison.TRANSFER_ROUTE_CITY.ocr', return_value=['海角城', '', '', '', '', '']), \
+                patch('module.resonance.prison.TRANSFER_ROUTE_CAP.ocr', return_value=['341/350', '', '', '', '', '']), \
+                patch('module.resonance.prison.TRANSFER_FIELD.ocr', return_value=['运―去程', '整禁待发']):
+            _, idle_ready = t_fleet._parse_transfer_routes(t_fleet.device.image)
+            self.assertTrue(idle_ready)
+
+        t_toast = ResonancePrison.__new__(ResonancePrison)
+        t_toast.device = SimpleNamespace(
+            image=np.zeros((720, 1280, 3), dtype=np.uint8),
+            click=lambda btn: None,
+        )
+        t_toast.appear = lambda btn, **kw: btn is assets.PRISON_TRANSFER
+        t_toast.loop = lambda **kw: [0, 1]
+        with patch('module.resonance.prison.TRANSFER_FIELD.ocr', return_value=['暂无可用车队']):
+            self.assertFalse(t_toast.transport_graduate_goods('cape', {'海角城': (0, 350)}, True))
+
+        # 6. Stale prisoner toast ('暂无西') must not abort transport_graduate_goods before goods modal opens
+        modal_state = {'open': False, 'step': 0}
+        t_stale = ResonancePrison.__new__(ResonancePrison)
+        t_stale._last_transfer_toast = '暂无西'
+        t_stale.device = SimpleNamespace(
+            image=np.zeros((720, 1280, 3), dtype=np.uint8),
+            click=lambda btn: modal_state.__setitem__('clicked', btn.name),
+            screenshot=lambda: None,
+        )
+        t_stale._clear_prison_overlay = lambda: None
+        t_stale.wait_until_still = lambda *a, **kw: None
+        t_stale.loop = lambda **kw: range(4)
+
+        def stale_appear(btn, **kw):
+            if btn is assets.PRISON_TRANSFER_GOODS_MODAL:
+                return modal_state['open']
+            return btn is assets.PRISON_TRANSFER
+
+        def stale_ocr(crops, **kw):
+            modal_state['step'] += 1
+            if modal_state['step'] >= 2:
+                modal_state['open'] = True
+            return ['暂无西']
+
+        t_stale.appear = stale_appear
+        t_stale.appear_then_click = lambda *a, **kw: False
+        with patch('module.resonance.prison.TRANSFER_FIELD.ocr', side_effect=stale_ocr), \
+                patch('module.resonance.prison.TRANSFER_MODAL_CITY_DARK.ocr', return_value=['海角城']):
+            # Modal opens on step 2 without aborting on stale '暂无西'; returns False after empty modal grid
+            self.assertFalse(t_stale.transport_graduate_goods('cape', {'海角城': (0, 350)}, True))
+        self.assertTrue(modal_state['open'])
+        self.assertEqual(t_stale._last_transfer_toast, '')
+
+        # 7. run() seeds _planned_product from active ledger workshops and _mark_workshop_idle decrements it
+        import tempfile
+        import time
+        from module.resonance import prison_state
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            state_file = Path(tmpdir) / 'resonance_prison_cross_wh.json'
+            with patch('module.resonance.prison_state.prison_state_path', return_value=state_file):
+                seed_state = prison_state.empty_prison_state()
+                prison_state.record_workshop_batch(seed_state, 0, '法兰绒', 39, 'short', 120, now=time.time())
+                prison_state.record_workshop_batch(seed_state, 1, '纯棉布料', 52, 'short', 120, now=time.time())
+                prison_state.record_workshop_batch(seed_state, 2, '牛仔布', 90, 'short', 120, now=time.time())
+                prison_state.record_workshop_batch(seed_state, 3, '纯棉布料', 8, 'short', 120, now=time.time())
+                prison_state.save_prison_state('cross_wh', seed_state)
+
+                seen_planned = []
+                task_wh = ResonancePrison.__new__(ResonancePrison)
+                task_wh.device = SimpleNamespace(image=np.zeros((720, 1280, 3), dtype=np.uint8), screenshot=lambda: None)
+                task_wh.config = SimpleNamespace(
+                    config_name='cross_wh',
+                    ResonancePrison_WeeklyOrder=False,
+                    ResonancePrison_DailyOrder=False,
+                    ResonancePrison_Procure=False,
+                    ResonancePrison_TransferStorage=False,
+                    ResonancePrison_AutoStaff=False,
+                    ResonancePrison_StartRaw=False,
+                    ResonancePrison_TransportPrisoners=False,
+                    ResonancePrison_TransportSell='none',
+                    ResonancePrison_TransportOverflowSell=False,
+                    ResonancePrison_Admit=False,
+                    ResonancePrison_Graduate=False,
+                    task_delay=lambda **kw: None,
+                )
+                task_wh._clear_prison_overlay = lambda: None
+                task_wh.get_current_city = lambda: '修格里城'
+                task_wh.goto_prison = lambda: True
+                task_wh.collect_ready_raw = lambda: None
+                task_wh.procure_materials = lambda *a, **kw: False
+                task_wh.collect_workshop_products = lambda idx: True
+                task_wh.ui_goto_main = lambda: None
+                task_wh.start_batch = lambda *a, **kw: (
+                    seen_planned.append(task_wh._planned_product),
+                    setattr(task_wh, '_workshop_missing', True),
+                    False,
+                )[-1]
+                with patch('module.resonance.caravan.load_trade_state', return_value={}), \
+                        patch('module.resonance.smart_state._read_json_dict', return_value={}), \
+                        patch('module.resonance.passenger_state.passenger_state', return_value={}), \
+                        patch('module.resonance.prison.LEVEL.ocr', return_value='27'), \
+                        patch('module.resonance.prison.RESIDENTS.ocr', return_value='106/132'):
+                    task_wh.run()
+                self.assertEqual(seen_planned, [189])
+                task_wh._mark_workshop_idle(0)
+                self.assertEqual(task_wh._planned_product, 150)
+
+    def test_weekly_shortage_reserves_daily_row_retry_confirm_cooldown_and_early_overflow(self):
+        import numpy as np
+        from module.resonance import assets
+        from module.resonance.prison import ResonancePrison
+
+        # 1. weekly_row recognizes accepted '物资不足' order -> populates _reserved and _weekly_deficits
+        t_wk = ResonancePrison.__new__(ResonancePrison)
+        t_wk.device = SimpleNamespace(image=np.zeros((720, 1280, 3), dtype=np.uint8), click=lambda btn: None)
+        t_wk.ui_ensure = lambda *a, **kw: True
+        t_wk.wait_until_still = lambda *a, **kw: None
+        t_wk.appear = lambda btn, **kw: btn is assets.PRISON_WEEKLY  # accept=False, deliver=False
+        with patch('module.resonance.prison.WEEKLY_SLOTS.ocr', return_value='1/3'), \
+                patch('module.resonance.prison.WEEKLY_NAME.ocr', side_effect=['西服面料', '', '', '', '']), \
+                patch('module.resonance.prison.WEEKLY_PROGRESS.ocr', return_value='240/1200'), \
+                patch('module.resonance.prison.WEEKLY_STOCK.ocr', return_value='30'), \
+                patch('module.resonance.prison.WEEKLY_STEP.ocr', return_value='每交付60份奖励物品'), \
+                patch('module.resonance.prison.WEEKLY_ACTION.ocr', return_value='物资不足'):
+            reserved = t_wk.handle_weekly_orders(graduate=False, spend=False)
+        self.assertEqual(reserved, {'西服面料': 960})
+        self.assertEqual(t_wk._weekly_deficits, {'西服面料': 930})
+
+        # 2. _build_overflow_reserved merges weekly, daily, and direct crafted intermediates
+        t_res = ResonancePrison.__new__(ResonancePrison)
+        t_res._reserved = {}
+        t_res._daily_reserved = {}
+        self.assertEqual(t_res._build_overflow_reserved(), {})
+        t_res._reserved = {'西服面料': 960}
+        t_res._daily_reserved = {'法兰绒': 180, '牛仔裤': 60}
+        merged = t_res._build_overflow_reserved()
+        self.assertEqual(merged.get('西服面料'), 960)
+        self.assertEqual(merged.get('法兰绒'), 180)
+        self.assertEqual(merged.get('牛仔裤'), 60)
+        self.assertEqual(merged.get('牛仔布'), 20)
+
+        # 3. deliver_daily_orders retries row 2 click when detail name stayed stuck on row 1, not on true duplicates
+        t_daily = ResonancePrison.__new__(ResonancePrison)
+        daily_clicks = []
+        t_daily.device = SimpleNamespace(
+            image=np.zeros((720, 1280, 3), dtype=np.uint8),
+            click=lambda btn: daily_clicks.append(btn.area),
+        )
+        t_daily.ui_ensure = lambda *a, **kw: True
+        t_daily.wait_until_still = lambda *a, **kw: None
+        t_daily.appear = lambda btn, **kw: btn is assets.PRISON_DAILY
+        rows = iter(['法兰绒', '纯棉布料', '纯棉布料'] + ['暂无'] * 10)
+        names = iter(['法兰绒', '法兰绒', '纯棉布料', '纯棉布料'])
+        with patch('module.resonance.prison.ORDER_ROW.ocr', side_effect=lambda *a, **kw: [next(rows, '暂无')]), \
+                patch('module.resonance.prison.ORDER_NAMES.ocr', side_effect=lambda *a, **kw: next(names)), \
+                patch('module.resonance.prison.ORDER_STOCK.ocr', return_value='10'), \
+                patch('module.resonance.prison.ORDER_AMOUNT.ocr', return_value='120'), \
+                patch('module.resonance.prison.ORDER_ACTION.ocr', return_value='物资不足'), \
+                patch('module.resonance.prison.ORDER_ACTION_DARK.ocr', return_value='物资不足'), \
+                patch('module.resonance.prison.ORDER_ACTION_BRIGHT.ocr', return_value='物资不足'):
+            wanted = t_daily.deliver_daily_orders(delete_bad=False)
+        self.assertEqual(wanted, ['法兰绒', '纯棉布料', '纯棉布料'])
+        # Row 0 clicked once, Row 1 clicked twice (retry refreshed detail), Row 2 clicked once (same item no retry)
+        self.assertEqual(len(daily_clicks), 4)
+        self.assertEqual(t_daily._daily_reserved, {'法兰绒': 120, '纯棉布料': 240})
+
+        # 4. fill_team_picker clears PRISON_TEAM_CONFIRM cooldown before confirming
+        t_pick = ResonancePrison.__new__(ResonancePrison)
+        cleared = []
+        t_pick.interval_timer = {}
+        t_pick.interval_clear = lambda btn: cleared.append(btn)
+        t_pick.device = SimpleNamespace(image=np.full((720, 1280, 3), 200, dtype=np.uint8), click=lambda btn: None)
+        t_pick.loop = lambda **kw: [0, 1]
+        t_pick.appear = lambda btn, **kw: btn is assets.PRISON_TEAM_SELECT
+        t_pick.appear_then_click = lambda btn, **kw: True
+        picked = iter(['0/4', '0/4', '1/4'])
+        with patch('module.resonance.prison.PICKED_TEAM.ocr', side_effect=lambda *a, **kw: next(picked)), \
+                patch('module.resonance.prison.CARD_STATUS.ocr', return_value=['空闲']), \
+                patch('module.resonance.prison.CARD_DAYS.ocr', return_value=['7']), \
+                patch('module.resonance.prison.CARD_HP.ocr', return_value=['100']), \
+                patch('module.resonance.prison.CARD_TRAIT.ocr', return_value=['孤僻']):
+            self.assertTrue(t_pick.fill_team_picker(1, raw=True))
+        self.assertEqual(cleared, [assets.PRISON_TEAM_CONFIRM])
+
+        # 5. run() performs early overflow transfer once, re-collects, and proceeds to start_batch
+        events = []
+        t_early = ResonancePrison.__new__(ResonancePrison)
+        t_early.config = SimpleNamespace(
+            config_name='early_ovf',
+            ResonancePrison_WeeklyOrder=False,
+            ResonancePrison_DailyOrder=False,
+            ResonancePrison_DeleteBadDailyOrder=False,
+            ResonancePrison_Procure=False,
+            ResonancePrison_TransferStorage=False,
+            ResonancePrison_AutoStaff=False,
+            ResonancePrison_StartRaw=False,
+            ResonancePrison_TransportPrisoners=False,
+            ResonancePrison_TransportSell='none',
+            ResonancePrison_TransportOverflowSell=True,
+            ResonancePrison_Admit=False,
+            ResonancePrison_Graduate=False,
+            task_delay=lambda **kw: None,
+        )
+        t_early._clear_prison_overlay = lambda: None
+        t_early.device = SimpleNamespace(image=None)
+        t_early.get_current_city = lambda: '修格里城'
+        t_early.goto_prison = lambda: True
+        t_early.collect_ready_raw = lambda: None
+        t_early.procure_materials = lambda *a, **kw: False
+        collect_round = {'n': 0}
+
+        def fake_collect(index):
+            events.append(('collect', collect_round['n'], index))
+            if collect_round['n'] == 0 and index == 0:
+                t_early._product_overflowed = True
+                return False
+            return False
+
+        t_early.collect_workshop_products = fake_collect
+        t_early.open_transfer_center = lambda: (events.append(('open_tx',)), True)[1]
+        t_early.read_transfer_routes = lambda: ({'岚心城': (0, 350)}, True)
+
+        def fake_tx_goods(*a, **kw):
+            events.append(('tx_goods', kw.get('overflow_mode'), kw.get('reserved')))
+            collect_round['n'] += 1
+            return True
+
+        t_early.transport_graduate_goods = fake_tx_goods
+        t_early.start_batch = lambda *a, **kw: (
+            events.append(('start_batch',)),
+            setattr(t_early, '_workshop_missing', True),
+            False,
+        )[-1]
+        t_early.ui_goto_main = lambda: None
+        with patch('module.resonance.passenger_state.passenger_state', return_value={}), \
+                patch('module.resonance.caravan.load_trade_state', return_value={}), \
+                patch('module.resonance.smart_state._read_json_dict', return_value={}), \
+                patch('module.resonance.prison.LEVEL.ocr', return_value='27'), \
+                patch('module.resonance.prison.RESIDENTS.ocr', return_value='106/132'):
+            t_early.run()
+        self.assertEqual(
+            events,
+            [('collect', 0, 0), ('open_tx',), ('tx_goods', True, {}), ('collect', 1, 0), ('start_batch',)],
+        )
+
+    def test_raw_craft_complete_popup_and_wait_raw_claim(self):
+        from itertools import count
+        from types import SimpleNamespace
+        from module.resonance import assets
+        from module.resonance.prison import ResonancePrison
+        from module.resonance.resonance_ui import ResonanceUI
+
+        root = Path(__file__).resolve().parents[1]
+        popup_img = load_image(root / 'screenshots' / 'resonance' / 'prison_raw_craft_complete_20261204.png')
+        login_reward_img = load_image(assets.LOGIN_REWARD.file)
+        prison_preview_img = load_image(self.fixtures / 'prison_preview.png')
+
+        # 1) Template matches PRISON_CRAFT_COMPLETE only on its popup, not LOGIN_REWARD or prison dashboard
+        self.assertTrue(assets.PRISON_CRAFT_COMPLETE.match(popup_img, offset=(5, 5)))
+        self.assertFalse(assets.PRISON_CRAFT_COMPLETE.match(login_reward_img, offset=(5, 5)))
+        self.assertFalse(assets.PRISON_CRAFT_COMPLETE.match(prison_preview_img, offset=(5, 5)))
+
+        # Exact popup dismissed by ui_additional -> PRISON_CRAFT_COMPLETE button
+        ui_clicks = []
+        ui = ResonanceUI.__new__(ResonanceUI)
+        ui.interval_timer = {}
+        ui.device = SimpleNamespace(
+            image=popup_img,
+            click=lambda btn: ui_clicks.append(btn.name),
+            stuck_record_add=lambda *_: None,
+        )
+        with patch('module.base.timer.time', side_effect=count(10, 0.5)):
+            self.assertTrue(ui.ui_additional())
+        self.assertEqual(ui_clicks, ['PRISON_CRAFT_COMPLETE'])
+
+        # Vertically shifted (dy=+60) popup dismissed via handle_reward_popup -> _reward_close_btn
+        shifted = prison_preview_img.copy()
+        x1, y1, x2, y2 = assets.PRISON_CRAFT_COMPLETE.area
+        shifted[y1 + 60:y2 + 60, x1:x2] = load_image(assets.PRISON_CRAFT_COMPLETE.file, assets.PRISON_CRAFT_COMPLETE.area)
+        shifted_clicks = []
+        ui_shifted = ResonanceUI.__new__(ResonanceUI)
+        ui_shifted.interval_timer = {}
+        ui_shifted.device = SimpleNamespace(
+            image=shifted,
+            click=lambda btn: shifted_clicks.append(btn.button),
+            stuck_record_add=lambda *_: None,
+        )
+        with patch('module.base.timer.time', side_effect=count(10, 0.5)):
+            self.assertTrue(ui_shifted.handle_reward_popup())
+        self.assertEqual(shifted_clicks, [ResonanceUI._reward_close_btn.button])
+
+        raw_settled = load_image(assets.PRISON_RAW.file)
+        overflow_img = load_image(assets.PRISON_OVERFLOW.file)
+
+        # 2) wait_raw_claim waits across initial 0.5s gap before popup fades in, dismisses popup, returns True
+        claim_clicks = []
+        seq = [raw_settled, raw_settled, raw_settled, popup_img, raw_settled, raw_settled, raw_settled]
+        idx = {'i': 0}
+
+        def fake_screenshot():
+            frame = seq[min(idx['i'], len(seq) - 1)]
+            idx['i'] += 1
+            t_wait.device.image = frame
+
+        t_wait = ResonancePrison.__new__(ResonancePrison)
+        t_wait.interval_timer = {}
+        t_wait.device = SimpleNamespace(
+            image=raw_settled,
+            click=lambda btn: claim_clicks.append(btn.name),
+            screenshot=fake_screenshot,
+            stuck_record_add=lambda *_: None,
+        )
+        with patch('module.base.timer.time', side_effect=count(100, 0.25)):
+            self.assertTrue(t_wait.wait_raw_claim())
+        self.assertEqual(claim_clicks, ['PRISON_CRAFT_COMPLETE'])
+
+        # 3) No popup: exits True after grace window + 4 settled PRISON_RAW frames
+        t_grace = ResonancePrison.__new__(ResonancePrison)
+        t_grace.interval_timer = {}
+        t_grace.device = SimpleNamespace(
+            image=raw_settled,
+            click=lambda btn: None,
+            screenshot=lambda: None,
+            stuck_record_add=lambda *_: None,
+        )
+        with patch('module.base.timer.time', side_effect=count(100, 0.6)):
+            self.assertTrue(t_grace.wait_raw_claim())
+
+        # 4) PRISON_OVERFLOW: dismisses overflow and returns False
+        ov_clicks = []
+        ov_seq = [overflow_img, raw_settled, raw_settled]
+        ov_idx = {'i': 0}
+
+        def fake_ov_screenshot():
+            frame = ov_seq[min(ov_idx['i'], len(ov_seq) - 1)]
+            ov_idx['i'] += 1
+            t_ov.device.image = frame
+
+        t_ov = ResonancePrison.__new__(ResonancePrison)
+        t_ov.interval_timer = {}
+        t_ov.device = SimpleNamespace(
+            image=overflow_img,
+            click=lambda btn: ov_clicks.append(btn.name),
+            screenshot=fake_ov_screenshot,
+            stuck_record_add=lambda *_: None,
+        )
+        with patch('module.base.timer.time', side_effect=count(100, 0.25)):
+            self.assertFalse(t_ov.wait_raw_claim())
+        self.assertEqual(ov_clicks, ['PRISON_OVERFLOW'])
+
+    def test_owned_recipes_order_filter_real_deficits_power_cutoff_and_refresh_delay(self):
+        import numpy as np
+        from itertools import count
+        from module.resonance import assets, prison_state
+        from module.resonance.page import page_resonance_prison_production
+        from module.resonance.prison import ResonancePrison, prison_button
+        from module.resonance.prison_plan import (
+            compute_prison_delay_minutes, match_recipe_label, parse_order_filter, plan_workshop_recipe_order,
+        )
+
+        # 1. owned_recipes persistence, partial-scan guard, parse_order_filter, match_recipe_label & select_recipe
+        st = prison_state.empty_prison_state()
+        self.assertFalse(prison_state.record_owned_recipes(st, ['纯棉布料'], complete=False))
+        self.assertEqual(prison_state.get_owned_recipes(st), set())
+        self.assertTrue(prison_state.record_owned_recipes(st, ['纯棉布料', '牛仔裤'], complete=True))
+        self.assertEqual(prison_state.get_owned_recipes(st), {'纯棉布料', '牛仔裤'})
+        self.assertTrue(prison_state.record_owned_recipes(st, ['法兰绒'], complete=False))
+        self.assertEqual(prison_state.get_owned_recipes(st), {'纯棉布料', '牛仔裤', '法兰绒'})
+
+        self.assertEqual(parse_order_filter('纯棉布料，牛仔裤\n法兰绒, 纯棉布料'), ('纯棉布料', '牛仔裤', '法兰绒'))
+        self.assertEqual(match_recipe_label('龙晴雨伞缝制法'), '尼龙晴雨伞')
+
+        card_img = np.full((720, 1280, 3), 200, dtype=np.uint8)
+        t_sel = ResonancePrison.__new__(ResonancePrison)
+        t_sel.interval_timer = {}
+        t_sel._prison_state = prison_state.empty_prison_state()
+        t_sel._prison_state_dirty = False
+        t_sel.device = SimpleNamespace(image=card_img, click=lambda btn: None, screenshot=lambda: None,
+                                       swipe=lambda *a, **kw: None)
+        t_sel.loop = lambda **kw: [0]
+        t_sel.wait_until_still = lambda *a, **kw: None
+        t_sel.appear = lambda btn, **kw: btn in (assets.PRISON_FOLD, assets.PRISON_EXPAND)
+        t_sel.appear_then_click = lambda btn, **kw: False
+        lock_calls = {'n': 0}
+
+        def fake_lock_match(patch_img):
+            lock_calls['n'] += 1
+            return (0.95, (0, 0)) if lock_calls['n'] >= 3 else (0.1, (0, 0))
+
+        with patch.object(assets.TEMPLATE_PRISON_RECIPE_LOCK, 'match_result', side_effect=fake_lock_match), \
+                patch('module.resonance.prison.RECIPE_LABELS.ocr', side_effect=[['龙晴雨伞缝制%', '牛仔裤缝制法']]):
+            picked = t_sel.select_recipe(('牛仔裤',))
+        self.assertEqual(picked, '牛仔裤')
+        self.assertTrue(t_sel._prison_state_dirty)
+        self.assertEqual(prison_state.get_owned_recipes(t_sel._prison_state), {'尼龙晴雨伞', '牛仔裤'})
+
+        # 2. deliver_daily_orders deletes unowned & non-whitelist orders, never clicks 立即获取新订单 on deleted screenshot
+        t_daily = ResonancePrison.__new__(ResonancePrison)
+        t_daily._prison_state = {'workshops': {}, 'raw_workshops': {}, 'owned_recipes': ['纯棉布料', '牛仔裤']}
+        t_daily.interval_timer = {}
+        t_daily.device = SimpleNamespace(image=np.zeros((720, 1280, 3), dtype=np.uint8), click=lambda btn: None,
+                                         screenshot=lambda: None, stuck_record_add=lambda *_: None)
+        t_daily.ui_ensure = lambda *a, **kw: None
+        t_daily.wait_until_still = lambda *a, **kw: None
+        t_daily.loop = lambda **kw: [0]
+        t_daily.appear = lambda btn, **kw: btn is assets.PRISON_DAILY
+        deleted_items = []
+        t_daily._delete_bad_daily_order = lambda idx, name: (deleted_items.append((idx, name)), True)[1]
+        rows = iter(['灯芯绒休闲裤', '纯棉布料', '棉花枕头', '牛仔裤', '纯棉T恤', '暂无', '暂无', '暂无', '暂无'])
+        names = iter(['灯芯绒休闲裤', '纯棉布料', '棉花枕头', '牛仔裤', '纯棉T恤'])
+        with patch('module.resonance.prison.ORDER_ROW.ocr', side_effect=lambda *a, **kw: [next(rows, '暂无')]), \
+                patch('module.resonance.prison.ORDER_NAMES.ocr', side_effect=lambda *a: next(names)), \
+                patch('module.resonance.prison.ORDER_STOCK.ocr', return_value='0'), \
+                patch('module.resonance.prison.ORDER_AMOUNT.ocr', return_value='60'), \
+                patch('module.resonance.prison.ORDER_ACTION.ocr', return_value='物资不足'), \
+                patch('module.resonance.prison.ORDER_ACTION_DARK.ocr', return_value='物资不足'), \
+                patch('module.resonance.prison.ORDER_ACTION_BRIGHT.ocr', return_value='物资不足'):
+            wanted = t_daily.deliver_daily_orders(delete_bad=True)
+        self.assertEqual(wanted, ['纯棉布料', '牛仔裤'])
+        self.assertEqual([n for _, n in deleted_items], ['灯芯绒休闲裤', '棉花枕头', '纯棉T恤'])
+        self.assertEqual(t_daily._daily_deleted_count, 3)
+
+        # Explicit OrderFilter whitelist keeps only 纯棉布料
+        t_daily2 = ResonancePrison.__new__(ResonancePrison)
+        t_daily2._prison_state = {'workshops': {}, 'raw_workshops': {}, 'owned_recipes': ['纯棉布料', '牛仔裤']}
+        t_daily2.device = t_daily.device
+        t_daily2.ui_ensure = lambda *a, **kw: None
+        t_daily2.wait_until_still = lambda *a, **kw: None
+        t_daily2.loop = lambda **kw: [0]
+        t_daily2.appear = lambda btn, **kw: btn is assets.PRISON_DAILY
+        deleted_wl = []
+        t_daily2._delete_bad_daily_order = lambda idx, name: (deleted_wl.append(name), True)[1]
+        rows2 = iter(['牛仔裤', '纯棉布料', '暂无', '暂无', '暂无', '暂无', '暂无', '暂无', '暂无'])
+        names2 = iter(['牛仔裤', '纯棉布料'])
+        with patch('module.resonance.prison.ORDER_ROW.ocr', side_effect=lambda *a, **kw: [next(rows2, '暂无')]), \
+                patch('module.resonance.prison.ORDER_NAMES.ocr', side_effect=lambda *a: next(names2)), \
+                patch('module.resonance.prison.ORDER_STOCK.ocr', return_value='0'), \
+                patch('module.resonance.prison.ORDER_AMOUNT.ocr', return_value='60'), \
+                patch('module.resonance.prison.ORDER_ACTION.ocr', return_value='物资不足'), \
+                patch('module.resonance.prison.ORDER_ACTION_DARK.ocr', return_value='物资不足'), \
+                patch('module.resonance.prison.ORDER_ACTION_BRIGHT.ocr', return_value='物资不足'):
+            wanted2 = t_daily2.deliver_daily_orders(delete_bad=True, allowed_recipes=('纯棉布料',))
+        self.assertEqual(wanted2, ['纯棉布料'])
+        self.assertEqual(deleted_wl, ['牛仔裤'])
+
+        # Deleted order slot screenshot (gold 立即获取新订单 button) must confirm delete cleanly & never deliver
+        root = Path(__file__).resolve().parents[1]
+        deleted_shot = load_image(root / 'screenshots' / 'resonance' / 'prison_daily_deleted_20261204.jpg')
+        if deleted_shot.shape[:2] != (720, 1280):
+            import cv2 as _cv2
+            deleted_shot = _cv2.resize(deleted_shot, (1280, 720))
+        del_clicks = []
+        t_del = ResonancePrison.__new__(ResonancePrison)
+        t_del.device = SimpleNamespace(image=deleted_shot, click=lambda btn: del_clicks.append(btn.name))
+        t_del.appear = lambda btn, **kw: btn is assets.PRISON_DAILY
+        t_del.loop = lambda **kw: [0]
+        self.assertTrue(t_del._delete_bad_daily_order(4, '灯芯绒休闲裤'))
+        self.assertEqual(del_clicks, ['PRISON_DAILY_DELETE'])
+
+        gold_clicks = []
+        t_gold = ResonancePrison.__new__(ResonancePrison)
+        t_gold.device = SimpleNamespace(image=deleted_shot, click=lambda btn: gold_clicks.append(btn.name),
+                                        screenshot=lambda: None, stuck_record_add=lambda *_: None)
+        t_gold.ui_ensure = lambda *a, **kw: None
+        t_gold.wait_until_still = lambda *a, **kw: None
+        t_gold.loop = lambda **kw: [0]
+        t_gold.appear = lambda btn, **kw: btn is assets.PRISON_DAILY
+        rows_gold = iter(['订单测试', '暂无'])
+        with patch('module.resonance.prison.ORDER_ROW.ocr', side_effect=lambda *a, **kw: [next(rows_gold, '暂无')]), \
+                patch('module.resonance.prison.ORDER_NAMES.ocr', return_value=''):
+            t_gold.deliver_daily_orders(delete_bad=True)
+        self.assertNotIn('PRISON_ORDER_DELIVER', gold_clicks)
+
+        # 3. plan_workshop_recipe_order + start_batch: abundant intermediate is not prioritized; genuine deficit is
+        ranked = plan_workshop_recipe_order(
+            ('牛仔裤', '法兰绒', '牛仔布'),
+            demands={'牛仔裤': 60},
+            in_flight_output={},
+            in_flight_counts={},
+            material_needs={'绣线': 26},
+            abundant_materials={'牛仔布'},
+        )
+        self.assertEqual(ranked, ('牛仔裤', '法兰绒', '牛仔布'))
+        ranked_short_cloth = plan_workshop_recipe_order(
+            ('牛仔裤', '法兰绒', '牛仔布'),
+            demands={'牛仔裤': 60},
+            in_flight_output={},
+            in_flight_counts={},
+            material_needs={'牛仔布': 20},
+            abundant_materials=set(),
+        )
+        self.assertEqual(ranked_short_cloth, ('牛仔裤', '牛仔布', '法兰绒'))
+
+        # OrderOnlyProduction skips idle fallbacks when no order demands remain
+        self.assertEqual(
+            plan_workshop_recipe_order(
+                ('牛仔裤', '法兰绒', '牛仔布'),
+                demands={'牛仔裤': 60},
+                in_flight_output={'牛仔裤': 60},
+                in_flight_counts={'牛仔裤': 1},
+                order_only=True,
+            ),
+            (),
+        )
+
+        # start_batch on 牛仔裤 seeing (820/26 牛仔布, 0/26 绣线): marks 牛仔布 abundant & records 绣线=26, picks 法兰绒
+        t_sb = ResonancePrison.__new__(ResonancePrison)
+        t_sb._material_needs = {}
+        t_sb._abundant_materials = set()
+        t_sb._unbuildable_recipes = set()
+        t_sb._current_remaining_demands = {'牛仔裤': 60}
+        t_sb._power_blocked = False
+        t_sb.device = SimpleNamespace(image=np.zeros((720, 1280, 3), dtype=np.uint8), click=lambda btn: None,
+                                      screenshot=lambda: None, stuck_record_add=lambda *_: None)
+        t_sb.open_first_workshop = lambda index=0: True
+        t_sb.workshop_collection_button = lambda: None
+        t_sb.loop = lambda **kw: [0]
+        t_sb.ui_page_appear = lambda page, **kw: page is page_resonance_prison_production
+        t_sb.appear = lambda btn, **kw: True
+        t_sb.appear_then_click = lambda btn, **kw: True
+        t_sb.wait_until_appear = lambda *a, **kw: True
+        t_sb._select_duration_tier = lambda tier: True
+        t_sb.choose_idle_workers = lambda limit=None: [prison_button(f'W{i}', (1, 1, 2, 2)) for i in range(13)]
+        t_sb._selected_workers = lambda image: (13, 18)
+        seq_sb = []
+        t_sb.select_recipe = lambda pref: (seq_sb.append(pref[0]), pref[0])[1] if pref else None
+        t_sb.verify_batch = lambda: seq_sb[-1] == '法兰绒'
+        t_sb.batch_materials = lambda: [(820, 26), (0, 26)] if seq_sb[-1] == '牛仔裤' else [(50, 26)]
+        t_sb._mark_workshop_started = lambda *a, **kw: None
+        with patch('module.resonance.prison.PRODUCT_WAREHOUSE.ocr', return_value='500/1300'), \
+                patch('module.resonance.prison.OUTPUT.ocr', return_value='50'):
+            self.assertTrue(t_sb.start_batch(('牛仔裤', '牛仔布', '法兰绒'), staff=False))
+        self.assertEqual(seq_sb, ['牛仔裤', '法兰绒'])
+        self.assertEqual(t_sb._material_needs, {'绣线': 26})
+        self.assertIn('牛仔布', t_sb._abundant_materials)
+
+        # 4 & 5. Power exhaustion cutoff (_power_blocked) & Scheme A 6m refresh delay
+        t_pwr = ResonancePrison.__new__(ResonancePrison)
+        t_pwr._material_needs = {}
+        t_pwr._abundant_materials = set()
+        t_pwr._unbuildable_recipes = set()
+        t_pwr._power_blocked = False
+        t_pwr.device = SimpleNamespace(image=np.zeros((720, 1280, 3), dtype=np.uint8), click=lambda btn: None,
+                                       screenshot=lambda: None, stuck_record_add=lambda *_: None)
+        t_pwr.open_first_workshop = lambda index=0: True
+        t_pwr.workshop_collection_button = lambda: None
+        t_pwr.loop = lambda **kw: [0]
+        t_pwr.ui_page_appear = lambda page, **kw: page is page_resonance_prison_production
+        t_pwr.appear = lambda btn, **kw: True
+        t_pwr.appear_then_click = lambda btn, **kw: True
+        t_pwr.wait_until_appear = lambda *a, **kw: True
+        t_pwr._select_duration_tier = lambda tier: True
+        t_pwr.choose_idle_workers = lambda limit=None: [prison_button('W0', (1, 1, 2, 2))]
+        t_pwr._selected_workers = lambda image: (1, 18)
+        t_pwr.select_recipe = lambda pref: pref[0] if pref else None
+        t_pwr.verify_batch = lambda: False
+        t_pwr.batch_materials = lambda: [(50, 10)]
+        with patch('module.resonance.prison.PRODUCT_WAREHOUSE.ocr', return_value='500/1300'), \
+                patch('module.resonance.prison.OUTPUT.ocr', return_value='10'), \
+                patch('module.resonance.prison._read_power', return_value=(27500, 27000)), \
+                patch('module.resonance.prison.BATCH_POWER.ocr', return_value='500'):
+            self.assertFalse(t_pwr.start_batch(('法兰绒',), staff=False))
+        self.assertTrue(t_pwr._power_blocked)
+
+        self.assertEqual(compute_prison_delay_minutes(False, False, [], state=None, deleted_refresh=True), 6)
+        self.assertEqual(compute_prison_delay_minutes(False, False, [], state=None, deleted_refresh=False), None)
+
+        # End-to-end run() checks: OrderOnlyProduction + Scheme A 6m delay, and _power_blocked cutoff
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            state_file = Path(tmp) / 'prison_order_only.json'
+            with patch('module.resonance.prison_state.prison_state_path', return_value=state_file), \
+                    patch('module.resonance.passenger_state.passenger_state', return_value={}), \
+                    patch('module.resonance.caravan.load_trade_state', return_value={}), \
+                    patch('module.resonance.smart_state._read_json_dict', return_value={}), \
+                    patch('module.resonance.prison.LEVEL.ocr', return_value='27'), \
+                    patch('module.resonance.prison.RESIDENTS.ocr', return_value='106/132'):
+                delays_a = []
+                sb_calls_a = []
+                r_only = ResonancePrison.__new__(ResonancePrison)
+                r_only.config = SimpleNamespace(
+                    config_name='ut_only',
+                    ResonancePrison_WeeklyOrder=False, ResonancePrison_DailyOrder=True,
+                    ResonancePrison_DeleteBadDailyOrder=True, ResonancePrison_OrderFilter='纯棉布料',
+                    ResonancePrison_OrderOnlyProduction=True, ResonancePrison_Procure=False,
+                    ResonancePrison_StartRaw=False, ResonancePrison_AutoStaff=False,
+                    ResonancePrison_Admit=False, ResonancePrison_Graduate=False,
+                    ResonancePrison_TransferStorage=False, ResonancePrison_TransportPrisoners=False,
+                    ResonancePrison_TransportSell='none', ResonancePrison_TransportOverflowSell=False,
+                    task_delay=lambda **kw: delays_a.append(kw),
+                )
+                r_only.device = SimpleNamespace(image=np.zeros((720, 1280, 3), dtype=np.uint8),
+                                                screenshot=lambda: None)
+                r_only._clear_prison_overlay = lambda: None
+                r_only.get_current_city = lambda: '修格里城'
+                r_only.goto_prison = lambda: True
+                r_only.collect_ready_raw = lambda: None
+                r_only.procure_materials = lambda *a, **kw: False
+                r_only.collect_workshop_products = lambda idx: idx == 0
+                r_only.open_transfer_center = lambda: False
+
+                def fake_daily_a(*a, **kw):
+                    r_only._daily_deleted_count = 1
+                    return []
+
+                r_only.deliver_daily_orders = fake_daily_a
+                r_only.start_batch = lambda pref, **kw: sb_calls_a.append(pref) or False
+                r_only.ui_goto_main = lambda: None
+                r_only.run()
+                self.assertEqual(sb_calls_a, [])
+                self.assertEqual(delays_a, [{'minute': 6}])
+
+                delays_p = []
+                sb_calls_p = []
+                r_pwr = ResonancePrison.__new__(ResonancePrison)
+                r_pwr.config = SimpleNamespace(
+                    config_name='ut_pwr',
+                    ResonancePrison_WeeklyOrder=False, ResonancePrison_DailyOrder=True,
+                    ResonancePrison_DeleteBadDailyOrder=True, ResonancePrison_OrderFilter='',
+                    ResonancePrison_OrderOnlyProduction=False, ResonancePrison_Procure=False,
+                    ResonancePrison_StartRaw=False, ResonancePrison_AutoStaff=False,
+                    ResonancePrison_Admit=False, ResonancePrison_Graduate=False,
+                    ResonancePrison_TransferStorage=False, ResonancePrison_TransportPrisoners=False,
+                    ResonancePrison_TransportSell='none', ResonancePrison_TransportOverflowSell=False,
+                    task_delay=lambda **kw: delays_p.append(kw),
+                )
+                r_pwr.device = r_only.device
+                r_pwr._clear_prison_overlay = lambda: None
+                r_pwr.get_current_city = lambda: '修格里城'
+                r_pwr.goto_prison = lambda: True
+                r_pwr.collect_ready_raw = lambda: None
+                r_pwr.procure_materials = lambda *a, **kw: False
+                r_pwr.collect_workshop_products = lambda idx: True
+                r_pwr.open_transfer_center = lambda: False
+
+                def fake_daily_p(*a, **kw):
+                    r_pwr._daily_deleted_count = 1
+                    return []
+
+                def fake_sb_p(pref, **kw):
+                    sb_calls_p.append(kw.get('index'))
+                    r_pwr._power_blocked = True
+                    return False
+
+                r_pwr.deliver_daily_orders = fake_daily_p
+                r_pwr.start_batch = fake_sb_p
+                r_pwr.ui_goto_main = lambda: None
+                r_pwr.run()
+                self.assertEqual(sb_calls_p, [0])
+                self.assertEqual(delays_p, [{'server_update': True}])
+
+    def test_transfer_exit_zoom_pan_back_and_amount_ocr_recovery(self):
+        import cv2
+        import numpy as np
+        from module.base.timer import Timer
+        from module.resonance import assets
+        from module.resonance.page import page_resonance_prison, page_resonance_prison_workshop
+        from module.resonance.prison import ResonancePrison, STORE_AMOUNT
+        from module.resonance.resonance_ui import ResonanceUI
+
+        center_img = load_image(str(self.fixtures / 'prison_center.png'))
+
+        # 1. Zoomed-in prison room dismisses blank wall via ui_additional(), without triggering on overview or transfer modal.
+        zoomed_path = Path('screenshots/resonance/prison_transfer_zoomed_20261204.jpg')
+        if zoomed_path.exists():
+            zoomed_img = cv2.cvtColor(cv2.imread(str(zoomed_path)), cv2.COLOR_BGR2RGB)
+            zoomed_img = cv2.resize(zoomed_img, (1280, 720))
+            clicks = []
+            task_ui = ResonancePrison.__new__(ResonancePrison)
+            task_ui.interval_timer = {}
+            task_ui.device = SimpleNamespace(image=center_img, click=lambda btn: clicks.append(btn.name))
+            task_ui.appear = lambda btn, offset=(20, 20), **kw: btn.match(task_ui.device.image, offset=offset)
+            with patch.object(ResonanceUI, 'ui_additional', return_value=False):
+                self.assertFalse(task_ui.ui_additional())
+                self.assertEqual(clicks, [])
+                task_ui.device.image = zoomed_img
+                self.assertTrue(task_ui.ui_additional())
+                self.assertEqual(clicks, ['PRISON_ROOM_DISMISS'])
+                # Interval guard rate-limits immediate repeat taps.
+                self.assertFalse(task_ui.ui_additional())
+
+            tx_path = Path('screenshots/resonance/prison-live/transfer_main_routes.png')
+            tx_img = load_image(str(tx_path)) if tx_path.exists() else center_img
+            task_tx = ResonancePrison.__new__(ResonancePrison)
+            task_tx.interval_timer = {}
+            task_tx.device = SimpleNamespace(image=tx_img, click=lambda btn: clicks.append(btn.name))
+            task_tx.appear = lambda btn, offset=(20, 20), **kw: btn.match(task_tx.device.image, offset=offset)
+            with patch.object(ResonanceUI, 'ui_additional', return_value=False):
+                self.assertFalse(task_tx.ui_additional())
+
+        # 2. open_first_workshop pans back up-left when prison canvas remained panned away from workshops.
+        live_lower = Path('screenshots/resonance/prison-live/center_lower.png')
+        live_center = Path('screenshots/resonance/prison-live/center.png')
+        has_live_pair = live_lower.exists() and live_center.exists()
+        panned_img = load_image(str(live_lower)) if has_live_pair else center_img.copy()
+        target_center = load_image(str(live_center)) if has_live_pair else center_img
+        if not has_live_pair:
+            panned_img[92:, :] = 0
+        swipes = []
+        ws_clicks = []
+        ws_state = {'entered': False}
+
+        task_pan = ResonancePrison.__new__(ResonancePrison)
+        task_pan.ui_ensure = lambda *a, **kw: True
+        task_pan.wait_until_still = lambda *a, **kw: None
+        task_pan.current_workshop_index = lambda: 0
+        task_pan._wait_workshop_actions_ready = lambda timeout=1.5: True
+
+        def fake_ws_swipe(src, dst, duration=0.8, name=''):
+            swipes.append((name, src, dst))
+            task_pan.device.image = target_center
+
+        def fake_ws_click(btn):
+            ws_clicks.append(btn.name)
+            ws_state['entered'] = True
+
+        task_pan.device = SimpleNamespace(image=panned_img, swipe=fake_ws_swipe, click=fake_ws_click)
+        task_pan.appear = lambda btn, offset=(20, 20), **kw: btn.match(task_pan.device.image, offset=offset)
+        task_pan._page_visible = lambda page: ws_state['entered'] if page is page_resonance_prison_workshop else False
+        task_pan.loop = lambda **kw: [0]
+
+        if has_live_pair:
+            self.assertTrue(task_pan.open_first_workshop(0))
+        else:
+            from module.base.button import Button
+            fake_btn = Button(area=(60, 20, 120, 40), color=(), button=(60, 20, 120, 40), name='WS_LABEL')
+            with patch.object(
+                assets.TEMPLATE_PRISON_WORKSHOP_LABEL, 'match_multi',
+                side_effect=lambda *a, **kw: [fake_btn] if swipes else [],
+            ):
+                self.assertTrue(task_pan.open_first_workshop(0))
+        self.assertFalse(task_pan._workshop_missing)
+        self.assertEqual(swipes[0][0], 'PRISON_PAN_WORKSHOP')
+        self.assertTrue(ws_clicks)
+
+        # 3. Transfer amount OCR (802 vs 302 misread) recovers via 2x upscale and respects reserved ceiling.
+        ware_path = Path('screenshots/resonance/prison-live/warehouse_amount.png')
+        if ware_path.exists():
+            self.assertEqual(STORE_AMOUNT.ocr(load_image(str(ware_path))), '1/150')
+
+        task_amt = ResonancePrison.__new__(ResonancePrison)
+        dummy_modal = np.zeros((720, 1280, 3), dtype=np.uint8)
+        with patch('module.resonance.prison.STORE_AMOUNT.ocr', return_value='302/980'), \
+                patch('module.resonance.prison.STORE_AMOUNT_2X.ocr', return_value=['802/980']):
+            self.assertEqual(task_amt._read_fixed_modal_qty(dummy_modal, expected=800), (802, 980))
+            # Keeps non-discrepant reading without unnecessary 2x override.
+            self.assertEqual(task_amt._read_fixed_modal_qty(dummy_modal, expected=303), (302, 980))
+
+        # Slider -> 302(2x->802) -> two '-' steps -> 800/980 -> confirm.
+        seq_1x = iter(['1/980', '302/980', '801/980', '800/980'])
+        amt_clicks = []
+        amt_screen = {'done': False}
+
+        def fake_amt_appear(btn, **kw):
+            if amt_screen['done']:
+                return btn is assets.PRISON_TRANSFER_GOODS_MODAL
+            return btn in (assets.PRISON_STORE_AMOUNT, assets.PRISON_STORE_CONFIRM, assets.PRISON_STORE_CANCEL)
+
+        def fake_amt_click(btn):
+            name = getattr(btn, 'name', str(btn))
+            amt_clicks.append(name)
+            if name == assets.PRISON_STORE_CONFIRM.name:
+                amt_screen['done'] = True
+
+        task_amt.device = SimpleNamespace(image=dummy_modal, click=fake_amt_click, screenshot=lambda: None)
+        task_amt.wait_until_still = lambda *a, **kw: None
+        task_amt.loop = lambda **kw: [0, 1]
+        task_amt.appear = fake_amt_appear
+        task_amt.appear_then_click = lambda btn, **kw: (fake_amt_click(btn) or True) if fake_amt_appear(btn) else False
+        with patch('module.resonance.prison.STORE_NAME.ocr', return_value='牛仔布'), \
+                patch('module.resonance.prison.STORE_AMOUNT.ocr', side_effect=lambda *a: next(seq_1x, '800/980')), \
+                patch('module.resonance.prison.STORE_AMOUNT_2X.ocr', return_value=['802/980']):
+            self.assertTrue(task_amt._pick_transfer_fixed_item({'牛仔布': 180}))
+        self.assertIn('PRISON_STORE_SLIDER', amt_clicks)
+        self.assertIn(assets.PRISON_STORE_CONFIRM.name, amt_clicks)
+        self.assertNotIn(assets.PRISON_STORE_CANCEL.name, amt_clicks)
+
+        # Within 10 below excess confirms safely; exceeding excess (touching reserved) cancels.
+        for final_read, expect_ok in (('796/980', True), ('805/980', False)):
+            sub_clicks = []
+            sub_screen = {'done': False}
+            seq_sub = iter(['1/980'] + [final_read] * 15)
+            task_sub = ResonancePrison.__new__(ResonancePrison)
+            task_sub.wait_until_still = lambda *a, **kw: None
+            task_sub.loop = lambda **kw: [0, 1]
+
+            def sub_appear(btn, **kw):
+                if sub_screen['done']:
+                    return btn is assets.PRISON_TRANSFER_GOODS_MODAL
+                return btn in (assets.PRISON_STORE_AMOUNT, assets.PRISON_STORE_CONFIRM, assets.PRISON_STORE_CANCEL)
+
+            def sub_click(btn):
+                name = getattr(btn, 'name', str(btn))
+                sub_clicks.append(name)
+                if name in (assets.PRISON_STORE_CONFIRM.name, assets.PRISON_STORE_CANCEL.name):
+                    sub_screen['done'] = True
+
+            task_sub.device = SimpleNamespace(image=dummy_modal, click=sub_click, screenshot=lambda: None)
+            task_sub.appear = sub_appear
+            task_sub.appear_then_click = lambda btn, **kw: (sub_click(btn) or True) if sub_appear(btn) else False
+            with patch('module.resonance.prison.STORE_NAME.ocr', return_value='牛仔布'), \
+                    patch('module.resonance.prison.STORE_AMOUNT.ocr', side_effect=lambda *a: next(seq_sub, final_read)):
+                res = task_sub._pick_transfer_fixed_item({'牛仔布': 180})
+            self.assertEqual(res, expect_ok)
+            if expect_ok:
+                self.assertIn(assets.PRISON_STORE_CONFIRM.name, sub_clicks)
+            else:
+                self.assertIn(assets.PRISON_STORE_CANCEL.name, sub_clicks)
+
+    def test_prison_status_formatting_order_persistence_and_batch_crop(self):
+        import tempfile
+        import time
+        from module.resonance import assets
+        from module.resonance.prison import ResonancePrison, WeeklyOrder
+        from module.resonance.prison_state import (
+            empty_prison_state, format_prison_status, load_prison_state, record_daily_orders,
+            record_prison_summary, record_raw_batch, record_weekly_orders, record_workshop_batch,
+            save_prison_state,
+        )
+
+        # 1. State schema preserves empty_prison_state() and formats orders + active/done batches cleanly.
+        self.assertEqual(empty_prison_state(), {'workshops': {}, 'raw_workshops': {}})
+        now = 1796400000.0
+        state = empty_prison_state()
+        record_workshop_batch(state, 0, '牛仔布', 170, 'short', 120, now=now - 600)
+        record_workshop_batch(state, 3, '牛仔布', 70, 'short', 120, now=now - 7500)
+        record_raw_batch(state, 'animal', '羊毛', 463, duration_minutes=60, now=now - 1200)
+        record_weekly_orders(
+            state,
+            [
+                WeeklyOrder('西服面料', 30, 240, 1200, 60, True),
+                WeeklyOrder('天鹅绒椅披', 0, 0, 1200, 60, False),
+            ],
+            delivered={'西服面料': 60},
+            now=now - 60,
+        )
+        record_daily_orders(
+            state,
+            [
+                {'name': '纯棉布料', 'amount': 180, 'stock': 0, 'status': '待生产'},
+                {'name': '牛仔裤', 'amount': 120, 'stock': 120, 'status': '已交付'},
+                {'name': '牛仔裤', 'amount': 60, 'stock': 0, 'status': '待生产'},
+                {'name': '废单', 'amount': 30, 'stock': 0, 'status': '已删除'},
+            ],
+            now=now - 30,
+        )
+        record_prison_summary(
+            state, level=27, residents=(113, 132), product_warehouse=(1027, 1300),
+            raw_warehouse=(580, 1300), now=now,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_file = Path(tmp) / 'prison_status.json'
+            with patch('module.resonance.prison_state.prison_state_path', return_value=state_file):
+                save_prison_state('ut_ui', state)
+                loaded = load_prison_state('ut_ui')
+
+        status = format_prison_status(loaded, now=now)
+        self.assertTrue(status['has_data'])
+        self.assertIn('Lv27', status['meta_line'])
+        self.assertIn('成品仓 1027/1300', status['meta_line'])
+        self.assertIn('原料仓 580/1300', status['meta_line'])
+        self.assertEqual([w['item'] for w in status['active_workshops']], ['牛仔布', '牛仔布'])
+        self.assertEqual([w['output'] for w in status['active_workshops']], [170, 70])
+        self.assertFalse(status['active_workshops'][0]['done'])
+        self.assertTrue(status['active_workshops'][1]['done'])
+        self.assertEqual(status['active_workshops'][1]['eta'], '已完工待领')
+        self.assertEqual(status['active_raw'][0]['item'], '羊毛')
+        self.assertEqual(status['active_raw'][0]['output'], 463)
+        self.assertEqual(status['weekly_orders'][0]['name'], '西服面料')
+        self.assertIn('本轮交付60', status['weekly_orders'][0]['status'])
+        self.assertEqual(len(status['overview_lines']), 2)
+        self.assertIn('1号 牛仔布×170', status['overview_lines'][0])
+        self.assertIn('动物纤维 羊毛×463', status['overview_lines'][0])
+        self.assertIn('周单 西服面料(240/1200)', status['overview_lines'][1])
+        self.assertIn('纯棉布料×180', status['overview_lines'][1])
+        self.assertNotIn('废单', status['overview_lines'][1])
+
+        # 2. handle_weekly_orders & deliver_daily_orders persist scanned orders into _prison_state.
+        task_ord = ResonancePrison.__new__(ResonancePrison)
+        task_ord._state_name = ''
+        task_ord._prison_state = empty_prison_state()
+        task_ord.ui_ensure = lambda *a, **kw: None
+        task_ord.device = SimpleNamespace(image=load_image(str(self.fixtures / 'prison_center.png')),
+                                          click=lambda *a: None)
+        weekly_rows = [WeeklyOrder('西服面料', 30, 240, 1200, 60, True), None, None, None, None]
+        task_ord.weekly_row = lambda idx: weekly_rows[idx]
+        with patch('module.resonance.prison.WEEKLY_SLOTS.ocr', return_value='1/3'):
+            task_ord.handle_weekly_orders(graduate=False, spend=False)
+        self.assertEqual(task_ord._prison_state['orders']['weekly'][0]['name'], '西服面料')
+        self.assertTrue(task_ord._prison_state['orders']['weekly'][0]['accepted'])
+
+        task_daily = ResonancePrison.__new__(ResonancePrison)
+        task_daily._state_name = ''
+        task_daily._prison_state = empty_prison_state()
+        task_daily.ui_ensure = lambda *a, **kw: None
+        task_daily.wait_until_still = lambda *a, **kw: None
+        task_daily.device = SimpleNamespace(image=load_image(str(self.fixtures / 'prison_center.png')),
+                                            click=lambda *a: None)
+        task_daily.appear = lambda btn, **kw: btn is assets.PRISON_DAILY
+        daily_names = iter(['纯棉布料', '牛仔裤'])
+        with patch('module.resonance.prison.ORDER_ROW.ocr', side_effect=[['纯棉布料'], ['牛仔裤'], [''], [''], [''], [''], [''], ['']]), \
+                patch('module.resonance.prison.ORDER_NAMES.ocr', side_effect=lambda *a: next(daily_names)), \
+                patch('module.resonance.prison.ORDER_STOCK.ocr', return_value='0'), \
+                patch('module.resonance.prison.ORDER_AMOUNT.ocr', return_value='180'), \
+                patch('module.resonance.prison.ORDER_ACTION.ocr', return_value='物资不足'):
+            wanted = task_daily.deliver_daily_orders({}, delete_bad=False)
+        self.assertEqual(wanted, ['纯棉布料', '牛仔裤'])
+        self.assertEqual(
+            [(o['name'], o['amount'], o['status']) for o in task_daily._prison_state['orders']['daily']],
+            [('纯棉布料', 180, '待生产'), ('牛仔裤', 180, '待生产')],
+        )
+
+        # 3. Widened batch_materials crop still reads 14/2 and 18/2, 0/2 cleanly on fixtures.
+        task_mat = ResonancePrison.__new__(ResonancePrison)
+        task_mat.device = SimpleNamespace(image=load_image(str(self.fixtures / 'prison_preview.png')))
+        self.assertEqual(task_mat.batch_materials(), [(14, 2)])
+        task_mat.device.image = load_image(str(self.fixtures / 'prison_shortage.png'))
+        self.assertEqual(task_mat.batch_materials(), [(18, 2), (0, 2)])
+
+    def test_numeric_ocr_stock_gold_mask_yield_and_route_icon_strip(self):
+        import numpy as np
+        from PIL import Image, ImageDraw, ImageFont
+        from module.resonance.prison import (
+            ORDER_STOCK, RAW_CYCLE_COST, WEEKLY_STOCK, ResonancePrison, _read_raw_yield,
+        )
+
+        # 1. Widened & preprocessed ORDER_STOCK / WEEKLY_STOCK & gold-masked RAW_CYCLE_COST on live shots
+        daily_path = Path('screenshots/resonance/prison-live/live_daily_deliverable.png')
+        if daily_path.exists():
+            self.assertEqual(ORDER_STOCK.ocr(load_image(str(daily_path))), '80')
+        weekly_path = Path('screenshots/resonance/prison-live/weekly_delivery.png')
+        if weekly_path.exists():
+            self.assertEqual(WEEKLY_STOCK.ocr(load_image(str(weekly_path))), '210')
+        raw_path = Path('screenshots/resonance/prison-live/local_raw.png')
+        if raw_path.exists():
+            self.assertEqual(RAW_CYCLE_COST.ocr(load_image(str(raw_path))), '0')
+
+        # 2. GoldMaskedOcr removes bright yellow coin icon so '9' never turns into '09'
+        coin_canvas = np.full((720, 1280, 3), 30, dtype=np.uint8)
+        pil_crop = Image.fromarray(coin_canvas[536:568, 330:480])
+        draw = ImageDraw.Draw(pil_crop)
+        draw.ellipse([96, 6, 114, 24], fill=(235, 195, 55), outline=(140, 100, 20))
+        font_path = r'C:\Windows\Fonts\MiSans-Regular.otf'
+        font = ImageFont.truetype(font_path, 15) if Path(font_path).exists() else ImageFont.load_default()
+        draw.text((130, 8), '9', font=font, fill=(245, 245, 245))
+        coin_canvas[536:568, 330:480] = np.array(pil_crop)
+        self.assertEqual(RAW_CYCLE_COST.ocr(coin_canvas), '9')
+
+        # 3. _read_raw_yield verifies unusually large >1500 readings with 2x upscale
+        dummy_img = np.zeros((720, 1280, 3), dtype=np.uint8)
+        with patch('module.resonance.prison.RAW_YIELD.ocr', return_value='5500'), \
+                patch('module.resonance.prison.RAW_YIELD_2X.ocr', return_value=['550']):
+            self.assertEqual(_read_raw_yield(dummy_img), 550)
+
+        # 4. _parse_transfer_routes strips cube icon cleanly on transfer_main_routes.png
+        routes_path = Path('screenshots/resonance/prison-live/transfer_main_routes.png')
+        if routes_path.exists():
+            import cv2
+            from module.resonance.prison import TRANSFER_ROUTE_CAP, _strip_route_cap_icon
+
+            rt_img = load_image(str(routes_path))
+            cap_crops = [
+                cv2.resize(_strip_route_cap_icon(rt_img[y:y + 36, 1135:1255]), None, fx=2, fy=2,
+                           interpolation=cv2.INTER_CUBIC)
+                for y in [240 + 40 * i for i in range(6)]
+            ]
+            self.assertEqual(
+                TRANSFER_ROUTE_CAP.ocr(cap_crops, direct_ocr=True),
+                ['475/500', '341/350', '475/475', '64/500', '0/0', '0/350'],
+            )
+            task_rt = ResonancePrison.__new__(ResonancePrison)
+            routes, idle_fleet = task_rt._parse_transfer_routes(rt_img)
+            self.assertTrue(idle_fleet)
+            self.assertEqual(routes.get('修格里城'), (475, 500))
+            self.assertEqual(routes.get('海角城'), (341, 350))
+            self.assertEqual(routes.get('岚心城'), (0, 350))
+            self.assertNotIn('维蒂林场', routes)
+
+    def test_raw_speed_quantity_control_and_stop(self):
+        import cv2
+        import numpy as np
+        from module.resonance import assets
+        from module.resonance.prison import (
+            RAW_CYCLE_COST, RAW_DEPOSIT, RAW_POWER_COST, RAW_WAREHOUSE, RAW_WORKERS, ResonancePrison,
+            _raw_is_running, _read_raw_speed, _read_raw_yield, _read_selected_raw_material,
+        )
+        from module.resonance.prison_plan import (
+            compute_raw_target_quantity, estimate_raw_eta_minutes, parse_raw_speed, raw_hourly_rate,
+            should_stop_raw_workshop,
+        )
+        from module.resonance.prison_state import empty_prison_state, format_prison_status, record_raw_batch
+
+        # 1. Pure speed & target/stop planners
+        self.assertEqual(parse_raw_speed('9/1小时'), (9, 1))
+        self.assertEqual(parse_raw_speed('18 / 2小时'), (18, 2))
+        self.assertIsNone(parse_raw_speed(''))
+        self.assertAlmostEqual(raw_hourly_rate((9, 1)), 9.0)
+        self.assertEqual(raw_hourly_rate(None), 0.0)
+
+        self.assertEqual(
+            compute_raw_target_quantity('棉花', {'棉花': 180}, (580, 1350), hourly_rate=9.0),
+            180,
+        )
+        self.assertEqual(
+            compute_raw_target_quantity('棉花', {'棉花': 5}, (580, 1350), hourly_rate=9.0),
+            24,
+        )
+        self.assertEqual(
+            compute_raw_target_quantity('棉花', {'棉花': 500}, (1200, 1350), hourly_rate=9.0),
+            42,
+        )
+        self.assertEqual(
+            compute_raw_target_quantity('棉花', {'棉花': 100}, (1260, 1350), hourly_rate=9.0),
+            0,
+        )
+        self.assertEqual(
+            estimate_raw_eta_minutes(180, 19, 9.0, storage=(580, 1350)),
+            1074,
+        )
+        self.assertEqual(
+            estimate_raw_eta_minutes(45, 0, 9.0, storage=(580, 1350)),
+            300,
+        )
+        self.assertTrue(
+            should_stop_raw_workshop('棉花', 19, 180, storage=(1235, 1350), hourly_rate=9.0)[0]
+        )
+        self.assertTrue(
+            should_stop_raw_workshop('棉花', 180, 180, storage=(580, 1350), hourly_rate=9.0)[0]
+        )
+        self.assertTrue(
+            should_stop_raw_workshop('棉花', 19, 0, storage=(580, 1350), hourly_rate=9.0)[0]
+        )
+        self.assertFalse(
+            should_stop_raw_workshop('棉花', 19, 180, storage=(580, 1350), hourly_rate=9.0)[0]
+        )
+
+        # 2. Running raw workshop screenshot verification (prison_raw_running_20261205.jpg)
+        run_path = Path('screenshots/resonance/prison_raw_running_20261205.jpg')
+        self.assertTrue(run_path.exists())
+        run_img = cv2.resize(load_image(str(run_path)), (1280, 720))
+        self.assertTrue(_raw_is_running(run_img))
+        self.assertEqual(_read_raw_speed(run_img), (9, 1))
+        self.assertEqual(_read_raw_yield(run_img), 19)
+        self.assertEqual(_read_selected_raw_material(run_img, ('棉花', '亚麻')), '棉花')
+        self.assertEqual(RAW_WORKERS.ocr(run_img), '9/9')
+        self.assertEqual(RAW_WAREHOUSE.ocr(run_img), '580/1350')
+        self.assertEqual(RAW_POWER_COST.ocr(run_img), '900')
+        self.assertEqual(RAW_CYCLE_COST.ocr(run_img), '3375')
+        self.assertEqual(RAW_DEPOSIT.ocr(run_img), '1543700')
+
+        # Idle fixtures must never trigger _raw_is_running
+        for idle_rel in (
+            'screenshots/resonance/prison-live/local_raw.png',
+            'screenshots/resonance/prison-live/raw_tools.png',
+            'screenshots/resonance/prison-live/raw_assign.png',
+        ):
+            p = Path(idle_rel)
+            if p.exists():
+                self.assertFalse(_raw_is_running(load_image(str(p))), msg=idle_rel)
+
+        # 3. stop_raw_workshop() handles confirm dialog -> returns to PRISON_RAW idle & clears ledger
+        idle_img = np.zeros((720, 1280, 3), dtype=np.uint8)
+        stop_state = {'step': 0}
+        stop_clicks = []
+
+        def stop_click(btn):
+            stop_clicks.append(btn.name)
+            if btn.name == 'PRISON_RAW_STOP':
+                stop_state['step'] = 1
+            elif btn is assets.PRISON_WEEKLY_ACCEPT_CONFIRM:
+                stop_state['step'] = 2
+
+        t_stop = ResonancePrison.__new__(ResonancePrison)
+        t_stop._state_name = ''
+        t_stop._prison_state = empty_prison_state()
+        record_raw_batch(t_stop._prison_state, 'plant', '棉花', 180, speed=(9, 1), target=180, produced=19)
+        t_stop.device = SimpleNamespace(click=stop_click, image=run_img)
+
+        def fake_stop_loop(**kw):
+            for i in range(4):
+                t_stop.device.image = idle_img if stop_state['step'] >= 2 else run_img
+                yield i
+
+        t_stop.loop = fake_stop_loop
+        t_stop.appear = lambda btn, **kw: (
+            (btn is assets.PRISON_WEEKLY_ACCEPT_CONFIRM) if stop_state['step'] == 1 else (btn is assets.PRISON_RAW)
+        )
+        t_stop.appear_then_click = lambda btn, **kw: (
+            (stop_click(btn), True)[1]
+            if (btn is assets.PRISON_WEEKLY_ACCEPT_CONFIRM and stop_state['step'] == 1)
+            else False
+        )
+        t_stop.handle_reward_popup = lambda: False
+        with patch('module.resonance.prison.RAW_START.ocr', return_value='开始生产'):
+            self.assertTrue(t_stop.stop_raw_workshop('plant', '棉花', reason='已达目标产量'))
+        self.assertIn('PRISON_RAW_STOP', stop_clicks)
+        self.assertNotIn('plant', t_stop._prison_state['raw_workshops'])
+
+        # 4. maintain_raw_workshops keeps needed under-target running workshop & updates progress/speed,
+        # and stops running workshop once no longer needed.
+        t_keep = ResonancePrison.__new__(ResonancePrison)
+        t_keep._state_name = ''
+        t_keep._prison_state = empty_prison_state()
+        t_keep._material_needs = {'棉花': 180}
+        t_keep._planned_raw = 0
+        t_keep._power_blocked = False
+        t_keep.config = SimpleNamespace(ResonancePrison_RawBackupStaff=False)
+        t_keep.device = SimpleNamespace(image=run_img, click=lambda *a: None)
+        t_keep.appear = lambda btn, **kw: btn is assets.PRISON_RAW
+        t_keep.appear_then_click = lambda *a, **kw: False
+        t_keep.raw_room = lambda cat: cat == 'plant'
+        self.assertFalse(t_keep.maintain_raw_workshops())
+        plant_entry = t_keep._prison_state['raw_workshops']['plant']
+        self.assertEqual(plant_entry['material'], '棉花')
+        self.assertEqual(plant_entry['speed'], [9, 1])
+        self.assertEqual(plant_entry['produced'], 19)
+        self.assertEqual(plant_entry['target'], 180)
+
+        t_halt = ResonancePrison.__new__(ResonancePrison)
+        t_halt._state_name = ''
+        t_halt._prison_state = empty_prison_state()
+        record_raw_batch(t_halt._prison_state, 'plant', '棉花', 180, speed=(9, 1), target=180, produced=19)
+        t_halt._material_needs = {}
+        t_halt._planned_raw = 0
+        t_halt._power_blocked = False
+        t_halt.config = SimpleNamespace(ResonancePrison_RawBackupStaff=False)
+        t_halt.device = SimpleNamespace(image=run_img, click=lambda *a: None)
+        t_halt.appear = lambda btn, **kw: btn is assets.PRISON_RAW
+        t_halt.appear_then_click = lambda *a, **kw: False
+        t_halt.raw_room = lambda cat: cat == 'plant'
+        stopped_calls = []
+        t_halt.stop_raw_workshop = lambda cat, mat, reason='': (stopped_calls.append((cat, mat, reason)), True)[1]
+        self.assertFalse(t_halt.maintain_raw_workshops())
+        self.assertEqual(len(stopped_calls), 1)
+        self.assertEqual(stopped_calls[0][:2], ('plant', '棉花'))
+
+        # 5. format_prison_status displays speed and target progress
+        st_fmt = empty_prison_state()
+        record_raw_batch(st_fmt, 'plant', '棉花', 180, duration_minutes=300, now=1000,
+                         speed=(9, 1), target=180, produced=19)
+        fmt = format_prison_status(st_fmt, now=1000)
+        self.assertEqual(fmt['active_raw'][0]['speed_label'], '原料 · 9/1小时')
+        self.assertEqual(fmt['active_raw'][0]['qty_text'], '19 / 180')
+        self.assertIn('植物纤维 棉花 19/180(9/1h)', fmt['overview_lines'][0])
+
+    def test_recipe_io_ratios_stock_deduction_worker_trim_and_warehouse_equilibrium(self):
+        import cv2
+        import numpy as np
+        from module.resonance.page import page_resonance_prison_production
+        from module.resonance.prison import OUTPUT, PRODUCT_WAREHOUSE, ResonancePrison, prison_button
+        from module.resonance.prison_plan import (
+            compute_intermediate_deficits, plan_workshop_recipe_order, product_warehouse_crowded,
+            recipe_ingredient_need, resolve_raw_needs, workers_for_target_output,
+        )
+
+        # 1. Exact recipe IO math: 120 牛仔裤 -> 40 牛仔布 + 40 绣线 -> 8 亚麻
+        self.assertEqual(recipe_ingredient_need('牛仔裤', 120), {'牛仔布': 40, '绣线': 40})
+        self.assertEqual(recipe_ingredient_need('牛仔布', 40), {'亚麻': 8})
+        self.assertEqual(resolve_raw_needs({'牛仔裤': 120}), {'亚麻': 8, '绣线': 40})
+        self.assertEqual(
+            resolve_raw_needs({'牛仔裤': 120}, known_stock={'牛仔布': 1027}),
+            {'绣线': 40},
+        )
+        self.assertEqual(recipe_ingredient_need('灯芯绒休闲裤', 120), {'灯芯绒': 54, '缝纫工具包': 54})
+        self.assertEqual(recipe_ingredient_need('灯芯绒', 54), {'棉花': 36})
+        self.assertEqual(recipe_ingredient_need('纯棉布料', 180), {'棉花': 90})
+
+        # Intermediate deficits subtract known_stock and spare in_flight_output
+        self.assertEqual(
+            compute_intermediate_deficits({'牛仔裤': 120}, known_stock={'牛仔布': 1027}),
+            {},
+        )
+        self.assertEqual(
+            compute_intermediate_deficits({'牛仔裤': 120}, known_stock={}),
+            {'牛仔布': 40},
+        )
+        self.assertEqual(
+            compute_intermediate_deficits({'牛仔裤': 120}, in_flight_output={'牛仔布': 40}),
+            {},
+        )
+
+        # 2. workers_for_target_output scales down workers cleanly
+        self.assertEqual(workers_for_target_output(17, 170, 40), 4)
+        self.assertEqual(workers_for_target_output(11, 66, 60), 10)
+        self.assertEqual(workers_for_target_output(11, 132, 120), 10)
+        self.assertEqual(workers_for_target_output(15, 90, 54), 9)
+        self.assertEqual(workers_for_target_output(10, 60, 120), 10)
+
+        # 3. Crowded warehouse equilibrium blocks fallback & high-stock items
+        self.assertTrue(product_warehouse_crowded((1027, 1350), planned_product=0))
+        self.assertFalse(product_warehouse_crowded((500, 1350), planned_product=0))
+        self.assertEqual(
+            plan_workshop_recipe_order(
+                ('牛仔裤', '牛仔布', '法兰绒'),
+                demands={'牛仔裤': 60},
+                in_flight_output={'牛仔裤': 60},
+                in_flight_counts={'牛仔裤': 1},
+                allow_fallback=False,
+            ),
+            (),
+        )
+        self.assertEqual(
+            plan_workshop_recipe_order(
+                ('牛仔裤', '牛仔布', '法兰绒'),
+                demands={'牛仔裤': 60},
+                in_flight_output={'牛仔裤': 60},
+                in_flight_counts={'牛仔裤': 1},
+                known_stock={'牛仔布': 1027},
+                allow_fallback=True,
+            ),
+            ('法兰绒',),
+        )
+
+        # 4. start_batch trims 17w -> 4w for 牛仔布 (target=40) and 11w -> 10w for 牛仔裤 (target=60)
+        for recipe_name, initial_w, out_per_w, target_need, expected_w in (
+            ('牛仔布', 17, 10, 40, 4),
+            ('牛仔裤', 11, 6, 60, 10),
+        ):
+            t_trim = ResonancePrison.__new__(ResonancePrison)
+            t_trim._material_needs = {}
+            t_trim._abundant_materials = set()
+            t_trim._unbuildable_recipes = set()
+            t_trim._known_stock = {}
+            t_trim._recipe_ratios = {}
+            t_trim._recipe_targets = {recipe_name: target_need}
+            t_trim._current_remaining_demands = {recipe_name: target_need}
+            t_trim._power_blocked = False
+            t_trim._graduate_mode = False
+            t_trim.config = SimpleNamespace(ResonancePrison_BatchDuration='short')
+            t_trim.device = SimpleNamespace(
+                image=np.zeros((720, 1280, 3), dtype=np.uint8),
+                click=lambda btn: None, screenshot=lambda: None, stuck_record_add=lambda *_: None,
+            )
+            t_trim.open_first_workshop = lambda index=0: True
+            t_trim.workshop_collection_button = lambda: None
+            t_trim.loop = lambda **kw: [0]
+            t_trim.ui_page_appear = lambda page, **kw: page is page_resonance_prison_production
+            t_trim.appear = lambda btn, **kw: True
+            t_trim.appear_then_click = lambda btn, **kw: True
+            t_trim.wait_until_appear = lambda *a, **kw: True
+            t_trim._select_duration_tier = lambda tier: True
+            workers = [prison_button(f'W{i}', (1, 1, 2, 2)) for i in range(initial_w)]
+            sel_cnt = [initial_w]
+            t_trim.choose_idle_workers = lambda limit=None: list(workers)
+            t_trim._selected_workers = lambda image: (sel_cnt[0], 18)
+
+            def make_trim(cnt_ref):
+                def _trim(sel, target):
+                    del sel[target:]
+                    cnt_ref[0] = target
+                    return True
+                return _trim
+
+            t_trim._trim_selected_workers = make_trim(sel_cnt)
+            t_trim.select_recipe = lambda pref, rec=recipe_name: rec
+            t_trim.verify_batch = lambda: True
+            t_trim.batch_materials = lambda: [(1000, sel_cnt[0] * 2)]
+            t_trim._mark_workshop_started = lambda *a, **kw: None
+            with patch('module.resonance.prison.PRODUCT_WAREHOUSE.ocr', return_value='1027/1350'), \
+                    patch('module.resonance.prison.OUTPUT.ocr', side_effect=lambda *a, ref=sel_cnt, opw=out_per_w: str(ref[0] * opw)):
+                self.assertTrue(t_trim.start_batch((recipe_name,), staff=False))
+            self.assertEqual(sel_cnt[0], expected_w)
+            self.assertEqual(t_trim._last_started_output, expected_w * out_per_w)
+
+        # 5. OCR verification on uploaded jeans screenshots
+        s11 = Path('screenshots/resonance/prison_jeans_11w_2h_20261205.jpg')
+        if s11.exists():
+            im11 = cv2.resize(load_image(str(s11)), (1280, 720))
+            t_o11 = ResonancePrison.__new__(ResonancePrison)
+            t_o11.device = SimpleNamespace(image=im11)
+            self.assertEqual(PRODUCT_WAREHOUSE.ocr(im11), '1027/1350')
+            self.assertEqual(OUTPUT.ocr(im11), '66')
+            self.assertEqual(t_o11.batch_materials()[0], (1027, 22))
+        s4h = Path('screenshots/resonance/prison_jeans_10w_4h_20261205.jpg')
+        if s4h.exists():
+            im4h = cv2.resize(load_image(str(s4h)), (1280, 720))
+            t_o4h = ResonancePrison.__new__(ResonancePrison)
+            t_o4h.device = SimpleNamespace(image=im4h)
+            self.assertEqual(PRODUCT_WAREHOUSE.ocr(im4h), '1107/1350')
+            self.assertEqual(OUTPUT.ocr(im4h), '120')
+            self.assertEqual(t_o4h.batch_materials()[0], (1107, 40))
+
+    def test_sewing_raw_claim_switch_and_multi_batch_same_workshop(self):
+        import time
+        import cv2
+        import numpy as np
+        from module.resonance import assets
+        from module.resonance.prison import (
+            RAW_WAREHOUSE, ResonancePrison, _raw_is_running, _read_raw_speed,
+            _read_selected_raw_material, read_raw_amount,
+        )
+        from module.resonance.prison_plan import RECIPE_INPUTS
+        from module.resonance.prison_state import (
+            clear_workshop_batch, empty_prison_state, format_prison_status,
+            in_flight_recipe_output, record_workshop_batch,
+        )
+
+        # 1. Recipe inputs: 灯芯绒休闲裤 needs 缝纫工具包 (not 绣线)
+        self.assertEqual(RECIPE_INPUTS['灯芯绒休闲裤'], ('灯芯绒', '缝纫工具包'))
+
+        # 2. OCR & detection on saved sewing raw workshop screenshot (可领取 81+6, 开始生产)
+        sew_path = Path('screenshots/resonance/prison_raw_sewing_ready_20261205.jpg')
+        self.assertTrue(sew_path.exists())
+        sew_img = cv2.resize(load_image(str(sew_path)), (1280, 720))
+        self.assertTrue(assets.PRISON_RAW.match(sew_img, offset=(5, 5)))
+        self.assertTrue(assets.PRISON_RAW_CLAIM.match(sew_img, offset=(5, 5)))
+        self.assertFalse(_raw_is_running(sew_img))
+        self.assertEqual(_read_raw_speed(sew_img), (27, 2))
+        self.assertEqual(RAW_WAREHOUSE.ocr(sew_img), '640/1350')
+        self.assertEqual(_read_selected_raw_material(sew_img, ('缝纫工具包', '绣线')), '绣线')
+        self.assertTrue(read_raw_amount(sew_img).startswith('81'))
+
+        # 3. maintain_raw_workshops claims idle 绣线 (81+6=87), deducts 绣线 deficit, and switches to 缝纫工具包
+        idle_sew_img = np.zeros((720, 1280, 3), dtype=np.uint8)
+        t_sew = ResonancePrison.__new__(ResonancePrison)
+        t_sew._state_name = ''
+        t_sew._prison_state = empty_prison_state()
+        t_sew._material_needs = {'绣线': 40, '缝纫工具包': 30}
+        t_sew._known_stock = {}
+        t_sew._recipe_ratios = {}
+        t_sew._planned_raw = 0
+        t_sew._power_blocked = False
+        t_sew._claimed_raw_during_maintain = False
+        t_sew.config = SimpleNamespace(ResonancePrison_RawBackupStaff=False)
+        t_sew.device = SimpleNamespace(image=sew_img, click=lambda *a: None)
+        t_sew.raw_room = lambda cat: cat == 'sewing'
+        t_sew.appear = lambda btn, **kw: (
+            (btn is assets.PRISON_RAW_CLAIM) if t_sew.device.image is sew_img else False
+        ) or (btn is assets.PRISON_RAW)
+        claimed_calls = []
+
+        def fake_claim(cat=None, storage=None):
+            claimed_calls.append(cat)
+            t_sew.device.image = idle_sew_img
+            return True
+
+        t_sew._claim_current_raw_room = fake_claim
+        selected_mats = []
+        started_mats = []
+        t_sew.select_raw_recipe = lambda mat: (selected_mats.append(mat), True)[1]
+        t_sew.start_raw_batch = lambda mat: (
+            started_mats.append(mat),
+            setattr(t_sew, '_last_raw_speed', (18, 2)),
+            setattr(t_sew, '_last_raw_amount', 100),
+            True,
+        )[-1]
+        with patch('module.resonance.prison.RAW_WORKERS.ocr', return_value='9/9'), \
+                patch('module.resonance.prison.RAW_WAREHOUSE.ocr', return_value='727/1350'), \
+                patch('module.resonance.prison.RAW_START.ocr', return_value='开始生产'):
+            self.assertTrue(t_sew.maintain_raw_workshops(staff=False))
+        self.assertEqual(claimed_calls, ['sewing'])
+        self.assertTrue(t_sew._claimed_raw_during_maintain)
+        self.assertEqual(selected_mats, ['缝纫工具包'])
+        self.assertEqual(started_mats, ['缝纫工具包'])
+
+        # 4. Concurrent multi-batch state tracking & clearing in same workshop
+        now = time.time()
+        st = empty_prison_state()
+        k1 = record_workshop_batch(st, 0, '牛仔裤', 60, 'short', 120, now=now)
+        k2 = record_workshop_batch(st, 0, '纯棉布料', 32, 'short', 120, now=now)
+        self.assertEqual((k1, k2), ('0', '0:1'))
+        self.assertEqual(in_flight_recipe_output(st, now=now), {'牛仔裤': 60, '纯棉布料': 32})
+        fmt = format_prison_status(st, now=now)
+        self.assertEqual([w['room'] for w in fmt['active_workshops']], ['1号生产车间', '1号生产车间'])
+        self.assertEqual([w['item'] for w in fmt['active_workshops']], ['牛仔裤', '纯棉布料'])
+        st['workshops'][k1]['finish_at'] = now - 600
+        self.assertTrue(clear_workshop_batch(st, 0, only_expired=True, now=now))
+        self.assertNotIn('0', st['workshops'])
+        self.assertIn('0:1', st['workshops'])
+        self.assertTrue(clear_workshop_batch(st, 0))
+        self.assertEqual(st['workshops'], {})
+
+        # 5. _schedule_workshops starts a 2nd batch in the SAME workshop when idle prisoners remain
+        t_multi = ResonancePrison.__new__(ResonancePrison)
+        t_multi._state_name = ''
+        t_multi._prison_state = empty_prison_state()
+        t_multi._material_needs = {}
+        t_multi._abundant_materials = set()
+        t_multi._known_stock = {'牛仔布': 1027}
+        t_multi._recipe_ratios = {}
+        t_multi._idle_workshops = set()
+        t_multi._has_idle_workshop = False
+        t_multi._planned_product = 0
+        t_multi._power_blocked = False
+        t_multi._workshop_missing = False
+        t_multi._product_warehouse = (1027, 1350)
+        sb_runs = []
+
+        def fake_multi_start(pref, staff=False, index=0):
+            sb_runs.append((index, pref, staff))
+            if index == 0 and len(sb_runs) == 1:
+                t_multi._last_started_recipe = '牛仔裤'
+                t_multi._last_started_tier = 'short'
+                t_multi._last_remaining_idle = 8
+                record_workshop_batch(t_multi._prison_state, index, '牛仔裤', 60, 'short', 120, now=now)
+                return True
+            if index == 0 and len(sb_runs) == 2:
+                t_multi._last_started_recipe = '纯棉布料'
+                t_multi._last_started_tier = 'short'
+                t_multi._last_remaining_idle = 0
+                record_workshop_batch(t_multi._prison_state, index, '纯棉布料', 32, 'short', 120, now=now)
+                return True
+            return False
+
+        t_multi.start_batch = fake_multi_start
+        started, tiers = t_multi._schedule_workshops(
+            [0], ('牛仔裤', '纯棉布料'), {'牛仔裤': 60, '纯棉布料': 32},
+            True, True, False, False, [],
+        )
+        self.assertTrue(started)
+        self.assertEqual(len(tiers), 2)
+        self.assertEqual(len(sb_runs), 2)
+        self.assertTrue(sb_runs[0][2])
+        self.assertFalse(sb_runs[1][2])
+        self.assertEqual(in_flight_recipe_output(t_multi._prison_state, now=now), {'牛仔裤': 60, '纯棉布料': 32})
+
+    def test_select_recipe_scrolls_up_from_locked_bottom_and_matches_marquee_labels(self):
+        import cv2
+        from module.resonance import assets
+        from module.resonance.prison import ResonancePrison
+        from module.resonance.prison_plan import match_recipe_label
+        from module.resonance.prison_state import empty_prison_state, get_owned_recipes
+
+        # 1. Marquee-scrolled recipe labels still match uniquely without false positives
+        self.assertEqual(match_recipe_label('雨伞缝制法'), '尼龙晴雨伞')
+        self.assertEqual(match_recipe_label('林闲裤剪裁法'), '灯芯绒休闲裤')
+        self.assertEqual(match_recipe_label('靠垫缝制法法'), '法兰绒靠垫')
+        self.assertIsNone(match_recipe_label('高级女装剪裁法'))
+
+        bot_path = Path('screenshots/resonance/prison_recipe_bottom_locked_20261205.jpg')
+        top_path = Path('screenshots/resonance/prison_recipe_top_unlocked_20261205.jpg')
+        self.assertTrue(bot_path.exists())
+        self.assertTrue(top_path.exists())
+        bot_img = cv2.resize(load_image(str(bot_path)), (1280, 720))
+        top_img = cv2.resize(load_image(str(top_path)), (1280, 720))
+
+        # 2. Opening scrolled down onto locked cards swipes UP to top_unlocked and matches marquee label
+        swipes = []
+        clicks = []
+        state_rec = {'folded': True}
+
+        def fake_swipe(src, dst, duration=0.45, name=''):
+            swipes.append(name)
+            if name == 'PRISON_RECIPE_SCROLL_TOP':
+                t_rec.device.image = top_img
+
+        def fake_click(btn):
+            clicks.append(btn.name)
+            if btn.name == 'PRISON_RECIPE':
+                state_rec['folded'] = False
+
+        t_rec = ResonancePrison.__new__(ResonancePrison)
+        t_rec.interval_timer = {}
+        t_rec._prison_state = empty_prison_state()
+        t_rec._prison_state_dirty = False
+        t_rec.device = SimpleNamespace(
+            image=bot_img, click=fake_click, screenshot=lambda: None, swipe=fake_swipe,
+        )
+        t_rec.loop = lambda **kw: [0]
+        t_rec.wait_until_still = lambda *a, **kw: None
+        t_rec.appear = lambda btn, **kw: (
+            state_rec['folded'] if btn is assets.PRISON_FOLD else (not state_rec['folded'])
+        )
+        t_rec.appear_then_click = lambda btn, **kw: False
+        picked = t_rec.select_recipe(('灯芯绒休闲裤', '牛仔裤'))
+        self.assertEqual(picked, '灯芯绒休闲裤')
+        self.assertIn('PRISON_RECIPE_SCROLL_TOP', swipes)
+        self.assertNotIn('PRISON_RECIPE_SCROLL', swipes)
+        owned = get_owned_recipes(t_rec._prison_state)
+        self.assertIn('灯芯绒休闲裤', owned)
+        self.assertIn('尼龙晴雨伞', owned)
+        self.assertIn('法兰绒靠垫', owned)
+        self.assertIn('牛仔裤', owned)
+
+        # 3. Unowned search on top_unlocked stops on saw_locked without scrolling down into locked cards
+        swipes_unowned = []
+        state_un = {'folded': True}
+        t_un = ResonancePrison.__new__(ResonancePrison)
+        t_un.interval_timer = {}
+        t_un._prison_state = empty_prison_state()
+        t_un._prison_state_dirty = False
+        t_un.device = SimpleNamespace(
+            image=top_img, click=lambda *a: None, screenshot=lambda: None,
+            swipe=lambda src, dst, duration=0.45, name='': swipes_unowned.append(name),
+        )
+        t_un.loop = lambda **kw: [0]
+        t_un.wait_until_still = lambda *a, **kw: None
+        t_un.appear = lambda btn, **kw: state_un['folded'] if btn is assets.PRISON_FOLD else True
+        t_un.appear_then_click = lambda btn, **kw: (
+            state_un.__setitem__('folded', False) or True
+        ) if btn is assets.PRISON_FOLD else False
+        self.assertIsNone(t_un.select_recipe(('西服面料',)))
+        self.assertNotIn('PRISON_RECIPE_SCROLL', swipes_unowned)
+
+    def test_four_digit_transfer_net_warehouse_delta_marquee_and_nav(self):
+        import numpy as np
+        from module.resonance import assets
+        from module.resonance.page import page_resonance_prison_production, page_resonance_prison_workshop
+        from module.resonance.prison import ResonancePrison, STORE_AMOUNT
+        from module.resonance.prison_plan import (
+            batch_net_warehouse_delta, match_recipe_label, plan_workshop_recipe_order,
+        )
+        from module.resonance.prison_state import empty_prison_state
+
+        # 1. STORE_AMOUNT wide ROI + 4-digit _pick_transfer_fixed_item + destination route cap budget
+        self.assertEqual(STORE_AMOUNT.buttons, [(550, 371, 730, 401)])
+        blank = np.zeros((720, 1280, 3), dtype=np.uint8)
+        pick_clicks = []
+        pick_state = {'done': False}
+        t_pick = ResonancePrison.__new__(ResonancePrison)
+        t_pick.device = SimpleNamespace(image=blank, click=lambda btn: (
+            pick_clicks.append(btn.name),
+            pick_state.__setitem__('done', True) if btn.name == assets.PRISON_STORE_CONFIRM.name else None,
+        ), screenshot=lambda: None)
+        t_pick.wait_until_still = lambda *a, **kw: None
+        t_pick.loop = lambda **kw: [0, 1]
+        t_pick.appear = lambda btn, **kw: (
+            btn is assets.PRISON_TRANSFER_GOODS_MODAL if pick_state['done']
+            else btn in (assets.PRISON_STORE_AMOUNT, assets.PRISON_STORE_CONFIRM, assets.PRISON_STORE_CANCEL)
+        )
+        t_pick.appear_then_click = lambda btn, **kw: (
+            t_pick.device.click(btn) or True
+        ) if t_pick.appear(btn) else False
+        seq_4d = iter(['1/1310', '1253/1310', '1250/1310'])
+        with patch('module.resonance.prison.STORE_NAME.ocr', return_value='牛仔布'), \
+                patch('module.resonance.prison.STORE_AMOUNT.ocr', side_effect=lambda *a: next(seq_4d, '1250/1310')):
+            self.assertTrue(t_pick._pick_transfer_fixed_item({'牛仔布': 60}))
+        self.assertEqual(t_pick._last_transfer_picked, 1250)
+        self.assertIn(assets.PRISON_STORE_CONFIRM.name, pick_clicks)
+
+        # Capped by max_qty=159 (海角城 remaining cap) and transport_graduate_goods stops once budget reaches 0
+        routes_img = blank.copy()
+        modal_img = blank.copy()
+        for col in range(2):
+            x = 562 + 91 * col
+            modal_img[216:302, x:x + 86] = np.arange(86, dtype=np.uint8)[None, :, None]
+        tx_picks = []
+        tx_state = {'screen': 'routes'}
+
+        def fake_tx_click(btn):
+            if btn.name == 'PRISON_TRANSFER_GOODS':
+                tx_state['screen'] = 'modal'
+                t_tx.device.image = modal_img
+            elif btn is assets.PRISON_TRANSFER_CONFIRM:
+                tx_state['screen'] = 'routes'
+                t_tx.device.image = routes_img
+
+        t_tx = ResonancePrison.__new__(ResonancePrison)
+        t_tx.interval_timer = {}
+        t_tx.device = SimpleNamespace(image=routes_img, click=fake_tx_click, screenshot=lambda: None)
+        t_tx.wait_until_still = lambda *a, **kw: None
+        t_tx.loop = lambda **kw: [0, 1]
+        t_tx._clear_prison_overlay = lambda: None
+
+        def fake_tx_appear(btn, **kw):
+            if tx_state['screen'] == 'routes':
+                return btn is assets.PRISON_TRANSFER
+            return btn in (assets.PRISON_TRANSFER_GOODS_MODAL, assets.PRISON_TRANSFER_CONFIRM)
+
+        t_tx.appear = fake_tx_appear
+        t_tx.appear_then_click = lambda btn, **kw: (fake_tx_click(btn) or True) if fake_tx_appear(btn) else False
+
+        def fake_fixed_pick(reserved, max_qty=None):
+            tx_picks.append(max_qty)
+            t_tx._last_transfer_picked = int(max_qty or 0)
+            return True
+
+        t_tx._pick_transfer_fixed_item = fake_fixed_pick
+        with patch('module.resonance.prison._find_transfer_modal_city_bands', return_value=[(240, 290, True)]), \
+                patch('module.resonance.prison.TRANSFER_FIELD.ocr', return_value=['海角城']):
+            ok_tx = t_tx.transport_graduate_goods(
+                'cape', {'海角城': (341, 500)}, True, overflow_mode=True, reserved={'牛仔布': 60},
+            )
+        self.assertTrue(ok_tx)
+        self.assertEqual(tx_picks, [159])
+
+        # 2. batch_net_warehouse_delta + verify_batch + run() post-transfer follow-up scheduling
+        self.assertEqual(batch_net_warehouse_delta('牛仔裤', 30, [(1310, 10), (73, 10)]), 20)
+        self.assertEqual(batch_net_warehouse_delta('牛仔布', 30, [(519, 10)]), 30)
+
+        t_vb = ResonancePrison.__new__(ResonancePrison)
+        t_vb.device = SimpleNamespace(image=blank)
+        t_vb._batch_tier = 'short'
+        t_vb._raw_power_reserve = 0
+        t_vb._planned_product = 15
+        t_vb._active_batch_recipe = '牛仔裤'
+        t_vb.appear = lambda *a, **kw: True
+        t_vb.batch_materials = lambda: [(1310, 10), (73, 10)]
+        with patch('module.resonance.prison._read_power', return_value=(26650, 28200)), \
+                patch('module.resonance.prison.PRODUCT_WAREHOUSE.ocr', return_value='1310/1350'), \
+                patch('module.resonance.prison.OUTPUT.ocr', return_value='30'):
+            # free_wh = 1350 - 1310 - 15 = 25; net = 30 - 10 = 20 <= 25 -> allowed
+            self.assertTrue(t_vb.verify_batch())
+            t_vb._active_batch_recipe = '牛仔布'
+            t_vb.batch_materials = lambda: [(519, 10)]
+            # Non-consuming recipe has net = 30 > 25 -> rejected
+            self.assertFalse(t_vb.verify_batch())
+
+        schedule_passes = []
+        t_run = ResonancePrison.__new__(ResonancePrison)
+        t_run.config = SimpleNamespace(
+            config_name='',
+            ResonancePrison_Graduate=False,
+            ResonancePrison_OrderFilter='',
+            ResonancePrison_OrderOnlyProduction=False,
+            ResonancePrison_WeeklyOrder=False,
+            ResonancePrison_DailyOrder=False,
+            ResonancePrison_Admit=False,
+            ResonancePrison_TransportPrisoners=False,
+            ResonancePrison_TransportSell='none',
+            ResonancePrison_TransportOverflowSell=True,
+            ResonancePrison_AutoStaff=False,
+            ResonancePrison_StartRaw=False,
+            ResonancePrison_Procure=False,
+            ResonancePrison_TransferStorage=True,
+            task_delay=lambda **kw: None,
+        )
+        t_run.device = SimpleNamespace(image=blank)
+        t_run._get_prison_state = lambda: t_run._prison_state
+        t_run._save_prison_state = lambda: None
+        t_run._clear_prison_overlay = lambda: None
+        t_run.get_current_city = lambda: '修格里城'
+        t_run.goto_prison = lambda: True
+        t_run.collect_ready_raw = lambda: None
+        t_run.procure_materials = lambda *a, **kw: False
+        t_run.collect_workshop_products = lambda idx: True
+        t_run.ui_goto_main = lambda: None
+
+        def fake_schedule(indices, *a, **kw):
+            schedule_passes.append(list(indices))
+            if len(schedule_passes) == 1:
+                t_run._has_idle_workshop = True
+                t_run._idle_workshops.add(1)
+                t_run._product_warehouse = (1310, 1350)
+                return False, []
+            return True, ['short']
+
+        t_run._schedule_workshops = fake_schedule
+        t_run._run_transfer_center = lambda *a, **kw: (True, True)
+        with patch('module.resonance.caravan.load_trade_state', return_value={}), \
+                patch('module.resonance.smart_state._read_json_dict', return_value={}), \
+                patch('module.resonance.passenger_state.passenger_state', return_value={}), \
+                patch('module.resonance.prison.LEVEL.ocr', return_value='27'), \
+                patch('module.resonance.prison.RESIDENTS.ocr', return_value='100/132'):
+            t_run.run()
+        self.assertEqual(schedule_passes, [[0, 1, 2, 3, 4, 5], [1]])
+
+        # 3. Live 16-label marquee matching + direct order ahead of unverified intermediate
+        expected_marquee = {
+            '缝制法尼龙晴': '尼龙晴雨伞',
+            '棉花枕头缝制法': '棉花枕头',
+            '纯棉T恤剪裁法': '纯棉T恤',
+            '牛仔裤缝制法': '牛仔裤',
+            '纯棉布料织造法': '纯棉布料',
+            '牛仔布织造法': '牛仔布',
+            '冲锋衣缝制法': '冲锋衣',
+            '无纺布粘制法': '无纺布',
+            '灯芯绒织造法': '灯芯绒',
+            '剪裁法灯芯绒': '灯芯绒休闲裤',
+            '羊毛布料织造法': '羊毛布料',
+            '法兰绒织造法': '法兰绒',
+            '缝制法法兰绒': '法兰绒靠垫',
+            '岚心锦织造法': '岚心锦',
+            '羽绒睡袋缝制法': None,
+            '鹅绒被缝制法': None,
+            '剪裁法花呢': '花呢上衣',
+            '西服面料剪裁法': '西服面料',
+        }
+        for label, want in expected_marquee.items():
+            self.assertEqual(match_recipe_label(label), want, msg=label)
+
+        base_prio = ('牛仔裤', '灯芯绒休闲裤', '牛仔布', '灯芯绒')
+        unverified_order = plan_workshop_recipe_order(
+            base_prio,
+            demands={'牛仔裤': 120},
+            in_flight_output={'牛仔裤': 42},
+            in_flight_counts={'牛仔裤': 1},
+            intermediate_deficits={'牛仔布': 26},
+            known_stock={},
+        )
+        self.assertLess(unverified_order.index('牛仔裤'), unverified_order.index('牛仔布'))
+        proven_short_order = plan_workshop_recipe_order(
+            base_prio,
+            demands={'牛仔裤': 120},
+            in_flight_output={'牛仔裤': 42},
+            in_flight_counts={'牛仔裤': 1},
+            intermediate_deficits={'牛仔布': 26},
+            known_stock={'牛仔布': 0},
+        )
+        self.assertLess(proven_short_order.index('牛仔布'), proven_short_order.index('牛仔裤'))
+
+        # 4. open_first_workshop returns to workshop nav instead of prison overview when in production page
+        nav_calls = []
+        ensure_calls = []
+        t_nav = ResonancePrison.__new__(ResonancePrison)
+        t_nav.device = SimpleNamespace(image=blank)
+        t_nav._page_visible = lambda page: page is page_resonance_prison_production
+        t_nav.ui_ensure = lambda page, **kw: ensure_calls.append(page)
+        t_nav._workshop_nav_open = lambda img: False
+        t_nav.current_workshop_index = lambda: 2
+        t_nav.switch_workshop_via_nav = lambda idx: (nav_calls.append(idx) or True)
+        self.assertTrue(t_nav.open_first_workshop(4))
+        self.assertEqual(ensure_calls, [page_resonance_prison_workshop])
+        self.assertEqual(nav_calls, [4])
+
+        # 5. open_first_workshop recovers via vertical-first + bidirectional horizontal swipe when overshot
+        from module.base.button import Button
+        pan_swipes = []
+        pan_clicks = []
+        pan_state = {'entered': False}
+        fake_ws_btn = Button(area=(840, 200, 920, 240), color=(), button=(840, 200, 920, 240), name='WS_LABEL')
+        t_bidir = ResonancePrison.__new__(ResonancePrison)
+        t_bidir.ui_ensure = lambda *a, **kw: True
+        t_bidir.wait_until_still = lambda *a, **kw: None
+        t_bidir.current_workshop_index = lambda: 0
+        t_bidir._wait_workshop_actions_ready = lambda timeout=1.5: True
+        t_bidir.device = SimpleNamespace(
+            image=blank,
+            swipe=lambda src, dst, duration=0.8, name='': pan_swipes.append(name),
+            click=lambda btn: (pan_clicks.append(btn.name), pan_state.__setitem__('entered', True)),
+        )
+        t_bidir.appear = lambda btn, **kw: btn is assets.PRISON_CENTER
+        t_bidir._page_visible = lambda page: pan_state['entered'] if page is page_resonance_prison_workshop else False
+        t_bidir.loop = lambda **kw: [0]
+        t_bidir._find_workshop_labels = lambda img: [fake_ws_btn] if 'PRISON_PAN_WORKSHOP_RIGHT' in pan_swipes else []
+        self.assertTrue(t_bidir.open_first_workshop(0))
+        self.assertEqual(pan_swipes, ['PRISON_PAN_WORKSHOP', 'PRISON_PAN_WORKSHOP_UL', 'PRISON_PAN_WORKSHOP_RIGHT'])
+        self.assertEqual(pan_clicks, ['WS_LABEL'])
+
+    def test_daily_orders_shared_stock_deduction_across_duplicate_recipes(self):
+        from module.resonance import assets
+        from module.resonance.prison import ResonancePrison
+        from module.resonance.prison_state import empty_prison_state
+        import numpy as np
+
+        blank = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+        # Case A: Two undeliverable 牛仔裤 orders (120 + 60) with stock 42 -> net deficit 138 (not 96)
+        t_a = ResonancePrison.__new__(ResonancePrison)
+        t_a._prison_state = empty_prison_state()
+        t_a._get_prison_state = lambda: t_a._prison_state
+        t_a._save_prison_state = lambda: None
+        t_a.ui_ensure = lambda *a, **kw: True
+        t_a.wait_until_still = lambda *a, **kw: None
+        t_a.appear = lambda btn, **kw: btn is assets.PRISON_DAILY
+        t_a.device = SimpleNamespace(image=blank, click=lambda *a, **kw: None)
+        with patch('module.resonance.prison.ORDER_ROW.ocr',
+                   side_effect=[['牛仔裤'], ['牛仔裤'], ['暂无'], ['暂无'], ['暂无'], ['暂无'], ['暂无'], ['暂无']]), \
+                patch('module.resonance.prison.ORDER_NAMES.ocr', side_effect=['牛仔裤', '牛仔裤']), \
+                patch('module.resonance.prison.ORDER_STOCK.ocr', side_effect=['42', '42']), \
+                patch('module.resonance.prison.ORDER_ACTION.ocr', side_effect=['物资不足', '物资不足']), \
+                patch('module.resonance.prison.ORDER_ACTION_DARK.ocr', return_value='物资不足'), \
+                patch('module.resonance.prison.ORDER_ACTION_BRIGHT.ocr', return_value='物资不足'), \
+                patch('module.resonance.prison.ORDER_AMOUNT.ocr', side_effect=['120', '60']):
+            wanted_a = t_a.deliver_daily_orders(reserved={}, delete_bad=False)
+        self.assertEqual(wanted_a, ['牛仔裤', '牛仔裤'])
+        self.assertEqual(t_a._daily_deficits['牛仔裤'], 138)
+        self.assertEqual(t_a._daily_reserved['牛仔裤'], 180)
+
+        # Case B: First 牛仔裤 (120) unmet at stock 70, second (60) delivered leaving stock 10 -> deficit 110
+        tap_once = {'clicked': False}
+        t_b = ResonancePrison.__new__(ResonancePrison)
+        t_b._prison_state = empty_prison_state()
+        t_b._known_stock = {}
+        t_b._get_prison_state = lambda: t_b._prison_state
+        t_b._save_prison_state = lambda: None
+        t_b.ui_ensure = lambda *a, **kw: True
+        t_b.wait_until_still = lambda *a, **kw: None
+        t_b.appear = lambda btn, **kw: btn is assets.PRISON_DAILY
+        t_b.appear_then_click = lambda btn, **kw: (
+            (tap_once.__setitem__('clicked', True) or True)
+            if (btn is assets.TAP_BLANK_EXIT and not tap_once['clicked']) else False
+        )
+        t_b.handle_reward_popup = lambda: False
+        t_b.loop = lambda **kw: [0, 1]
+        t_b.device = SimpleNamespace(image=blank, click=lambda *a, **kw: None)
+        with patch('module.resonance.prison.ORDER_ROW.ocr',
+                   side_effect=[['牛仔裤'], ['牛仔裤']] + [['暂无']] * 7), \
+                patch('module.resonance.prison.ORDER_NAMES.ocr', side_effect=['牛仔裤', '牛仔裤', '空置']), \
+                patch('module.resonance.prison.ORDER_STOCK.ocr', side_effect=['70', '70', '10']), \
+                patch('module.resonance.prison.ORDER_ACTION.ocr', side_effect=['物资不足', '交付订单']), \
+                patch('module.resonance.prison.ORDER_ACTION_DARK.ocr', return_value='物资不足'), \
+                patch('module.resonance.prison.ORDER_ACTION_BRIGHT.ocr', return_value='物资不足'), \
+                patch('module.resonance.prison.ORDER_AMOUNT.ocr', side_effect=['120', '60']):
+            wanted_b = t_b.deliver_daily_orders(reserved={}, delete_bad=False)
+        self.assertEqual(wanted_b, ['牛仔裤'])
+        self.assertEqual(t_b._daily_deficits['牛仔裤'], 110)
+        self.assertEqual(t_b._daily_reserved['牛仔裤'], 120)
+        self.assertEqual(t_b._known_stock['牛仔裤'], 10)
+
+    def test_committed_freight_keeps_orders_and_workshops_running_and_caps_delay(self):
+        import time
+        import numpy as np
+        from module.resonance.prison import ResonancePrison
+        from module.resonance.prison_state import empty_prison_state, record_raw_batch
+
+        blank = np.zeros((720, 1280, 3), dtype=np.uint8)
+        now = time.time()
+        events = []
+        delays = []
+
+        t_f = ResonancePrison.__new__(ResonancePrison)
+        t_f._prison_state = empty_prison_state()
+        record_raw_batch(t_f._prison_state, 'plant', '棉花', 150, duration_minutes=485, now=now)
+        t_f._get_prison_state = lambda: t_f._prison_state
+        t_f._save_prison_state = lambda: None
+        t_f._clear_prison_overlay = lambda: None
+        t_f.device = SimpleNamespace(image=blank, screenshot=lambda: None)
+        t_f.config = SimpleNamespace(
+            config_name='',
+            ResonancePrison_WeeklyOrder=True,
+            ResonancePrison_DailyOrder=True,
+            ResonancePrison_DeleteBadDailyOrder=False,
+            ResonancePrison_Procure=True,
+            ResonancePrison_TransferStorage=True,
+            ResonancePrison_AutoStaff=False,
+            ResonancePrison_StartRaw=True,
+            ResonancePrison_TransportPrisoners=False,
+            ResonancePrison_TransportSell='auto',
+            ResonancePrison_TransportOverflowSell=True,
+            ResonancePrison_Admit=False,
+            ResonancePrison_Graduate=False,
+            ResonancePrison_OrderOnlyProduction=False,
+            ResonancePrison_OrderFilter='',
+            task_delay=lambda **kw: delays.append(kw),
+        )
+        t_f.get_current_city = lambda: '荒原站'
+        t_f.goto_prison = lambda: True
+        t_f.ui_goto_main = lambda: None
+        t_f.collect_ready_raw = lambda: events.append('collect_raw')
+        t_f.collect_workshop_products = lambda idx: False
+        t_f.handle_weekly_orders = lambda grad, spend=True, **kw: (events.append(('weekly', spend)), {})[1]
+        t_f.deliver_daily_orders = lambda *a, **kw: (events.append('daily'), ['牛仔裤'])[1]
+        t_f.procure_materials = lambda reserved, spend=True: (events.append(('procure', spend)), False)[1]
+        t_f.maintain_raw_workshops = lambda staff=True: (events.append('maintain_raw'), False)[1]
+        t_f._schedule_workshops = lambda *a, **kw: (events.append('schedule'), (False, []))[1]
+        t_f._run_transfer_center = lambda *a, **kw: (events.append('transfer'), (False, False))[1]
+
+        with patch('module.resonance.passenger_state.passenger_state', return_value={}), \
+                patch('module.resonance.caravan.load_trade_state', return_value={'bought_city': '修格里城'}), \
+                patch('module.resonance.smart_state._read_json_dict', return_value={}), \
+                patch('module.resonance.prison.LEVEL.ocr', return_value='27'), \
+                patch('module.resonance.prison.RESIDENTS.ocr', return_value='113/132'):
+            t_f.run()
+
+        self.assertTrue(t_f._allow_move)
+        self.assertTrue(t_f._has_committed_freight)
+        self.assertFalse(t_f.deposit_raw_coins(5000))
+        self.assertIn(('weekly', True), events)
+        self.assertIn('daily', events)
+        self.assertIn('schedule', events)
+        self.assertIn('maintain_raw', events)
+        self.assertNotIn(('procure', True), events)
+        self.assertNotIn('transfer', events)
+        self.assertEqual(delays, [{'minute': 15}])

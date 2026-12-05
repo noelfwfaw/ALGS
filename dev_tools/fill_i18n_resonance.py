@@ -42,6 +42,14 @@ GROUPS = {
                 'name': '删除低效每日订单等待免费刷新',
                 'help': '开启后，检查到非冲级配方的低效每日订单时自动点击「删除订单」等待 5 分钟后免费刷新（绝不会消耗桦石或「再交涉请求书」）。仅在启用「自动交付每日订单」且未启用毕业配方时生效。',
             },
+            'OrderFilter': {
+                'name': '指定冲级订单白名单',
+                'help': '留空则自动按账号已解锁的冲级配方接单；填写商品名（逗号或换行分隔，如：纯棉布料, 牛仔裤, 法兰绒）后，仅保留/新接白名单内的订单，其余每日订单自动删除等待 5 分钟免费刷新（不消耗桦石或再交涉请求书）。',
+            },
+            'OrderOnlyProduction': {
+                'name': '仅按刷出的订单开工',
+                'help': '开启后，车间仅生产当前已刷出且未覆盖的订单（及其实际缺少的中间成品），未刷出目标订单时不开工；若本轮删除了非目标日单且仍有空闲车间与富余电力，将排期约 6 分钟后再回来检查免费刷新。',
+            },
             'Procure': {
                 'name': '自动领取并发起采购订单',
                 'help': '先领取采购列表已完成的物资（确认仓容充足），再根据车间缺口与订单需求按仓容余量发起下一批采购订单（含西服面料与丝绸布料，继续屏蔽偷包陷阱「缝纫工具包→蚕丝」）。',
@@ -129,6 +137,14 @@ GROUPS = {
                 'name': '刪除低效每日訂單等待免費刷新',
                 'help': '開啟後，檢測到非衝級配方的低效每日訂單時自動點擊「刪除訂單」等待 5 分鐘免費刷新（不消耗樺石或「再交涉請求書」）。',
             },
+            'OrderFilter': {
+                'name': '指定衝級訂單白名單',
+                'help': '留空則自動按帳號已解鎖的衝級配方接單；填寫商品名（逗號或換行分隔，如：純棉布料, 牛仔褲, 法蘭絨）後，僅保留/新接白名單內的訂單，其餘每日訂單自動刪除等待 5 分鐘免費刷新（不消耗樺石或再交涉請求書）。',
+            },
+            'OrderOnlyProduction': {
+                'name': '僅按刷出的訂單開工',
+                'help': '開啟後，車間僅生產當前已刷出且未覆蓋的訂單（及其實際缺少的中間成品），未刷出目標訂單時不開工；若本輪刪除了非目標日單且仍有空閒車間與富餘電力，將排期約 6 分鐘後再回來檢查免費刷新。',
+            },
             'Procure': {
                 'name': '自動領取並發起采購訂單',
                 'help': '先領取采購列表已完成的物資，再根據車間缺口與訂單需求按倉容余量發起下一批采購訂單（含西服面料與絲綢布料，屏蔽「縫紉工具包→蠶絲」陷阱）。',
@@ -208,6 +224,14 @@ GROUPS = {
                 'name': 'Delete inefficient daily orders for free refresh',
                 'help': 'When enabled alongside DailyOrder (non-graduate mode), deletes unmet non-leveling daily orders so they refresh free after 5 minutes (never spends Prism or renegotiation items).',
             },
+            'OrderFilter': {
+                'name': 'Target leveling order whitelist',
+                'help': 'Leave empty to follow unlocked leveling recipes automatically; when set (comma or newline separated, e.g. 纯棉布料, 牛仔裤, 法兰绒), only whitelisted orders are kept/accepted and other daily orders are deleted for the 5m free refresh (never spends Prism or renegotiation items).',
+            },
+            'OrderOnlyProduction': {
+                'name': 'Only start production for active orders',
+                'help': 'When enabled, workshops only produce items needed by current uncovered orders (and their genuinely missing intermediates), staying idle if none match; if non-target daily orders were deleted with idle capacity and spare power, schedules ~6m later for the free refresh.',
+            },
             'Procure': {
                 'name': 'Claim and place procurement orders',
                 'help': 'Claims completed procurement batches when warehouse space fits, then places needed procurement orders including 西服面料 and 丝绸布料 while avoiding the 缝纫工具包→蚕丝 trap.',
@@ -286,6 +310,14 @@ GROUPS = {
             'DeleteBadDailyOrder': {
                 'name': '非効率なデイリー注文を削除して無料更新',
                 'help': '有効時、育成対象外のデイリー注文を自動削除して5分後の無料更新を待ちます（樺石や再交渉アイテムは消費しません）。',
+            },
+            'OrderFilter': {
+                'name': '育成注文ホワイトリスト指定',
+                'help': '空欄の場合は解放済み育成レシピに従います。商品名（カンマまたは改行区切り）を指定すると対象注文のみ受注・保持し、対象外のデイリー注文は削除して5分後の無料更新を待ちます（樺石や再交渉アイテムは消費しません）。',
+            },
+            'OrderOnlyProduction': {
+                'name': '受注中の注文のみ生産開始',
+                'help': '有効時、未達成の受注対象注文（および実不足の中間製品）のみ生産し、対象注文が無ければ稼働しません。不要注文を削除し空き工房と余剰電力がある場合は約6分後に再確認します。',
             },
             'Procure': {
                 'name': '調達注文の受取・新規発注',
@@ -484,15 +516,23 @@ GROUPS = {
     'ResonanceTrade': {
         'zh-CN': {
             '_info': {
-                'help': '自动扫描货舱、全城市声望与乘员共振，接入实时物价计算最优路线；若当前城市非最佳起点则自动 0 进货书接驳前往。行驶辅助默认强制开启自动进站、自动急行弹丸与自动护卫迎击。开启「启用三客厢客运」后，每日可在卸货后顺路执行两趟客运，重启时优先恢复未完客运行程。',
+                'help': '自动扫描货舱、全城市声望与乘员共振，接入实时物价计算最优路线；若当前城市非最佳起点则自动 0 进货书接驳前往。行驶辅助默认强制开启自动进站、自动急行弹丸与自动护卫迎击。开启「启用三客厢客运」后，每日优先跑完两趟最远客运并自动换回原货厢，之后回归正常跑商；重启时优先恢复未完客运行程。',
             },
             'MarketFilter': {
-                'help': '智能环路按整圈利润、行驶和议价疲劳、进货书计算每点折算疲劳能赚多少。积累48个半小时时段后，按最近14天的环路收益定门槛。其他路线按行情指数15、25、40分筛选。',
+                'help': '智能环路按整圈利润、行驶和议价疲劳、进货书计算每点折算疲劳收益。积累48个半小时时段后按近14天历史分位定门槛：P分位指超过对应比例的历史时段（常态≥P50即前50%、较好≥P70即前30%、大行情≥P85即前15%）。其他路线按行情指数15、25、40筛选。',
                 'normal': '常态以上', 'good': '较好行情', 'great': '大行情',
             },
             'Passenger': {
                 'name': '启用三客厢客运',
-                'help': '【准备条件】① 车上只保留自带基础客厢（0/64），车库备好两节以「标准客厢」开头的客厢；② 车尾两节待替换货厢须互相改名区分（含「货」「厢」，如尾部两节后加 1/2），且不可与车库名重复；③ 车库卡片需在一屏内完整显示并有 1 个空位卸下原车厢。【流程】每日两趟：第一趟频道广告，第二趟杂志广告加传单，顺带买盈利货；到站清空后换回原货厢。',
+                'help': '【准备条件】① 未跑客运时车上只保留自带基础客厢（总览显示 0/64 且无乘客），切勿手动提前换上客厢；'
+                        '② 车库内备好恰好两节以「标准客厢」开头的客厢，且车库当前车厢总数 ≤ 6 节并留有至少 1 格空位（单屏最多显示 7 张卡，卸下原货厢需要 1 个可见空位）；'
+                        '③ 列车总编组至少 6 节（支持滑到 10+ 节车尾），车尾最后两节待替换货厢须各自改名区分、名称同时含「货」「厢」（如重型货厢1、重型货厢2），且不可与车库内任何车厢重名；宠物别墅等需常驻的家具不要放在车尾两节货厢中。'
+                        '【运行流程】每日 05:00 重置，开启后每天优先跑完两趟满疲劳可达的最远客运（第 1 趟频道广播，第 2 趟杂志广告加传单补满 192 人），完成后自动换回原货厢再回归正常跑商。'
+                        '换厢后的剩余货舱会顺路带盈利货：默认 0 进货书不议价；仅当该客运段本身达到所设行情门槛，且剩余疲劳与保底留书后进货书充足时，自动升级为投书与砍/抬价。'
+                        '【注意事项】① 中途停脚本或异常重启后无需手动换厢，直接重启即可按断点续传（已挂客厢直接复用、已扣次的广告不重复发、完成或异常退出后自动还原货厢；注意续传发车时本趟不再补买顺路货）；'
+                        '② 客运进行中请勿手动拆装车厢或把车开去非目标城市，否则断点校验会报错保护；'
+                        '③ 剩余疲劳不够跑最远站时会等待恢复或按设置吃便当/用疲劳道具，不会降级跑近程短途；'
+                        '④ 当日两趟未完成前「海岛宣传」会自动推迟以免误耗传单/广告券，未完客运期间整顿中心也会避让。',
             },
             'PassengerReprint': {
                 'name': '客运传单不足时付费加印',
@@ -504,7 +544,7 @@ GROUPS = {
             },
             'PassengerAllowEmpty': {
                 'name': '行情不佳时仍空车发客运',
-                'help': '开启后，即使市场未达行情门槛或物价暂不可用，当日未完成的客运班次仍按最远可达站（手动模式下取最近指定端）空车运行；关闭则仅在允许买货顺带时发客运。',
+                'help': '开启（默认）后，每日优先按最远可达站（手动模式下取指定另一端）跑完当日两趟客运，不受行情门槛或物价暂不可用限制；关闭则仅在当前市场通过行情门槛时才发客运。',
             },
             'RestockReserveBooks': {
                 'name': '进货书保底数量',
@@ -533,7 +573,15 @@ GROUPS = {
         'zh-TW': {
             'Passenger': {
                 'name': '啟用三客廂客運',
-                'help': '【準備條件】① 車上僅保留基礎客廂（0/64），車庫備妥兩節「標準客廂」；② 車尾兩節貨廂須改名區分（名含「貨」「廂」且不與車庫重複）；③ 車庫需可一屏顯示且有空位卸車廂。【流程】每日兩趟：首趟頻道廣告、次趟雜誌加傳單，依餘量順路跑商，到站後恢復原貨廂。',
+                'help': '【準備條件】① 未跑客運時車上僅保留自帶基礎客廂（總覽顯示 0/64 且無乘客），切勿手動提前換上客廂；'
+                        '② 車庫內備妥恰好兩節以「標準客廂」開頭的客廂，且車庫目前車廂總數 ≤ 6 節並留有至少 1 格空位（單屏最多顯示 7 張卡，卸下原貨廂需要 1 個可見空位）；'
+                        '③ 列車總編組至少 6 節（支援滑到 10+ 節車尾），車尾最後兩節待替換貨廂須各自改名區分、名稱同時含「貨」「廂」（如重型貨廂1、重型貨廂2），且不可與車庫內任何車廂重名；寵物別墅等需常駐的家具不要放在車尾兩節貨廂中。'
+                        '【運行流程】每日 05:00 重置，開啟後每天優先跑完兩趟滿疲勞可達的最遠客運（第 1 趟頻道廣播，第 2 趟雜誌廣告加傳單補滿 192 人），完成後自動換回原貨廂再回歸正常跑商。'
+                        '換廂後的剩餘貨艙會順路帶盈利貨：預設 0 進貨書不議價；僅當該客運段本身達到所設行情門檻，且剩餘疲勞與保底留書後進貨書充足時，自動升級為投書與砍/抬價。'
+                        '【注意事項】① 中途停腳本或異常重啟後無需手動換廂，直接重啟即可按斷點續傳（已掛客廂直接複用、已扣次的廣告不重複發、完成或異常退出後自動還原貨廂；注意續傳發車時本趟不再補買順路貨）；'
+                        '② 客運進行中請勿手動拆裝車廂或把車開去非目標城市，否則斷點校驗會報錯保護；'
+                        '③ 剩餘疲勞不夠跑最遠站時會等待恢復或按設置吃便當/用疲勞道具，不會降級跑近程短途；'
+                        '④ 當日兩趟未完成前「海島宣傳」會自動推遲以免誤耗傳單/廣告券，未完客運期間整頓中心也會避讓。',
             },
             'PassengerReprint': {
                 'name': '客運傳單不足時付費加印',
@@ -545,7 +593,7 @@ GROUPS = {
             },
             'PassengerAllowEmpty': {
                 'name': '行情不佳時仍空車發客運',
-                'help': '開啟後，即使行情未達門檻或物價暫不可用，當日未跑完的客運班次仍按最遠可達站空車運行；關閉則僅在可買貨順帶時發客運。',
+                'help': '開啟（預設）後，每日優先按最遠可達站（手動模式下取指定另一端）跑完當日兩趟客運，不受行情門檻或物價暫不可用限制；關閉則僅在當前市場通過行情門檻時才發客運。',
             },
             'RestockReserveBooks': {
                 'name': '進貨書保底數量',
@@ -574,7 +622,15 @@ GROUPS = {
         'en-US': {
             'Passenger': {
                 'name': 'Enable 3-car passenger service',
-                'help': 'Prep: keep only the 64-seat base car aboard, two "标准客厢" cars in the single-screen garage, one free garage slot, and give the two tail freight cars distinct names containing 货 and 厢. Runs two daily legs (channel ad, then magazine ad + leaflets), carries cargo in remaining space, and restores original freight cars on arrival.',
+                'help': 'Prep: (1) Keep only the built-in base passenger car aboard (0/64 with 0 passengers) when idle — do NOT manually swap in passenger cars beforehand; '
+                        '(2) Keep exactly two "标准客厢*" passenger cars in the garage with at most 6 total garage cars and at least 1 free slot (single-screen view holds up to 7 cards and needs 1 visible slot to unload); '
+                        '(3) Total formation must be >= 6 cars (supports scrolling to 10+ tail cars); give the last two tail freight cars distinct names containing both "货" and "厢" (e.g. 重型货厢1, 重型货厢2) that do not collide with any garage car name, and avoid placing permanent furniture such as pet villas in those two tail cars. '
+                        'Flow: Resets daily at 05:00; runs the two farthest reachable passenger legs first (leg 1 channel ad, leg 2 magazine ad + leaflets up to 192 seats), restores the original tail freight cars, then resumes normal trading. '
+                        'Remaining cargo space carries profitable goods along the way (0 restock books and no negotiation by default; automatically upgrades to restock books + bargain/raise only when this leg meets your market threshold and has enough fatigue and reserve-safe books). '
+                        'Notes: (1) Safe to stop or restart mid-run without swapping cars manually — checkpoints reuse mounted cars, skip already-consumed ads, and auto-restore freight cars when finished/exiting (note: resumed trips in progress depart without extra cargo shopping); '
+                        '(2) Do not manually edit train cars or drive to another city while a passenger checkpoint is active; '
+                        '(3) If remaining fatigue cannot reach the farthest city, it waits/recovers (using bento/fatigue items if enabled) rather than downgrading to short hops; '
+                        '(4) Island Promotion defers until both daily passenger legs finish, and Reforming Center yields to active passenger checkpoints.',
             },
             'PassengerReprint': {
                 'name': 'Pay to reprint passenger leaflets when low',
@@ -586,7 +642,7 @@ GROUPS = {
             },
             'PassengerAllowEmpty': {
                 'name': 'Dispatch empty passenger legs below market gate',
-                'help': 'When on, still runs remaining daily passenger legs empty to the farthest reachable city even when market prices fail or sleep below the threshold; when off, only carries passengers on open trade legs.',
+                'help': 'When on (default), always runs today\'s two daily passenger legs to the farthest reachable city (or the other endpoint in manual mode) regardless of market gate or unavailable prices; when off, runs passenger legs only when the market passes the threshold.',
             },
             'RestockReserveBooks': {
                 'name': 'Restock book reserve threshold',
@@ -622,7 +678,15 @@ GROUPS = {
             },
             'Passenger': {
                 'name': '客車3両の旅客運行を有効化',
-                'help': '事前準備：基本客車（0/64）のみ残し、1画面表示の車庫に空き1枠と「标准客厢」2両を用意し、最後尾の貨車2両は別名（貨・廂を含む）にしてください。毎日2便（テレビ広告→雑誌広告＋チラシ）を運行し、空き貨物枠で交易したあと原編成に戻します。',
+                'help': '【事前準備】① 非運行時は基本客車のみ搭載（0/64・乗客0）にし、手動で先に客車を付け替えないでください；'
+                        '② 車庫に「标准客厢」で始まる客車をちょうど2両用意し、車庫の総車両数を6両以下かつ空き枠1以上にしてください（1画面最大7枚表示・取外し時に空き枠が1つ必要）；'
+                        '③ 編成は6両以上（10両以上の最後尾スクロール対応）とし、最後尾の貨車2両は互いに別名（「货」「厢」を含む例：重型货厢1／2）で車庫内の車両と重複させず、ペットハウス等の常設家具を乗せないでください。'
+                        '【運行フロー】毎日05:00リセットで、最大疲労で到達できる最遠都市への旅客2便（1便目チャンネル広告、2便目雑誌広告＋チラシで最大192人）を優先運行し、完了後に元の貨車へ戻ってから通常交易へ移行します。'
+                        '空き貨物枠では利益商品を同載します（既定は仕入本0・交渉なし。該当区間が相場しきい値を満たし、残り疲労と温存下限後の仕入本が十分な場合のみ自動で仕入本・交渉ありに昇格）。'
+                        '【注意事項】① 途中で停止・再起動しても手動で車両を戻す必要はなく、チェックポイントから自動再開します（装着済み客車を再利用、消費済み広告は再送信せず、完了・終了時に元貨車を自動復元。再開出発時は追加買い付けを行いません）；'
+                        '② 旅客進行中は手動で車両編成を変更したり他都市へ移動しないでください（整合性エラーで停止します）；'
+                        '③ 残り疲労が最遠都市に足りない場合は回復や弁当・疲労アイテムを待ち、近距離便へ妥協しません；'
+                        '④ 当日2便の完了前は島物語の宣伝が自動延期され、再開待ち中は整頓センターも譲歩します。',
             },
             'PassengerReprint': {
                 'name': '旅客チラシ不足時に有料で追加印刷',
@@ -634,7 +698,7 @@ GROUPS = {
             },
             'PassengerAllowEmpty': {
                 'name': '相場不振時でも空荷で旅客運行を行う',
-                'help': 'オンにすると相場しきい値未満や価格取得不可でも当日の未完了便を最遠駅へ空荷運行します。オフにすると交易可能な便のみに同乗させます。',
+                'help': 'オン（既定）にすると相場しきい値未満や価格取得不可でも毎日まず最遠到達都市（手動時は指定の対向都市）へ当日2便の旅客運行を完了します。オフにすると相場条件を満たす場合のみ運行します。',
             },
             'RecycleAtWilderness': {
                 'name': '荒野駅でついでに無料ゴミ回収',
@@ -806,9 +870,9 @@ CONFIG_TEXT = {'Task.ResonanceMail.name': ('瑣吶郵件領取', 'Resonance Mail
                                      'Choose 4, 8, 12 or 20 hours.',
                                      '4・8・12・20時間から選択します。'),
  'ResonanceTrade._info.name': ('跑商設置', 'Trading settings', '交易設定'),
- 'ResonanceTrade._info.help': ('自動掃描貨艙、全城市聲望與乘員共振，接入實時物價計算最優路線；若當前城市非最佳起點則自動 0 進貨書接駁前往。行駛輔助預設強制開啟自動進站、自動急行彈丸與自動護衛迎擊。開啟客運後卸貨時順路跑兩趟客運，斷線重啟優先恢復客運。',
-                               'Use cargo, city reputation, crew resonance and live prices to plan routes (repositioning with 0 restock books). Auto arrival, express bullets, and escort interception stay on. Enabling Passenger runs two daily passenger legs and recovers active passenger checkpoints first.',
-                               '貨物、名声、乗員共鳴と現在価格から最適経路を計画し（回送時は仕入本0）、自動入駅・急行弾丸・護衛迎撃を常時有効化します。旅客運行有効時は1日2便を実行し、再開時は旅客現場を最優先で復旧します。'),
+ 'ResonanceTrade._info.help': ('自動掃描貨艙、全城市聲望與乘員共振，接入實時物價計算最優路線；若當前城市非最佳起點則自動 0 進貨書接駁前往。行駛輔助預設強制開啟自動進站、自動急行彈丸與自動護衛迎擊。開啟「啟用三客廂客運」後，每日優先跑完兩趟最遠客運並自動換回原貨廂，之後回歸正常跑商；重啟時優先恢復未完客運行程。',
+                               'Use cargo, city reputation, crew resonance and live prices to plan routes (repositioning with 0 restock books). Auto arrival, express bullets, and escort interception stay on. Enabling Passenger runs the two farthest daily passenger legs first, restores freight cars, then resumes normal trading; restarts recover active passenger checkpoints first.',
+                               '貨物、名声、乗員共鳴と現在価格から最適経路を計画し（回送時は仕入本0）、自動入駅・急行弾丸・護衛迎撃を常時有効化します。旅客運行有効時は毎日最遠2便を優先運行して元編成へ戻した後に通常交易へ移行し、再開時は旅客現場を最優先で復旧します。'),
  'ResonanceTrade.RouteMode.name': ('路線模式', 'Route mode', '経路モード'),
  'ResonanceTrade.ManualCityA.name': ('手動城市 A', 'Manual city A', '手動都市A'),
  'ResonanceTrade.ManualCityA.help': ('僅路線模式為「手動雙城往返」時生效；不在 A/B 任意一城時將 0 進貨書接駁至更近的一端。',
@@ -823,9 +887,9 @@ CONFIG_TEXT = {'Task.ResonanceMail.name': ('瑣吶郵件領取', 'Resonance Mail
  'ResonanceTrade.SortBy.name': ('路線排序依據', 'Route ranking metric', '経路の順位付け'),
  'ResonanceTrade.SortBy.help': ('決定全局最優路線的評估指標。', 'Choose how to compare candidate routes.', '候補経路を比較する指標を選択します。'),
  'ResonanceTrade.MarketFilter.name': ('行情過濾門檻', 'Market threshold', '相場しきい値'),
- 'ResonanceTrade.MarketFilter.help': ('智能環路按整圈利潤、行駛與議價疲勞、進貨書計算收益。累積48個半小時時段後按近14天的環路收益定門檻。其他路線使用行情指數15、25、40。',
-                                      'Smart cycles compare full-loop profit against travel, negotiation and book costs. After 48 half-hour observations, targets use the last 14 days of cycle earnings. Other routes use market index thresholds of 15, 25 and 40.',
-                                      'スマート周回は一周の利益を移動・交渉の疲労と仕入書のコストで評価します。30分枠が48件たまると、直近14日間の周回収益から基準を決めます。他の経路の相場指数は15、25、40が基準です。'),
+ 'ResonanceTrade.MarketFilter.help': ('智能環路按整圈利潤、行駛與議價疲勞、進貨書計算收益。累積48個半小時時段後按近14天歷史分位定門檻：P分位指超過對應比例的歷史時段（常態≥P50即前50%、較好≥P70即前30%、大行情≥P85即前15%）。其他路線使用行情指數15、25、40。',
+                                      'Smart cycles compare full-loop profit against travel, negotiation and book costs. After 48 half-hour samples, percentile thresholds beat that share of the last 14 days (P50 top 50%, P70 top 30%, P85 top 15%). Other routes use index 15, 25 and 40.',
+                                      'スマート周回は一周の利益を移動・交渉の疲労と仕入書のコストで評価します。30分枠が48件たまると直近14日の分位点で判定し、P50は上位50%、P70は上位30%、P85は上位15%のみ出発します。他の経路の相場指数は15、25、40が基準です。'),
  'ResonanceTrade.MarketFilter.normal': ('常態以上', 'Normal or better', '通常以上'),
  'ResonanceTrade.MarketFilter.good': ('較好行情', 'Good', '好相場'),
  'ResonanceTrade.MarketFilter.great': ('大行情', 'Great', '大相場'),
