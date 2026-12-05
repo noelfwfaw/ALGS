@@ -287,6 +287,8 @@ dev_tools/fixtures/chaoszero/*
 !dev_tools/fixtures/chaoszero/season_entry/
 !dev_tools/fixtures/resonance/
 dev_tools/fixtures/resonance/*
+!dev_tools/fixtures/resonance/prison_shots/
+!dev_tools/fixtures/resonance/prison_shots/*
 !dev_tools/fixtures/resonance/prison_*.png
 !dev_tools/fixtures/resonance/trade_city.png
 !dev_tools/fixtures/resonance/trade_hub.png

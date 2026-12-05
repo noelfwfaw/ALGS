@@ -1892,14 +1892,13 @@ class TestResonancePrison(unittest.TestCase):
         self.assertTrue(idle_fleet)
 
     def test_live_transfer_goods_modal_bands_and_item_grid(self):
-        from pathlib import Path
         import cv2
         from module.base.utils import load_image
         from module.resonance.prison import (
             TRANSFER_FIELD, TRANSFER_MODAL_CITY_DARK, _find_transfer_modal_city_bands, parse_transfer_city,
         )
 
-        shot = Path(__file__).resolve().parents[1] / 'screenshots' / 'resonance' / 'prison-live' / 'transfer_goods_modal.png'
+        shot = self.fixtures / 'prison_shots' / 'transfer_goods_modal.png'
         img = load_image(shot)
         bands = _find_transfer_modal_city_bands(img)
         self.assertEqual(len(bands), 5)
@@ -1924,7 +1923,7 @@ class TestResonancePrison(unittest.TestCase):
         # Live transfer_main_routes.png: full city/capacity numbers and fleet readiness without mocks
         from module.resonance import assets
         from module.resonance.prison import ResonancePrison
-        routes_shot = Path(__file__).resolve().parents[1] / 'screenshots' / 'resonance' / 'prison-live' / 'transfer_main_routes.png'
+        routes_shot = self.fixtures / 'prison_shots' / 'transfer_main_routes.png'
         routes_img = load_image(routes_shot)
         task_p = ResonancePrison.__new__(ResonancePrison)
         parsed_routes, idle_fleet = task_p._parse_transfer_routes(routes_img)
@@ -1980,7 +1979,7 @@ class TestResonancePrison(unittest.TestCase):
         # Secondary freight-cost confirmation popup on native 1280x720 screenshot
         from module.resonance.prison import OFFSET
         goods_confirm_img = load_image(
-            Path(__file__).resolve().parents[1] / 'screenshots' / 'resonance' / 'prison-live' / 'transfer_goods_confirm.png'
+            self.fixtures / 'prison_shots' / 'transfer_goods_confirm.png'
         )
         self.assertTrue(assets.PRISON_WEEKLY_ACCEPT_CONFIRM.match(goods_confirm_img, offset=OFFSET))
         self.assertFalse(assets.PRISON_TRANSFER_GOODS_MODAL.match(goods_confirm_img, offset=OFFSET))
@@ -2014,12 +2013,11 @@ class TestResonancePrison(unittest.TestCase):
         self.assertIn(assets.PRISON_WEEKLY_ACCEPT_CONFIRM.name, confirm_clicks)
 
     def test_transport_prisoners_select_all_and_confirm(self):
-        from pathlib import Path
         from module.base.utils import load_image
         from module.resonance import assets
         from module.resonance.prison import OFFSET, ResonancePrison
 
-        root = Path(__file__).resolve().parents[1] / 'screenshots' / 'resonance' / 'prison-live'
+        root = self.fixtures / 'prison_shots'
         routes_img = load_image(root / 'transfer_main_routes.png')
         modal_img = load_image(root / 'transfer_prisoners_modal.png')
         confirm_img = load_image(root / 'transfer_prisoners_confirm.png')
@@ -2858,8 +2856,7 @@ class TestResonancePrison(unittest.TestCase):
         from module.resonance.prison import ResonancePrison
         from module.resonance.resonance_ui import ResonanceUI
 
-        root = Path(__file__).resolve().parents[1]
-        popup_img = load_image(root / 'screenshots' / 'resonance' / 'prison_raw_craft_complete_20261204.png')
+        popup_img = load_image(self.fixtures / 'prison_shots' / 'prison_raw_craft_complete_20261204.png')
         login_reward_img = load_image(assets.LOGIN_REWARD.file)
         prison_preview_img = load_image(self.fixtures / 'prison_preview.png')
 
@@ -3052,8 +3049,7 @@ class TestResonancePrison(unittest.TestCase):
         self.assertEqual(deleted_wl, ['牛仔裤'])
 
         # Deleted order slot screenshot (gold 立即获取新订单 button) must confirm delete cleanly & never deliver
-        root = Path(__file__).resolve().parents[1]
-        deleted_shot = load_image(root / 'screenshots' / 'resonance' / 'prison_daily_deleted_20261204.jpg')
+        deleted_shot = load_image(self.fixtures / 'prison_shots' / 'prison_daily_deleted_20261204.jpg')
         if deleted_shot.shape[:2] != (720, 1280):
             import cv2 as _cv2
             deleted_shot = _cv2.resize(deleted_shot, (1280, 720))
@@ -3549,8 +3545,13 @@ class TestResonancePrison(unittest.TestCase):
         pil_crop = Image.fromarray(coin_canvas[536:568, 330:480])
         draw = ImageDraw.Draw(pil_crop)
         draw.ellipse([96, 6, 114, 24], fill=(235, 195, 55), outline=(140, 100, 20))
-        font_path = r'C:\Windows\Fonts\MiSans-Regular.otf'
-        font = ImageFont.truetype(font_path, 15) if Path(font_path).exists() else ImageFont.load_default()
+        font = None
+        for font_path in (r'C:\Windows\Fonts\MiSans-Regular.otf', r'C:\Windows\Fonts\arial.ttf'):
+            if Path(font_path).exists():
+                font = ImageFont.truetype(font_path, 15)
+                break
+        if font is None:
+            self.skipTest('no TrueType font available for OCR digit fixture')
         draw.text((130, 8), '9', font=font, fill=(245, 245, 245))
         coin_canvas[536:568, 330:480] = np.array(pil_crop)
         self.assertEqual(RAW_CYCLE_COST.ocr(coin_canvas), '9')
@@ -3562,7 +3563,7 @@ class TestResonancePrison(unittest.TestCase):
             self.assertEqual(_read_raw_yield(dummy_img), 550)
 
         # 4. _parse_transfer_routes strips cube icon cleanly on transfer_main_routes.png
-        routes_path = Path('screenshots/resonance/prison-live/transfer_main_routes.png')
+        routes_path = self.fixtures / 'prison_shots' / 'transfer_main_routes.png'
         if routes_path.exists():
             import cv2
             from module.resonance.prison import TRANSFER_ROUTE_CAP, _strip_route_cap_icon
@@ -3644,7 +3645,7 @@ class TestResonancePrison(unittest.TestCase):
         )
 
         # 2. Running raw workshop screenshot verification (prison_raw_running_20261205.jpg)
-        run_path = Path('screenshots/resonance/prison_raw_running_20261205.jpg')
+        run_path = self.fixtures / 'prison_shots' / 'prison_raw_running_20261205.jpg'
         self.assertTrue(run_path.exists())
         run_img = cv2.resize(load_image(str(run_path)), (1280, 720))
         self.assertTrue(_raw_is_running(run_img))
@@ -3908,7 +3909,7 @@ class TestResonancePrison(unittest.TestCase):
         self.assertEqual(RECIPE_INPUTS['灯芯绒休闲裤'], ('灯芯绒', '缝纫工具包'))
 
         # 2. OCR & detection on saved sewing raw workshop screenshot (可领取 81+6, 开始生产)
-        sew_path = Path('screenshots/resonance/prison_raw_sewing_ready_20261205.jpg')
+        sew_path = self.fixtures / 'prison_shots' / 'prison_raw_sewing_ready_20261205.jpg'
         self.assertTrue(sew_path.exists())
         sew_img = cv2.resize(load_image(str(sew_path)), (1280, 720))
         self.assertTrue(assets.PRISON_RAW.match(sew_img, offset=(5, 5)))
@@ -4036,8 +4037,8 @@ class TestResonancePrison(unittest.TestCase):
         self.assertEqual(match_recipe_label('靠垫缝制法法'), '法兰绒靠垫')
         self.assertIsNone(match_recipe_label('高级女装剪裁法'))
 
-        bot_path = Path('screenshots/resonance/prison_recipe_bottom_locked_20261205.jpg')
-        top_path = Path('screenshots/resonance/prison_recipe_top_unlocked_20261205.jpg')
+        bot_path = self.fixtures / 'prison_shots' / 'prison_recipe_bottom_locked_20261205.jpg'
+        top_path = self.fixtures / 'prison_shots' / 'prison_recipe_top_unlocked_20261205.jpg'
         self.assertTrue(bot_path.exists())
         self.assertTrue(top_path.exists())
         bot_img = cv2.resize(load_image(str(bot_path)), (1280, 720))
