@@ -35,7 +35,7 @@ UPDATE_MANIFEST = 'update.json'
 
 
 def tracked_files(root=ROOT):
-    """Relative paths of every git-tracked file, all ASCII in this repo."""
+    """Relative paths of every git-tracked file."""
     out = subprocess.check_output(['git', 'ls-files', '-z'], cwd=root)
     return [p.decode('utf-8') for p in out.split(b'\0') if p]
 
@@ -65,8 +65,10 @@ def previous_tag(tag, root=ROOT):
 
 def changed_files(previous, tag, root=ROOT):
     """Tracked changes between two tags, split into added/modified/deleted."""
+    # Keep non-ASCII paths raw; git quotes them by default and git show/zip then fail.
     out = subprocess.check_output(
-        ['git', 'diff', '--name-status', '--no-renames', previous, tag], cwd=root
+        ['git', '-c', 'core.quotepath=false', 'diff', '--name-status', '--no-renames', previous, tag],
+        cwd=root,
     )
     changed = {'added': [], 'modified': [], 'deleted': []}
     for line in out.decode('utf-8').splitlines():
