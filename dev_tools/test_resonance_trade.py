@@ -1002,9 +1002,8 @@ class TestResonanceTrade(unittest.TestCase):
         from module.resonance import assets
         from module.resonance.trade import OFFSET, ResonanceTrade, _find_warehouse_occupied_slot
 
-        root = Path(__file__).resolve().parents[1]
-        hub_img = load_image(root / 'screenshots' / 'resonance' / 'trade-warehouse' / 'exchange_hub_warehouse.png')
-        wh_img = load_image(root / 'screenshots' / 'resonance' / 'trade-warehouse' / 'exchange_private_warehouse.png')
+        hub_img = load_image(FIXTURES / 'trade_shots' / 'exchange_hub_warehouse.png')
+        wh_img = load_image(FIXTURES / 'trade_shots' / 'exchange_private_warehouse.png')
         self.assertTrue(assets.TRADE_HUB_WAREHOUSE.match(hub_img, offset=OFFSET))
         self.assertFalse(assets.TRADE_HUB_WAREHOUSE.match(wh_img, offset=OFFSET))
         self.assertTrue(assets.TRADE_WAREHOUSE_CHECK.match(wh_img, offset=OFFSET))
