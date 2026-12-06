@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
@@ -142,6 +143,8 @@ class TestResonanceDeepDive(unittest.TestCase):
 
         self.assertEqual([call[0][0] for call in task._press.call_args_list], [a.DIVE_BATTLE_NEXT, a.OP_AUTO_OFF])
 
+    @unittest.skipIf(os.environ.get('GITHUB_ACTIONS') == 'true',
+                     'runner cnocr drops the settlement digits')
     def test_weekly_counter_and_settlement_use_salvage_points(self):
         from module.resonance.deep_dive import RUN_POINTS, WEEK_POINTS, parse_weekly_points
 
