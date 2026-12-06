@@ -5,7 +5,7 @@
 **单模拟器多游戏任务调度脚本**
 
 ![games](https://img.shields.io/badge/games-8-success?style=flat-square)
-![tasks](https://img.shields.io/badge/tasks-88-blue?style=flat-square)
+![tasks](https://img.shields.io/badge/tasks-89-blue?style=flat-square)
 ![release](https://img.shields.io/github/v/release/noelfwfaw/ALGS?style=flat-square)
 ![python](https://img.shields.io/badge/python-3.7.6-blue?style=flat-square&logo=python&logoColor=white)
 ![platform](https://img.shields.io/badge/platform-Windows-informational?style=flat-square&logo=windows&logoColor=white)
@@ -22,7 +22,7 @@
 
 AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript) 框架改造：在一个 Android 模拟器中运行多个游戏，按任务排期依次执行。每个任务独立记录下次运行时间，到期后自动启动模拟器完成对应操作，结束后关闭游戏。
 
-当前支持 8 个游戏、88 个任务，另有 2 个不参与排期的独立工具。各游戏的页面导航相互独立，切换游戏时不会误用其它游戏的页面路径。
+当前支持 8 个游戏、89 个任务，另有 2 个不参与排期的独立工具。各游戏的页面导航相互独立，切换游戏时不会误用其它游戏的页面路径。
 
 各游戏支持的服务器版本见 [游戏服务器适配说明](docs/游戏服务器适配说明.md)。
 
@@ -50,7 +50,7 @@ AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)
 | 卡厄思梦境 Chaos Zero Nightmare | 7 | 05:00 | 刷新时间暂定 |
 | 交错战线 Crosscore | 10 | 05:00 | 兑换码、邮箱、任务、通行证、每日探索、芯片分解、模拟军演、周本（碎星虚影）、基地；另有「交错跳过剧情」独立工具 |
 | 嘟嘟脸恶作剧 Trickcal | 13 | 05:00、18:00 | 登录、邮箱、好友、圣团、娃娃怪、主题剧院活动、嘟嘟副本、速成班、巅峰对决、任务、尊享商店免费礼包、日常商店批量购买、通行证；回归活动默认只关闭、不领奖 |
-| 雷索纳斯 Resonance | 13 | 05:00、18:00 | 邮件领取、派遣委托、每日活跃、行动汇总（利刃围剿 / 全境特供 / 私贩追缴）、全域整备（构析勘探与周奖励）、海岛物语、整顿中心、书林迷津（限时活动）、环游手册通行证、总部商店扫货、赴命商店兑换、本地黑月商店、自动跑商（含行情过滤与 30 天利润记录） |
+| 雷索纳斯 Resonance | 14 | 05:00、18:00 | 邮件领取、派遣委托、每日活跃、行动汇总（利刃围剿 / 全境特供 / 私贩追缴）、全域整备（构析勘探与周奖励）、海岛物语、整顿中心、书林迷津（限时活动）、识海深潜、环游手册通行证、总部商店扫货、赴命商店兑换、本地黑月商店、自动跑商（含行情过滤与 30 天利润记录） |
 | 蓝色星原：旅谣 Azur Promilia | 1 | 默认 05:00 排期 | 每日活跃奖励，默认关闭 |
 
 星之救援者以独立工具的形式提供刷初始功能，不参与排期，从 WebUI 的「工具」页面手动启动。每轮依次完成登录、引导、旅程、领奖、抽卡与验号；达到设定目标后保留账号，未达标则重置账号重新登录。闪退、游戏进程消失或意外掉回标题页时会自动重登，并按当前画面接回大厅、旅程、剧情或引导，不会从头重走已经过的教学。该工具只适用于已登录 Google 的空号或小号，重置会清空账号进度，使用前请先看[星之救援者的注意事项](#starsavior-notes)。
@@ -203,6 +203,7 @@ AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)
 | 琐呐海岛物语 | 日常按 `CollectOwnGarbage` 收取自家海岛垃圾，并按设置执行宣传、沙滩排球、收取今日收益及好友治安和清扫（清扫按右上角「可被清理」次数判断，次数为 0 或冷却中直接切下一位）。跑商到达海角城时可按 `InvestIslandAtCape` 顺手投资一次。开启跑商的荒原站回收后，海岛跳过车厢付费清理 |
 | 琐呐整顿中心 | 从作战终端进入。支持分项开关控制周单（`WeeklyOrder`，冲级期过滤低效差货并含冲锋衣）、日单（`DailyOrder` / `DeleteBadDailyOrder`，可用 `OrderFilter` 限定订单货名，`OrderOnlyProduction` 仅生产已刷出的订单）、采购（`Procure`）、双仓调拨（`TransferStorage`）、自动补人与 3×6 性格棋盘重排（`AutoStaff` / `RearrangeWorkshop`）、车间组长（`LeaderRole`）、排产时长（`BatchDuration`）与多车间错开排产、原料车间替补名单与自动预存（`StartRaw` / `RawBackupStaff` / `RawDeposit`）、转运中心运回囚犯与毕业成品外运（`TransportPrisoners` / `TransportSell`）、成品仓将满时自动转运多余成品（`TransportOverflowSell`），以及云岫桥基地顺路入住（`Admit`）和 60 级毕业配方（`Graduate`）。原料房闲置时会按已拥有的冲级配方预存原料；每日订单导致原料房过载时删除多余订单，交付后从顶部重扫；周单接取会等待居中确认弹窗动画落定。 |
 | 琐呐书林迷津 | 限时活动「书林迷津」自动消耗门票推进迷宫、选灯、战斗与领奖；`UseClarityItem` 可按配置使用棒棒糖/口香糖补澄明度，不足时暂离保留进度并按恢复时间排期，遇到放弃或行动点耗尽会结算退出，默认关闭 |
+| 琐呐识海深潜 | 设置目标打捞积分、下潜深度、策略和编队列表中的第 1–4 队。达到本周目标后领取积分奖励，默认关闭。 |
 | 琐呐通行证领取 | 领取各本「环游手册」的每日任务、每周任务与已解锁的等级奖励。面板里有两本手册时逐本切换领取 |
 | 琐呐总部商店 | 逐件买到金币商品的可购上限。`Include` 留空＝买全部金币商品，`Exclude` 优先级更高 |
 | 琐呐赴命商店 | 只兑换过滤器中的道具，每种按单笔可兑上限兑换；默认兑换「进货采买书」「追加注资申请书」 |
@@ -253,6 +254,7 @@ AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)
 | 雷索纳斯 | 琐呐邮件领取、琐呐每日活跃领取、琐呐全域整备、琐呐海岛物语、琐呐通行证领取 | 每天 05:00、18:00 | 日刷新，傍晚补跑一次 |
 | 雷索纳斯 | 琐呐行动汇总、琐呐总部商店、琐呐赴命商店 | 每天 05:00 | 日刷新 |
 | 雷索纳斯 | 琐呐书林迷津 | 每天 05:00 | 限时活动，默认关闭 |
+| 雷索纳斯 | 琐呐识海深潜 | 周一 05:00 | 达到本周目标积分后等待下次刷新 |
 | 雷索纳斯 | 琐呐本地黑月商店 | 每周一 05:00 | 逐城保存进度，按未完成城市续跑 |
 | 雷索纳斯 | 琐呐派遣委托 | 最早完成队伍的剩余时间 +1 分钟 | 无进行中队伍时按 05:00、18:00 排期 |
 | 雷索纳斯 | 琐呐跑商 | 按疲劳 / 行情复查间隔动态排期 | 疲劳不足按 6 分钟/点恢复排期；行情未达标按 `MarketWaitMinutes` 复查 |
@@ -374,8 +376,9 @@ AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)
 - 派遣委托：`Task1` / `Task2` 分别配置最多两支队伍的委托类型（义务巡逻 `patrol` / 战斗演习 `drill` / 思维搜集 `collect` / 思维具现 `materialize` / 强化材料搜集 `enhance`），`Duration` 选择派遣时长（4 / 8 / 12 / 20 小时），自动收菜并选 5 名空闲乘员派出。
 - 行动汇总：`SiegeRuns` / `SupplyRuns` 分别设「利刃围剿」「全境特供」的每日次数，`WeeklyRuns` 设「私贩追缴」的每周次数，填 `0` 表示跳过该类别。`SiegeStage` / `SupplyStage` 选关卡偏好，`Auto` 表示自动挑当前开放的关卡。次数按游戏内本周期已用次数累计，手动打过的不会重复打。
 - 全域整备：`FightPurple` / `FightRainbow` / `FightWhite` / `FightRed` 分别勾选构析勘探的紫（桦树浮标）/ 彩（混响浮标）/ 白（异构厄枝）/ 红（乱序根须）树并自动讨伐至体力不足或无目标，随后自动领取「本周奖励」进度里程碑。
+- 识海深潜：从编队列表导入第 1～4 队中的指定队伍，选择深度 I～VII 和「捍卫 / 回生 / 盈缺 / 源流」策略，重复下潜直到本周打捞积分达到 `TargetPoints`（默认 2400）。自动处理卡牌、事件、战斗、移动、旋转与传送，达到目标后领取周积分奖励，周一 05:00 排下次；默认关闭。
 - 海岛物语：可配置海岛宣传类型与宣传方式（`PromotionType` / `PromotionMethod`，传单或广告券；当日客运尚未跑完时会自动推迟宣传）、收取自家海岛垃圾（`CollectOwnGarbage`，默认开启，独立于好友清扫）、沙滩排球（`PlayVolleyball`，`VolleyballMatchesPerDay` 可设每天 1～8 场，设为自动则最多 3 场加上启用的每日购买量）、购买并使用沙滩比赛用球（`BuyVolleyballBall`，默认关闭；`VolleyballBallsPerDay` 默认每天 1 个，可选 1～5 个，当日已兑换的数量计入上限）、收取今日收益（`CollectIncome`），以及好友治安打怪（`FriendFight`）与清扫垃圾（`FriendClean`，按右上角可被清理次数判断，次数为 0 或冷却中直接切下一位）。
-- 整顿中心：各环节均可在设置里独立开关，包括周单自动接取交付（`WeeklyOrder`）、日单交付（`DailyOrder`）、采购领单与下单（`Procure`）、原料爆仓双仓调拨（`TransferStorage`）、自动补齐车间编组（`AutoStaff`）、缺料自动启动原料车间（`StartRaw`）、云岫桥基地顺路办理囚犯入住（`Admit`）、60 级毕业配方（`Graduate`），以及非毕业期成品仓将满时自动转运多余成品（`TransportOverflowSell`）；`OrderFilter` 可指定只接/只产的订单货名（留空不限制，其余日单会删除并等待 5 分钟免费刷新），`OrderOnlyProduction` 开启后只生产当前已刷出且未覆盖的订单（含缺少的中间成品）。原料房闲置时会按已拥有的冲级配方预存原料；每日订单导致原料房过载时删除多余订单，交付后从顶部重扫；周单接取会等待居中确认弹窗动画落定。车上有待售跑商/扫货货物或待恢复客运时自动避让。WebUI 会显示在产车间、原料与订单进度。
+- 整顿中心：各环节均可在设置里独立开关，包括周单自动接取交付（`WeeklyOrder`）、日单交付（`DailyOrder`）、采购领单与下单（`Procure`）、原料爆仓双仓调拨（`TransferStorage`）、自动补齐车间编组（`AutoStaff`）、缺料自动启动原料车间（`StartRaw`）、云岫桥基地顺路办理囚犯入住（`Admit`）、60 级毕业配方（`Graduate`），以及非毕业期成品仓将满时自动转运多余成品（`TransportOverflowSell`）；`PrisonerFilter` 设为 `blue` 时，转运前会先放生蓝色普通囚犯，保留紫色精英和彩色 Boss；`OrderFilter` 可指定只接/只产的订单货名（留空不限制，其余日单会删除并等待 5 分钟免费刷新），`OrderOnlyProduction` 开启后只生产当前已刷出且未覆盖的订单（含缺少的中间成品）。原料房闲置时会按已拥有的冲级配方预存原料；每日订单导致原料房过载时删除多余订单，交付后从顶部重扫；周单接取会等待居中确认弹窗动画落定。车上有待售跑商/扫货货物或待恢复客运时自动避让。WebUI 会显示在产车间、原料与订单进度。
 - 总部商店：`Include` 填只买哪些道具（留空＝全部金币商品），`Exclude` 填要跳过的道具，两者都按游戏内道具全名匹配，逗号、顿号或换行分隔，排除优先。逐件买到金币商品的可购上限。
 - 赴命商店：`Include` 填要兑换的道具全名，默认已含「进货采买书」「追加注资申请书」两件，留空则跳过这个任务。每种按单笔可兑上限兑换。
 - 本地黑月商店：开启任务后按周扫货。有货时核对金币余额和订单合计，并确认购买结果。需要重扫时，勾选 `Rescan` 并手动运行任务。任务开始时会清除本周城市记录并自动关闭该选项。
@@ -432,7 +435,7 @@ AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)
 
 ### 异常处理
 
-- 游戏卡死、掉线或停留在弹窗时，脚本会保存最近 60 张截图与日志，随后重启游戏继续执行。
+- 游戏卡死、掉线或停留在弹窗时，脚本会保存最近 60 张截图与日志，随后重启游戏继续执行。雷索纳斯出现客户端崩溃画面时会识别并强制重启，重启后继续当前任务；连续崩溃则结束本次尝试。
 - 文本日志与错误诊断包会自动按体积轮转并结合保留天数与容量上限清理，避免长期运行持续占用磁盘空间。
 - 无法识别维护公告页，维护期间会按各游戏的启动上限等待；同一任务连续失败 3 次后调度器停止，需要手动重新开始。
 - 错误推送：出问题时会按 `Alas → Error → OnePushConfig` 里的 Onepush 配置推一条消息，不用盯着 WebUI。包括脚本错误、需要人工接管、认不出页面、配置或设备初始化失败、同一任务连续失败 3 次、工具跑失败（例如刷初始重置账号没成功）；游戏卡死、误点过多、客户端异常、游戏不在运行这类会自动重启恢复的错误也会推一条。运行以失败结束时，WebUI 侧栏显示为出错状态，而不是「已完成」。没填 `provider` 时（默认 `provider: null`）不推送；配置方法见 [Onepush 配置](https://github.com/LmeSzinc/AzurLaneAutoScript/wiki/Onepush-configuration-%5BCN%5D)。

@@ -1,0 +1,511 @@
+from datetime import timedelta
+from time import monotonic
+
+import cv2
+import numpy as np
+
+from module.base.button import Button
+from module.exception import GameStuckError, TaskFailed
+from module.logger import logger
+from module.resonance import assets as a
+from module.resonance.deep_dive_cube import (
+    action_points, cube_actions, cube_size, inspiration_near, nearest_cell, pawn, singularity,
+)
+from module.resonance.local_shop import week_reset
+from module.resonance.ocr import ResonanceOcr
+from module.resonance.page import page_resonance_activity
+from module.resonance.resonance_ui import ResonanceUI
+
+
+DEPTHS = ('I', 'II', 'III', 'IV', 'V', 'VI', 'VII')
+TACTICS = {
+    'guard': ((522, 185), a.DIVE_TACTIC_GUARD),
+    'revive': ((406, 385), a.DIVE_TACTIC_REVIVE),
+    'lunar': ((522, 587), a.DIVE_TACTIC_LUNAR),
+    'source': ((754, 587), a.DIVE_TACTIC_SOURCE),
+}
+WEEK_POINTS = ResonanceOcr((333, 392, 430, 418), alphabet='0123456789/', name='Deep dive weekly points')
+RUN_POINTS = ResonanceOcr((926, 393, 1002, 423), alphabet='0123456789', name='Deep dive settlement points')
+FORMATION_ROWS = (133, 283, 434, 585)
+OFFSET = (5, 5)
+POINTS_TRACK = (298, 177, 1280, 515)
+
+
+def parse_weekly_points(text):
+    parts = text.split('/')
+    if len(parts) == 2 and all(part.isascii() and part.isdecimal() for part in parts):
+        points, limit = map(int, parts)
+        if 0 <= points <= limit and limit > 0:
+            return points, limit
+    return None
+
+
+def event_choice(image):
+    rgb = image[150:613, 805:1125].astype(np.int16)
+    red = (rgb[:, :, 0] > 52) & (rgb[:, :, 0] - rgb[:, :, 1] > 28) & (rgb[:, :, 0] - rgb[:, :, 2] > 22)
+    rows = np.where(red.sum(axis=1) > 235)[0]
+    pairs = [(a, b) for a in rows for b in rows if 111 <= b - a <= 124]
+    if pairs:
+        first, last = pairs[-1]
+        return 930, 150 + int(first + last) // 2
+    return None
+
+
+def claimable_points_card(image):
+    left, top, right, bottom = POINTS_TRACK
+    # The progress line would connect the red glows of otherwise separate reward cards.
+    for y1, y2 in ((top, 335), (347, bottom)):
+        r, g, b = image[y1:y2, left:right].astype(np.int16).transpose(2, 0, 1)
+        highlight = ((r > 130) & (r - g > 100) & (r - b > 95)).astype(np.uint8)
+        highlight = cv2.morphologyEx(highlight, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+        _, _, stats, _ = cv2.connectedComponentsWithStats(highlight)
+        for x, y, width, height, pixels in stats[1:]:
+            if 95 <= width <= 175 and 110 <= height <= 170 and pixels >= 1000:
+                return left + int(x + width // 2), y1 + int(y + height // 2)
+    return None
+
+
+class ResonanceDeepDive(ResonanceUI):
+    def _see(self, button, similarity=0.86, offset=OFFSET):
+        return self.appear(button, offset=offset, similarity=similarity)
+
+    def _press(self, button, similarity=0.86, offset=OFFSET):
+        return self.appear_then_click(button, offset=offset, similarity=similarity, interval=1.6)
+
+    def _tap(self, point, name):
+        x, y = point
+        area = (x - 3, y - 3, x + 3, y + 3)
+        self.device.click(Button(area, (), area, name=name))  # alas-lint: allow callers validate the rendered control
+
+    def _fail(self, reason):
+        self.config.task_delay(minute=30)
+        raise TaskFailed(reason)
+
+    def run(self):
+        target = self.config.ResonanceDeepDive_TargetPoints
+        depth = self.config.ResonanceDeepDive_Depth
+        strategy = self.config.ResonanceDeepDive_Strategy
+        formation = self.config.ResonanceDeepDive_Formation
+        if (type(target) is not int or target < 1 or depth not in DEPTHS
+                or strategy not in TACTICS or type(formation) is not int or formation not in range(1, 5)):
+            self._fail('识海深潜配置无效，请检查目标积分、深度、策略和编队')
+
+        self.device.screenshot()
+        if any(self._see(button) for button in (
+                a.DIVE_PLANE, a.DIVE_INTERVAL, a.DIVE_BATTLE_TEAM, a.DIVE_BATTLE_WIN, a.DIVE_BATTLE_LOSE,
+                a.DIVE_COMPLETE, a.DIVE_INTERRUPTED, a.DIVE_DICE, a.DIVE_BUFF, a.DIVE_LOSE_BUFF,
+                a.DIVE_SHOP, a.DIVE_EVENT, a.DIVE_TELEPORT)):
+            logger.info('识海深潜恢复本局')
+            self.play_dive()
+        self.open_promo()
+        points, limit = self.read_points()
+        if target > limit:
+            self._fail(f'识海深潜目标积分 {target} 超过本期上限 {limit}')
+        dry_runs = 0
+        while points < target:
+            self.prepare_dive(depth, strategy, formation)
+            self.play_dive()
+            self.open_promo()
+            current, _ = self.read_points()
+            dry_runs = dry_runs + 1 if current <= points else 0
+            if dry_runs >= 2:
+                self._fail('识海深潜连续两局未增加打捞积分')
+            points = current
+        reset = (week_reset() + timedelta(days=7)).astimezone().replace(tzinfo=None)
+        self.claim_points()
+        self.ui_goto_main()
+        self.config.task_delay(target=reset)
+
+    def open_promo(self):
+        if self._see(a.DIVE_ENTER):
+            return
+        if not (self._see(a.DIVE_HUB) or self._see(a.ACTIVITY_LIMITED_TAB)):
+            self.ui_ensure(page_resonance_activity, skip_first_screenshot=False)
+        for _ in self.loop(timeout=20):
+            if self._see(a.DIVE_ENTER):
+                return
+            if self._see(a.DIVE_HUB) and self._press(a.DIVE_BACK, similarity=0.82, offset=(8, 12)):
+                continue
+            if self._press(a.DIVE_ACTIVITY, offset=(7, 280)):
+                continue
+            if self._press(a.DIVE_STORY, offset=(7, 435)):
+                continue
+            self.ui_additional()
+        self._fail('识海深潜活动入口暂不可用')
+
+    def read_points(self):
+        previous = None
+        stable_since = monotonic()
+        for _ in self.loop(timeout=9):
+            if self._see(a.DIVE_ENTER):
+                points = parse_weekly_points(WEEK_POINTS.ocr(self.device.image))
+                now = monotonic()
+                if points is not None and points == previous and now - stable_since >= 0.5:
+                    return points
+                if points != previous:
+                    stable_since = now
+                previous = points
+            else:
+                previous = None
+        self._fail('未能确认识海深潜本周打捞积分')
+
+    def select_depth(self, depth):
+        index = DEPTHS.index(depth)
+        left = index < 4
+        edge = a.DIVE_DEPTH_LEFT if left else a.DIVE_DEPTH_RIGHT
+        shifted = index if left else index - 2
+        x = (257 if left else 114) + 220 * shifted
+        y = 220 if index % 2 == 0 else 440
+        for _ in self.loop(timeout=16):
+            if not self._see(a.DIVE_DEPTH):
+                if self._see(a.DIVE_STRATEGY):
+                    return
+                continue
+            if not self._see(edge, similarity=0.76, offset=(5, 5)):
+                self.device.swipe((370 if left else 1000, 315), (1050 if left else 320, 315),
+                                  duration=0.68, name='DIVE_DEPTH_CAROUSEL')
+                self.wait_until_still((100, 155, 1160, 530), timeout=3, threshold=3,
+                                      skip_first_screenshot=False)
+                continue
+            dx, dy = x - 993, y - 220
+            if self._see(a.DIVE_DEPTH_LOCK, offset=(dx - 8, dy - 8, dx + 8, dy + 8)):
+                self._fail(f'识海深潜的深度 {depth} 尚未解锁')
+            area = (x - 100, y - 102, x - 42, y - 54)
+            r, g, b = self.image_crop(area).transpose(2, 0, 1).astype(np.int16)
+            if np.count_nonzero((r > 105) & (r - g > 85) & (r - b > 70)) >= 170:
+                if self._press(a.DIVE_DEPTH_START):
+                    continue
+            else:
+                self._tap((x, y), 'DIVE_DEPTH_OPTION')
+                self.wait_until_still((x - 88, y - 92, x + 88, y + 92), timeout=2, threshold=3,
+                                      skip_first_screenshot=False)
+        self._fail(f'未能选中识海深潜深度 {depth}')
+
+    def formation_list_open(self):
+        if not self._see(a.DIVE_FORMATION_LIST):
+            return False
+        r, g, b = self.image_crop((420, 23, 547, 33)).transpose(2, 0, 1).astype(np.int16)
+        return np.count_nonzero((r > 98) & (r - g > 53) & (r - b > 45)) >= 100
+
+    def prepare_dive(self, depth, strategy, formation):
+        position, chosen = TACTICS[strategy]
+        imported = False
+        last_action = None
+        for _ in self.loop(timeout=75):
+            self.device.stuck_record_clear()
+            if self._see(a.DIVE_PLANE):
+                return
+            if self._see(a.DIVE_FORMATION):
+                if self.formation_list_open():
+                    if imported and not self._see(a.DIVE_FORMATION_EMPTY, similarity=0.90):
+                        if self._press(a.DIVE_FORMATION_CONFIRM):
+                            continue
+                    elif not imported:
+                        dy = FORMATION_ROWS[formation - 1] - FORMATION_ROWS[0]
+                        if not self._see(a.DIVE_FORMATION_APPLY, offset=(-7, dy - 7, 7, dy + 7), similarity=0.89):
+                            continue
+                        self._tap((503, FORMATION_ROWS[formation - 1]), f'DIVE_FORMATION_{formation}')
+                        imported = True
+                        self.wait_until_still((622, 387, 1230, 565), timeout=3, threshold=3,
+                                              skip_first_screenshot=False)
+                        if self._see(a.DIVE_FORMATION_EMPTY, similarity=0.90):
+                            self._fail(f'识海深潜编队 {formation} 未导入可用队伍')
+                else:
+                    self._press(a.DIVE_FORMATION_TAB, similarity=0.78)
+                continue
+            if self._see(a.DIVE_STRATEGY, offset=(248, 8)):
+                if self._see(chosen):
+                    if self._press(a.DIVE_STRATEGY_CONFIRM):
+                        continue
+                elif monotonic() - (last_action or 0) > 1.4:
+                    x, y = position
+                    if self._see(a.DIVE_STRATEGY_CONFIRM):
+                        x -= 241
+                    if self.image_color_count((x - 28, y - 29, x + 27, y + 28), (255, 255, 255),
+                                              threshold=50, count=100):
+                        self._tap((x, y), 'DIVE_STRATEGY_OPTION')
+                        last_action = monotonic()
+                continue
+            if self._see(a.DIVE_DEPTH):
+                self.select_depth(depth)
+                continue
+            if self._see(a.DIVE_HUB) and self._press(a.DIVE_START):
+                continue
+            if self._press(a.DIVE_ENTER):
+                continue
+            if self.handle_cards():
+                continue
+            self.ui_additional()
+        raise GameStuckError('识海深潜开局未到达魔方地图')
+
+    def handle_cards(self):
+        if any(self._see(b) for b in (a.DIVE_DICE, a.DIVE_BUFF, a.DIVE_LOSE_BUFF)):
+            centers = (295, 467, 640, 812, 985)
+            if any(self.image_color_count((x - 13, 505, x + 13, 532), (255, 255, 255),
+                                          threshold=33, count=240) for x in centers):
+                return self._press(a.DIVE_CARD_CONFIRM)
+            return self._press(a.DIVE_CARD_CHOOSE, offset=(9, 12), similarity=0.88) or self._press(
+                a.DIVE_CARD_CHOOSE, offset=(545, 12), similarity=0.88)
+        return any(self._press(button) for button in (a.DIVE_DISMISS, a.DIVE_DISMISS_ITEMS, a.DIVE_RECOVERED))
+
+    def handle_event(self):
+        result_timer = self.get_interval_timer('dive_event_result', interval=0.65)
+        if self._see(a.DIVE_EVENT_RESULT):
+            if result_timer.start().reached() and self._press(a.DIVE_EVENT_RESULT):
+                result_timer.clear()
+                return True
+            return False
+        result_timer.clear()
+        if self._press(a.DIVE_EVENT_CONFIRM, offset=(60, 325)):
+            return True
+        point = event_choice(self.device.image)
+        timer = self.get_interval_timer(a.DIVE_EVENT, interval=1.5)
+        if point and timer.reached():
+            self._tap(point, 'DIVE_EVENT_OPTION')
+            timer.reset()
+            return True
+        return False
+
+    def start_battle(self):
+        if not self._see(a.DIVE_BATTLE_EMPTY):
+            return self._press(a.DIVE_BATTLE_START)
+        timer = self.get_interval_timer(a.DIVE_BATTLE_EMPTY, interval=1.8)
+        if not timer.reached():
+            return False
+        assigned = a.DIVE_BATTLE_ASSIGNED
+        assigned.ensure_template()
+        for x in (113, 230, 348, 467, 585):
+            marker = self.image_crop((x - 30, 524, x + 30, 567))
+            if cv2.matchTemplate(marker, assigned.image, cv2.TM_CCOEFF_NORMED).max() >= 0.84:
+                continue
+            r, g, b = self.image_crop((x - 47, 620, x + 47, 669)).transpose(2, 0, 1).astype(np.int16)
+            if np.count_nonzero((g > 145) & (g - r > 55) & (g - b > 25)) >= 60:
+                self._tap((x, 624), 'DIVE_BATTLE_FILL_CAPTAIN')
+                timer.reset()
+                return True
+        return False
+
+    def play_dive(self):
+        action_started = monotonic()
+        overall_deadline = action_started + 2400
+        timeout = 45
+        auto_confirmed = False
+        self._next_action = None
+        self._fallback = 0
+        self._scanned = False
+        self._scan_right = False
+        self._scan_direction = None
+        self._node_started = 0
+        for _ in self.loop(skip_first=False):
+            self.device.stuck_record_clear()
+            if self._see(a.DIVE_HUB):
+                return
+            now = monotonic()
+            if now - action_started > timeout or now > overall_deadline:
+                raise GameStuckError('识海深潜等待画面推进超时')
+            if self._see(a.DIVE_BATTLE_LOADING):
+                timeout = 90
+                continue
+            if self._see(a.OP_PAUSE):
+                timeout = 265
+                if not auto_confirmed:
+                    if self.image_color_count(a.OP_AUTO_ON, (255, 255, 255), threshold=70, count=240):
+                        auto_confirmed = self._see(a.OP_AUTO_ON, similarity=0.76)
+                    elif self.image_color_count(a.OP_AUTO_OFF, (130, 130, 130), threshold=18, count=250):
+                        self._press(a.OP_AUTO_OFF, similarity=0.79)
+                continue
+            if self._see(a.DIVE_SUMMARY_CONTINUE):
+                logger.info(f'识海深潜本局打捞积分 {RUN_POINTS.ocr(self.device.image)}')
+                handled = self._press(a.DIVE_SUMMARY_CONTINUE)
+            elif self._see(a.DIVE_EVENT):
+                handled = self.handle_event()
+            elif self._see(a.DIVE_SHOP):
+                handled = self._press(a.DIVE_BACK, similarity=0.82, offset=(8, 12))
+            elif self._see(a.DIVE_BATTLE_WIN):
+                handled = self._press(a.DIVE_BATTLE_NEXT)
+                auto_confirmed = False
+            elif self._see(a.DIVE_BATTLE_LOSE):
+                handled = self._press(a.DIVE_LOSE_NEXT)
+                auto_confirmed = False
+            elif self._see(a.DIVE_BATTLE_TEAM):
+                handled = self.start_battle()
+            elif self._see(a.DIVE_INTERVAL):
+                handled = self._press(a.DIVE_NEXT_PLANE)
+                self._fallback = 0
+                self._next_action = None
+                self._scanned = False
+                self._scan_direction = None
+            elif self._see(a.DIVE_TELEPORT):
+                handled = self._press(a.DIVE_TELEPORT_CONFIRM)
+            elif self.handle_cards():
+                handled = True
+            elif self._press(a.DIVE_SUMMARY_CONFIRM):
+                handled = True
+            elif self._see(a.DIVE_ENEMY):
+                self._next_action = None
+                self._scanned = False
+                self._scan_direction = None
+                continue
+            elif self._see(a.DIVE_PLANE) and self._see(a.DIVE_PLAYER):
+                handled = self.play_turn()
+            else:
+                handled = self.ui_additional()
+            if handled:
+                action_started = monotonic()
+                timeout = 45
+
+    def play_turn(self):
+        if self._see(a.DIVE_NODE_ENTER):
+            self._next_action = None if self._see(a.DIVE_NODE_BOSS) else self._next_action
+            if self._press(a.DIVE_NODE_ENTER):
+                self._node_started = monotonic()
+                return True
+            return False
+        if monotonic() - self._node_started < 1.7:
+            return False
+        if self._see(a.DIVE_ROTATE_UNDO):
+            if self._press(a.DIVE_ROTATE_CONFIRM):
+                self._next_action = None
+                return True
+            return False
+        move = not self._see(a.DIVE_MOVE_DONE)
+        rotate = not self._see(a.DIVE_ROTATE_DONE)
+        if not (move or rotate):
+            return False
+        teleport = a.TEMPLATE_DIVE_TELEPORT
+        bag = (655, 627, 956, 706)
+        timer = self.get_interval_timer(a.DIVE_TELEPORT, interval=2)
+        if timer.reached():
+            score, button = teleport.match_result(self.image_crop(bag))
+            if score >= 0.86:
+                x1, y1, x2, y2 = button.button
+                self._tap((bag[0] + (x1 + x2) // 2, bag[1] + (y1 + y2) // 2), 'DIVE_TELEPORT_SLOT')
+                timer.reset()
+                return self.wait_until_appear(a.DIVE_TELEPORT, offset=OFFSET, timeout=3)
+        moving = self._see(a.DIVE_MOVE_ACTIVE)
+        rotating = self._see(a.DIVE_ROTATE_ACTIVE)
+        if moving or rotating:
+            return self.choose_cube_action(moving)
+        size = cube_size(self.device.image)
+        player = pawn(self.device.image, zoomed=False)
+        boss = singularity(self.device.image)
+        self._next_action = None
+        if player and boss and size:
+            point, side = boss
+            player_cell = nearest_cell(size, player)
+            x, y = point
+            if side:
+                x += 42 if x < 390 else -42 if x > 910 else 0
+                y += 18
+            else:
+                y += 68
+            boss_cell = nearest_cell(size, (x, y), side)
+            if player_cell and boss_cell:
+                path = cube_actions(size, player_cell, boss_cell, move, rotate)
+                if path:
+                    self._next_action = path[0]
+        if boss is None and rotate and not move and not self._scanned and self._see(a.DIVE_RESET_VIEW):
+            self._scanned = True
+            right = self._scan_right
+            self._scan_right = not right
+            for _ in range(2):
+                if not self._see(a.DIVE_RESET_VIEW):
+                    break
+                self.device.swipe((680, 305), (680 + (420 if right else -420), 305),
+                                  duration=0.62, name='DIVE_CUBE_LOOK')
+                self.wait_until_still((340, 110, 930, 492), timeout=2, threshold=4, skip_first_screenshot=False)
+                if singularity(self.device.image):
+                    self._scan_direction = (0 if right else 1, -1)
+                    break
+            if not self._press(a.DIVE_RESET_VIEW):
+                return False
+            return self.wait_until_still((340, 110, 930, 492), timeout=2, threshold=4, skip_first_screenshot=False)
+        if self._next_action is None:
+            # Scan a different row or column after each turn when the boss is on a hidden face.
+            self._next_action = ('move' if move else 'rotate', *(self._scan_direction or (-1, 0)))
+        return self._press(a.DIVE_MOVE if self._next_action[0] == 'move' else a.DIVE_ROTATE)
+
+    def choose_cube_action(self, moving):
+        image = self.device.image
+        player = pawn(image, zoomed=moving)
+        options = action_points(image, player, move=moving)
+        if not options:
+            return False
+        direction = self._next_action[1:] if self._next_action else ()
+        boss = singularity(image, zoomed=True) if moving else None
+        if boss:
+            (x, y), _ = boss
+            nearest = min(options, key=lambda d: abs(options[d][0] - x) + 2 * abs(options[d][1] - y - 105))
+            px, py = options[nearest]
+            if direction not in options or (abs(px - x) < 58 and abs(py - y - 105) < 50):
+                direction = nearest
+        if direction not in options:
+            direction = sorted(options)[self._fallback % len(options)]
+            self._fallback += 1
+            if moving:
+                count, candidate = max((inspiration_near(image, p), d) for d, p in options.items())
+                if count >= 75:
+                    direction = candidate
+        self._tap(options[direction], 'DIVE_MOVE_TILE' if moving else 'DIVE_ROTATE_ARROW')
+        next_button = a.DIVE_NODE_ENTER if moving else a.DIVE_ROTATE_UNDO
+        return self.wait_until_appear(next_button, offset=OFFSET, timeout=3)
+
+    def claim_points(self):
+        for _ in self.loop(timeout=15):
+            self.device.stuck_record_clear()
+            if self.ui_additional():
+                continue
+            if self._see(a.DIVE_POINTS_OVERLAY):
+                break
+            if self._see(a.DIVE_HUB):
+                self._press(a.DIVE_REWARDS)
+            elif self._see(a.DIVE_ENTER):
+                self._press(a.DIVE_ENTER)
+        else:
+            self._fail('未能确认识海深潜积分奖励页已打开')
+
+        point = self._find_points_card()
+        reward_pending = point is not None
+        if point is not None:
+            self._tap(point, 'DIVE_POINTS_CLAIM')
+
+        for _ in self.loop(timeout=20):
+            self.device.stuck_record_clear()
+            reward_popup = self._see(a.LOGIN_REWARD, offset=(30, 140), similarity=0.78)
+            if self.ui_additional() or reward_popup:
+                if reward_popup and reward_pending:
+                    logger.info('识海深潜本周积分奖励已领取')
+                    reward_pending = False
+                continue
+            if reward_pending:
+                continue
+            if self._see(a.DIVE_POINTS_OVERLAY):
+                if point is None or claimable_points_card(self.device.image) is None:
+                    self._press(a.DIVE_DISMISS)
+            elif self._see(a.DIVE_HUB) and not self._see(a.DIVE_DISMISS):
+                return
+        if reward_pending:
+            self._fail('未能确认识海深潜积分奖励已领取')
+        self._fail('未能确认识海深潜积分奖励页已退出')
+
+    def _find_points_card(self):
+        if not self.wait_until_still(POINTS_TRACK, skip_first_screenshot=False):
+            self._fail('识海深潜积分奖励列表未稳定')
+        for start, end in ((1140, 400), (400, 1140)):
+            previous = None
+            for step in range(5):
+                if not self._see(a.DIVE_POINTS_OVERLAY):
+                    self._fail('识海深潜积分奖励页意外关闭')
+                point = claimable_points_card(self.device.image)
+                if point is not None:
+                    return point
+                track = self.image_crop(POINTS_TRACK, copy=True)
+                if previous is not None and cv2.absdiff(previous, track).mean() < 1:
+                    break
+                if step == 4:
+                    self._fail('未能确认识海深潜积分奖励列表已滑到边缘')
+                previous = track
+                self.device.swipe((start, 341), (end, 341), duration=0.55, name='DIVE_POINTS_SWIPE')
+                if not self.wait_until_still(POINTS_TRACK, skip_first_screenshot=False):
+                    self._fail('识海深潜积分奖励列表未稳定')
+        return None

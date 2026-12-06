@@ -817,6 +817,10 @@ ResonancePrison:
     value: none
     option: [ none, needed, max ]
   TransportPrisoners: true
+  PrisonerFilter:
+    type: select
+    value: none
+    option: [ none, blue ]
   TransportSell:
     type: select
     value: none
@@ -831,6 +835,20 @@ ResonanceBookMaze:
     type: select
     value: none
     option: [ none, lollipop, lollipop_gum, all ]
+
+ResonanceDeepDive:
+  TargetPoints:
+    value: 2400
+    valuetype: int
+  Depth:
+    value: 'I'
+    option: [ 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII' ]
+  Strategy:
+    value: guard
+    option: [ guard, revive, lunar, source ]
+  Formation:
+    value: 1
+    option: [ 1, 2, 3, 4 ]
 
 ResonanceDispatch:
   Task1:

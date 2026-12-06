@@ -11,12 +11,13 @@ from module.device.pkg_resources import get_distribution
 _ = get_distribution
 
 from module.base.timer import Timer
+from module.config.server import to_server
 from module.device.app_control import AppControl
 from module.device.control import Control
 from module.device.method.utils import get_serial_pair
 from module.device.screenshot import Screenshot
-from module.exception import (EmulatorNotRunningError, GameNotRunningError, GameStuckError, GameTooManyClickError,
-                              RequestHumanTakeover)
+from module.exception import (EmulatorNotRunningError, GameBugError, GameNotRunningError, GameStuckError,
+                              GameTooManyClickError, RequestHumanTakeover)
 from module.logger import logger
 
 
@@ -232,6 +233,13 @@ class Device(Screenshot, Control, AppControl):
                 super().screenshot()
             else:
                 raise
+
+        if to_server(self.package) == 'resonance':
+            from module.resonance.crash import is_crash_screen
+
+            if is_crash_screen(self.image):
+                self.image = None
+                raise GameBugError('Resonance is showing the in-game crash screen')
 
         return self.image
 

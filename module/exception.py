@@ -48,8 +48,7 @@ class GameStuckError(Exception):
 
 
 class GameBugError(Exception):
-    # An error has occurred in Azur Lane game client. Alas is unable to handle.
-    # A restart should fix it.
+    # The game client reported an error that requires a restart.
     pass
 
 

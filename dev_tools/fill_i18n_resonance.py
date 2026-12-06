@@ -101,7 +101,13 @@ GROUPS = {
             },
             'TransportPrisoners': {
                 'name': '转运中心自动运回囚犯',
-                'help': '列车停靠在已解锁转运线路的城市、宿舍有空位且有空闲转运车队时，自动进入转运中心「囚犯运输」挑选优先特质的囚犯运回整顿中心（绝不点「放TA一马」）。',
+                'help': '列车停靠在已解锁转运线路的城市、宿舍有空位且有空闲转运车队时，自动进入转运中心「囚犯运输」运回囚犯。',
+            },
+            'PrisonerFilter': {
+                'name': '囚犯筛选',
+                'help': '派发前检查转运中心「囚犯运输」列表。开启后，自动放生当前列表中的蓝色普通囚犯，保留紫色精英和彩色 Boss 囚犯。',
+                'none': '关闭',
+                'blue': '放生蓝色普通囚犯',
             },
             'TransportSell': {
                 'name': '毕业期自动转运成品至高价城市',
@@ -196,7 +202,13 @@ GROUPS = {
             },
             'TransportPrisoners': {
                 'name': '轉運中心自動運回囚犯',
-                'help': '停靠在已解鎖轉運線路的城市、宿舍有空位且有空閒車隊時，自動前往轉運中心「囚犯運輸」運回高優先級特質囚犯（不點放走）。',
+                'help': '停靠在已解鎖轉運線路的城市、宿舍有空位且有空閒車隊時，自動前往轉運中心「囚犯運輸」運回囚犯。',
+            },
+            'PrisonerFilter': {
+                'name': '囚犯篩選',
+                'help': '派發前檢查轉運中心「囚犯運輸」清單。開啟後，自動放生目前清單中的藍色普通囚犯，保留紫色精英和彩色 Boss 囚犯。',
+                'none': '關閉',
+                'blue': '放生藍色普通囚犯',
             },
             'TransportSell': {
                 'name': '畢業期自動轉運成品至高價城市',
@@ -285,6 +297,12 @@ GROUPS = {
                 'name': 'Transport prisoners via Transfer Center',
                 'help': 'When docked at an unlocked Transfer Center route city with dorm space and an idle fleet, dispatches captured prisoners back to Reforming Center.',
             },
+            'PrisonerFilter': {
+                'name': 'Prisoner filter',
+                'help': 'Before dispatch, releases blue common prisoners from the current Prisoner Transport list. Purple elite and rainbow boss prisoners are kept.',
+                'none': 'Disabled',
+                'blue': 'Release blue common prisoners',
+            },
             'TransportSell': {
                 'name': 'Transport graduate goods to sell city',
                 'help': 'Active only at Lv60 with Graduate enabled: dispatches graduate finished goods to Cape City or Lanxin City when an idle transfer fleet is ready.',
@@ -371,6 +389,12 @@ GROUPS = {
             'TransportPrisoners': {
                 'name': '転送センターで囚人を自動輸送',
                 'help': '解放済みの転送路線都市に停車中で宿舎空きと待機車両がある場合、囚人輸送からセンターへ送還します。',
+            },
+            'PrisonerFilter': {
+                'name': '囚人フィルター',
+                'help': '輸送前に転送センターの囚人輸送リストを確認し、青色の普通囚人を釈放します。紫色の精鋭と虹色のボスは残します。',
+                'none': '無効',
+                'blue': '青色の普通囚人を釈放',
             },
             'TransportSell': {
                 'name': '卒業期に完成品を高価都市へ自動転送',
@@ -1013,6 +1037,26 @@ for group in ('ResonanceBookMaze', 'ResonanceOperations'):
         ('ja-JP', '戦闘後に囚人を逮捕', '勝利後に逮捕できる場合は、海島と同じように最大数を選んで確定します。逮捕できない場合は通常通り進みます。'),
     ):
         GROUPS.setdefault(group, {}).setdefault(lang, {})['ArrestPrisoners'] = {'name': name, 'help': help_text}
+
+
+for lang, task, help_text, points, depth, strategy, formation, tactics in (
+    ('zh-CN', '琐呐识海深潜', '从编队列表导入指定队伍，重复下潜直至本周打捞积分达标。周一早上 5 点刷新。',
+     '目标积分', '下潜深度', '选择策略', '编队选择', ('捍卫之策', '回生之策', '盈缺之策', '源流之策')),
+    ('zh-TW', '瑣吶識海深潛', '從編隊列表匯入指定隊伍，重複下潛直至本週打撈積分達標。週一早上 5 點刷新。',
+     '目標積分', '下潛深度', '選擇策略', '編隊選擇', ('捍衛之策', '回生之策', '盈缺之策', '源流之策')),
+    ('en-US', 'Resonance Unbewusstes Diver', 'Import the selected formation and repeat dives to reach the weekly point target. Points reset Monday at 05:00 China time.',
+     'Target points', 'Diving depth', 'Diving tactics', 'Formation slot', ('Guard', 'Revival', 'Wax and Wane', 'Source')),
+    ('ja-JP', 'レゾナンス識海深潜', '指定の編成を読み込み、週間ポイントが目標に達するまで潜行します。中国時間の月曜午前5時に更新されます。',
+     '目標ポイント', '潜行深度', '戦術選択', '編成枠', ('捍衛の策', '回生の策', '盈欠の策', '源流の策')),
+):
+    GROUPS.setdefault('Task', {}).setdefault(lang, {})['ResonanceDeepDive'] = {'name': task, 'help': help_text}
+    GROUPS.setdefault('ResonanceDeepDive', {})[lang] = {
+        '_info': {'name': task, 'help': help_text},
+        'TargetPoints': {'name': points, 'help': '1–2400'},
+        'Depth': {'name': depth, 'help': 'I–VII', **{item: item for item in ('I', 'II', 'III', 'IV', 'V', 'VI', 'VII')}},
+        'Strategy': {'name': strategy, 'help': '', **dict(zip(('guard', 'revive', 'lunar', 'source'), tactics))},
+        'Formation': {'name': formation, 'help': '1–4', **{str(slot): str(slot) for slot in range(1, 5)}},
+    }
 
 
 def main():

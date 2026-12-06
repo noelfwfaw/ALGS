@@ -1410,6 +1410,7 @@
       "RawBackupStaff": true,
       "RawDeposit": "none",
       "TransportPrisoners": true,
+      "PrisonerFilter": "none",
       "TransportSell": "none",
       "TransportOverflowSell": false,
       "Admit": false,
@@ -1431,6 +1432,25 @@
     "ResonanceBookMaze": {
       "ArrestPrisoners": false,
       "UseClarityItem": "none"
+    },
+    "Storage": {
+      "Storage": {}
+    }
+  },
+  "ResonanceDeepDive": {
+    "Scheduler": {
+      "Enable": false,
+      "NextRun": "2020-01-01 00:00:00",
+      "Command": "ResonanceDeepDive",
+      "SuccessInterval": 0,
+      "FailureInterval": 120,
+      "ServerUpdate": "05:00"
+    },
+    "ResonanceDeepDive": {
+      "TargetPoints": 2400,
+      "Depth": "I",
+      "Strategy": "guard",
+      "Formation": 1
     },
     "Storage": {
       "Storage": {}

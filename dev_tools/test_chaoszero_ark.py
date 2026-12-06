@@ -1,7 +1,7 @@
-"""Offline unit tests for Chaoszero Ark 災難修復作戰 target & officer setup."""
+"""Offline unit tests for Chaoszero Ark policy setup and cafe orders."""
 
 import os
-from itertools import count
+from itertools import chain, count, repeat
 import unittest
 from unittest.mock import Mock, patch
 
@@ -12,8 +12,9 @@ from module.config import server
 
 server.set_server('chaoszero')
 
-from module.chaoszero.ark import ARK_WAR_OK_AREA, ChaoszeroArk  # noqa: E402
+from module.chaoszero.ark import ARK_WAR_OK_AREA, CAFE_ORDER_BADGE, ChaoszeroArk  # noqa: E402
 from module.chaoszero.assets import ARK_WAR_AUTO, ARK_WAR_TARGET, POLICY_TITLE  # noqa: E402
+from module.exception import GameStuckError, TaskFailed  # noqa: E402
 
 
 def _frame_with(button, ok_blue=False):
@@ -151,6 +152,112 @@ class TestChaoszeroArkWarSet(unittest.TestCase):
         task.device.image = load_image(gray_path)
         self.assertTrue(task.war_target_appear())
         self.assertFalse(task.ui_war_ok_ready())
+
+
+class TestChaoszeroArkCafe(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(server.set_server, server.server)
+        server.set_server('chaoszero')
+        self.task = _new_ark_task()
+        self.task.ui_additional = Mock(return_value=False)
+        self.images = {
+            name: load_image(f'dev_tools/fixtures/chaoszero/cafe/{name}.png')
+            for name in ('city', 'available', 'menu', 'selected', 'reward', 'ordered')
+        }
+        self.images['loading'] = np.zeros_like(self.images['available'])
+        self.images['title_only'] = self.images['available'].copy()
+        self.images['title_only'][575:] = 0
+        self.images['no_badge'] = self.images['available'].copy()
+        x1, y1, x2, y2 = CAFE_ORDER_BADGE
+        self.images['no_badge'][y1:y2, x1:x2] = (235, 235, 235)
+        self.clicks = []
+
+    def replay(self, first, *following):
+        frames = chain(following, repeat(following[-1]))
+
+        def show(name):
+            self.frame = name
+            self.task.device.image = self.images[name]
+
+        show(first)
+        self.task.device.screenshot.side_effect = lambda: show(next(frames))
+        self.task.device.click.side_effect = lambda button: self.clicks.append((button.name, self.frame))
+
+    def test_waits_for_badge_then_orders_and_verifies_the_return(self):
+        self.replay('city', 'city', 'city', 'loading', 'title_only', 'no_badge', 'available',
+                    'loading', 'menu', 'selected', 'loading', 'loading', 'reward',
+                    'title_only', 'no_badge', 'ordered', 'loading', 'city')
+        with patch('module.base.timer.time', side_effect=count(100, 0.1)):
+            self.assertTrue(self.task.cafe_run())
+        self.assertEqual(self.clicks, [
+            ('CHAOSZERO_TAP_583_605', 'city'),
+            ('CAFE_ORDER', 'available'),
+            ('CHAOSZERO_TAP_791_293', 'menu'),
+            ('CHAOSZERO_TAP_940_628', 'selected'),
+            ('CHAOSZERO_TAP_CENTRE', 'reward'),
+            ('CHAOSZERO_BACK', 'ordered'),
+        ])
+
+    def test_orange_tick_skips_order(self):
+        self.replay('city', 'ordered', 'loading', 'city')
+        with patch('module.base.timer.time', side_effect=count(100, 0.1)):
+            self.assertTrue(self.task.cafe_run())
+        self.assertEqual(self.clicks, [('CHAOSZERO_TAP_583_605', 'city'), ('CHAOSZERO_BACK', 'ordered')])
+
+    def test_faint_red_badge_still_allows_order(self):
+        faded = self.images['available'].copy()
+        x1, y1, x2, y2 = CAFE_ORDER_BADGE
+        faded[y1:y2, x1:x2] = faded[y1:y2, x1:x2] * 0.71
+        self.task.device.image = faded
+        self.assertEqual(self.task.cafe_order_state(), 'available')
+
+    def test_unknown_badge_times_out_without_claiming_order_used(self):
+        self.replay('city', 'no_badge')
+
+        def back(button):
+            self.clicks.append(button.name)
+            if button.name == 'CHAOSZERO_BACK':
+                self.task.device.image = self.images['city']
+                self.task.device.screenshot.side_effect = None
+
+        self.task.device.click.side_effect = back
+        with patch('module.base.timer.time', side_effect=count(100, 1)), \
+                patch('module.chaoszero.ark.logger.info') as info:
+            self.assertFalse(self.task.cafe_run())
+        self.assertEqual(self.clicks, ['CHAOSZERO_TAP_583_605', 'CHAOSZERO_BACK'])
+        self.assertFalse(any('No cafe order left today' in call[0][0] for call in info.call_args_list))
+
+    def test_stuck_transition_times_out_without_blind_clicking(self):
+        self.replay('city', 'loading')
+        with patch('module.base.timer.time', side_effect=count(100, 1)):
+            with self.assertRaises(GameStuckError):
+                self.task.cafe_open(timeout=5)
+        self.assertEqual(self.clicks, [('CHAOSZERO_TAP_583_605', 'city')])
+
+    def test_confirmation_must_close_menu(self):
+        self.replay('selected', 'selected')
+        with patch('module.base.timer.time', side_effect=count(100, 1)):
+            self.assertFalse(self.task.cafe_order())
+        self.assertEqual(self.clicks, [('CHAOSZERO_TAP_940_628', 'selected')])
+
+    def test_unconfirmed_order_reports_failure_after_shop(self):
+        self.task.config.ChaoszeroArk_PolicyEnable = False
+        self.task.config.ChaoszeroArk_CafeOrder = True
+        self.task.config.ChaoszeroArk_ShopPurchase = True
+        self.task.ui_page_appear = Mock(return_value=True)
+        self.task.ark_enter = Mock(return_value=True)
+        self.task.ark_appear = Mock(return_value=True)
+        self.task.ark_back_to_city = Mock(return_value=True)
+        self.task.cafe_run = Mock(return_value=False)
+        self.task.shop_open = Mock(return_value=True)
+        self.task.shop_run = Mock()
+        self.task.shop_close = Mock()
+        self.task.ark_quit = Mock()
+
+        with self.assertRaises(TaskFailed):
+            self.task.run()
+        self.task.shop_run.assert_called_once()
+        self.task.config.task_delay.assert_called_once_with(server_update=True)
 
 
 if __name__ == '__main__':

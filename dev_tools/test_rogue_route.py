@@ -97,7 +97,8 @@ class TestRogueEntry(unittest.TestCase):
     def test_boot_for_other_tasks_backs_out_of_mode_page(self):
         frame = cv2.cvtColor(cv2.imread(ui.ROGUE_MODE_ENTRY.file), cv2.COLOR_BGR2RGB)
         task = self.boot_task('ChaoszeroMain', frame)
-        task.ui_page_appear = Mock(side_effect=[False, True])
+        task.ui_page_appear = Mock(
+            side_effect=lambda page, **kwargs: page is ui.page_main and task.ui_page_appear.call_count > 1)
         task.device.screenshot.side_effect = None
         task.app_start()
         task.device.click.assert_called_once_with(ui.CHAOSZERO_BACK)
@@ -106,7 +107,8 @@ class TestRogueEntry(unittest.TestCase):
     def test_rogue_boot_backs_out_of_a_team_page_without_rogue_markers(self):
         frame = cv2.cvtColor(cv2.imread(ui.TEAM_TITLE.file), cv2.COLOR_BGR2RGB)
         task = self.boot_task('ChaoszeroRogue', frame)
-        task.ui_page_appear = Mock(side_effect=[False, True])
+        task.ui_page_appear = Mock(
+            side_effect=lambda page, **kwargs: page is ui.page_main and task.ui_page_appear.call_count > 1)
         task.device.screenshot.side_effect = None
         task.app_start()
         task.device.adb_shell.assert_called_once_with(['input', 'keyevent', '4'])

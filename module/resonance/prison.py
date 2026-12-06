@@ -9,6 +9,7 @@ import numpy as np
 
 from module.base.button import Button
 from module.base.timer import Timer
+from module.exception import TaskFailed
 from module.logger import logger
 from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
@@ -48,6 +49,7 @@ from module.resonance.trade_parse import parse_fraction_text
 OFFSET = (5, 5)
 PRISON_CITY = '云岫桥基地'
 ADMISSION_BATCH = 6
+PRISON_RELEASE_VIEW = (159, 136, 1122, 575)
 
 
 class GoldMaskedOcr(Ocr):
@@ -224,6 +226,41 @@ def prison_fraction(text):
 
 def prison_button(name, box):
     return Button(area=box, color=(), button=box, name=name)
+
+
+def prisoner_rarity(strip):
+    pixels = strip.astype(np.int16)
+    for rarity, rgb in (('blue', (119, 175, 251)), ('purple', (195, 141, 251))):
+        matched = np.max(np.abs(pixels - rgb), axis=2) <= 12
+        if np.count_nonzero(matched.mean(axis=1) >= 0.95) >= 2:
+            return rarity
+    left, middle, right = [np.median(part, axis=1) for part in np.array_split(pixels, 3, axis=1)]
+    rainbow = ((left[:, 2] - right[:, 2] >= 45) & (middle[:, 1] - middle[:, 0] >= 32)
+               & (right[:, 1] - right[:, 2] >= 35))
+    if np.count_nonzero(rainbow) >= 2:
+        return 'rainbow'
+    return None
+
+
+def find_common_prisoner_release(image):
+    card = assets.PRISON_RELEASE_CARD
+    _, base_y, _, _ = card.area
+    _, list_top, _, list_bottom = PRISON_RELEASE_VIEW
+    last_top = list_bottom - 31
+    # Each search band is shorter than the 140 px card pitch, including after a scroll.
+    for top in range(list_top, last_top + 1, 100):
+        bottom = min(top + 99, last_top)
+        for dx in (0, 485):
+            offset = (dx - 5, top - base_y, dx + 5, bottom - base_y)
+            if card.match(image, offset=offset, similarity=0.91):
+                x, y, _, _ = card.button
+                if prisoner_rarity(image[y + 20:y + 31, x - 186:x - 122]) == 'blue':
+                    return card
+    return None
+
+
+def _same_release_view(first, second):
+    return cv2.absdiff(first, second).mean() < 0.35
 
 
 def _find_transfer_modal_city_bands(image):
@@ -2155,6 +2192,12 @@ class ResonancePrison(ResonanceProfile):
             buttons = [button.move((120, 127)) for button in buttons]
         return sorted(buttons, key=lambda button: -button.area[1])
 
+    def loop(self, skip_first=True, timeout=None):
+        for image in super().loop(skip_first=skip_first, timeout=timeout):
+            if self.handle_prison_breakout_briefing():
+                continue
+            yield image
+
     def ui_additional(self):
         if super().ui_additional():
             return True
@@ -3446,6 +3489,87 @@ class ResonancePrison(ResonanceProfile):
             routes, idle_fleet = self._parse_transfer_routes(self.device.image)
         return routes, idle_fleet
 
+    def _wait_prison_release_list(self, previous=None):
+        stable = None
+        x1, y1, x2, y2 = PRISON_RELEASE_VIEW
+        for image in self.loop(skip_first=False, timeout=4):
+            self.device.stuck_record_clear()
+            if (self.appear(assets.PRISON_RELEASE_LIST, offset=OFFSET)
+                    and self.appear(assets.PRISON_RELEASE_LIST, threshold=15)):
+                view = image[y1:y2, x1:x2]
+                if previous is None or not _same_release_view(view, previous):
+                    if stable is not None and _same_release_view(view, stable):
+                        return view.copy()
+                    stable = view.copy()
+                    continue
+            stable = None
+        return None
+
+    def _prison_release_on_transfer_page(self):
+        return (self.appear(assets.PRISON_TRANSFER, offset=OFFSET)
+                and self.appear(assets.PRISON_TRANSFER, threshold=18))
+
+    def release_common_prisoners(self):
+        if self._prison_release_on_transfer_page() and self.appear(
+                assets.PRISON_RELEASE_ENTRY, offset=OFFSET, similarity=0.92):
+            self.device.click(assets.PRISON_RELEASE_ENTRY)
+        else:
+            return 0
+        view = self._wait_prison_release_list()
+        released = 0
+        unchanged_scrolls = 0
+        # shortcut: bound one run to 240 actions, raise this if transport lists outgrow one run.
+        for _ in range(240):
+            if view is None:
+                break
+            target = find_common_prisoner_release(self.device.image)
+            if target is not None:
+                self.device.click(target)  # alas-lint: allow - matched this frame's blue strip and release label.
+                for _ in self.loop(skip_first=False, timeout=4):
+                    self.device.stuck_record_clear()
+                    if (self.appear(assets.PRISON_RELEASE_CONFIRM, threshold=15)
+                            and self.appear(assets.PRISON_RELEASE_CONFIRM, offset=OFFSET, similarity=0.92)):
+                        self.device.click(assets.PRISON_RELEASE_CONFIRM)
+                        break
+                else:
+                    self.config.task_delay(minute=15)
+                    raise TaskFailed('未看到放生囚犯的确认弹窗，已停止囚犯筛选')
+                view = self._wait_prison_release_list(previous=view)
+                if view is None and not self._prison_release_on_transfer_page():
+                    self.config.task_delay(minute=15)
+                    raise TaskFailed('未确认放生后的囚犯列表已刷新，已停止囚犯筛选')
+                released += 1
+                unchanged_scrolls = 0
+                self.device.click_record_clear()
+                continue
+            self.device.swipe((627, 499), (627, 274), duration=0.65, name='PRISON_RELEASE_SCROLL')
+            next_view = self._wait_prison_release_list()
+            if next_view is None:
+                view = None
+                break
+            if _same_release_view(view, next_view):
+                unchanged_scrolls += 1
+                if unchanged_scrolls >= 2:
+                    break
+            else:
+                unchanged_scrolls = 0
+                self.device.click_record_clear()
+            view = next_view
+        else:
+            logger.warning('囚犯筛选已达到本轮操作上限')
+
+        if view is not None and self.appear(assets.PRISON_RELEASE_LIST, offset=OFFSET):
+            self.device.click(assets.PRISON_RELEASE_LIST)
+            for _ in self.loop(skip_first=False, timeout=4):
+                self.device.stuck_record_clear()
+                if self._prison_release_on_transfer_page():
+                    break
+        if not self._prison_release_on_transfer_page():
+            self.config.task_delay(minute=15)
+            raise TaskFailed('未确认已返回转运中心，已停止囚犯筛选')
+        logger.info('转运中心本轮放生蓝色普通囚犯 %s 名', released)
+        return released
+
     def transport_prisoners_from_city(self, city, residents, routes, idle_fleet):
         if not (city and city != PRISON_CITY and residents and residents[0] < residents[1]
                 and idle_fleet and city in routes):
@@ -3472,6 +3596,9 @@ class ResonancePrison(ResonanceProfile):
             if self.appear(assets.PRISON_TRANSFER, offset=OFFSET):
                 self.device.click(prison_button('PRISON_TRANSFER_PRISONERS_CONFIRM', (978, 594, 1110, 625)))
             for _ in self.loop(skip_first=False, timeout=5):
+                if self.appear(assets.PRISON_RELEASE_CONFIRM, offset=OFFSET, similarity=0.92):
+                    self.appear_then_click(assets.PRISON_WEEKLY_ACCEPT_CANCEL, offset=OFFSET, interval=1.5)
+                    break
                 if self.appear(assets.PRISON_WEEKLY_ACCEPT_CONFIRM, offset=OFFSET):
                     confirm_text = _ocr_first(
                         TRANSFER_FIELD.ocr([self.device.image[335:385, 340:940]], direct_ocr=True)
@@ -3967,6 +4094,15 @@ class ResonancePrison(ResonanceProfile):
                             break
             elif residents and residents[0] == 0:
                 logger.info('整顿中心暂无工人，可在云岫桥基地办理入住')
+            if (getattr(self.config, 'ResonancePrison_PrisonerFilter', 'none') == 'blue'
+                    and not has_committed_freight and self.open_transfer_center()):
+                self.release_common_prisoners()
+                self.ui_ensure(page_resonance_prison, skip_first_screenshot=False)
+                for _ in self.loop(skip_first=False, timeout=3):
+                    self.device.stuck_record_clear()
+                    residents = prison_fraction(RESIDENTS.ocr(self.device.image))
+                    if residents is not None:
+                        break
             need_prisoner_tx = bool(
                 getattr(self.config, 'ResonancePrison_TransportPrisoners', True)
                 and city != PRISON_CITY and residents and residents[0] < residents[1]

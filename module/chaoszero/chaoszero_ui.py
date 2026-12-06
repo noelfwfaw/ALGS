@@ -38,7 +38,7 @@ import numpy as np
 from module.base.button import Button
 from module.base.timer import Timer
 from module.chaoszero.assets import (ANNOUNCE_CLOSE, ARK_TITLE, ARK_WAR_AUTO, ARK_WAR_TARGET,
-                                     BOOT_CONNECT_FAILED, BOOT_DOWNLOAD_CONFIRM, BOOT_TOUCH_START, CAFE_TITLE,
+                                     BOOT_CONNECT_FAILED, BOOT_DOWNLOAD_CONFIRM, BOOT_TOUCH_START,
                                      CHECKIN_CLAIM, CHECKIN_CLOSE,
                                      PANEL_CLOSE, POLICY_TITLE, RESULT_CONFIRM, REWARD_HINT,
                                      ROGUE_DREAM_ON, ROGUE_DISTORTION_LABEL, ROGUE_MODE_ENTRY,
@@ -46,7 +46,7 @@ from module.chaoszero.assets import (ANNOUNCE_CLOSE, ARK_TITLE, ARK_WAR_AUTO, AR
                                      ROGUE_TEAM_MODE, ROGUE_TEAM_MODE_DARK,
                                      SIM_PAGE, TEAM_TITLE, TRAINING_TABS, TRAINING_TITLE)
 from module.chaoszero.maintenance import Maintenance
-from module.chaoszero.page import page_main
+from module.chaoszero.page import page_cafe, page_main
 from module.exception import GameStuckError
 from module.logger import logger
 from module.ui.ui import UI
@@ -97,7 +97,7 @@ class ChaoszeroUI(Maintenance, UI):
 
     # 自己那套页面。`Page.all_pages` 是全局注册表，多游戏场景下必须只遍历
     # 本游戏的（硬约束 36），否则切到别的游戏后匹配本游戏的判据会 KeyError。
-    pages = (page_main,)
+    pages = (page_main, page_cafe)
 
     def tap_point(self, x, y, name=None):
         """
@@ -355,7 +355,7 @@ class ChaoszeroUI(Maintenance, UI):
                     or self.appear(POLICY_TITLE, offset=(20, 20)) \
                     or self.appear(ARK_WAR_TARGET, offset=(20, 20)) \
                     or self.appear(ARK_WAR_AUTO, offset=(20, 20)) \
-                    or self.appear(CAFE_TITLE, offset=(20, 20)):
+                    or self.ui_page_appear(page_cafe, offset=(20, 20)):
                 if back.reached():
                     back.reset()
                     logger.info('Inside 方舟都市, tap the back arrow')

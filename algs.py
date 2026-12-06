@@ -474,6 +474,10 @@ class AlGS(GameScheduler):
         from module.resonance.book_maze import ResonanceBookMaze
         ResonanceBookMaze(config=self.config, device=self.device).run()
 
+    def resonance_deep_dive(self):
+        from module.resonance.deep_dive import ResonanceDeepDive
+        ResonanceDeepDive(config=self.config, device=self.device).run()
+
     def resonance_pass(self):
         from module.resonance.battle_pass import ResonancePass
         ResonancePass(config=self.config, device=self.device).run()

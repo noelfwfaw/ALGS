@@ -25,7 +25,7 @@ import inflection
 from algs import AlGS
 from module.config.config import Function
 from module.config.server import set_server, to_package
-from module.exception import GameNotRunningError, GameStuckError, GameTooManyClickError
+from module.exception import GameBugError, GameNotRunningError, GameStuckError, GameTooManyClickError
 from module.logger import logger
 
 
@@ -76,7 +76,7 @@ def main():
     if not args.no_boot:
         try:
             algs.start()
-        except (GameStuckError, GameNotRunningError, GameTooManyClickError) as e:
+        except (GameBugError, GameStuckError, GameNotRunningError, GameTooManyClickError) as e:
             # `switch_game()` swallows these in the scheduler, but run_task
             # calls `start()` directly. Keep the same ladder: let the task's
             # `run()` report the failure through `GameScheduler.run()` instead

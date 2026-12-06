@@ -5685,6 +5685,14 @@
         "type": "checkbox",
         "value": true
       },
+      "PrisonerFilter": {
+        "type": "select",
+        "value": "none",
+        "option": [
+          "none",
+          "blue"
+        ]
+      },
       "TransportSell": {
         "type": "select",
         "value": "none",
@@ -5766,6 +5774,91 @@
           "lollipop",
           "lollipop_gum",
           "all"
+        ]
+      }
+    },
+    "Storage": {
+      "Storage": {
+        "type": "storage",
+        "value": {},
+        "valuetype": "ignore",
+        "display": "disabled"
+      }
+    }
+  },
+  "ResonanceDeepDive": {
+    "Scheduler": {
+      "Enable": {
+        "type": "checkbox",
+        "value": false,
+        "option": [
+          true,
+          false
+        ]
+      },
+      "NextRun": {
+        "type": "datetime",
+        "value": "2020-01-01 00:00:00",
+        "validate": "datetime"
+      },
+      "Command": {
+        "type": "input",
+        "value": "ResonanceDeepDive",
+        "display": "hide"
+      },
+      "SuccessInterval": {
+        "type": "input",
+        "value": 0,
+        "display": "hide"
+      },
+      "FailureInterval": {
+        "type": "input",
+        "value": 120,
+        "display": "hide"
+      },
+      "ServerUpdate": {
+        "type": "input",
+        "value": "05:00",
+        "display": "hide"
+      }
+    },
+    "ResonanceDeepDive": {
+      "TargetPoints": {
+        "type": "input",
+        "value": 2400,
+        "valuetype": "int"
+      },
+      "Depth": {
+        "type": "select",
+        "value": "I",
+        "option": [
+          "I",
+          "II",
+          "III",
+          "IV",
+          "V",
+          "VI",
+          "VII"
+        ]
+      },
+      "Strategy": {
+        "type": "select",
+        "value": "guard",
+        "option": [
+          "guard",
+          "revive",
+          "lunar",
+          "source"
+        ]
+      },
+      "Formation": {
+        "type": "select",
+        "value": 1,
+        "option": [
+          1,
+          2,
+          3,
+          4
         ]
       }
     },

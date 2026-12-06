@@ -177,9 +177,17 @@ class GameScheduler:
             bool: If the task succeed.
         """
         try:
-            if not skip_first_screenshot:
-                self.device.screenshot()
-            self.__getattribute__(command)()
+            try:
+                # Restart must stop the old client before reading its next frame.
+                if not skip_first_screenshot and command != 'restart':
+                    self.device.screenshot()
+                self.__getattribute__(command)()
+            except GameBugError as e:
+                if command == 'restart':
+                    raise
+                logger.warning(e)
+                self.start(restart=True)
+                return False
             return True
         except TaskEnd:
             return True
@@ -206,13 +214,9 @@ class GameScheduler:
             self.device.sleep(10)
             return False
         except GameBugError as e:
-            logger.warning(e)
+            logger.error(f'Game client crashed again while restarting {self.device.package}: {e}')
             self.save_error_log()
-            logger.warning('An error has occurred in game client, unable to handle')
-            logger.warning(f'Restarting {self.device.package} to fix it')
             self.notify_warning(f'GameBugError: {e or "游戏客户端异常"}', task=self.task_label(command))
-            self.config.task_call('Restart')
-            self.device.sleep(10)
             return False
         except ScriptError as e:
             logger.exception(e)
@@ -423,9 +427,7 @@ class GameScheduler:
             in: any
             out: page_main
         """
-        logger.hr('Restart app', level=1)
-        self.device.app_stop()
-        self.start()
+        self.start(restart=True)
         # Restart is a daily task, it must push its own next run, otherwise
         # SuccessInterval is 0 and the scheduler picks it again immediately.
         self.config.task_delay(server_update=True)
@@ -649,7 +651,7 @@ class GameScheduler:
         if boot:
             try:
                 self.start()
-            except (GameStuckError, GameNotRunningError, GameTooManyClickError) as e:
+            except (GameBugError, GameStuckError, GameNotRunningError, GameTooManyClickError) as e:
                 # A game that does not come up is a task failure, not a reason to
                 # kill the scheduler: the task below runs into the same wall right
                 # away, and the usual handling takes it from there (archive,
@@ -657,7 +659,7 @@ class GameScheduler:
                 logger.warning(f'Game `{self.game}` did not come up: {e}')
         return True
 
-    def start(self):
+    def start(self, restart=False):
         """
         Start the current game app and wait until it is playable.
 
@@ -669,12 +671,25 @@ class GameScheduler:
         That is a normal end, not a crash - swallow it here so neither the
         scheduler nor `dev_tools/run_task.py` sees an uncaught exception.
 
+        Args:
+            restart (bool): Stop the bound package before launching it.
+
         Pages:
             in: any
             out: page_main
         """
         try:
-            self.game_ui().app_start()
+            if not restart:
+                try:
+                    self.game_ui().app_start()
+                except GameBugError as e:
+                    logger.warning(e)
+                    restart = True
+            if restart:
+                logger.hr('Restart app', level=1)
+                self.game_in_foreground = False
+                self.device.app_stop()
+                self.game_ui().app_start()
         except TaskEnd as e:
             logger.warning(f'Game `{self.game}` declined to boot: {e}')
             self.boot_declined = True

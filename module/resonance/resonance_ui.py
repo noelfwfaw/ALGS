@@ -13,7 +13,8 @@ from module.resonance.assets import (
     LOGIN_UPDATE_CONFIRM, LOGIN_UPDATE_MODAL,
     MAP_ASSIST_PANEL, MAP_DRIVE_ASSIST, NETWORK_RECONNECT_CONFIRM, NETWORK_RECONNECT_MODAL,
     OP_NEXT, OP_PAUSE, OP_WIN, PRESTIGE_MODAL_CHECK, PRESTIGE_MODAL_CONFIRM,
-    PASSENGER_LEVEL_UP, PASSENGER_REPORT_LEAFLET, PASSENGER_REVENUE, PRISON_CRAFT_COMPLETE,
+    PASSENGER_LEVEL_UP, PASSENGER_REPORT_LEAFLET, PASSENGER_REVENUE, PRISON_BREAKOUT_BRIEFING,
+    PRISON_CRAFT_COMPLETE, PRISON_LEVEL_UP, PRISON_RELEASE_CONFIRM, PRISON_WEEKLY_ACCEPT_CANCEL,
     REST_AREA_SILVER_CANCEL, REST_AREA_SILVER_MODAL,
     SERVER_RETRY_CONFIRM, SERVER_RETRY_MODAL,
     PREP_REWARD_MODAL, SHOP_CANCEL, SHOP_MAX, SHOP_MODAL_PRICE, TAP_BLANK_EXIT, TRADE_BUY_REPORT,
@@ -22,6 +23,9 @@ from module.resonance.assets import (
 from module.resonance.page import (
     page_daily, page_main, page_resonance_activity, page_resonance_bento, page_resonance_city, page_resonance_crew,
     page_resonance_dispatch, page_resonance_exchange, page_resonance_fatigue, page_resonance_garbage,
+    page_resonance_dive_depth, page_resonance_dive_formation, page_resonance_dive_hub,
+    page_resonance_dive_interval, page_resonance_dive_map, page_resonance_dive_points, page_resonance_dive_promo,
+    page_resonance_dive_strategy,
     page_resonance_island_beach, page_resonance_island_exchange, page_resonance_island_friend,
     page_resonance_island_garbage, page_resonance_island_hub, page_resonance_island_promo,
     page_resonance_island_revenue,
@@ -29,8 +33,8 @@ from module.resonance.page import (
     page_resonance_prison_hub, page_resonance_prison_orders, page_resonance_prison_production,
     page_resonance_prison_roster, page_resonance_prison_warehouse, page_resonance_prison_workshop,
     page_resonance_prison_editor, page_resonance_prison_raw, page_resonance_prison_team,
-    page_resonance_prison_procure, page_resonance_prison_transfer, page_resonance_prison_weekly,
-    page_resonance_prison_weekly_amount,
+    page_resonance_prison_procure, page_resonance_prison_release_list, page_resonance_prison_transfer,
+    page_resonance_prison_weekly, page_resonance_prison_weekly_amount,
     page_resonance_local_shop, page_resonance_mail,
     page_resonance_map_station, page_resonance_operation_detail, page_resonance_operation_team,
     page_resonance_operations, page_resonance_pass, page_resonance_prep, page_resonance_rest_area,
@@ -271,12 +275,16 @@ class ResonanceUI(UI):
         page_resonance_passenger_hub, page_resonance_passenger_manage,
         page_resonance_island_promo, page_resonance_island_exchange, page_resonance_island_beach,
         page_resonance_island_revenue,
-        page_resonance_island_friend, page_resonance_island_garbage, page_resonance_activity,
-        page_resonance_prison_hub, page_resonance_prison, page_resonance_prison_orders,
+        page_resonance_island_friend, page_resonance_island_garbage,
+        # The prison hub also shows the generic activity sidebar.
+        page_resonance_prison_hub, page_resonance_dive_promo, page_resonance_activity,
+        page_resonance_dive_points, page_resonance_dive_hub, page_resonance_dive_depth, page_resonance_dive_strategy,
+        page_resonance_dive_formation, page_resonance_dive_map, page_resonance_dive_interval,
+        page_resonance_prison, page_resonance_prison_orders,
         page_resonance_prison_daily, page_resonance_prison_warehouse, page_resonance_prison_roster,
         page_resonance_prison_admission, page_resonance_prison_workshop, page_resonance_prison_production,
         page_resonance_prison_editor, page_resonance_prison_raw, page_resonance_prison_team,
-        page_resonance_prison_procure, page_resonance_prison_transfer,
+        page_resonance_prison_procure, page_resonance_prison_release_list, page_resonance_prison_transfer,
         page_resonance_prison_weekly, page_resonance_prison_weekly_amount,
         # City shares MAIN_CHECK's top-right icon, so page_resonance_city must precede page_main.
         page_resonance_city, page_main,
@@ -456,12 +464,25 @@ class ResonanceUI(UI):
             return True
         return False
 
+    def handle_prison_breakout_briefing(self):
+        if self.appear(PRISON_BREAKOUT_BRIEFING, offset=(10, 10)):
+            if self.get_interval_timer(PRISON_BREAKOUT_BRIEFING, interval=2).reached_and_reset():
+                self.device.click(PRISON_BREAKOUT_BRIEFING)
+                logger.info('雷索纳斯整顿中心越狱报告已点击关闭')
+            return True
+        return False
+
     def handle_reward_popup(self):
+        if self.handle_prison_breakout_briefing():
+            return True
         if self.appear_then_click(PASSENGER_REVENUE, offset=(5, 5), interval=2):
             logger.info('雷索纳斯客运已到站结算')
             return True
         if self.appear_then_click(PASSENGER_LEVEL_UP, offset=(10, 10), similarity=0.78, interval=2):
             logger.info('雷索纳斯客运等级提升弹窗已关闭')
+            return True
+        if self.appear_then_click(PRISON_LEVEL_UP, offset=(10, 10), similarity=0.78, interval=2):
+            logger.info('雷索纳斯整顿中心升级弹窗已关闭')
             return True
         if self.appear_then_click(PASSENGER_REPORT_LEAFLET, offset=(5, 5), interval=2):
             return True
@@ -524,6 +545,9 @@ class ResonanceUI(UI):
 
     def ui_additional(self):
         if self.handle_network_reconnect():
+            return True
+        if (self.appear(PRISON_RELEASE_CONFIRM, offset=(5, 5), similarity=0.92)
+                and self.appear_then_click(PRISON_WEEKLY_ACCEPT_CANCEL, offset=(5, 5), interval=2)):
             return True
         if (self.handle_update_popup() or self.handle_silver_branch_modal() or self.handle_reward_popup()
                 or self.handle_operation_victory()

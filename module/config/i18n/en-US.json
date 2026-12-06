@@ -390,6 +390,10 @@
       "name": "Resonance Book Maze",
       "help": "Daily run of the limited-time Book Maze roguelike: pick the free entrance, prioritize the middle path, handle cards, events and battles until completion."
     },
+    "ResonanceDeepDive": {
+      "name": "Resonance Unbewusstes Diver",
+      "help": "Import the selected formation and repeat dives to reach the weekly point target. Points reset Monday at 05:00 China time."
+    },
     "ResonancePass": {
       "name": "Resonance: Pass Rewards",
       "help": "Collect daily, weekly, and unlocked level rewards from each active Travel Handbook."
@@ -2327,6 +2331,12 @@
       "name": "Transport prisoners via Transfer Center",
       "help": "When docked at an unlocked Transfer Center route city with dorm space and an idle fleet, dispatches captured prisoners back to Reforming Center."
     },
+    "PrisonerFilter": {
+      "name": "Prisoner filter",
+      "help": "Before dispatch, releases blue common prisoners from the current Prisoner Transport list. Purple elite and rainbow boss prisoners are kept.",
+      "none": "Disabled",
+      "blue": "Release blue common prisoners"
+    },
     "TransportSell": {
       "name": "Transport graduate goods to sell city",
       "help": "Active only at Lv60 with Graduate enabled: dispatches graduate finished goods to Cape City or Lanxin City when an idle transfer fleet is ready.",
@@ -2364,6 +2374,43 @@
       "lollipop": "Lollipop only",
       "lollipop_gum": "Lollipop + Gum",
       "all": "Lollipop + Gum + Candy"
+    }
+  },
+  "ResonanceDeepDive": {
+    "_info": {
+      "name": "Resonance Unbewusstes Diver",
+      "help": "Import the selected formation and repeat dives to reach the weekly point target. Points reset Monday at 05:00 China time."
+    },
+    "TargetPoints": {
+      "name": "Target points",
+      "help": "1–2400"
+    },
+    "Depth": {
+      "name": "Diving depth",
+      "help": "I–VII",
+      "I": "I",
+      "II": "II",
+      "III": "III",
+      "IV": "IV",
+      "V": "V",
+      "VI": "VI",
+      "VII": "VII"
+    },
+    "Strategy": {
+      "name": "Diving tactics",
+      "help": "",
+      "guard": "Guard",
+      "revive": "Revival",
+      "lunar": "Wax and Wane",
+      "source": "Source"
+    },
+    "Formation": {
+      "name": "Formation slot",
+      "help": "1–4",
+      "1": "1",
+      "2": "2",
+      "3": "3",
+      "4": "4"
     }
   },
   "ResonanceDispatch": {

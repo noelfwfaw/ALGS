@@ -1,10 +1,6 @@
 """页面图 of 卡厄思梦境 (Chaos Zero Nightmare).
 
-One page so far, on purpose: the first feature of this game is "launch it and
-reach the main page", and every later task adds its own page plus a `link()`
-edge here. A page that is guessed before it has been measured is worse than no
-page at all - `ui_goto()` would happily walk through a link that was never
-confirmed on the real client.
+这里登记已验证的页面判据。方舟都市的咖啡廳由任务自己等待按钮和角标就绪。
 
 - `page_main` —— 主界面（大厅）。两条判据同时挂在页面上：
 
@@ -24,7 +20,8 @@ confirmed on the real client.
 会让 `ui_goto` 以为能从大厅「回去」。
 """
 
-from module.chaoszero.assets import MAIN_MENU_STORY
+from module.chaoszero.assets import CAFE_TITLE, MAIN_MENU_STORY
 from module.ui.page import Page
 
 page_main = Page(MAIN_MENU_STORY)
+page_cafe = Page(CAFE_TITLE)

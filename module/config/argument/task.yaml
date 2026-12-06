@@ -295,6 +295,9 @@ Resonance:
     ResonanceBookMaze:
       - Scheduler
       - ResonanceBookMaze
+    ResonanceDeepDive:
+      - Scheduler
+      - ResonanceDeepDive
     ResonancePass:
       - Scheduler
     ResonanceShop:

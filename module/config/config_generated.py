@@ -324,6 +324,7 @@ class GeneratedConfig:
     ResonancePrison_RawBackupStaff = True
     ResonancePrison_RawDeposit = 'none'  # none, needed, max
     ResonancePrison_TransportPrisoners = True
+    ResonancePrison_PrisonerFilter = 'none'  # none, blue
     ResonancePrison_TransportSell = 'none'  # none, cape, lanxin, auto
     ResonancePrison_TransportOverflowSell = False
     ResonancePrison_Admit = False
@@ -332,6 +333,12 @@ class GeneratedConfig:
     # Group `ResonanceBookMaze`
     ResonanceBookMaze_ArrestPrisoners = False
     ResonanceBookMaze_UseClarityItem = 'none'  # none, lollipop, lollipop_gum, all
+
+    # Group `ResonanceDeepDive`
+    ResonanceDeepDive_TargetPoints = 2400
+    ResonanceDeepDive_Depth = 'I'  # I, II, III, IV, V, VI, VII
+    ResonanceDeepDive_Strategy = 'guard'  # guard, revive, lunar, source
+    ResonanceDeepDive_Formation = 1  # 1, 2, 3, 4
 
     # Group `ResonanceDispatch`
     ResonanceDispatch_Task1 = 'patrol'  # patrol, drill, collect, materialize, enhance
