@@ -279,6 +279,10 @@ class GeneratedConfig:
     # Group `TrickcalPvp`
     TrickcalPvp_Opponent = 1  # 1, 2, 3
 
+    # Group `ResonanceMaterialPlanner`
+    ResonanceMaterialPlanner_Targets = ''
+    ResonanceMaterialPlanner_UseClarityItem = 'none'  # none, lollipop, lollipop_gum, all
+
     # Group `ResonanceOperations`
     ResonanceOperations_ArrestPrisoners = False
     ResonanceOperations_SiegeRuns = 0  # 0, 1, 2, 3
@@ -336,11 +340,13 @@ class GeneratedConfig:
 
     # Group `ResonanceDeepDive`
     ResonanceDeepDive_TargetPoints = 2400
+    ResonanceDeepDive_IgnorePoints = False
     ResonanceDeepDive_Depth = 'I'  # I, II, III, IV, V, VI, VII
     ResonanceDeepDive_Strategy = 'guard'  # guard, revive, lunar, source
     ResonanceDeepDive_Formation = 1  # 1, 2, 3, 4
 
     # Group `ResonanceDispatch`
+    ResonanceDispatch_SmartBalance = False
     ResonanceDispatch_Task1 = 'patrol'  # patrol, drill, collect, materialize, enhance
     ResonanceDispatch_Task2 = 'drill'  # none, patrol, drill, collect, materialize, enhance
     ResonanceDispatch_Duration = '12h'  # 4h, 8h, 12h, 20h
@@ -383,6 +389,7 @@ class GeneratedConfig:
     ResonanceTrade_RefreshProfile = False
     ResonanceTrade_RecycleAtWilderness = False
     ResonanceTrade_InvestIslandAtCape = False
+    ResonanceTrade_BuyFishAtCape = False
     ResonanceTrade_SellWarehouseCities = ''
 
     # Group `Storage`

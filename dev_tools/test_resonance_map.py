@@ -685,19 +685,23 @@ class TestResonanceMap(unittest.TestCase):
             guard.reset()
             self.assertFalse(_tick_check(frozen_b))
 
-        # 2) _depart_and_wait_arrival raises GameStuckError early on frozen frame well before 900s timeout
+        # 2) Replay the 2026-12-07 荒原站 -> 岚心城 encounter stuck at battle 00:05.
+        battle = load_image(os.path.join(_REPO_ROOT, 'dev_tools', 'fixtures', 'resonance',
+                                         'trade_shots', 'transit_battle_frozen.png'))
         station = load_image(assets.MAP_DEPART.file)
         nav = ResonanceMapNav.__new__(ResonanceMapNav)
         nav.device = Mock()
         nav.device.image = station
         nav.interval_timer = {}
         nav.ui_ensure = Mock()
-        frames = iter([frozen_a] * 60)
+        frames = iter([battle] * 60)
         nav.device.screenshot.side_effect = lambda: setattr(nav.device, 'image', next(frames))
         with patch('module.base.timer.time', side_effect=count(100, 3.0)):
             with self.assertRaises(GameStuckError) as ctx:
                 nav._depart_and_wait_arrival('荒原站', timeout=900)
         self.assertIn('frozen', str(ctx.exception))
+        self.assertTrue(assets.OP_PAUSE.match(battle, offset=(5, 5)))
+        self.assertEqual([c[0][0].name for c in nav.device.click.call_args_list], ['MAP_DEPART'])
 
         # 3) Active combat/driving frames changing every frame past 60s and 20 frames still arrive cleanly
         main = load_image(assets.MAIN_CHECK.file) + load_image(assets.MAIN_VISIT_CITY.file)

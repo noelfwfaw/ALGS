@@ -19,6 +19,7 @@ import os
 
 from deploy.atomic import atomic_write
 from dev_tools.fill_i18n_config import apply_config_text
+from module.resonance.material_plan import MATERIALS
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LANGS = ('zh-CN', 'zh-TW', 'en-US', 'ja-JP')
@@ -101,7 +102,7 @@ GROUPS = {
             },
             'TransportPrisoners': {
                 'name': '转运中心自动运回囚犯',
-                'help': '列车停靠在已解锁转运线路的城市、宿舍有空位且有空闲转运车队时，自动进入转运中心「囚犯运输」运回囚犯。',
+                'help': '跑商或整顿中心任务期间停靠外站，整顿中心有空位、待运囚犯和空闲转运车队时，顺路派车运回囚犯。',
             },
             'PrisonerFilter': {
                 'name': '囚犯筛选',
@@ -123,7 +124,7 @@ GROUPS = {
             },
             'Admit': {
                 'name': '云岫桥基地顺路办理囚犯入住',
-                'help': '仅当列车停靠云岫桥基地时触发：结合当前中心等级目标人数（按 6/16/26/36/46 级阶梯）与 1 天内即将到期人数，从现有名单按特质优先级办理小批入住（单批最多 6 人）。',
+                'help': '跑商或整顿中心任务停靠云岫桥基地时，从待入住名单优先挑选好性格的紫色精英和彩色首领，分批补齐空位。蓝色普通囚犯留在待入住名单，满员时等待空位。',
             },
             'Graduate': {
                 'name': '启用毕业配方',
@@ -202,7 +203,7 @@ GROUPS = {
             },
             'TransportPrisoners': {
                 'name': '轉運中心自動運回囚犯',
-                'help': '停靠在已解鎖轉運線路的城市、宿舍有空位且有空閒車隊時，自動前往轉運中心「囚犯運輸」運回囚犯。',
+                'help': '跑商或整頓中心任務停靠外站時，若有空位、待運囚犯與空閒車隊，就順路派車運回囚犯。',
             },
             'PrisonerFilter': {
                 'name': '囚犯篩選',
@@ -295,7 +296,7 @@ GROUPS = {
             },
             'TransportPrisoners': {
                 'name': 'Transport prisoners via Transfer Center',
-                'help': 'When docked at an unlocked Transfer Center route city with dorm space and an idle fleet, dispatches captured prisoners back to Reforming Center.',
+                'help': 'On Caravan or Reforming Center stops away from Base, dispatches prisoners when there is space at the center, prisoners waiting, and an idle fleet.',
             },
             'PrisonerFilter': {
                 'name': 'Prisoner filter',
@@ -388,7 +389,7 @@ GROUPS = {
             },
             'TransportPrisoners': {
                 'name': '転送センターで囚人を自動輸送',
-                'help': '解放済みの転送路線都市に停車中で宿舎空きと待機車両がある場合、囚人輸送からセンターへ送還します。',
+                'help': '交易または整頓センター任務で基地以外に停車中、空き枠・輸送待ちの囚人・待機車両があれば囚人をセンターへ送還します。',
             },
             'PrisonerFilter': {
                 'name': '囚人フィルター',
@@ -595,6 +596,11 @@ GROUPS = {
                 'help': '开启后，跑商停靠海角城且剩余海岛投资次数大于 0 时，顺便前往海岛投资一次；'
                         '按 分成(上限35%) > 票价(上限2000) > 税率(上限0%) 优先级自动选择最划算的投资卡片（含复合卡）。',
             },
+            'BuyFishAtCape': {
+                'name': '到达海角城顺便去水族馆买鱼',
+                'help': '跑商停靠海角城时，在水族馆批量买下全部在售鱼类，每天最多一次，05:00 重置。'
+                        '余额不足时暂缓购买。',
+            },
             'SellWarehouseCities': {
                 'name': '到达城市自动取私人仓库卖出',
                 'help': '留空表示关闭（不触碰私人仓库库存）。填「全部」或 all 表示在所有顺路城市尝试从交易所私人仓库取货卖出；'
@@ -647,6 +653,11 @@ GROUPS = {
                 'name': '到達海角城順便投資海島',
                 'help': '開啟後，跑商停靠海角城且剩餘海島投資次數大於 0 時，順便前往海島投資一次；'
                         '按 分成(上限35%) > 票價(上限2000) > 稅率(上限0%) 優先級自動選擇最划算的投資卡片（含複合卡）。',
+            },
+            'BuyFishAtCape': {
+                'name': '到達海角城順便去水族館買魚',
+                'help': '跑商停靠海角城時，在水族館批量買下全部在售魚類，每天最多一次，05:00 重置。'
+                        '餘額不足時暫緩購買。',
             },
             'SellWarehouseCities': {
                 'name': '到達城市自動取私人倉庫賣出',
@@ -703,6 +714,11 @@ GROUPS = {
                 'help': 'When on, arriving at Cape City (海角城) during trading visits Island Diary to make one island investment '
                         'if attempts remain, picking cards by Share (max 35%) > Ticket Price (max 2000) > Tax Rate (max 0%).',
             },
+            'BuyFishAtCape': {
+                'name': 'Buy fish at the Cape City Aquarium',
+                'help': 'When trading stops at Cape City, buy all in-stock fish in one batch per day. '
+                        'Stock resets at 05:00. Skip the purchase when funds are insufficient.',
+            },
             'SellWarehouseCities': {
                 'name': 'Auto-sell private warehouse at cities',
                 'help': 'Leave blank to disable (keeps private warehouse stock untouched). Enter "全部" or "all" for every city, '
@@ -755,6 +771,11 @@ GROUPS = {
                 'name': 'ケープシティ到着時に島投資を行う',
                 'help': 'オンにすると、交易でケープシティ（海角城）に到着した際、残り投資回数があれば島へ行って1回投資します。'
                         '分配(上限35%) > チケット価格(上限2000) > 税率(上限0%) の優先度でカードを選択します。',
+            },
+            'BuyFishAtCape': {
+                'name': 'ケープシティ到着時に水族館で魚を購入',
+                'help': '交易でケープシティに停車した際、水族館で販売中の魚を1日1回まとめて購入します。'
+                        '在庫は05:00に更新されます。残高不足の場合は購入を見送ります。',
             },
             'SellWarehouseCities': {
                 'name': '指定都市の個人倉庫を自動搬出・売却',
@@ -1019,9 +1040,9 @@ CONFIG_TEXT.update({
                                   'Configure Reforming Center sub-tasks. Automatically skips orders, transfers, production, and procurement while committed trade/shop cargo is aboard, or delays 15m when a passenger checkpoint is active.',
                                   '整頓センターの各工程を設定します。交易・買付の貨物積載中は注文・倉庫移動・生産・調達をスキップし、旅客復旧中は15分延期します。'),
     'ResonancePrison.Admit.name': ('雲岫橋基地順路辦理囚犯入住', 'Admit prisoners while docked at Base', '雲岫橋基地停車時に囚人を入所'),
-    'ResonancePrison.Admit.help': ('停靠雲岫橋基地時，依中心等級目標人數與 1 天內到期人數，從現有名單按特質優先級小批（單批最多 6 人）辦理入住。',
-                                   'While docked at 云岫桥基地, admits up to 6 prioritized prisoners per batch toward the level target and residents with <=1 day left.',
-                                   '雲岫橋基地に停車中、センターLvの目標人数と残り1日以内の在所者に応じて特質優先で最大6人ずつ入所させます。'),
+    'ResonancePrison.Admit.help': ('跑商或整頓中心任務停靠雲岫橋基地時，優先挑選好性格的紫色精英和彩色首領，分批補齊空位。藍色普通囚犯留在待入住名單，額滿時等待空位。',
+                                   'On Caravan or Reforming Center stops at Base, fills vacancies with purple elites and rainbow bosses in personality order. Blue common prisoners stay on the waiting list. Admissions resume once places free up.',
+                                   '交易または整頓センター任務で雲岫橋基地に停車中、紫の精鋭と虹色のボスを性格順に選んで空き枠を埋めます。青の一般囚人は待機リストに残し、満員時は空きが出るまで待ちます。'),
     'ResonancePrison.Graduate.name': ('啟用畢業配方', 'Use graduate recipes', '卒業レシピを使用'),
     'ResonancePrison.Graduate.help': ('僅整頓中心達到 60 級時生效：跳過日常訂單，優先生產 60 級高收益畢業配方及所需原料鏈；未滿 60 級不會生效。',
                                      'Active only at center level 60: skips daily orders and prioritizes high-yield level-60 graduate recipes and their raw supply lines.',
@@ -1039,23 +1060,167 @@ for group in ('ResonanceBookMaze', 'ResonanceOperations'):
         GROUPS.setdefault(group, {}).setdefault(lang, {})['ArrestPrisoners'] = {'name': name, 'help': help_text}
 
 
-for lang, task, help_text, points, depth, strategy, formation, tactics in (
+for lang, task, help_text, points, points_help, depth, strategy, formation, tactics in (
     ('zh-CN', '琐呐识海深潜', '从编队列表导入指定队伍，重复下潜直至本周打捞积分达标。周一早上 5 点刷新。',
-     '目标积分', '下潜深度', '选择策略', '编队选择', ('捍卫之策', '回生之策', '盈缺之策', '源流之策')),
+     '目标积分', '输入正整数。默认 2400，可设更高的目标。', '下潜深度', '选择策略', '编队选择', ('捍卫之策', '回生之策', '盈缺之策', '源流之策')),
     ('zh-TW', '瑣吶識海深潛', '從編隊列表匯入指定隊伍，重複下潛直至本週打撈積分達標。週一早上 5 點刷新。',
-     '目標積分', '下潛深度', '選擇策略', '編隊選擇', ('捍衛之策', '回生之策', '盈缺之策', '源流之策')),
+     '目標積分', '輸入正整數。預設為 2400，可設定更高的目標。', '下潛深度', '選擇策略', '編隊選擇', ('捍衛之策', '回生之策', '盈缺之策', '源流之策')),
     ('en-US', 'Resonance Unbewusstes Diver', 'Import the selected formation and repeat dives to reach the weekly point target. Points reset Monday at 05:00 China time.',
-     'Target points', 'Diving depth', 'Diving tactics', 'Formation slot', ('Guard', 'Revival', 'Wax and Wane', 'Source')),
+     'Target points', 'Enter a positive integer. The default is 2400. Higher targets are accepted.',
+     'Diving depth', 'Diving tactics', 'Formation slot', ('Guard', 'Revival', 'Wax and Wane', 'Source')),
     ('ja-JP', 'レゾナンス識海深潜', '指定の編成を読み込み、週間ポイントが目標に達するまで潜行します。中国時間の月曜午前5時に更新されます。',
-     '目標ポイント', '潜行深度', '戦術選択', '編成枠', ('捍衛の策', '回生の策', '盈欠の策', '源流の策')),
+     '目標ポイント', '正の整数を入力してください。初期値は2400で、より高い目標も設定できます。',
+     '潜行深度', '戦術選択', '編成枠', ('捍衛の策', '回生の策', '盈欠の策', '源流の策')),
 ):
     GROUPS.setdefault('Task', {}).setdefault(lang, {})['ResonanceDeepDive'] = {'name': task, 'help': help_text}
     GROUPS.setdefault('ResonanceDeepDive', {})[lang] = {
         '_info': {'name': task, 'help': help_text},
-        'TargetPoints': {'name': points, 'help': '1–2400'},
+        'TargetPoints': {'name': points, 'help': points_help},
         'Depth': {'name': depth, 'help': 'I–VII', **{item: item for item in ('I', 'II', 'III', 'IV', 'V', 'VI', 'VII')}},
         'Strategy': {'name': strategy, 'help': '', **dict(zip(('guard', 'revive', 'lunar', 'source'), tactics))},
         'Formation': {'name': formation, 'help': '1–4', **{str(slot): str(slot) for slot in range(1, 5)}},
+    }
+
+
+for lang, name, help_text in (
+    ('zh-CN', '无视积分一直打', '开启后会影响其他任务的调度。即使积分达标或不再增长，深潜也会持续占用当前任务并继续开局。'),
+    ('zh-TW', '無視積分一直打', '啟用後會影響其他任務的排程。即使積分達標或不再增加，深潛也會持續佔用目前任務並繼續開局。'),
+    ('en-US', 'Keep diving regardless of points', 'When enabled, dives continue even if points reach the target or stop increasing. This keeps the current task running and affects the scheduling of other tasks.'),
+    ('ja-JP', 'ポイントに関係なく潜行を続ける', '有効にすると、ポイントが目標に達したり増えなくなったりしても潜行を続けます。現在のタスクが実行され続けるため、他のタスクのスケジュールに影響します。'),
+):
+    GROUPS['ResonanceDeepDive'][lang]['IgnorePoints'] = {'name': name, 'help': help_text}
+
+
+RAW_BALANCE_TEXT = {
+    'Title': ('原料平衡检测', '原料平衡檢測', 'Raw material balance', '原材料の需給バランス'),
+    'Help': (
+        '库存为最近一次配方预览实测值。产出取原料线记录，耗用为已记录在产批次的耗料按工时折算。“—”表示缺少数据。',
+        '庫存為最近一次配方預覽實測值。產出取原料線記錄，耗用為已記錄在產批次的耗料按工時折算。「—」表示缺少資料。',
+        'Stock is the last reading from a recipe preview. Output uses recorded raw production rates. '
+        'Usage averages the inputs of tracked active batches over their durations. A dash means data is missing.',
+        '在庫は直近のレシピプレビューでの実測値です。供給は原料ラインの記録値、消費は記録済みの稼働バッチの投入量を生産時間で換算した値です。'
+        '「—」はデータがないことを示します。',
+    ),
+    'Empty': ('暂无原料记录，整顿中心任务采集后自动显示。',
+              '暫無原料記錄，整頓中心任務採集後自動顯示。',
+              'Raw material data will appear after the Reforming Center task collects it.',
+              '整頓センターのタスクが原材料データを取得すると表示されます。'),
+    'Material': ('原料', '原料', 'Material', '原材料'),
+    'Stock': ('最近库存', '最近庫存', 'Last stock', '直近の在庫'),
+    'StockTime': ('库存采集时间', '庫存採集時間', 'Stock read at', '在庫取得時刻'),
+    'Supply': ('产出 / 小时', '產出 / 小時', 'Output / h', '供給 / 時間'),
+    'LineTime': ('产线采集时间', '產線採集時間', 'Line read at', 'ライン取得時刻'),
+    'Demand': ('耗用 / 小时', '耗用 / 小時', 'Usage / h', '消費 / 時間'),
+    'Net': ('净余缺 / 小时', '淨餘缺 / 小時', 'Net / h', '過不足 / 時間'),
+    'Status': ('平衡状态', '平衡狀態', 'Balance', '需給状態'),
+    'Unknown': ('待采集', '待採集', 'Data missing', 'データ不足'),
+    'Idle': ('无在产供需', '無在產供需', 'No active flow', '稼働なし'),
+    'Surplus': ('富余', '富餘', 'Surplus', '余剰'),
+    'Deficit': ('不足', '不足', 'Deficit', '不足'),
+    'Balanced': ('平衡', '平衡', 'Balanced', '均衡'),
+    '棉花': ('棉花', '棉花', 'Cotton', '綿花'),
+    '亚麻': ('亚麻', '亞麻', 'Flax', '亜麻'),
+    '蚕丝': ('蚕丝', '蠶絲', 'Silk', '絹糸'),
+    '羽绒': ('羽绒', '羽絨', 'Down', '羽毛'),
+    '羊毛': ('羊毛', '羊毛', 'Wool', '羊毛'),
+    '缝纫工具包': ('缝纫工具包', '縫紉工具包', 'Sewing kit', '裁縫セット'),
+    '绣线': ('绣线', '繡線', 'Embroidery thread', '刺繍糸'),
+    '太空棉': ('太空棉', '太空棉', 'Space cotton', 'スペースコットン'),
+    '芳纶纤维': ('芳纶纤维', '芳綸纖維', 'Aramid fiber', 'アラミド繊維'),
+    '雪纺': ('雪纺', '雪紡', 'Chiffon', 'シフォン'),
+    '尼龙': ('尼龙', '尼龍', 'Nylon', 'ナイロン'),
+    '涤纶': ('涤纶', '滌綸', 'Polyester', 'ポリエステル'),
+}
+PRISON_STATUS_TITLES = (
+    '整顿中心状态（订单与在产）',
+    '整頓中心狀態（訂單與在產）',
+    'Reforming Center status (orders and production)',
+    '整頓センターの状況（注文と生産）',
+)
+DISPATCH_SMART_TEXT = (
+    ('智能平衡奖励', '每天在北京时间 05:00 日切后校准库存，优先派遣奖励最缺材料的委托。由库存决定委托种类，派遣时长沿用当前设置。'),
+    ('智慧平衡獎勵', '每天在北京時間 05:00 日切後校準庫存，優先派遣獎勵最缺材料的委託。由庫存決定委託種類，派遣時長沿用目前設定。'),
+    ('Smart reward balancing', 'Calibrate stock after the daily reset at 05:00 China time. Stock determines which commissions to send, and the configured duration still applies.'),
+    ('報酬の自動調整', '中国時間の午前5時の更新後に在庫を計測し、最も少ない素材が手に入る依頼を優先します。派遣時間は設定値を使います。'),
+)
+DISPATCH_STOCK_TEXT = {
+    'Title': ('派遣材料库存', '派遣材料庫存', 'Dispatch material stock', '派遣素材の在庫'),
+    'Empty': ('暂无库存记录，开启智能平衡奖励并完成校准后显示。', '暫無庫存記錄，啟用智慧平衡獎勵並完成校準後顯示。',
+              'Stock will appear after smart reward balancing completes its first calibration.',
+              '報酬の自動調整を有効にし、初回の計測が完了すると在庫を表示します。'),
+    'Uncertain': ('库存待核对，暂缓智能派遣。', '庫存待核對，暫緩智慧派遣。',
+                  'Stock needs verification. Smart dispatch is paused.', '在庫の確認が必要です。自動派遣を一時停止しています。'),
+    'Calibration': ('最近校准 {time}', '最近校準 {time}', 'Last calibration {time}', '最終計測 {time}'),
+    'Updated': ('最近更新 {time}', '最近更新 {time}', 'Last update {time}', '最終更新 {time}'),
+    'Material': ('材料', '材料', 'Material', '素材'),
+    'Quantity': ('已拥有', '已擁有', 'Owned', '所持数'),
+    'drill': ('战斗记忆体（2钛）', '戰鬥記憶體（2鈦）', 'Combat Memory (2 Ti)', '戦闘記憶体（2チタン）'),
+    'enhance': ('星云物质（2钛）', '星雲物質（2鈦）', 'Nebula Matter (2 Ti)', '星雲物質（2チタン）'),
+    'collect': ('原始思维', '原始思維', 'Primitive Thought', '原始思考'),
+    'materialize': ('数字化思维', '數位化思維', 'Digitized Thought', 'デジタル化思考'),
+}
+for index, language in enumerate(LANGS):
+    gui_text = GROUPS.setdefault('Gui', {}).setdefault(language, {})
+    name, help_text = DISPATCH_SMART_TEXT[index]
+    GROUPS.setdefault('ResonanceDispatch', {}).setdefault(language, {})['SmartBalance'] = {
+        'name': name, 'help': help_text,
+    }
+    gui_text['ResonanceDispatchStock'] = {
+        key: translations[index] for key, translations in DISPATCH_STOCK_TEXT.items()
+    }
+    gui_text['ResonancePrisonStatus'] = {'Title': PRISON_STATUS_TITLES[index]}
+    gui_text['ResonanceRawBalance'] = {
+        key: translations[index] for key, translations in RAW_BALANCE_TEXT.items()
+    }
+
+
+PLANNER_TEXT = {
+    'Title': ('材料规划进度', '材料規劃進度', 'Material planner progress', '素材計画の進捗'),
+    'Catalog': ('可规划的材料', '可規劃的材料', 'Supported materials', '計画できる素材'),
+    'Material': ('材料', '材料', 'Material', '素材'),
+    'Stage': ('关卡', '關卡', 'Stage', 'ステージ'),
+    'Target': ('目标', '目標', 'Target', '目標数'),
+    'Owned': ('最近确认拥有', '最近確認擁有', 'Last verified stock', '最終確認時の所持数'),
+    'Status': ('状态', '狀態', 'Status', '状態'),
+    'Empty': ('还没有设置材料目标。', '還沒有設定材料目標。', 'Set a material target to get started.', '素材の目標を設定してください。'),
+    'Invalid': ('第 {line} 行无效。请核对材料、数量和重复项。', '第 {line} 行無效。請核對材料、數量和重複項。',
+                'Invalid line {line}. Check the material, quantity and duplicates.', '{line} 行目が無効です。素材名、数量、重複を確認してください。'),
+    'Pending': ('待处理', '待處理', 'Pending', '処理待ち'),
+    'Queued': ('等待前项达标', '等待前項達標', 'Waiting for earlier targets', '前の目標の達成待ち'),
+    'Complete': ('已达标', '已達標', 'Complete', '達成済み'),
+    'Scanning': ('读取库存中', '讀取庫存中', 'Reading stock', '在庫を取得中'),
+    'Fighting': ('尝试刷取', '嘗試刷取', 'Attempting stage', 'ステージに挑戦中'),
+    'NoAttempts': ('今日奖励次数已用完', '今日獎勵次數已用完', 'Daily reward attempts exhausted', '本日の報酬獲得回数を消化済み'),
+    'NoClarity': ('澄明度不足，等候次日日切', '澄明度不足，等候次日日切', 'Insufficient clarity. Waiting for reset.', '澄明度不足。翌日の更新待ち'),
+    'Defeat': ('作战失败，等候次日日切', '作戰失敗，等候次日日切', 'Battle lost. Waiting for reset.', '戦闘敗北。翌日の更新待ち'),
+    'Unavailable': ('关卡未开放', '關卡未開放', 'Stage unavailable', 'ステージ未開放'),
+    'Interrupted': ('本次中断，等候次日日切', '本次中斷，等候次日日切', 'Interrupted. Waiting for reset.', '中断。翌日の更新待ち'),
+    'Verify': ('已完成一场，次日核对库存', '已完成一場，次日核對庫存', 'One battle cleared. Stock check after reset.', '1戦クリア。翌日の更新後に在庫を確認'),
+}
+for index, (language, name, help_text, target, target_help, recovery_help) in enumerate((
+    ('zh-CN', '雷索纳斯材料规划', '按填写顺序规划利刃围剿，未达标时接管行动汇总的利刃围剿。北京时间 05:00 日切，每个游戏日运行一次。',
+     '材料与目标数量', '每行填写 材料名=数量 或 ID=数量，例如 笃学灯芯=200。使用正整数，靠前的目标优先。',
+     '澄明度不足时按选择使用恢复道具。无法恢复时等到日切。'),
+    ('zh-TW', '雷索納斯材料規劃', '按填寫順序規劃利刃圍剿，未達標時接管行動彙總的利刃圍剿。北京時間 05:00 日切，每個遊戲日執行一次。',
+     '材料與目標數量', '每行填寫 材料名=數量 或 ID=數量，例如 篤學燈芯=200。使用正整數，靠前的目標優先。',
+     '澄明度不足時按選擇使用恢復道具。無法恢復時等到日切。'),
+    ('en-US', 'Resonance Material Planner', 'Plan Siege rewards in list order. Takes over Siege in Operations while targets are pending. Runs once per game day, which resets at 05:00 China time.',
+     'Materials and quantities', 'Enter one material name=quantity or ID=quantity per line, such as StudyWick=200. Use positive integers. Earlier targets take priority.',
+     'Use the allowed recovery items when clarity is low. If recovery is unavailable, wait for the daily reset.'),
+    ('ja-JP', 'レゾナンス素材計画', '入力順に利刃包囲討伐の素材を集めます。目標達成までは作戦一覧の利刃包囲討伐を引き継ぎます。中国時間の午前5時に更新され、1日1回実行します。',
+     '素材と目標数', '素材名=数量 または ID=数量 を1行ずつ入力します。例 StudyWick=200。正の整数を使い、上の行から処理します。',
+     '澄明度不足時に設定で許可した回復アイテムを使用します。回復できない場合は翌日の更新まで待ちます。'),
+)):
+    labels = {'name': name, 'help': help_text}
+    GROUPS.setdefault('Task', {}).setdefault(language, {})['ResonanceMaterialPlanner'] = labels
+    GROUPS.setdefault('ResonanceMaterialPlanner', {})[language] = {
+        '_info': labels,
+        'Targets': {'name': target, 'help': target_help},
+        'UseClarityItem': {**GROUPS['ResonanceBookMaze'][language]['UseClarityItem'], 'help': recovery_help},
+    }
+    GROUPS['Gui'][language]['ResonanceMaterialPlanner'] = {
+        **{key: translations[index] for key, translations in PLANNER_TEXT.items()},
+        **{key: values[index + 2] for key, values in MATERIALS.items()},
     }
 
 

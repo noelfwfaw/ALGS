@@ -6,6 +6,9 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from deploy.atomic import atomic_write
+from module.resonance.prison_plan import RAW_ROOMS, RAW_TO_ROOM, RECIPE_INPUTS, raw_hourly_rate
+
 RAW_CATEGORY_NAMES = (
     ('plant', '植物纤维'),
     ('animal', '动物纤维'),
@@ -36,6 +39,9 @@ def _normalize_state(state):
     raw = state.get('raw_workshops')
     state['workshops'] = ws if isinstance(ws, dict) else {}
     state['raw_workshops'] = raw if isinstance(raw, dict) else {}
+    for key in ('raw_stock', 'raw_idle_at'):
+        if key in state and not isinstance(state[key], dict):
+            state.pop(key)
     if 'owned_recipes' in state:
         owned = state.get('owned_recipes')
         if isinstance(owned, (list, tuple, set)):
@@ -123,8 +129,7 @@ def save_prison_state(name, state):
     path = prison_state_path(name)
     path.parent.mkdir(parents=True, exist_ok=True)
     normalized = _normalize_state(dict(state or {}))
-    with path.open('w', encoding='utf8') as file:
-        json.dump(normalized, file, ensure_ascii=False, indent=2)
+    atomic_write(str(path), json.dumps(normalized, ensure_ascii=False, indent=2))
 
 
 def _valid_finish_at(entry):
@@ -173,7 +178,7 @@ def workshop_keys_for_index(state, index):
     )
 
 
-def record_workshop_batch(state, index, recipe, output, tier, duration_minutes, now=None):
+def record_workshop_batch(state, index, recipe, output, tier, duration_minutes, now=None, raw_inputs=None):
     """Record a manufacturing batch for workshop `index`, preserving concurrent active batches."""
     cur_now = time.time() if now is None else float(now)
     state = _normalize_state(state)
@@ -197,6 +202,8 @@ def record_workshop_batch(state, index, recipe, output, tier, duration_minutes, 
         'started_at': cur_now,
         'finish_at': cur_now + max(1.0, float(duration_minutes)) * 60.0,
     }
+    if raw_inputs is not None:
+        workshops[target_key]['raw_inputs'] = dict(raw_inputs)
     return target_key
 
 
@@ -237,6 +244,7 @@ def record_raw_batch(state, category, material, output, duration_minutes=60, now
         'output': max(0, int(output or 0)),
         'started_at': started_at,
         'finish_at': cur_now + max(1.0, float(duration_minutes)) * 60.0,
+        'observed_at': cur_now,
     }
     if speed and len(speed) >= 2 and int(speed[1] or 0) > 0:
         entry['speed'] = [max(0, int(speed[0] or 0)), int(speed[1])]
@@ -247,6 +255,8 @@ def record_raw_batch(state, category, material, output, duration_minutes=60, now
     if claimed is not None:
         entry['claimed'] = max(0, int(claimed))
     state['raw_workshops'][cat] = entry
+    if 'raw_idle_at' in state:
+        state['raw_idle_at'].pop(cat, None)
 
 
 def clear_raw_batch(state, category):
@@ -265,6 +275,82 @@ def _active_entries(state, bucket_name, now=None, grace_seconds=300):
         if finish_at is not None and finish_at > cutoff:
             result.append((key, entry))
     return result
+
+
+def record_raw_stock(state, quantities, now=None):
+    """Keep the most recent direct inventory read for each raw material."""
+    observed_at = time.time() if now is None else now
+    stock = _normalize_state(state).setdefault('raw_stock', {})
+    for item, qty in quantities.items():
+        if item in RAW_TO_ROOM and type(qty) is int and qty >= 0:
+            stock[item] = {'qty': qty, 'observed_at': observed_at}
+
+
+def format_raw_balance(state, now=None):
+    """Compare tracked raw output with confirmed batch inputs averaged over their duration."""
+    state = _normalize_state(state)
+    raw = dict(_active_entries(state, 'raw_workshops', now=now, grace_seconds=0))
+    batches = _active_entries(state, 'workshops', now=now, grace_seconds=0)
+    stock = state.get('raw_stock', {})
+    idle = state.get('raw_idle_at', {})
+    if not (raw or batches or stock or idle):
+        return []
+
+    demand = dict.fromkeys(RAW_TO_ROOM, 0.0)
+    unknown_demand = set()
+    for _, batch in batches:
+        ingredients = RECIPE_INPUTS.get(str(batch.get('recipe') or ''))
+        relevant = set(RAW_TO_ROOM).intersection(ingredients) if ingredients is not None else set(RAW_TO_ROOM)
+        inputs = batch.get('raw_inputs')
+        started = batch.get('started_at')
+        finish = _valid_finish_at(batch)
+        if (not isinstance(inputs, dict) or not isinstance(started, (int, float))
+                or not math.isfinite(started) or started >= finish
+                or any(type(inputs.get(item)) is not int or inputs[item] <= 0 for item in relevant)):
+            unknown_demand.update(relevant)
+            continue
+        for item in relevant:
+            demand[item] += inputs[item] * 3600 / (finish - started)
+
+    def timestamp(value):
+        try:
+            return datetime.fromtimestamp(value).strftime('%Y-%m-%d %H:%M:%S')
+        except (TypeError, ValueError, OverflowError, OSError):
+            return ''
+
+    rows = []
+    for category, materials in RAW_ROOMS.items():
+        line = raw.get(category)
+        idle_time = timestamp(idle.get(category))
+        line_item = line.get('material') if line else None
+        supply = 0.0 if idle_time or line_item in materials else None
+        speed = line.get('speed') if line else None
+        if (isinstance(speed, (list, tuple)) and len(speed) == 2
+                and all(type(part) is int and part > 0 for part in speed)):
+            rate = raw_hourly_rate(speed)
+        else:
+            rate = None
+        line_time = timestamp(line.get('observed_at', line.get('started_at'))) if line else idle_time
+        for item in materials:
+            observation = stock.get(item)
+            qty = observation.get('qty') if isinstance(observation, dict) else None
+            stock_time = timestamp(observation.get('observed_at')) if type(qty) is int and qty >= 0 else ''
+            output = rate if item == line_item else supply
+            usage = None if item in unknown_demand else demand[item]
+            net = None if output is None or usage is None else round(output - usage, 2)
+            if net is None:
+                status = 'Unknown'
+            elif net > 0:
+                status = 'Surplus'
+            elif net < 0:
+                status = 'Deficit'
+            elif output == usage == 0:
+                status = 'Idle'
+            else:
+                status = 'Balanced'
+            rows.append({'item': item, 'stock': qty if stock_time else None, 'stock_time': stock_time,
+                         'supply': output, 'demand': usage, 'net': net, 'status': status, 'line_time': line_time})
+    return rows
 
 
 def in_flight_recipe_output(state, now=None, grace_seconds=300):

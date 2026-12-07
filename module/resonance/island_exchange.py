@@ -1,5 +1,7 @@
 """海岛兑换处 helpers for 雷索纳斯 海岛物语."""
 
+import re
+
 from module.base.timer import Timer
 from module.logger import logger
 from module.resonance.ocr import ResonanceOcr as Ocr
@@ -9,15 +11,17 @@ from module.resonance.page import page_resonance_island_exchange, page_resonance
 
 OFFSET = (5, 5)
 BALL_DAILY_STOCK = 5
-BALL_QUOTA_OCR = Ocr((1194, 243, 1228, 265), threshold=150, alphabet='0123456789', name='今日剩余排球')
+# Read the full label so clipped Chinese strokes do not decode as digits.
+BALL_QUOTA_OCR = Ocr((1142, 242, 1242, 266), threshold=150,
+                     alphabet='当日剩余次0123456789', name='今日剩余排球')
 
 
 def _read_ball_quota(ui, expected=None):
     for _ in ui.loop(timeout=4):
         if ui.appear(assets.ISLAND_EXCHANGE_CHECK, offset=OFFSET) and ui.appear(assets.ISLAND_EXCHANGE_BALL_ROW, offset=OFFSET):
-            text = str(BALL_QUOTA_OCR.ocr(ui.device.image))
-            if text in '012345' and len(text) == 1:
-                quota = int(text)
+            match = re.fullmatch(r'当日剩余([0-5])次', BALL_QUOTA_OCR.ocr(ui.device.image))
+            if match:
+                quota = int(match[1])
                 if expected is None or quota == expected:
                     return quota
     return None

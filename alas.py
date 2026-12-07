@@ -912,8 +912,11 @@ class GameScheduler:
                         del_cached_property(self, 'config')
                         continue
                 elif method == 'goto_main':
-                    logger.info('Goto main page during wait')
-                    self.run('goto_main')
+                    if self.device.app_is_running():
+                        logger.info('Goto main page during wait')
+                        self.run('goto_main')
+                    else:
+                        logger.info('Game is not in the foreground, skip going to main page during wait')
                     release_resources()
                     self.device.release_during_wait()
                     if not self.wait_until(task.next_run):

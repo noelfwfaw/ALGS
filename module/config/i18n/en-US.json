@@ -370,6 +370,10 @@
       "name": "Resonance: Daily Activity Rewards",
       "help": "Collect activity points from completed tasks, then claim unlocked milestone rewards. Runs daily at 05:00 and 18:00 game time."
     },
+    "ResonanceMaterialPlanner": {
+      "name": "Resonance Material Planner",
+      "help": "Plan Siege rewards in list order. Takes over Siege in Operations while targets are pending. Runs once per game day, which resets at 05:00 China time."
+    },
     "ResonanceOperations": {
       "name": "Resonance: Operations",
       "help": "Play battles using the game's remaining reward attempts and enable auto combat in battle. Counts include attempts already used in the period."
@@ -2087,6 +2091,24 @@
       "3": "Opponent 3"
     }
   },
+  "ResonanceMaterialPlanner": {
+    "_info": {
+      "name": "Resonance Material Planner",
+      "help": "Plan Siege rewards in list order. Takes over Siege in Operations while targets are pending. Runs once per game day, which resets at 05:00 China time."
+    },
+    "Targets": {
+      "name": "Materials and quantities",
+      "help": "Enter one material name=quantity or ID=quantity per line, such as StudyWick=200. Use positive integers. Earlier targets take priority."
+    },
+    "UseClarityItem": {
+      "name": "Use Clarity Recovery Items",
+      "help": "Use the allowed recovery items when clarity is low. If recovery is unavailable, wait for the daily reset.",
+      "none": "Do not use items",
+      "lollipop": "Lollipop only",
+      "lollipop_gum": "Lollipop + Gum",
+      "all": "Lollipop + Gum + Candy"
+    }
+  },
   "ResonanceOperations": {
     "_info": {
       "name": "Operations settings",
@@ -2329,7 +2351,7 @@
     },
     "TransportPrisoners": {
       "name": "Transport prisoners via Transfer Center",
-      "help": "When docked at an unlocked Transfer Center route city with dorm space and an idle fleet, dispatches captured prisoners back to Reforming Center."
+      "help": "On Caravan or Reforming Center stops away from Base, dispatches prisoners when there is space at the center, prisoners waiting, and an idle fleet."
     },
     "PrisonerFilter": {
       "name": "Prisoner filter",
@@ -2351,7 +2373,7 @@
     },
     "Admit": {
       "name": "Admit prisoners while docked at Base",
-      "help": "While docked at 云岫桥基地, admits up to 6 prioritized prisoners per batch toward the level target and residents with <=1 day left."
+      "help": "On Caravan or Reforming Center stops at Base, fills vacancies with purple elites and rainbow bosses in personality order. Blue common prisoners stay on the waiting list. Admissions resume once places free up."
     },
     "Graduate": {
       "name": "Use graduate recipes",
@@ -2383,7 +2405,11 @@
     },
     "TargetPoints": {
       "name": "Target points",
-      "help": "1–2400"
+      "help": "Enter a positive integer. The default is 2400. Higher targets are accepted."
+    },
+    "IgnorePoints": {
+      "name": "Keep diving regardless of points",
+      "help": "When enabled, dives continue even if points reach the target or stop increasing. This keeps the current task running and affects the scheduling of other tasks."
     },
     "Depth": {
       "name": "Diving depth",
@@ -2417,6 +2443,10 @@
     "_info": {
       "name": "Dispatch settings",
       "help": "Open Dispatch at the top right of the operations terminal, claim completed rewards and send up to two teams with five members each."
+    },
+    "SmartBalance": {
+      "name": "Smart reward balancing",
+      "help": "Calibrate stock after the daily reset at 05:00 China time. Stock determines which commissions to send, and the configured duration still applies."
     },
     "Task1": {
       "name": "First dispatch",
@@ -2647,6 +2677,10 @@
       "name": "Invest in Island at Cape City on the way",
       "help": "When on, arriving at Cape City (海角城) during trading visits Island Diary to make one island investment if attempts remain, picking cards by Share (max 35%) > Ticket Price (max 2000) > Tax Rate (max 0%)."
     },
+    "BuyFishAtCape": {
+      "name": "Buy fish at the Cape City Aquarium",
+      "help": "When trading stops at Cape City, buy all in-stock fish in one batch per day. Stock resets at 05:00. Skip the purchase when funds are insufficient."
+    },
     "SellWarehouseCities": {
       "name": "Auto-sell private warehouse at cities",
       "help": "Leave blank to disable (keeps private warehouse stock untouched). Enter \"全部\" or \"all\" for every city, \"监狱\" or \"prison\" to match Prison TransportSell (Cape City & Lanxin City by default), or city names separated by commas/newlines (e.g. 海角城, 岚心城). Withdraws and sells after unloading arrived cargo."
@@ -2865,6 +2899,100 @@
       "Resumed": "Serial queue resumed",
       "StartedAll": "Started {0} instance(s)",
       "StoppedAll": "Stopped {0} running instance(s)"
+    },
+    "ResonanceRawBalance": {
+      "Title": "Raw material balance",
+      "Help": "Stock is the last reading from a recipe preview. Output uses recorded raw production rates. Usage averages the inputs of tracked active batches over their durations. A dash means data is missing.",
+      "Empty": "Raw material data will appear after the Reforming Center task collects it.",
+      "Material": "Material",
+      "Stock": "Last stock",
+      "StockTime": "Stock read at",
+      "Supply": "Output / h",
+      "LineTime": "Line read at",
+      "Demand": "Usage / h",
+      "Net": "Net / h",
+      "Status": "Balance",
+      "Unknown": "Data missing",
+      "Idle": "No active flow",
+      "Surplus": "Surplus",
+      "Deficit": "Deficit",
+      "Balanced": "Balanced",
+      "棉花": "Cotton",
+      "亚麻": "Flax",
+      "蚕丝": "Silk",
+      "羽绒": "Down",
+      "羊毛": "Wool",
+      "缝纫工具包": "Sewing kit",
+      "绣线": "Embroidery thread",
+      "太空棉": "Space cotton",
+      "芳纶纤维": "Aramid fiber",
+      "雪纺": "Chiffon",
+      "尼龙": "Nylon",
+      "涤纶": "Polyester"
+    },
+    "ResonancePrisonStatus": {
+      "Title": "Reforming Center status (orders and production)"
+    },
+    "ResonanceDispatchStock": {
+      "Title": "Dispatch material stock",
+      "Empty": "Stock will appear after smart reward balancing completes its first calibration.",
+      "Uncertain": "Stock needs verification. Smart dispatch is paused.",
+      "Calibration": "Last calibration {time}",
+      "Updated": "Last update {time}",
+      "Material": "Material",
+      "Quantity": "Owned",
+      "drill": "Combat Memory (2 Ti)",
+      "enhance": "Nebula Matter (2 Ti)",
+      "collect": "Primitive Thought",
+      "materialize": "Digitized Thought"
+    },
+    "ResonanceMaterialPlanner": {
+      "Title": "Material planner progress",
+      "Catalog": "Supported materials",
+      "Material": "Material",
+      "Stage": "Stage",
+      "Target": "Target",
+      "Owned": "Last verified stock",
+      "Status": "Status",
+      "Empty": "Set a material target to get started.",
+      "Invalid": "Invalid line {line}. Check the material, quantity and duplicates.",
+      "Pending": "Pending",
+      "Queued": "Waiting for earlier targets",
+      "Complete": "Complete",
+      "Scanning": "Reading stock",
+      "Fighting": "Attempting stage",
+      "NoAttempts": "Daily reward attempts exhausted",
+      "NoClarity": "Insufficient clarity. Waiting for reset.",
+      "Unavailable": "Stage unavailable",
+      "Interrupted": "Interrupted. Waiting for reset.",
+      "Verify": "One battle cleared. Stock check after reset.",
+      "GoldPart": "Pure Gold Part",
+      "MoleGlasses": "Mole Sunglasses",
+      "PowerUnit": "Power Unit",
+      "BlastSac": "Blast Bug Sound Sac",
+      "SawWheel": "Raider Saw Wheel",
+      "BirchTentacle": "Birch Tentacle",
+      "NoiseEnzyme": "Noise Kinase",
+      "GuardHelmet": "Guard Helmet",
+      "NightBamboo": "Nightwalker Hat",
+      "DragonSkull": "Bone Dragon Skull",
+      "DragonSpine": "Bone Dragon Spine",
+      "DragonTail": "Bone Dragon Tailbone",
+      "DrowsyShell": "Drowsy Skull Shell",
+      "SlumberVine": "Deep Slumber Vine",
+      "CalamityVine": "Calamity Chain Vine",
+      "FireControl": "Fire Control Unit",
+      "StudyWick": "Diligence Wick",
+      "AncientRoots": "Ancient Ancestor Roots",
+      "DarkRemains": "Nether Thunder Remains",
+      "Countermeasure": "Countermeasure System Carrier",
+      "DustBone": "Dustsong Hard Bone",
+      "SplitSkull": "Split-head Bone Dragon Skull",
+      "SplitRib": "Split-head Bone Dragon Sternum",
+      "SlumberWood": "Deep Slumber Wood",
+      "TwilightThorn": "Twilight Hard Thorn",
+      "WanderingEye": "Wandering Star Eye",
+      "Defeat": "Battle lost. Waiting for reset."
     }
   }
 }

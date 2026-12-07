@@ -425,6 +425,33 @@ class TestResonanceRoute(unittest.TestCase):
         self.assertEqual('wait', waited['status'])
         self.assertEqual('2026-11-28 12:30:00', waited['next_check'])
 
+    def test_scheduler_precheck_prioritizes_own_committed_trade_leg(self):
+        import os
+        import tempfile
+        from types import SimpleNamespace
+        from module.resonance.market import precheck_resonance_market
+        from module.resonance.trade_state import clear_trade_state, save_trade_state, trade_state_path
+
+        config = SimpleNamespace(config_name='recovery', ResonanceTrade_MarketFilter='great',
+                                 ResonanceTrade_MarketOverflowProtect=False)
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch('module.resonance.trade_state.TRADE_STATE_PATH', os.path.join(tmp, 'trade.json')), \
+                patch('module.config.server.server', 'hazeworld'), \
+                patch('module.resonance.market.passenger_due', return_value=False), \
+                patch('module.resonance.market.fetch_prices', side_effect=requests.ConnectionError) as fetch:
+            path = trade_state_path(config.config_name)
+            save_trade_state('荒原站', '岚心城', path=path)
+            save_trade_state('荒原站', '岚心城', path=os.path.join(tmp, 'trade.json'))
+            self.assertIsNone(precheck_resonance_market(config))
+            fetch.assert_not_called()
+
+            # An unowned legacy checkpoint or a different account's checkpoint cannot bypass the filter.
+            other = SimpleNamespace(**dict(vars(config), config_name='other'))
+            self.assertIsNotNone(precheck_resonance_market(other))
+            clear_trade_state(path)
+            self.assertIsNotNone(precheck_resonance_market(config))
+            self.assertEqual(fetch.call_count, 2)
+
     def test_scheduler_precheck_skips_offline_gate_when_overflow_protect_on(self):
         """Missing or stale fatigue snapshot under overflow protection must boot the game to verify."""
         import os

@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
@@ -33,9 +34,44 @@ def _sample_prices():
 
 
 class TestResonanceCaravan(unittest.TestCase):
+    def test_prison_stops_dispatch_from_outer_station_then_admit_at_base(self):
+        from module.resonance.caravan import PRISON_CITY, ResonanceCaravan
+
+        task = ResonanceCaravan.__new__(ResonanceCaravan)
+        options = {
+            'ResonancePrison.Admit': True, 'ResonancePrison.TransportPrisoners': True,
+            'ResonancePrison.PrisonerFilter': 'blue',
+        }
+        task.config = SimpleNamespace(cross_get=lambda name, default=None: options.get(name, default), task_delay=Mock())
+        task.device = SimpleNamespace(image=None)
+        task.get_current_city = Mock(side_effect=['七号自由港', PRISON_CITY])
+        task.travel_to = Mock()
+        prison = Mock()
+        prison.read_transfer_routes.return_value = ({}, True)
+        state = {'bought_city': '修格里城', 'target_city': PRISON_CITY}
+        with patch('module.resonance.caravan.ResonancePrison', return_value=prison):
+            with patch('module.resonance.caravan.RESIDENTS.ocr', return_value='130/132'):
+                self.assertEqual(task._travel_transit(
+                    '修格里城', state, ['七号自由港', PRISON_CITY], False, 'ut', {}, 'none', False,
+                ), PRISON_CITY)
+        self.assertEqual(prison.mock_calls, [
+            call.goto_prison(), call.open_transfer_center(), call.read_transfer_routes(),
+            call.release_common_prisoners(retry_minutes=None),
+            call.transport_prisoners_from_city('七号自由港', (130, 132), True), call.ui_goto_main(),
+            call.goto_prison(), call.admit_local_prisoners((130, 132)), call.ui_goto_main(),
+        ])
+        self.assertEqual(state, {'bought_city': '修格里城', 'target_city': PRISON_CITY})
+        task.config.task_delay.assert_not_called()
+
     def setUp(self):
         self.addCleanup(server.set_server, server.server)
         server.set_server('resonance')
+        state_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(state_dir.cleanup)
+        trade_state_patcher = patch('module.resonance.trade_state.TRADE_STATE_PATH',
+                                    os.path.join(state_dir.name, 'trade.json'))
+        trade_state_patcher.start()
+        self.addCleanup(trade_state_patcher.stop)
         patcher = patch('module.resonance.caravan.save_market_status')
         self.mock_save_market_status = patcher.start()
         self.addCleanup(patcher.stop)
@@ -45,6 +81,9 @@ class TestResonanceCaravan(unittest.TestCase):
         profit_patcher = patch('module.resonance.caravan.record_trade_profit')
         self.mock_record_trade_profit = profit_patcher.start()
         self.addCleanup(profit_patcher.stop)
+        restock_patcher = patch('module.resonance.caravan.record_restock_usage')
+        restock_patcher.start()
+        self.addCleanup(restock_patcher.stop)
         live_fatigue_patcher = patch('module.resonance.caravan.record_live_fatigue')
         self.mock_record_live_fatigue = live_fatigue_patcher.start()
         self.addCleanup(live_fatigue_patcher.stop)
@@ -76,7 +115,199 @@ class TestResonanceCaravan(unittest.TestCase):
         self.assertEqual(actual, ('贡露城', True))
         task.recruit_passengers.assert_not_called()
         self.assertIs(task._resume_pending_transit.call_args[0][1], state)
-        task._finish_passenger_leg.assert_called_once_with('贡露城')
+        task._finish_passenger_leg.assert_called_once_with('贡露城', state)
+
+    def _formation_caravan(self):
+        from module.resonance.caravan import ResonanceCaravan
+
+        flow = Mock()
+        task = ResonanceCaravan.__new__(ResonanceCaravan)
+        task.config = SimpleNamespace(config_name='test', task_delay=Mock())
+        task.device = Mock()
+        task.appear = Mock(return_value=False)
+        task.get_current_city = Mock(return_value='汇流塔')
+        task.ui_goto_main = Mock()
+        task.formation_overview = flow.overview
+        task.sell_all = flow.sell
+        task.stage_tail_carriages = flow.stage
+        task.apply_formation_edit = flow.apply
+        task.discard_formation_edit = flow.discard
+        task.save_passenger = Mock()
+        task._passenger = {'leg': 1, 'target': '汇流塔', 'formation': {
+            'slot': 9, 'before': ['重型货厢1', '重型货厢2'], 'after': ['标准客厢', '标准客厢'],
+            'seat_limit': 64, 'cargo_limit': 915,
+        }}
+        return task, flow
+
+    def test_last_passenger_arrival_sells_overload_before_restoring_freight(self):
+        task, flow = self._formation_caravan()
+        overloaded = ((37700, 39060), (0, 192), (915, 795))
+        flow.overview.side_effect = [overloaded, overloaded,
+                                     ((37700, 39060), (0, 192), (8, 795)),
+                                     ((37700, 39060), (0, 64), (8, 915))]
+        state = {'bought_city': '岚心城', 'target_city': '汇流塔', 'expected_profit': 9200,
+                 'sell_raise_target': 15, 'restock_used': 1}
+        with patch('module.resonance.caravan.clear_trade_state') as clear_state:
+            task._finish_passenger_leg('汇流塔', state)
+
+        self.assertEqual(flow.mock_calls, [call.overview(), call.overview(), call.sell(raise_target=15),
+                                          call.overview(), call.stage(9, ['标准客厢'] * 2, ['重型货厢1', '重型货厢2']),
+                                          call.apply(), call.overview()])
+        self.mock_record_trade_profit.assert_called_once_with(
+            'test', 9200, from_city='岚心城', to_city='汇流塔', estimated=True, restock_used=1,
+        )
+        clear_state.assert_called_once_with(task._trade_state_file())
+        self.assertEqual(state, {})
+        self.assertEqual(task._passenger, {'leg': 2})
+
+    def test_startup_restores_passenger_cars_with_nonzero_cargo_without_selling(self):
+        from module.resonance.fatigue import server_day_key
+
+        for load in (8, 28, 815):
+            with self.subTest(load=load):
+                task, flow = self._formation_caravan()
+                journal = task._passenger
+                journal.pop('target')
+                journal.update(day=server_day_key(), leg=2)
+                journal['formation']['cargo_limit'] = 935
+                flow.overview.side_effect = [((35600, 39060), (0, 192), (load, 815)),
+                                             ((36400, 39060), (0, 64), (load, 955))]
+                task._run_trading = flow.trade
+                state = {'bought_city': '岚心城', 'target_city': '汇流塔'}
+                with patch('module.resonance.caravan.passenger_state', return_value=journal), \
+                        patch('module.resonance.caravan.load_trade_state', return_value=state):
+                    task.run()
+                self.assertEqual(flow.mock_calls, [
+                    call.overview(), call.stage(9, ['标准客厢'] * 2, ['重型货厢1', '重型货厢2']),
+                    call.apply(), call.overview(), call.trade(state),
+                ])
+                self.assertNotIn('formation', journal)
+                self.assertEqual(state['target_city'], '汇流塔')
+                task.config.task_delay.assert_not_called()
+
+    def test_startup_confirms_manually_restored_freight_and_rewrites_the_checkpoint(self):
+        from module.resonance.fatigue import server_day_key
+
+        task, flow = self._formation_caravan()
+        flow.overview.return_value = ((36400, 39060), (0, 64), (28, 955))
+        task.inspect_formation_tail = flow.inspect
+        flow.inspect.return_value = (9, ['重型货厢1', '重型货厢2'], None)
+        task._run_trading = flow.trade
+        del task.save_passenger
+        day = server_day_key()
+        journal = {'day': day, 'leg': 2, 'formation': {
+            'slot': 9, 'before': ['重型货厢2', '重型货厢1'], 'after': ['标准客厢'] * 2,
+            'seat_limit': 64, 'cargo_limit': 935,
+        }}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'passenger.json'
+            path.write_text(json.dumps(journal, ensure_ascii=False), encoding='utf8')
+            with patch('module.resonance.passenger_state.passenger_path', return_value=path), \
+                    patch('module.resonance.passenger.passenger_path', return_value=path), \
+                    patch('module.resonance.caravan.load_trade_state', return_value={}):
+                task.run()
+                task.run()
+            self.assertEqual(json.loads(path.read_text(encoding='utf8')), {'day': day, 'leg': 2})
+        self.assertEqual(flow.mock_calls, [call.overview(), call.inspect(include_garage=False),
+                                          call.discard(), call.trade({}), call.trade({})])
+        task.config.task_delay.assert_not_called()
+
+    def test_manual_recovery_keeps_checkpoint_if_original_freight_cars_are_missing(self):
+        from module.exception import GameStuckError
+
+        task, flow = self._formation_caravan()
+        flow.overview.return_value = ((36400, 39060), (0, 64), (28, 955))
+        task.inspect_formation_tail = Mock(return_value=(9, ['标准货厢', '重型货厢2'], None))
+        with self.assertRaises(GameStuckError):
+            task.restore_passenger_formation(task._passenger, {})
+        self.assertIn('formation', task._passenger)
+        task.save_passenger.assert_not_called()
+        flow.stage.assert_not_called()
+        flow.discard.assert_called_once()
+
+    def test_mount_attempts_unload_after_selling_even_with_nonzero_cargo(self):
+        task, flow = self._formation_caravan()
+        task.inspect_formation_tail = Mock(return_value=(9, ['重型货厢1', '重型货厢2'], ['标准客厢'] * 2))
+        flow.overview.side_effect = [((37700, 39060), (0, 64), (31, 915)),
+                                     ((37700, 39060), (0, 64), (8, 915)),
+                                     ((37700, 39060), (0, 192), (8, 795))]
+        self.assertEqual(task.mount_passenger_formation({}, {}), (8, 795))
+        self.assertEqual([entry[0] for entry in flow.mock_calls],
+                         ['overview', 'discard', 'sell', 'overview', 'stage', 'apply', 'overview'])
+
+    def test_mount_retries_only_once_after_a_real_unload_warning(self):
+        from module.resonance.train_formation import FormationCargoBlocked
+
+        task, flow = self._formation_caravan()
+        task.inspect_formation_tail = Mock(return_value=(9, ['重型货厢1', '重型货厢2'], ['标准客厢'] * 2))
+        flow.overview.return_value = ((36400, 39060), (0, 64), (8, 955))
+        flow.sell.return_value = False
+        flow.stage.side_effect = FormationCargoBlocked('blocked')
+        journal = {}
+
+        with self.assertRaises(FormationCargoBlocked):
+            task.mount_passenger_formation(journal, {})
+        self.assertEqual([entry[0] for entry in flow.mock_calls], [
+            'overview', 'discard', 'sell', 'overview', 'stage', 'discard', 'sell', 'overview', 'stage', 'discard',
+        ])
+        self.assertIn('formation', journal)
+        task.config.task_delay.assert_called_once_with(minute=10)
+
+    def test_formation_keeps_checkpoints_when_cargo_cannot_be_cleared(self):
+        from module.exception import GameStuckError, TaskFailed
+
+        for sold in (GameStuckError('No exchange at this station'), False, True):
+            with self.subTest(sold=sold):
+                task, flow = self._formation_caravan()
+                flow.overview.side_effect = [((37700, 39060), (0, 192), (915, 795)),
+                                             ((37700, 39060), (0, 192), (915, 795))]
+                flow.sell.side_effect = [sold]
+                state = {'bought_city': '岚心城', 'target_city': '汇流塔'}
+                with patch('module.resonance.caravan.clear_trade_state') as clear_state:
+                    with self.assertRaises(TaskFailed):
+                        task.restore_passenger_formation(task._passenger, state)
+                flow.sell.assert_called_once_with(raise_target=0)
+                flow.stage.assert_not_called()
+                clear_state.assert_not_called()
+                self.assertEqual(state['target_city'], '汇流塔')
+                self.assertIn('formation', task._passenger)
+                task.config.task_delay.assert_called_once_with(minute=10)
+
+    def test_local_unsellable_cargo_allows_edit_and_preserves_pending_destination(self):
+        task, flow = self._formation_caravan()
+        flow.sell.return_value = False
+        flow.overview.return_value = ((35600, 39060), (0, 192), (8, 815))
+        state = {'bought_city': '岚心城', 'target_city': '阿妮塔发射中心'}
+        with patch('module.resonance.caravan.clear_trade_state') as clear_state:
+            self.assertTrue(task._sell_formation_cargo(state))
+        clear_state.assert_not_called()
+        self.assertEqual(state['target_city'], '阿妮塔发射中心')
+
+    def test_unload_warning_retries_once_and_skips_final_cleanup_if_still_blocked(self):
+        from module.resonance.train_formation import FormationCargoBlocked
+
+        for still_blocked in (False, True):
+            with self.subTest(still_blocked=still_blocked):
+                task, flow = self._formation_caravan()
+                journal = task._passenger
+                task._run_trading = lambda state: task._finish_passenger_leg('汇流塔', state)
+                warning = FormationCargoBlocked('blocked')
+                flow.stage.side_effect = [warning, warning if still_blocked else True]
+                flow.overview.side_effect = [((37700, 39060), (0, 192), (0, 795))] * 3 + [
+                    ((37700, 39060), (0, 64), (0, 915)),
+                ]
+                with patch('module.resonance.caravan.passenger_state', return_value=journal), \
+                        patch('module.resonance.caravan.load_trade_state', return_value={}):
+                    if still_blocked:
+                        with self.assertRaises(FormationCargoBlocked):
+                            task.run()
+                    else:
+                        task.run()
+                calls = ['overview', 'overview', 'stage', 'discard', 'sell', 'overview', 'stage']
+                calls += ['discard'] if still_blocked else ['apply', 'overview']
+                self.assertEqual([entry[0] for entry in flow.mock_calls], calls)
+                self.assertEqual('formation' in journal, still_blocked)
+                self.assertEqual(task.config.task_delay.call_count, int(still_blocked))
 
     def test_passenger_reprices_for_available_capacity_on_same_destination(self):
         from module.resonance.caravan import ResonanceCaravan, build_player_config
@@ -165,35 +396,105 @@ class TestResonanceCaravan(unittest.TestCase):
         with patch('module.resonance.caravan.clear_trade_state'):
             self.assertEqual(task._execute_one_leg(city, prices, cfg, {}, opts), (target, True))
         task._plan_leg_for_mode.assert_not_called()
-        task._passenger_empty_plan.assert_called_once_with(city, cfg, data, (100, 900), None)
+        task._passenger_empty_plan.assert_called_once_with(city, cfg, data, (100, 900), None, prices)
         task._plan_passenger_cargo.assert_called_once()
         self.assertEqual([item[0] for item in flow.mock_calls], ['recruit', 'buy', 'depart', 'finish'])
         self.assertIs(flow.buy.call_args[0][0], leg)
 
-    def test_passenger_farthest_first_sequence_and_normal_fallback(self):
+    def test_passenger_transfers_then_runs_both_legs_of_the_same_pair(self):
         from module.resonance.caravan import ResonanceCaravan
-        from module.resonance.columba import PRESTIGE_CITIES, load_columba_data
+        from module.resonance.columba import load_columba_data, normalize_player_config
         from module.resonance.fatigue import server_day_key
-        from module.resonance.route import recommend_routes
+        from module.resonance.smart_cycle import DRIVE_FATIGUE_BUFFER
+        from module.resonance.trade_state import load_trade_state
+
+        data = load_columba_data()
+        cases = (
+            ('贡露城', False, None, '岚心城', '汇流塔', 61, 78),
+            ('贡露城', True, None, '汇流塔', '岚心城', 67, 92),
+            ('修格里城', True, None, '汇流塔', '岚心城', 44, 92),
+            ('修格里城', False, ('阿妮塔发射中心', '岚心城'), '阿妮塔发射中心', '岚心城', 36, 70),
+        )
+        for start, via, manual, entry, other, transfer_cost, passenger_cost in cases:
+            with self.subTest(start=start, via=via, manual=manual):
+                cfg = normalize_player_config({
+                    'roles': {'波克士': {'resonance': 1}}, 'maxLot': 900,
+                    'excludedCities': ['武林源', entry] if manual else ['武林源'],
+                    'prestige': {city: 20 for city in data['cities']},
+                }, data=data)
+                task = ResonanceCaravan.__new__(ResonanceCaravan)
+                task.config = SimpleNamespace(config_name='TEST', ResonanceTrade_Passenger=True,
+                                              ResonanceTrade_RecycleAtWilderness=via)
+                journal = task._passenger = {'day': server_day_key(), 'leg': 0}
+                task.save_passenger = Mock()
+                task._sell_and_record_profit = Mock(return_value=False)
+                task._read_current_fatigue = Mock(return_value=(0, 912))
+                task._has_or_recover_fatigue = Mock(return_value=True)
+                task._check_market_gate = Mock()
+                task._plan_leg_for_mode = Mock()
+
+                def mount(journal, _state):
+                    journal['formation'] = {'slot': 5}
+                    return 0, 0
+
+                task.mount_passenger_formation = Mock(side_effect=mount)
+                task.restore_passenger_formation = Mock(side_effect=lambda journal, _: journal.pop('formation'))
+                task.recruit_passengers = Mock()
+                task.formation_overview = Mock(side_effect=[(None, (192, 192), None), (None, (0, 192), None)] * 2)
+                task.ui_goto_main = Mock()
+                task.buy_plan = Mock(return_value=True)
+                task._travel_transit = Mock(side_effect=lambda _src, _state, stops, *_args, **_kw: stops[-1])
+                task._verify_transit_arrival = Mock(side_effect=lambda city: city)
+                opts = ('profit', 20, 20, False, False, 'none', False, False, False, {},
+                        'manual' if manual else 'auto', manual, False, ('all', False, 30), data)
+                prices = _sample_prices() if manual else None
+                state = {}
+
+                self.assertEqual(task._execute_one_leg(start, prices, cfg, state, opts), (entry, True))
+                task.mount_passenger_formation.assert_not_called()
+                task.recruit_passengers.assert_not_called()
+                self.assertEqual(journal['leg'], 0)
+                checkpoint = load_trade_state(task._trade_state_file())
+                self.assertEqual((checkpoint['bought_city'], checkpoint['target_city'], checkpoint['negotiate_sell']),
+                                 (start, entry, False))
+                if manual:
+                    task.buy_plan.assert_called_once()
+                    self.assertEqual(task.buy_plan.call_args[1]['restock_books'], 0)
+                    self.assertEqual(task.buy_plan.call_args[1]['bargain_target'], 0)
+                    self.assertGreater(checkpoint['expected_profit'], 0)
+                else:
+                    task.buy_plan.assert_not_called()
+
+                self.assertEqual(task._execute_one_leg(entry, prices, cfg, state, opts), (other, True))
+                task._sell_and_record_profit.assert_called_with(entry, state, raise_target=0)
+                self.assertEqual(journal['leg'], 1)
+                task.restore_passenger_formation.assert_not_called()
+                self.assertEqual(task._execute_one_leg(other, prices, cfg, state, opts), (entry, True))
+                self.assertEqual(journal['leg'], 2)
+                self.assertNotIn('formation', journal)
+                task.restore_passenger_formation.assert_called_once()
+                self.assertEqual(task.recruit_passengers.call_count, 2)
+                task._check_market_gate.assert_not_called()
+                task._plan_leg_for_mode.assert_not_called()
+                self.assertEqual([item[0][:1] + (item[0][2],) for item in task._travel_transit.call_args_list], [
+                    (start, [entry]),
+                    (entry, (['荒原站'] if via else []) + [other]),
+                    (other, (['荒原站'] if via else []) + [entry]),
+                ])
+                self.assertEqual([item[0][2] - DRIVE_FATIGUE_BUFFER
+                                  for item in task._has_or_recover_fatigue.call_args_list],
+                                 [transfer_cost, passenger_cost, passenger_cost])
+
+    def test_passenger_mount_failure_falls_back_without_another_transfer(self):
+        from module.resonance.caravan import ResonanceCaravan
+        from module.resonance.columba import load_columba_data
+        from module.resonance.fatigue import server_day_key
 
         data = load_columba_data()
         task = ResonanceCaravan.__new__(ResonanceCaravan)
         task.config = SimpleNamespace(config_name='test', ResonanceTrade_Passenger=True)
-        cfg = {'roles': {}, 'maxLot': 900, 'prestige': {c: 20 for c in PRESTIGE_CITIES},
-               'bargain': {'bargainPercent': 20, 'raisePercent': 20, 'disabled': False},
-               'returnBargain': {'bargainPercent': 20, 'raisePercent': 20, 'disabled': False}}
-
-        # Low current fatigue (860/912 => 52 remaining) still targets farthest 汇流塔 (79 <= max 912-8)
-        empty_high_fatigue = task._passenger_empty_plan('岚心城', cfg, data, (860, 912))
-        self.assertEqual(empty_high_fatigue['to_city'], '汇流塔')
-        self.assertTrue(empty_high_fatigue['is_passenger'])
-
-        empty_shugli = task._passenger_empty_plan('修格里城', cfg, data, (0, 912))
-        self.assertEqual(empty_shugli['to_city'], '岚心城')
-
-        # Mount failure on leg=0 falls back cleanly to normal _plan_leg_for_mode
-        normal_plan = {'from_city': '修格里城', 'to_city': '贡露城',
-                       'leg': {'combinations': [], 'restock': 0, 'profit': 0, 'fatigue': 37},
+        cfg = {'roles': {}, 'excludedCities': ['武林源']}
+        normal_plan = {'leg': {'combinations': [], 'restock': 0, 'profit': 0, 'fatigue': 37},
                        'is_reposition': False, 'is_return': False}
         task._passenger = {'day': server_day_key(), 'leg': 0}
         task._sell_and_record_profit = Mock(return_value=False)
@@ -203,23 +504,51 @@ class TestResonanceCaravan(unittest.TestCase):
         task._wilderness_stop_for_plan = Mock(return_value=False)
         task._has_or_recover_fatigue = Mock(return_value=True)
         task.mount_passenger_formation = Mock(return_value=None)
-        task._plan_leg_for_mode = Mock(return_value=normal_plan)
-        task._travel_transit = Mock(return_value='贡露城')
+        task._plan_leg_for_mode = Mock(side_effect=lambda city, *_: dict(
+            normal_plan, from_city=city, to_city='修格里城' if city == '贡露城' else '贡露城'))
+        task._travel_transit = Mock(side_effect=lambda _src, _state, stops, *_args, **_kw: stops[-1])
+        task._verify_transit_arrival = Mock(side_effect=lambda city: city)
+        state = {}
         task.ui_goto_main = Mock()
-        opts = ('profit', 20, 20, False, False, 'none', False, False, False, {'city': None},
-                'auto', None, False, ('good', False, 30), data)
-        with patch('module.resonance.caravan.clear_trade_state'):
-            self.assertEqual(task._execute_one_leg('修格里城', {}, cfg, {}, opts), ('贡露城', True))
+        opts = self._wilderness_leg_opts(data)
+        self.assertEqual(task._execute_one_leg('修格里城', {}, cfg, state, opts), ('汇流塔', True))
+        task.mount_passenger_formation.assert_not_called()
+        self.assertEqual(task._execute_one_leg('汇流塔', {}, cfg, state, opts), ('贡露城', True))
         task._plan_leg_for_mode.assert_called_once()
+        self.assertEqual(task._execute_one_leg('贡露城', {}, cfg, {}, opts), ('修格里城', True))
+        self.assertEqual(task._plan_leg_for_mode.call_count, 2)
+        task.mount_passenger_formation.assert_called_once()
+        self.assertEqual(task._passenger['leg'], 0)
 
-        # Once leg >= 2, normal trade runs directly without passenger empty plan
+        task._passenger_unavailable = False
         task._passenger = {'day': server_day_key(), 'leg': 2}
         task._passenger_empty_plan = Mock()
         task._plan_leg_for_mode.reset_mock()
-        with patch('module.resonance.caravan.clear_trade_state'):
-            self.assertEqual(task._execute_one_leg('修格里城', {}, cfg, {}, opts), ('贡露城', True))
+        self.assertEqual(task._execute_one_leg('修格里城', {}, cfg, {}, opts), ('贡露城', True))
         task._passenger_empty_plan.assert_not_called()
         task._plan_leg_for_mode.assert_called_once()
+
+    def test_passenger_farthest_route_counts_enabled_wilderness_stop(self):
+        from module.resonance.caravan import ResonanceCaravan
+        from module.resonance.columba import load_columba_data
+
+        data = load_columba_data()
+        task = ResonanceCaravan.__new__(ResonanceCaravan)
+        task.config = SimpleNamespace(ResonanceTrade_RecycleAtWilderness=False)
+        cfg = {'roles': {'波克士': {'resonance': 1}}, 'excludedCities': ['武林源']}
+
+        direct = task._passenger_empty_plan('岚心城', cfg, data, (860, 912))
+        self.assertEqual((direct['to_city'], direct['leg']['fatigue']), ('汇流塔', 78))
+
+        task.config.ResonanceTrade_RecycleAtWilderness = True
+        via = task._passenger_empty_plan('汇流塔', cfg, data, (438, 912))
+        self.assertEqual(via['to_city'], '岚心城')
+        self.assertEqual(task._leg_drive_fatigue(via, cfg, data, True), 92)
+        self.assertEqual(task._passenger_city_pair(cfg, data, 78, None), ('塔图站', '汇流塔'))
+        self.assertIsNone(task._passenger_city_pair(cfg, data, 78, ('岚心城', '汇流塔')))
+        self.assertEqual(task._passenger_city_pair(cfg, data, 912, ('7号自由港', '甘露城')),
+                         ('七号自由港', '贡露城'))
+        self.assertIsNone(task._passenger_city_pair(cfg, data, 912, ('贡露城', '甘露城')))
 
     def test_passenger_cargo_upgrades_only_when_above_threshold_and_budget(self):
         from module.resonance.caravan import ResonanceCaravan
@@ -354,7 +683,7 @@ class TestResonanceCaravan(unittest.TestCase):
         self.assertEqual(empty_repo['leg']['combinations'], [])
 
     def test_caravan_same_city_crash_recovery_skips_sell_and_departs(self):
-        from module.resonance.caravan import ResonanceCaravan, load_trade_state
+        from module.resonance.caravan import ResonanceCaravan
         from module.resonance.columba import PRESTIGE_CITIES
 
         prices = _sample_prices()
@@ -381,6 +710,7 @@ class TestResonanceCaravan(unittest.TestCase):
                 task_delay=Mock(),
             )
             caravan.ui_ensure = Mock()
+            caravan.ui_any_page_appear = Mock(return_value=False)
             caravan.wait_until_docked = Mock()
             caravan.ensure_profile = Mock(return_value=profile)
             caravan.get_current_city = Mock(return_value='阿妮塔发射中心')
@@ -391,13 +721,13 @@ class TestResonanceCaravan(unittest.TestCase):
             caravan.buy_plan = Mock()
             caravan.ui_goto_main = Mock()
 
-            with patch('module.resonance.caravan.TRADE_STATE_PATH', state_path), \
-                    patch('module.resonance.caravan.load_trade_state', side_effect=lambda p=state_path: load_trade_state(p)), \
-                    patch('module.resonance.caravan.clear_trade_state', side_effect=lambda p=state_path: os.remove(p) if os.path.exists(p) else None), \
+            with patch.object(caravan, '_trade_state_file', return_value=state_path), \
                     patch('module.resonance.caravan.fetch_prices', return_value=prices):
                 caravan.run()
 
             # First action traveled straight to 岚心城 without selling back in 阿妮塔发射中心
+            caravan.ui_ensure.assert_not_called()
+            caravan.wait_until_docked.assert_called_once()
             caravan.travel_to.assert_called_once_with('岚心城', use_ramming=False, configure_assist=True)
             caravan.sell_all.assert_called_once_with(raise_target=20)
             caravan.buy_plan.assert_not_called()
@@ -405,7 +735,7 @@ class TestResonanceCaravan(unittest.TestCase):
             self.assertGreater(caravan.config.task_delay.call_args[1]['minute'], 0)
 
     def test_buy_checkpoint_survives_new_object_and_records_actual_book_usage(self):
-        from module.resonance.caravan import ResonanceCaravan, load_trade_state, save_trade_state
+        from module.resonance.caravan import ResonanceCaravan, load_trade_state
 
         with tempfile.TemporaryDirectory() as tmp:
             state_path = os.path.join(tmp, 'trade_state.json')
@@ -414,8 +744,7 @@ class TestResonanceCaravan(unittest.TestCase):
             buyer._last_restock_used = 1
             state = {}
             plan = {'to_city': 'B', 'leg': {'profit': 120, 'restock': 3}}
-            with patch('module.resonance.caravan.save_trade_state',
-                       side_effect=lambda *a, **kw: save_trade_state(*a, path=state_path, **kw)):
+            with patch.object(buyer, '_trade_state_file', return_value=state_path):
                 buyer._finish_bought_leg('A', plan, state, 0, False, None, 'auto', 'TEST')
 
             pending = load_trade_state(state_path)
@@ -631,6 +960,7 @@ class TestResonanceCaravan(unittest.TestCase):
 
         # Rest area check: skips below 300, travels to nearest rest area when >= 300
         caravan = ResonanceCaravan.__new__(ResonanceCaravan)
+        caravan.config = SimpleNamespace(config_name='TEST')
         caravan.device = Mock()
         caravan._read_current_fatigue = Mock(side_effect=[(299, 912), (350, 912)])
         caravan.sell_all = Mock()
@@ -649,6 +979,36 @@ class TestResonanceCaravan(unittest.TestCase):
             caravan.travel_to.assert_called_once_with('七号自由港', use_ramming=False, configure_assist=True)
             caravan.drink_rest_area_soda.assert_called_once_with(max_drinks=6)
             mark_done.assert_called_once()
+
+    def test_passenger_keeps_rest_area_visits_at_the_departure_station(self):
+        from module.resonance.caravan import ResonanceCaravan
+        from module.resonance.columba import load_columba_data
+        from module.resonance.fatigue import nearest_rest_area_city, server_day_key
+
+        task = ResonanceCaravan.__new__(ResonanceCaravan)
+        task.config = SimpleNamespace(config_name='TEST', ResonanceTrade_Passenger=True)
+        task._passenger = {'day': server_day_key(), 'leg': 1, 'formation': {'slot': 5}}
+        task._read_current_fatigue = Mock(return_value=(400, 912))
+        task.travel_to = Mock()
+        task.drink_rest_area_soda = Mock(return_value=(1, False, (350, 912)))
+        task._sell_and_record_profit = Mock()
+        data = load_columba_data()
+        player_cfg = {'roles': {}, 'excludedCities': ['武林源']}
+        self.assertEqual(nearest_rest_area_city('汇流塔', {}, data)[0], '海角城')
+        with patch('module.resonance.caravan.is_rest_area_done_today', return_value=False), \
+                patch('module.resonance.caravan.clear_fatigue_snapshot'):
+            self.assertEqual(task._maybe_drink_rest_area('汇流塔', player_cfg, {}, False, False, data),
+                             ('汇流塔', False))
+            task._passenger.pop('formation')
+            self.assertEqual(task._maybe_drink_rest_area('汇流塔', player_cfg, {}, False, False, data),
+                             ('汇流塔', False))
+            task.travel_to.assert_not_called()
+            task._sell_and_record_profit.assert_not_called()
+            task.drink_rest_area_soda.assert_not_called()
+            task._passenger['formation'] = {'slot': 5}
+            self.assertEqual(task._maybe_drink_rest_area('岚心城', player_cfg, {}, False, False, data),
+                             ('岚心城', False))
+            task.drink_rest_area_soda.assert_called_once_with(max_drinks=6)
 
     def test_rest_area_uses_silver_branch_after_free_sodas(self):
         from types import SimpleNamespace
@@ -1151,8 +1511,7 @@ class TestResonanceCaravan(unittest.TestCase):
             caravan.get_current_city = Mock(return_value='荒原站')
             caravan.ui_goto_main = Mock()
 
-            with patch('module.resonance.caravan.save_trade_state',
-                       side_effect=lambda *a, **kw: save_trade_state(*a, path=state_path, **kw)), \
+            with patch.object(caravan, '_trade_state_file', return_value=state_path), \
                     self.assertRaises(TaskFailed):
                 caravan._finish_wilderness_stop(pending, 'TEST')
 
@@ -1185,8 +1544,7 @@ class TestResonanceCaravan(unittest.TestCase):
             caravan.sell_all = Mock()
             caravan.buy_plan = Mock()
 
-            with patch('module.resonance.caravan.save_trade_state',
-                       side_effect=lambda *a, **kw: save_trade_state(*a, path=state_path, **kw)):
+            with patch.object(caravan, '_trade_state_file', return_value=state_path):
                 result = caravan._resume_pending_transit('荒原站', pending, False, 'none', False, data)
 
             self.assertEqual(result, ('岚心城', True))
@@ -1484,6 +1842,8 @@ class TestResonanceCaravan(unittest.TestCase):
                    'expected_profit': 120, 'restock_used': 1, 'via_wilderness': True,
                    'wilderness_done': True}
         caravan = ResonanceCaravan.__new__(ResonanceCaravan)
+        caravan.device = Mock()
+        caravan.ui_any_page_appear = Mock(return_value=True)
         caravan.config = SimpleNamespace(
             config_name='TEST', ResonanceTrade_RecycleAtWilderness=False,
             ResonanceTrade_UseRestArea=True, ResonanceTrade_UseFatigueItem='none',
@@ -1530,7 +1890,7 @@ class TestResonanceCaravan(unittest.TestCase):
 
     def test_crossing_wrong_arrival_never_sells_and_preserves_pending_state(self):
         from module.exception import TaskFailed
-        from module.resonance.caravan import load_trade_state, save_trade_state
+        from module.resonance.caravan import load_trade_state
         from module.resonance.columba import load_columba_data
 
         data = load_columba_data()
@@ -1540,8 +1900,7 @@ class TestResonanceCaravan(unittest.TestCase):
             caravan.get_current_city = Mock(side_effect=['荒原站', '荒原站', '曼德矿场'])
 
             with patch('module.resonance.caravan.clear_trade_state') as clear_state, \
-                    patch('module.resonance.caravan.save_trade_state',
-                          side_effect=lambda *a, **kw: save_trade_state(*a, path=state_path, **kw)), \
+                    patch.object(caravan, '_trade_state_file', return_value=state_path), \
                     self.assertRaises(TaskFailed):
                 caravan._execute_one_leg('阿妮塔发射中心', {}, {'roles': {}}, {},
                                          self._wilderness_leg_opts(data))
@@ -1550,7 +1909,7 @@ class TestResonanceCaravan(unittest.TestCase):
             self.assertEqual(caravan.get_current_city.call_args_list, [call(), call(), call()])
             caravan.sell_all.assert_called_once_with(raise_target=0)
             caravan.buy_plan.assert_called_once()
-            clear_state.assert_called_once_with()
+            clear_state.assert_called_once_with(state_path)
             caravan.config.task_delay.assert_called_once_with(minute=10)
             reloaded = load_trade_state(state_path)
             self.assertEqual(reloaded['target_city'], '岚心城')
@@ -1560,7 +1919,7 @@ class TestResonanceCaravan(unittest.TestCase):
             self.assertTrue(reloaded['wilderness_done'])
 
     def test_crossing_wilderness_exit_rechecks_unreadable_or_exhausted_fatigue(self):
-        from module.resonance.caravan import load_trade_state, save_trade_state
+        from module.resonance.caravan import load_trade_state
         from module.resonance.columba import load_columba_data
         from module.resonance.route import _calc_fatigue
         from module.resonance.smart_state import DRIVE_FATIGUE_BUFFER, safe_negotiation_budget
@@ -1575,8 +1934,7 @@ class TestResonanceCaravan(unittest.TestCase):
                 caravan.get_current_city = Mock(return_value='荒原站')
 
                 with patch('module.resonance.caravan.clear_trade_state'), \
-                        patch('module.resonance.caravan.save_trade_state',
-                              side_effect=lambda *a, **kw: save_trade_state(*a, path=state_path, **kw)):
+                        patch.object(caravan, '_trade_state_file', return_value=state_path):
                     result = caravan._execute_one_leg('阿妮塔发射中心', {}, {'roles': {}}, {},
                                                       self._wilderness_leg_opts(data))
 
@@ -1689,8 +2047,7 @@ class TestResonanceCaravan(unittest.TestCase):
             caravan.get_current_city = Mock(return_value='荒原站')
             caravan.ui_goto_main = Mock()
 
-            with patch('module.resonance.caravan.save_trade_state',
-                       side_effect=lambda *a, **kw: save_trade_state(*a, path=state_path, **kw)), \
+            with patch.object(caravan, '_trade_state_file', return_value=state_path), \
                     self.assertRaises(TaskFailed):
                 caravan._finish_wilderness_stop(pending, 'TEST', city_verified=True)
 
@@ -1735,6 +2092,8 @@ class TestResonanceCaravan(unittest.TestCase):
         # Case 2: Resuming at 荒原站 with wilderness_done=True skips cleaning and departs straight to target
         c_done = ResonanceCaravan.__new__(ResonanceCaravan)
         c_done.config = SimpleNamespace(**vars(c_fresh.config))
+        c_done.device = Mock()
+        c_done.ui_any_page_appear = Mock(return_value=True)
         c_done.ui_ensure = Mock()
         c_done.wait_until_docked = Mock()
         c_done.ensure_profile = Mock(return_value=profile)
@@ -1935,6 +2294,11 @@ class TestResonanceCaravan(unittest.TestCase):
         )
         self.assertIsNone(next_city)
         self.assertFalse(drove)
+        caravan2._passenger_empty_plan.assert_not_called()
+        self.assertEqual(caravan2._execute_one_leg(
+            '阿妮塔发射中心', None, {'roles': {}}, {}, self._wilderness_leg_opts(data),
+        ), (None, False))
+        caravan2.config.task_delay.assert_called_once_with(minute=30)
         caravan2._passenger_empty_plan.assert_not_called()
 
     def test_sell_private_warehouse_at_cities(self):

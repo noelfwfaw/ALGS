@@ -35,6 +35,29 @@ class TestResonanceOcr(unittest.TestCase):
         self.addCleanup(server.set_server, server.server)
         server.set_server('resonance')
 
+    def test_training_corpus_includes_exchange_labels_and_characters(self):
+        from dev_tools.ocr_train_resonance.build_corpus import collect_corpus
+
+        chars, lines = collect_corpus()
+        self.assertTrue({'申', '荷'}.issubset(chars))
+        self.assertTrue({
+            '进货采买书×1', '追加注资申请书×1', '特殊武装改造特许×1', '银枝薄荷糖×1',
+        }.issubset(text for text, _ in lines))
+
+    def test_exported_exchange_vocabulary_and_application_label(self):
+        from module.resonance.ocr import ResonanceRecOcr
+
+        rec = ResonanceRecOcr()
+        expected = '追加注资申请书×12'
+        image = _render_synthetic(expected, size=20, bg=(0, 0, 0), pad_left=245, pad_right=100)
+        self.assertEqual(rec.line(image), expected)
+        vocab_path = os.path.splitext(rec.model_file)[0] + '.vocab.txt'
+        with open(vocab_path, encoding='utf-8') as source:
+            expected_chars = [' ' if char == '<space>' else char for char in source.read().splitlines()]
+        self.assertEqual(rec.chars, expected_chars)
+        self.assertTrue(set('“”姜申荷').issubset(rec.char_to_idx))
+        self.assertEqual(rec.blank, len(expected_chars))
+
     def test_real_prison_fixtures(self):
         from module.resonance import assets, prison
         from module.resonance.ocr import ResonanceRecOcr

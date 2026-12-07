@@ -16,6 +16,7 @@ from module.resonance.smart_cycle import (
     format_cycle_summary, load_smart_state, normalize_reserve_books, solve_optimal_cycle,
     solve_optimal_cycle_from_pruned,
 )
+from module.resonance.trade_state import load_trade_state, trade_state_path
 
 MARKET_FILTER_THRESHOLDS = {
     'all': None,
@@ -666,11 +667,8 @@ def refresh_market_status_for_webui(
 def resonance_market_wait_required(config):
     """Return whether ResonanceTrade has to wait for a market check before it boots.
 
-    The cached transport checkpoint is not a permit: the global trade state may
-    belong to an earlier run or to another instance, so it never opens the
-    gate. The only exception is the user asking for a profile rescan, which
-    needs the game running anyway. `MarketFilter` set to "all" means no market
-    limit at all, so there is nothing to wait for.
+    This also controls idle handling while waiting for a future run. A profile
+    rescan needs the game running, and an unrestricted market has no wait.
     """
     market_filter = getattr(config, 'ResonanceTrade_MarketFilter', 'all')
     if MARKET_FILTER_THRESHOLDS.get(market_filter) is None:
@@ -774,6 +772,12 @@ def precheck_resonance_market(config, profile_path=PROFILE_CACHE_PATH, status_pa
     precheck never defers it.
     """
     if passenger_due(config) or not resonance_market_wait_required(config):
+        return None
+    pending = load_trade_state(trade_state_path(config.config_name))
+    origin, destination = pending.get('bought_city'), pending.get('target_city')
+    if (isinstance(origin, str) and isinstance(destination, str)
+            and origin.strip() and destination.strip() and origin != destination):
+        logger.info('检测到尚待完成的跑商行程 %s -> %s，先恢复行程和卸货', origin, destination)
         return None
     overflow_protect = bool(getattr(config, 'ResonanceTrade_MarketOverflowProtect', True))
     # Read once: the overflow gate below and the soda decision further down both

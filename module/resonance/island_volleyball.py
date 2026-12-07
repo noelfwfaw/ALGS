@@ -208,6 +208,10 @@ def play_single_volleyball_match(ui):
     ui.device.screenshot_interval_set(0.03)
     try:
         for _ in ui.loop(timeout=240):
+            if ui.handle_operation_defeat():
+                match_entered = True
+                ui.device.stuck_record_clear()
+                continue
             if ui.handle_reward_popup():
                 continue
             if match_entered and (

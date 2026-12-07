@@ -5169,6 +5169,10 @@
       }
     },
     "ResonanceDispatch": {
+      "SmartBalance": {
+        "type": "checkbox",
+        "value": false
+      },
       "Task1": {
         "type": "select",
         "value": "patrol",
@@ -5246,6 +5250,68 @@
         "type": "input",
         "value": "05:00, 18:00",
         "display": "hide"
+      }
+    },
+    "Storage": {
+      "Storage": {
+        "type": "storage",
+        "value": {},
+        "valuetype": "ignore",
+        "display": "disabled"
+      }
+    }
+  },
+  "ResonanceMaterialPlanner": {
+    "Scheduler": {
+      "Enable": {
+        "type": "checkbox",
+        "value": false,
+        "option": [
+          true,
+          false
+        ]
+      },
+      "NextRun": {
+        "type": "datetime",
+        "value": "2020-01-01 00:00:00",
+        "validate": "datetime"
+      },
+      "Command": {
+        "type": "input",
+        "value": "ResonanceMaterialPlanner",
+        "display": "hide"
+      },
+      "SuccessInterval": {
+        "type": "input",
+        "value": 0,
+        "display": "hide"
+      },
+      "FailureInterval": {
+        "type": "input",
+        "value": 120,
+        "display": "hide"
+      },
+      "ServerUpdate": {
+        "type": "input",
+        "value": "05:00",
+        "display": "hide"
+      }
+    },
+    "ResonanceMaterialPlanner": {
+      "Targets": {
+        "type": "textarea",
+        "value": "",
+        "valuetype": "str"
+      },
+      "UseClarityItem": {
+        "type": "select",
+        "value": "none",
+        "option": [
+          "none",
+          "lollipop",
+          "lollipop_gum",
+          "all"
+        ]
       }
     },
     "Storage": {
@@ -5828,6 +5894,10 @@
         "value": 2400,
         "valuetype": "int"
       },
+      "IgnorePoints": {
+        "type": "checkbox",
+        "value": false
+      },
       "Depth": {
         "type": "select",
         "value": "I",
@@ -6290,6 +6360,10 @@
         "value": false
       },
       "InvestIslandAtCape": {
+        "type": "checkbox",
+        "value": false
+      },
+      "BuyFishAtCape": {
         "type": "checkbox",
         "value": false
       },

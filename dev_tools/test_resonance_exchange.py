@@ -1,6 +1,8 @@
 import unittest
 from unittest.mock import Mock, call, patch
 
+import numpy as np
+
 from module.base.utils import load_image
 from module.config import server
 from module.config.config_generated import GeneratedConfig
@@ -11,6 +13,42 @@ class TestResonanceExchange(unittest.TestCase):
     def setUp(self):
         self.addCleanup(server.set_server, server.server)
         server.set_server('resonance')
+
+    def test_confirmation_names_from_real_prompt_crops(self):
+        from module.resonance.exchange import PROMPT, ResonanceExchange
+
+        cases = {
+            'nebula': '星云物质(4钛)',
+            'survey': '勘测信标',
+            'standard_upgrade': '一般武装改造凭证',
+            'special_upgrade': '特殊武装改造特许',
+            'arrest': '逮捕令',
+            'advertisement': '广告投放券',
+            'renegotiation': '再交涉请求书',
+            'mint': '银枝薄荷糖',
+            'quadratic': '“一元二次”',
+            'cardamom': '“豆蔻姜百合”',
+        }
+        task = ResonanceExchange.__new__(ResonanceExchange)
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        task.device = Mock(image=frame)
+        x1, y1, x2, y2 = PROMPT
+        for filename, expected in cases.items():
+            with self.subTest(offer=expected):
+                frame[y1:y2, x1:x2] = load_image(f'dev_tools/fixtures/resonance/exchange_prompts/{filename}.png')
+                self.assertEqual(task.read_offer_name(), expected)
+
+    def test_confirmation_retains_legacy_ocr_when_onnx_is_unavailable(self):
+        from module.resonance.exchange import PROMPT, ResonanceExchange
+        from module.resonance.ocr import get_resonance_ocr
+
+        task = ResonanceExchange.__new__(ResonanceExchange)
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        x1, y1, x2, y2 = PROMPT
+        frame[y1:y2, x1:x2] = load_image('dev_tools/fixtures/resonance/exchange_prompts/mint.png')
+        task.device = Mock(image=frame)
+        with patch.object(get_resonance_ocr(), 'available', return_value=False):
+            self.assertEqual(task.read_offer_name(), '银枝薄荷糖')
 
     def test_only_a_named_offer_can_be_confirmed(self):
         from module.resonance import assets

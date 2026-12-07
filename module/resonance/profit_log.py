@@ -1,10 +1,14 @@
-"""30-day caravan profit logger and daily trend summary for 雷索纳斯 (Resonance Solstice)."""
+"""30-day caravan and passenger profit ledger for 雷索纳斯 (Resonance Solstice)."""
 
 from datetime import datetime, timedelta
 import html
 import json
 import os
 import re
+
+from filelock import FileLock
+
+from deploy.atomic import atomic_write
 
 PROFIT_LOG_PATH = os.path.join('config', 'state', 'resonance_profit_log.json')
 PROFIT_RETENTION_DAYS = 30
@@ -46,13 +50,12 @@ def _read_profit_store(path):
 
 def _write_profit_store(payload, path):
     """Atomically write profit store JSON to disk."""
-    folder = os.path.dirname(path)
-    if folder:
-        os.makedirs(folder, exist_ok=True)
-    tmp = path + '.tmp'
-    with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    atomic_write(os.fspath(path), json.dumps(payload, ensure_ascii=False, indent=2))
+
+
+def _profit_store_lock(path):
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    return FileLock(f'{path}.lock', timeout=5)
 
 
 def _prune_old_days(days_dict, keep_days=PROFIT_RETENTION_DAYS, now=None):
@@ -68,40 +71,49 @@ def _prune_old_days(days_dict, keep_days=PROFIT_RETENTION_DAYS, now=None):
 
 
 def record_trade_profit(config_name, profit, from_city='', to_city='', estimated=False,
-                        path=PROFIT_LOG_PATH, now=None, restock_used=None):
-    """Append one completed sell profit to `config_name`'s rolling 30-day ledger."""
+                        path=PROFIT_LOG_PATH, now=None, restock_used=None, passenger_leg=None):
+    """Append a settlement, skipping a passenger leg already recorded under this profile."""
     cur = now or datetime.now()
     key = str(config_name or 'default')
     day_key = profit_day_key(cur)
     val = int(profit)
 
-    store = _read_profit_store(path)
-    inst = store.get(key)
-    days = _prune_old_days(inst.get('days') if isinstance(inst, dict) else {}, now=cur)
-    day_entry = days.get(day_key)
-    if not isinstance(day_entry, dict):
-        day_entry = {'total': 0, 'count': 0, 'trades': []}
-    trades = list(day_entry.get('trades') or [])
-    trade = {
-        'time': cur.strftime('%H:%M:%S'),
-        'from': str(from_city or ''),
-        'to': str(to_city or ''),
-        'profit': val,
-        'estimated': bool(estimated),
-    }
-    if restock_used is not None:
-        trade['restock_used'] = int(restock_used)
-    trades.append(trade)
-    updated = {
-        'total': int(day_entry.get('total', 0)) + val,
-        'count': int(day_entry.get('count', 0)) + 1,
-        'trades': trades,
-        'restock_events': list(day_entry.get('restock_events') or []),
-    }
-    days[day_key] = updated
-    store[key] = {'days': days}
-    _write_profit_store(store, path)
-    return updated
+    with _profit_store_lock(path):
+        store = _read_profit_store(path)
+        inst = store.get(key)
+        days = _prune_old_days(inst.get('days') if isinstance(inst, dict) else {}, now=cur)
+        if passenger_leg is not None and any(
+            entry.get('passenger_leg') == passenger_leg
+            for day in days.values()
+            for entry in (day.get('trades') or [])
+            if isinstance(entry, dict)
+        ):
+            return None
+
+        day_entry = days.setdefault(day_key, {'total': 0, 'count': 0, 'trades': []})
+        trades = list(day_entry.get('trades') or [])
+        trade = {
+            'time': cur.strftime('%H:%M:%S'),
+            'from': str(from_city or ''),
+            'to': str(to_city or ''),
+            'profit': val,
+            'estimated': bool(estimated),
+        }
+        if restock_used is not None:
+            trade['restock_used'] = int(restock_used)
+        if passenger_leg is not None:
+            trade.update(kind='passenger', passenger_leg=passenger_leg)
+        trades.append(trade)
+        updated = {
+            'total': int(day_entry.get('total', 0)) + val,
+            'count': int(day_entry.get('count', 0)) + 1,
+            'trades': trades,
+            'restock_events': list(day_entry.get('restock_events') or []),
+        }
+        days[day_key] = updated
+        store[key] = {'days': days}
+        _write_profit_store(store, path)
+        return updated
 
 
 def record_restock_usage(config_name, used, from_city='', to_city='', path=PROFIT_LOG_PATH, now=None):
@@ -112,24 +124,22 @@ def record_restock_usage(config_name, used, from_city='', to_city='', path=PROFI
     cur = now or datetime.now()
     key = str(config_name or 'default')
     day_key = profit_day_key(cur)
-    store = _read_profit_store(path)
-    inst = store.get(key)
-    days = _prune_old_days(inst.get('days') if isinstance(inst, dict) else {}, now=cur)
-    day_entry = days.get(day_key)
-    if not isinstance(day_entry, dict):
-        day_entry = {'total': 0, 'count': 0, 'trades': []}
-    events = list(day_entry.get('restock_events') or [])
-    events.append({
-        'time': cur.strftime('%H:%M:%S'),
-        'from': str(from_city or ''),
-        'to': str(to_city or ''),
-        'used': used,
-    })
-    day_entry['restock_events'] = events
-    days[day_key] = day_entry
-    store[key] = {'days': days}
-    _write_profit_store(store, path)
-    return day_entry
+    with _profit_store_lock(path):
+        store = _read_profit_store(path)
+        inst = store.get(key)
+        days = _prune_old_days(inst.get('days') if isinstance(inst, dict) else {}, now=cur)
+        day_entry = days.setdefault(day_key, {'total': 0, 'count': 0, 'trades': []})
+        events = list(day_entry.get('restock_events') or [])
+        events.append({
+            'time': cur.strftime('%H:%M:%S'),
+            'from': str(from_city or ''),
+            'to': str(to_city or ''),
+            'used': used,
+        })
+        day_entry['restock_events'] = events
+        store[key] = {'days': days}
+        _write_profit_store(store, path)
+        return day_entry
 
 
 def load_profit_days(config_name, path=PROFIT_LOG_PATH):
@@ -164,7 +174,7 @@ def summarize_restock_usage(trades, restock_events=()):
     known = 0
     missing = 0
     for trade in trades:
-        if not isinstance(trade, dict):
+        if not isinstance(trade, dict) or trade.get('kind') == 'passenger':
             continue
         used = trade.get('restock_used')
         if used is None:
@@ -202,6 +212,10 @@ def _compute_daily_rows(days):
             'date': day_key,
             'count': count,
             'total': total,
+            'passenger_total': sum(
+                int(trade.get('profit', 0)) for trade in (entry.get('trades') or [])
+                if isinstance(trade, dict) and trade.get('kind') == 'passenger'
+            ),
             'delta': delta,
             'pct': pct,
             'delta_text': delta_text,
@@ -227,6 +241,7 @@ def summarize_profit_history(config_name, path=PROFIT_LOG_PATH, now=None, days_l
     today_trades = list(reversed(today_entry.get('trades') or [])) if isinstance(today_entry, dict) else []
 
     today_row = row_by_date.get(today_key)
+    today_passenger = today_row['passenger_total'] if today_row else 0
     today_delta = today_row['delta'] if today_row else None
     today_pct = today_row['pct'] if today_row else None
     today_delta_text, today_delta_color = format_profit_delta(today_delta, today_pct)
@@ -247,10 +262,13 @@ def summarize_profit_history(config_name, path=PROFIT_LOG_PATH, now=None, days_l
     if today_count > 0:
         suffix = f'{today_count} 笔｜{today_delta_text}' if today_delta is not None else f'{today_count} 笔'
         overview_line = f'今日利润 {today_total:,}（{suffix}）'
+        if today_passenger:
+            overview_line += f'，其中客运 {today_passenger:,}'
 
     return {
         'today_key': today_key,
         'today_total': today_total,
+        'today_passenger': today_passenger,
         'today_count': today_count,
         'today_avg': today_avg,
         'today_delta': today_delta,
@@ -259,6 +277,7 @@ def summarize_profit_history(config_name, path=PROFIT_LOG_PATH, now=None, days_l
         'today_delta_color': today_delta_color,
         'today_trades': today_trades,
         'total_30d': total_30d,
+        'passenger_30d': sum(row['passenger_total'] for row in daily_rows),
         'count_30d': count_30d,
         'active_days': active_days,
         'avg_day_30d': avg_day_30d,

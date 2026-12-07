@@ -7,7 +7,7 @@ from unittest.mock import Mock, call, patch
 import alas
 from module.config.watcher import ConfigWatcher
 from module.device.platform.platform_base import PlatformBase
-from module.exception import EmulatorNotRunningError
+from module.exception import EmulatorNotRunningError, GameNotRunningError
 
 
 Task = namedtuple('Task', 'command next_run')
@@ -64,6 +64,7 @@ class FakeDevice:
         self.emulator_stop_error = None
         self.release_wait_error = None
         self.identity_confirmed = True
+        self.app_is_running = Mock(return_value=True)
 
     _parse_emulator_info = staticmethod(PlatformBase._parse_emulator_info)
     get_emulator_target = PlatformBase.get_emulator_target
@@ -527,6 +528,26 @@ class SchedulerEmulatorIdleTest(unittest.TestCase):
         scheduler.wait_until.assert_called_once_with(task.next_run, baseline_ready=True)
         self.assertEqual([], config.task_calls)
         self.assertNotIn('device', scheduler.__dict__)
+
+    def test_idle_goto_main_on_android_launcher_does_not_queue_restart(self):
+        task = Task('ResonancePrison', datetime.now() + timedelta(seconds=6))
+        config = FakeConfig([task], method='goto_main')
+        device = FakeDevice()
+        device.app_is_running.return_value = False
+        device.screenshot = Mock()
+        scheduler = self.make_scheduler(config, device)
+        scheduler.goto_main = Mock(side_effect=GameNotRunningError('Game not running'))
+        scheduler.notify_warning = Mock()
+        scheduler.wait_until = Mock(return_value=True)
+
+        with patch('module.base.resource.release_resources'):
+            self.assertEqual('ResonancePrison', scheduler.get_next_task())
+
+        self.assertEqual([], config.task_calls)
+        scheduler.goto_main.assert_not_called()
+        device.screenshot.assert_not_called()
+        self.assertEqual(['release_wait'], device.events)
+        scheduler.wait_until.assert_called_once_with(task.next_run)
 
     def test_existing_idle_modes_keep_behavior(self):
         for method in ('close_game', 'goto_main', 'stay_there', 'invalid'):

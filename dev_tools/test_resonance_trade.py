@@ -59,8 +59,96 @@ class TestResonanceTrade(unittest.TestCase):
         image = load_image(assets.TRAIN_FORMATION_STATS.file)
         with patch.object(OVERVIEW_OCR, 'ocr', return_value=['34500/39060', '0/192', '31/839']):
             self.assertEqual(read_formation_overview(image), ((34500, 39060), (0, 192), (31, 839)))
-        with patch.object(OVERVIEW_OCR, 'ocr', return_value=['34500/39060', '0/192', '931/839']):
-            self.assertIsNone(read_formation_overview(image))
+        for raw in (['40000/39060', '0/192', '31/839'], ['34500/39060', '193/192', '31/839'],
+                    ['34500/39060', '0/192', '31/0'], ['34500/39060', '0/192', ''], ['34500/39060', '0/192']):
+            with self.subTest(raw=raw), patch.object(OVERVIEW_OCR, 'ocr', return_value=raw):
+                self.assertIsNone(read_formation_overview(image))
+
+    def test_swap_can_read_visible_garage_cards_when_the_eighth_is_clipped(self):
+        from module.resonance import assets
+        from module.resonance.train_formation import GARAGE_OCR, NAME_OCR, read_formation_garage
+
+        image = load_image(FIXTURES / 'formation_tail.png')
+        names = ['重型货厢1', '重型货厢2', '标准客厢'] + ['标准货厢'] * 4
+        with patch.object(GARAGE_OCR, 'ocr', return_value='08/12'), \
+                patch.object(assets.TRAIN_FORMATION_GARAGE_INFO, 'match', return_value=True) as match, \
+                patch.object(NAME_OCR, 'ocr', return_value=names):
+            self.assertIsNone(read_formation_garage(image, expected_count=7))
+            garage = read_formation_garage(image, expected_count=8)
+        self.assertEqual([name for name, _ in garage], names)
+        self.assertEqual(match.call_count, 7)
+
+    def test_stage_swap_can_start_with_seven_garage_cars(self):
+        from module.resonance.train_formation import ResonanceTrainFormation
+
+        task = ResonanceTrainFormation.__new__(ResonanceTrainFormation)
+        task.device = Mock()
+        task.open_formation_tail = Mock(return_value=True)
+        task.appear = Mock(return_value=True)
+        before = ['标准客厢'] * 2
+        after = ['重型货厢2', '重型货厢1']
+        remove = {slot: (before[0], Mock()) for slot in (9, 10)}
+        freight = [(name, Mock()) for name in after]
+        other = [('标准货厢', Mock()) for _ in range(5)]
+        garage = freight + other
+        task._wait_formation_tail = Mock(side_effect=[
+            (remove, garage), (remove, garage), (remove, garage), (remove, freight[1:] + other),
+            (remove, freight[1:] + other), (remove, other),
+        ])
+
+        self.assertTrue(task.stage_tail_carriages(9, before, after))
+        self.assertEqual(task._wait_formation_tail.call_args_list, [
+            call(9, before), call(9, before, 7), call(9, (before[0],), 8),
+            call(9, (before[0], after[0]), 7), call(9, (after[0],), 8), call(9, after, 7),
+        ])
+        self.assertEqual(task.device.click.call_args_list, [
+            call(remove[10][1]), call(freight[0][1]), call(remove[9][1]), call(freight[1][1]),
+        ])
+
+    def test_passenger_arrival_accepts_overloaded_freight_when_seats_are_empty(self):
+        from module.exception import GameStuckError
+        from module.resonance.caravan import ResonanceCaravan
+        from module.resonance.train_formation import OVERVIEW_OCR, read_formation_overview
+
+        image = load_image(FIXTURES / 'trade_shots' / 'formation_overloaded.png')
+        task = ResonanceCaravan.__new__(ResonanceCaravan)
+        task.device = Mock(image=image)
+        task.ui_ensure = Mock()
+        task.ui_additional = Mock(return_value=False)
+        task.appear_then_click = Mock(return_value=False)
+        task.loop = Mock(return_value=[image])
+        task._passenger = {'target': '岚心城'}
+        task._advance_passenger_leg = Mock()
+        trade_state = {}
+
+        with patch.object(OVERVIEW_OCR, 'ocr', return_value=['37700/39060', '0/192', '915/795']):
+            self.assertEqual(read_formation_overview(image), ((37700, 39060), (0, 192), (915, 795)))
+            task._finish_passenger_leg('岚心城', trade_state)
+        task._advance_passenger_leg.assert_called_once_with(trade_state)
+        task.appear_then_click.assert_not_called()
+
+        with patch.object(OVERVIEW_OCR, 'ocr', return_value=['37700/39060', '1/192', '915/795']):
+            with self.assertRaisesRegex(GameStuckError, 'Passenger arrival could not be verified'):
+                task._finish_passenger_leg('岚心城', trade_state)
+        task._advance_passenger_leg.assert_called_once_with(trade_state)
+
+    def test_formation_wait_recognizes_unload_warning_before_reading_cars(self):
+        from module.resonance.train_formation import FormationCargoBlocked, ResonanceTrainFormation
+
+        task = ResonanceTrainFormation.__new__(ResonanceTrainFormation)
+        task.device = Mock()
+        task.interval_timer = {}
+        task.ui_additional = Mock(return_value=False)
+        task.loop = Mock(return_value=[None])
+        task.device.image = load_image(FIXTURES / 'formation_tail.png')
+        with patch('module.resonance.train_formation.read_formation_cars', return_value={}) as read_cars:
+            self.assertIsNone(task._wait_formation_tail(9, ['标准客厢', '标准客厢']))
+            read_cars.assert_called_once()
+            read_cars.reset_mock()
+            task.device.image = load_image(FIXTURES / 'trade_shots' / 'formation_unload_blocked.png')
+            with self.assertRaises(FormationCargoBlocked):
+                task._wait_formation_tail(9, ['标准客厢', '标准客厢'])
+            read_cars.assert_not_called()
 
     def test_inspect_formation_tail_scrolls_to_actual_tail(self):
         from module.resonance import assets, train_formation
@@ -111,15 +199,19 @@ class TestResonanceTrade(unittest.TestCase):
         with patch.object(train_formation, 'Timer', InstantTimer), \
                 patch.object(train_formation, 'read_formation_cars',
                              side_effect=lambda image: windows[state['idx']]), \
-                patch.object(train_formation, 'read_formation_garage', return_value=garage):
+                patch.object(train_formation, 'read_formation_garage', return_value=garage) as read_garage:
             result = task.inspect_formation_tail()
+            read_garage.assert_called_once()
+            read_garage.reset_mock()
+            self.assertEqual(task.inspect_formation_tail(include_garage=False), (result[0], result[1], None))
+            read_garage.assert_not_called()
 
         self.assertEqual(result, (
             9,
             ['重型货厢2', '重型货厢1'],
             ['标准客厢', '标准客厢', '标准货厢', '标准货厢'],
         ))
-        self.assertEqual(task.device.swipe.call_count, 4)
+        self.assertEqual(task.device.swipe.call_count, 5)
 
     def test_open_formation_tail_target_slot_behavior(self):
         from module.resonance import assets, train_formation

@@ -186,13 +186,14 @@ class ResonancePreparation(ResonanceUI):
         raise GameStuckError(f'Resonance survey target {name} did not reach state {want_on}')
 
     def _stop_auto_crusade(self):
-        """Click 关闭自动讨伐 until 开启自动讨伐 is restored."""
+        """Click 关闭自动讨伐 and confirm that 开启自动讨伐 is restored."""
         self.interval_clear(assets.SURVEY_AUTO_STOP)
         for _ in self.loop(timeout=10):
             if self.appear(assets.SURVEY_AUTO_START, offset=OFFSET):
-                return
+                return True
             if self.appear(assets.SURVEY_AUTO_STOP, offset=OFFSET):
                 self.appear_then_click(assets.SURVEY_AUTO_STOP, offset=OFFSET, interval=2)
+        return False
 
     def configure_targets(self, desired):
         """Stop active auto-crusade if running, open 设置, match 4 tree toggles, then close 设置."""
@@ -252,9 +253,10 @@ class ResonancePreparation(ResonanceUI):
         return None
 
     def run_auto_crusade(self):
-        """Start 开启自动讨伐 and return 'done', 'no_clarity', or 'no_target'."""
+        """Start 开启自动讨伐 and return 'done', 'no_clarity', 'no_target', or 'defeat'."""
         self.interval_clear((assets.SURVEY_AUTO_START, assets.LOGIN_REWARD, assets.OP_NEXT))
         started, cancelled, clicks, refills = False, False, 0, 0
+        defeated = False
         no_start, finish_settle = Timer(6, count=3), Timer(6, count=3)
         cancel_settle, battle_panel_idle = Timer(2, count=2), Timer(6, count=3)
         auto_off, auto_retry = Timer(0.5, count=2).start(), Timer(4)
@@ -266,8 +268,19 @@ class ResonancePreparation(ResonanceUI):
             return True
 
         for _ in self.loop(timeout=1200):
-            if self.handle_reward_popup() or self.handle_operation_victory():
+            if self.handle_operation_defeat():
+                defeated = mark_active()
+                continue
+            if self.handle_reward_popup() or (not defeated and self.handle_operation_victory()):
                 started = mark_active()
+                continue
+            if defeated:
+                self.device.stuck_record_clear()
+                if self.ui_page_appear(page_resonance_survey, offset=OFFSET):
+                    if not self._stop_auto_crusade():
+                        raise GameStuckError('Resonance auto crusade did not stop after defeat')
+                    logger.info('琐呐全域整备作战失败，停止自动讨伐')
+                    return 'defeat'
                 continue
             refill = self._handle_refill_modal()
             if refill == 'recovered':

@@ -220,6 +220,7 @@ class ResonanceBookMaze(ResonanceUI):
                     assets.OP_TEAM,
                     assets.OP_PAUSE,
                     assets.OP_WIN,
+                    assets.OP_DEFEAT,
                 )
             )
             or self.appear(assets.BOOK_MAZE_TAP_EXIT, offset=(15, 30))
@@ -434,6 +435,8 @@ class ResonanceBookMaze(ResonanceUI):
     def _pause_leave_maze(self):
         """Back out of battle card/board via `保存进度/暂离` (or settle if AP ran out)."""
         for _ in self.loop(timeout=25):
+            if self.handle_operation_defeat():
+                continue
             if (
                 self.appear(assets.BOOK_MAZE_HUB_CHECK, offset=OFFSET)
                 or self.appear(assets.ACTIVITY_LIMITED_TAB, offset=OFFSET)
@@ -491,7 +494,15 @@ class ResonanceBookMaze(ResonanceUI):
             'auto_off': Timer(0.5, count=2).start(),
             'auto_retry': Timer(4),
         }
+        defeated = False
         for _ in self.loop(timeout=1800, skip_first=True):
+            if self.handle_operation_defeat():
+                defeated = True
+                continue
+            if defeated:
+                self._pause_leave_maze()
+                logger.info('书林迷津作战失败，结束本次巡游')
+                return 'defeat'
             if (
                 self.appear(assets.CLARITY_PROMPT, offset=OFFSET)
                 or self.appear(assets.CLARITY_RECOVERY_CHECK, offset=OFFSET)

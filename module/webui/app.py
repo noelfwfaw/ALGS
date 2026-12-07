@@ -340,6 +340,11 @@ class AlasGUI(RogueSettingsPanel, Frame):
             if self.set_group(group, arg_dict, config, task):
                 self.set_navigator(group)
 
+        if task == "ResonanceDispatch":
+            self._init_resonance_dispatch_card()
+        elif task == "ResonanceMaterialPlanner":
+            self._init_resonance_material_planner_card(config)
+
     @use_scope("groups")
     def set_group(self, group, arg_dict, config, task, section=None):
         group_name = group[0]
@@ -841,7 +846,7 @@ class AlasGUI(RogueSettingsPanel, Frame):
             put_scope(
                 "group_ResonanceProfitLog",
                 [
-                    put_text("跑商利润记录（近30天 · 按05:00日结）").style(
+                    put_text("跑商与客运收益记录（近30天 · 按05:00日结）").style(
                         "font-size: 1.25rem; font-weight: 500; margin: 0 .25rem;"
                     ),
                     put_html('<hr class="hr-group">'),
@@ -875,13 +880,14 @@ class AlasGUI(RogueSettingsPanel, Frame):
         clear("resonance_profit_body")
         with use_scope("resonance_profit_body"):
             if summary["active_days"] == 0:
-                put_text("暂无跑商利润记录，完成自动卖出后将自动统计每日利润与涨跌。").style(
+                put_text("暂无收益记录，跑商卖出或客运到站结算后自动统计。").style(
                     "--arg-help--"
                 )
                 return
             today_html = (
                 f"今日利润：<b>{summary['today_total']:,}</b>"
                 f"（{summary['today_count']} 笔，均笔 {summary['today_avg']:,}）"
+                f" ｜ 其中客运：{summary['today_passenger']:,}"
                 f" ｜ 较前日：{format_delta_html(summary['today_delta_text'], summary['today_delta_color'])}"
             )
             put_html(today_html).style("--arg-title--")
@@ -889,7 +895,8 @@ class AlasGUI(RogueSettingsPanel, Frame):
             best_part = f" ｜ 最高单日：{best[0]} ({best[1]:,})" if best else ""
             put_text(
                 f"近30天累计：{summary['total_30d']:,}（{summary['active_days']} 天 / "
-                f"{summary['count_30d']} 笔，日均 {summary['avg_day_30d']:,}）{best_part}"
+                f"{summary['count_30d']} 笔，日均 {summary['avg_day_30d']:,}）"
+                f" ｜ 其中客运：{summary['passenger_30d']:,}{best_part}"
             ).style("--arg-help--")
             put_text(
                 f"今日进货书：{summary['today_restock']['text']}"
@@ -899,6 +906,7 @@ class AlasGUI(RogueSettingsPanel, Frame):
                 trade_rows = [
                     [
                         tr.get("time", ""),
+                        "客运" if tr.get("kind") == "passenger" else "跑商",
                         f"{tr.get('from') or '?'} -> {tr.get('to') or '?'}",
                         f"{tr.get('profit', 0):+,}" + (" (预估)" if tr.get("estimated") else ""),
                         '—' if tr.get("restock_used") is None else f"{tr['restock_used']:,}",
@@ -906,8 +914,8 @@ class AlasGUI(RogueSettingsPanel, Frame):
                     for tr in summary["today_trades"]
                 ]
                 put_collapse(
-                    f"今日交易明细（{summary['today_count']} 笔）",
-                    [put_table(trade_rows, header=["时间", "路线", "单次利润", "进货书用量"])],
+                    f"今日收益明细（{summary['today_count']} 笔）",
+                    [put_table(trade_rows, header=["时间", "类型", "路线", "单次收益", "进货书用量"])],
                     open=False,
                 )
             daily_rows = [
@@ -915,13 +923,14 @@ class AlasGUI(RogueSettingsPanel, Frame):
                     row["date"],
                     row["count"],
                     f"{row['total']:,}",
+                    f"{row['passenger_total']:,}",
                     put_html(format_delta_html(row["delta_text"], row["delta_color"])),
                 ]
                 for row in summary["daily_rows"]
             ]
             put_collapse(
                 f"近30天每日利润与涨跌（{summary['active_days']} 天）",
-                [put_table(daily_rows, header=["日期", "笔数", "当日利润", "较前日涨跌"])],
+                [put_table(daily_rows, header=["日期", "笔数", "当日利润", "其中客运", "较前日涨跌"])],
                 open=True,
             )
 
@@ -980,23 +989,163 @@ class AlasGUI(RogueSettingsPanel, Frame):
             self._render_resonance_market_body(load_market_status(self.alas_name))
             toast(f"行情检测失败: {e}", duration=3, position="right", color="error")
 
+    def _init_resonance_material_planner_card(self, config) -> None:
+        from module.resonance.dispatch_stock import dispatch_day
+        from module.resonance.material_plan import MATERIALS, TASK, load_progress
+
+        prefix = "Gui.ResonanceMaterialPlanner."
+        scope = "resonance_material_planner"
+        with use_scope("groups"):
+            put_scope(
+                "group_ResonanceMaterialProgress",
+                put_collapse(t(prefix + "Title"), put_scope(scope), open=True),
+            ).style("--group-card--")
+            put_scope(
+                "group_ResonanceMaterialCatalog",
+                put_collapse(
+                    t(prefix + "Catalog"),
+                    put_table(
+                        [[t(prefix + key), key, t("ResonanceOperations.SiegeStage." + stage)]
+                         for key, (stage, *_) in MATERIALS.items()],
+                        header=[t(prefix + "Material"), "ID", t(prefix + "Stage")],
+                    ),
+                    open=False,
+                ),
+            ).style("--group-card--")
+
+        path = f"{TASK}.{TASK}.Targets"
+        last = (deep_get(config, path, ""), load_progress(self.alas_name), dispatch_day())
+        self._render_resonance_material_progress(*last)
+
+        def update():
+            nonlocal last
+            if self.alas_name and self.visible and self.page == TASK:
+                config = self.alas_config.read_file(self.alas_name)
+                current = (deep_get(config, path, ""), load_progress(self.alas_name), dispatch_day())
+                if current != last:
+                    last = current
+                    self._render_resonance_material_progress(*current)
+
+        self.task_handler.add(update, 5, True)
+
+    def _render_resonance_material_progress(self, text, progress, day) -> None:
+        from module.resonance.material_plan import MATERIALS, parse_targets, progress_rows
+
+        prefix = "Gui.ResonanceMaterialPlanner."
+        targets, invalid = parse_targets(text)
+        clear("resonance_material_planner")
+        with use_scope("resonance_material_planner"):
+            if invalid:
+                put_text(t(prefix + "Invalid", line=invalid)).style("--arg-help--")
+            elif not targets:
+                put_text(t(prefix + "Empty")).style("--arg-help--")
+            else:
+                put_table([
+                    [t(prefix + key), t("ResonanceOperations.SiegeStage." + MATERIALS[key][0]),
+                     "—" if owned is None else f"{owned:,}", f"{target:,}", t(prefix + status)]
+                    for key, owned, target, status in progress_rows(targets, progress, day)
+                ], header=[t(prefix + field) for field in ("Material", "Stage", "Owned", "Target", "Status")])
+
+    def _init_resonance_dispatch_card(self) -> None:
+        from module.resonance.dispatch_stock import dispatch_day, load_dispatch_stock
+
+        with use_scope("groups"):
+            put_scope(
+                "group_ResonanceDispatchStock",
+                put_collapse(
+                    t("Gui.ResonanceDispatchStock.Title"),
+                    put_scope("resonance_dispatch_stock"),
+                    open=True,
+                ),
+            ).style("--group-card--")
+        last = (dispatch_day(), load_dispatch_stock(self.alas_name))
+        self._render_resonance_dispatch_stock(*last)
+
+        def update():
+            nonlocal last
+            if self.alas_name and self.visible and self.page == "ResonanceDispatch":
+                current = (dispatch_day(), load_dispatch_stock(self.alas_name))
+                if current != last:
+                    last = current
+                    self._render_resonance_dispatch_stock(*current)
+
+        self.task_handler.add(update, 3, True)
+
+    def _render_resonance_dispatch_stock(self, day, record) -> None:
+        from module.resonance.dispatch_stock import DISPATCH_MATERIALS
+
+        prefix = "Gui.ResonanceDispatchStock."
+        clear("resonance_dispatch_stock")
+        with use_scope("resonance_dispatch_stock"):
+            if record is None:
+                put_text(t(prefix + "Empty")).style("--arg-help--")
+                return
+            put_table(
+                [[t(prefix + key), f"{record['stock'][key]:,}"] for key in DISPATCH_MATERIALS],
+                header=[t(prefix + "Material"), t(prefix + "Quantity")],
+            )
+            for label, field in (("Calibration", "calibrated_at"), ("Updated", "updated_at")):
+                timestamp = record.get(field) or "—"
+                put_text(t(prefix + label, time=timestamp.replace("T", " "))).style("--arg-help--")
+            if record.get("uncertain") or record.get("day") != day:
+                put_text(t(prefix + "Uncertain")).style("--arg-help--")
+
     def _init_resonance_prison_card(self) -> None:
         """Render live ResonancePrison orders and active production card with polling."""
         from module.resonance.prison_state import load_prison_state
 
         with use_scope("groups"):
+            # Polling clears only the inner scopes so each <details> keeps its open state.
             put_scope(
                 "group_ResonancePrisonStatus",
-                [
-                    put_text("整顿中心状态（订单与在产）").style(
-                        "font-size: 1.25rem; font-weight: 500; margin: 0 .25rem;"
-                    ),
-                    put_html('<hr class="hr-group">'),
+                put_collapse(
+                    t("Gui.ResonancePrisonStatus.Title"),
                     put_scope("resonance_prison_body"),
-                ],
+                    open=False,
+                ),
             ).style("--group-card--")
-        self._render_resonance_prison_body(load_prison_state(self.alas_name))
+            put_scope(
+                "group_ResonanceRawBalance",
+                put_collapse(
+                    t("Gui.ResonanceRawBalance.Title"),
+                    put_scope("resonance_raw_balance_body"),
+                    open=False,
+                ),
+            ).style("--group-card--")
+        state = load_prison_state(self.alas_name)
+        self._render_resonance_prison_body(state)
+        self._render_resonance_raw_balance_body(state)
         self.task_handler.add(self._alas_update_resonance_prison_status(), 3, True)
+
+    def _render_resonance_raw_balance_body(self, state) -> None:
+        from module.resonance.prison_state import format_raw_balance
+
+        prefix = "Gui.ResonanceRawBalance."
+        clear("resonance_raw_balance_body")
+        with use_scope("resonance_raw_balance_body"):
+            rows = format_raw_balance(state)
+            if not rows:
+                put_text(t(prefix + "Empty")).style("--arg-help--")
+                return
+            put_text(t(prefix + "Help")).style("--arg-help--")
+            put_table(
+                [
+                    [
+                        t(prefix + row["item"]),
+                        f"{row['stock']:,}" if row["stock"] is not None else "—",
+                        row["stock_time"] or "—",
+                        f"{row['supply']:,.2f}" if row["supply"] is not None else "—",
+                        row["line_time"] or "—",
+                        f"{row['demand']:,.2f}" if row["demand"] is not None else "—",
+                        f"{row['net']:+,.2f}" if row["net"] else ("—" if row["net"] is None else "0.00"),
+                        t(prefix + row["status"]),
+                    ]
+                    for row in rows
+                ],
+                header=[t(prefix + key) for key in (
+                    "Material", "Stock", "StockTime", "Supply", "LineTime", "Demand", "Net", "Status",
+                )],
+            )
 
     def _render_resonance_prison_body(self, state) -> None:
         from module.resonance.prison_state import format_prison_status
@@ -1093,6 +1242,7 @@ class AlasGUI(RogueSettingsPanel, Frame):
                 last["state"] = state
                 last["minute"] = cur_min
                 self._render_resonance_prison_body(state)
+                self._render_resonance_raw_balance_body(state)
 
         return _update
 

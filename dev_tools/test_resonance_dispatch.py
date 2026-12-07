@@ -1,6 +1,9 @@
 import os
 import unittest
 from itertools import count
+from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, call, patch
 
 import numpy as np
@@ -91,6 +94,7 @@ def _new_dispatch_task(task1='patrol', task2='drill', duration='12h'):
     task.config.ResonanceDispatch_Task1 = task1
     task.config.ResonanceDispatch_Task2 = task2
     task.config.ResonanceDispatch_Duration = duration
+    task.config.ResonanceDispatch_SmartBalance = False
     task.interval_timer = {}
     task.ui_ensure = Mock()
     task.ui_goto_main = Mock()
@@ -101,6 +105,152 @@ class TestResonanceDispatch(unittest.TestCase):
     def setUp(self):
         self.addCleanup(server.set_server, server.server)
         server.set_server('resonance')
+
+    def test_smart_balance_default_is_off(self):
+        import json
+
+        args = json.loads(Path('module/config/argument/args.json').read_text(encoding='utf-8'))
+        switch = args['ResonanceDispatch']['ResonanceDispatch']['SmartBalance']
+        self.assertEqual(switch['type'], 'checkbox')
+        self.assertIs(switch['value'], False)
+
+    @staticmethod
+    def _fixture(name):
+        return load_image(f'dev_tools/fixtures/resonance/dispatch/{name}.png')
+
+    def test_real_inventory_and_reward_numbers(self):
+        from module.resonance import assets
+        from module.resonance.dispatch import CARD_XRANGES
+        from module.resonance.dispatch_vision import detail_button, material_slot, read_dispatch_report, read_owned_material
+
+        for slot, key, amount in ((0, 'drill', 1481), (1, 'enhance', 4849),
+                                  (3, 'collect', 14721), (4, 'materialize', 26714)):
+            with self.subTest(key=key):
+                image = self._fixture('owned_' + key)
+                self.assertTrue(detail_button(key).match(image, offset=(5, 5)))
+                self.assertEqual(read_owned_material(image), amount)
+                self.assertEqual(material_slot(self._fixture('preview_drill'), key, CARD_XRANGES), slot)
+        for fixture in ('report', 'report_drill_enhance'):
+            with self.subTest(fixture=fixture):
+                image = self._fixture(fixture)
+                self.assertTrue(assets.DISPATCH_REPORT.match(image, offset=(5, 5)))
+                x1, y1, x2, y2 = assets.DISPATCH_REPORT.button
+                self.assertTrue(390 <= x1 < x2 <= 616 and 619 <= y1 < y2 <= 666)
+                self.assertEqual(read_dispatch_report(image), {'drill': 5, 'enhance': 5})
+
+    def test_daily_calibration_commits_all_four_once_per_instance_at_five(self):
+        from module.resonance.dispatch_stock import DISPATCH_MATERIALS, dispatch_day, load_dispatch_stock
+
+        task = _new_dispatch_task()
+        task.config.config_name = 'first'
+        task._select_card = Mock(return_value=True)
+        task._read_material_detail = Mock(side_effect=[1481, 4849, 14721, None])
+        task.device.image = self._fixture('preview_drill')
+        task.loop = Mock(side_effect=lambda **_: iter([task.device.image]))
+        before = datetime(2026, 12, 6, 20, 59, tzinfo=timezone.utc)
+        after = datetime(2026, 12, 6, 21, tzinfo=timezone.utc)
+        self.assertEqual(dispatch_day(before), '2026-12-06')
+        self.assertEqual(dispatch_day(after), '2026-12-07')
+        with TemporaryDirectory() as tmp, patch('module.resonance.dispatch_stock.STOCK_PATH', Path(tmp) / 'stock.json'), \
+                patch('module.resonance.dispatch_stock.dispatch_time', return_value=before) as clock, \
+                patch('module.resonance.dispatch.dispatch_time', side_effect=lambda: clock()):
+            task._calibrate_stock()
+            self.assertIsNone(load_dispatch_stock('first'))
+            for expected_day in ('2026-12-06', '2026-12-07'):
+                task._read_material_detail.reset_mock(side_effect=True)
+                task._read_material_detail.side_effect = [1481, 4849, 14721, 26714]
+                task._calibrate_stock()
+                task._calibrate_stock()
+                self.assertEqual(task._read_material_detail.call_args_list, [call(key) for key in DISPATCH_MATERIALS])
+                self.assertEqual(load_dispatch_stock('first')['day'], expected_day)
+                self.assertIsNone(load_dispatch_stock('second'))
+                clock.return_value = after
+
+    def test_material_detail_open_double_read_and_close(self):
+        task = _new_dispatch_task()
+        for key, amount in (('drill', 1481), ('enhance', 4849), ('collect', 14721), ('materialize', 26714)):
+            with self.subTest(key=key), patch('module.resonance.dispatch.Timer.reached', return_value=True):
+                preview = self._fixture('preview_' + key)
+                modal = self._fixture('owned_' + key)
+                task.device.click.reset_mock()
+                task.interval_timer.clear()
+
+                def frames(timeout):
+                    for frame in ([preview, modal, modal] if timeout == 8 else [modal, preview]):
+                        task.device.image = frame
+                        yield frame
+
+                task.loop = frames
+                self.assertEqual(task._read_material_detail(key), amount)
+                self.assertEqual([args[0][0].name for args in task.device.click.call_args_list],
+                                 ['DISPATCH_MATERIAL_PREVIEW', 'DISPATCH_DETAIL_' + key.upper()])
+
+    def test_smart_uses_current_stock_and_duration(self):
+        from module.resonance.dispatch_stock import dispatch_day
+
+        task = _new_dispatch_task(task1='patrol', task2='none', duration='20h')
+        task.config.ResonanceDispatch_SmartBalance = True
+        stock = dict(drill=2, enhance=19, collect=3, materialize=14)
+        record = dict(day=dispatch_day(), stock=stock)
+        task.claim_completed_and_scan = Mock(side_effect=lambda: (stock.update(drill=7) or []))
+        task.dispatch_task = Mock(return_value=1200)
+        task.device.image = self._fixture('preview_drill')
+        with patch('module.resonance.dispatch.load_dispatch_stock', return_value=record), \
+                patch('module.resonance.dispatch.parse_team_count', return_value=(0, 2)), \
+                patch('module.resonance.dispatch.find_idle_task_slot', return_value=1):
+            task.run()
+        self.assertEqual(task.dispatch_task.call_args_list, [call('collect', '20h'), call('drill', '20h')])
+        task.config.task_delay.assert_called_once_with(minute=1201)
+
+    def test_claim_reads_receipt_before_dismissal_and_commits_once(self):
+        from module.exception import TaskFailed
+        from module.resonance.dispatch import CARD_XRANGES
+        from module.resonance.dispatch_stock import dispatch_day, load_dispatch_stock, save_dispatch_stock
+
+        for outcome in ('matched', 'mismatch', 'shared_popup_only'):
+            task = _new_dispatch_task()
+            task.config.config_name = 'claim'
+            task._select_card = Mock(return_value=True)
+            before = self._fixture('preview_drill')
+            after = before.copy()
+            for slot in range(2 if outcome == 'matched' else 1):
+                x1, x2 = CARD_XRANGES[slot]
+                after[86:103, x1 + 20:x2 - 20] = (56, 128, 255)
+            modal = self._fixture('report_drill_enhance')
+            task.device.image = before
+            initial = dict(drill=2, enhance=3, collect=4, materialize=5)
+            task._dispatch_stock = dict(day=dispatch_day(), stock=initial)
+            replay = [before, after, modal, modal, np.zeros_like(before), after]
+            if outcome == 'shared_popup_only':
+                replay = [before, self._fixture('shared_reward'), after]
+            stream = iter(replay)
+
+            def frames(timeout):
+                if timeout == 2:
+                    yield task.device.image
+                for frame in stream:
+                    task.device.image = frame
+                    yield frame
+
+            task.loop = frames
+            with self.subTest(outcome=outcome), TemporaryDirectory() as tmp, \
+                    patch('module.resonance.dispatch_stock.STOCK_PATH', Path(tmp) / 'stock.json'), \
+                    patch('module.resonance.dispatch.Timer.reached', return_value=True):
+                self.assertTrue(save_dispatch_stock('claim', None, task._dispatch_stock))
+                if outcome == 'shared_popup_only':
+                    with self.assertRaises(TaskFailed):
+                        task._inspect_and_claim_card(0)
+                    task.config.task_delay.assert_called_once_with(minute=5)
+                else:
+                    self.assertEqual(task._inspect_and_claim_card(0), ('claimed', None))
+                clicked = [args[0][0].name for args in task.device.click.call_args_list]
+                self.assertEqual(clicked[0], 'DISPATCH_CLAIM')
+                self.assertEqual(len(clicked), 2)
+                if outcome != 'shared_popup_only':
+                    self.assertEqual(clicked[1], 'DISPATCH_REPORT')
+                record = load_dispatch_stock('claim')
+                self.assertEqual(record['stock'], dict(initial, drill=7, enhance=8) if outcome == 'matched' else initial)
+                self.assertIs(record['uncertain'], outcome != 'matched')
 
     def test_dispatch_assets_and_helpers_on_real_screenshots(self):
         from module.resonance import assets
@@ -243,7 +393,7 @@ class TestResonanceDispatch(unittest.TestCase):
         disp_card1_done = _make_dispatch_screen(
             ['active', 'other', 'idle', 'idle', 'idle'], selected_dur=None, recall=False, selected_card=1,
         )
-        reward_popup = _blank_with(__import__('module.resonance.assets', fromlist=['LOGIN_REWARD']).LOGIN_REWARD)
+        report_popup = self._fixture('report_drill_enhance')
         disp_after_claim = _make_dispatch_screen(
             ['active', 'idle', 'idle', 'idle', 'idle'], selected_dur='4h', recall=False, selected_card=1,
         )
@@ -259,7 +409,7 @@ class TestResonanceDispatch(unittest.TestCase):
             disp_card0_running,
             # Inspect card 1 (completed, no recall, no duration highlight) -> click card 1 -> click claim -> reward -> back
             disp_card1_done,
-            reward_popup,
+            report_popup,
             disp_after_claim,
             # Rescan remaining running card 0 after card order settles
             disp_card0_after_claim,
@@ -274,7 +424,7 @@ class TestResonanceDispatch(unittest.TestCase):
         clicked = [getattr(c[0][0], 'name', str(c[0][0])) for c in task.device.click.call_args_list]
         self.assertEqual(
             clicked,
-            ['DISPATCH_CARD_0', 'DISPATCH_CARD_1', 'DISPATCH_CLAIM', 'LOGIN_REWARD', 'DISPATCH_CARD_0'],
+            ['DISPATCH_CARD_0', 'DISPATCH_CARD_1', 'DISPATCH_CLAIM', 'DISPATCH_REPORT', 'DISPATCH_CARD_0'],
         )
         self.assertNotIn('DISPATCH_RECALL', clicked)
         task.ui_goto_main.assert_called_once()

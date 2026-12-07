@@ -1,5 +1,7 @@
 """UI layer of 雷索纳斯 (Resonance Solstice)."""
 
+import re
+
 import cv2
 import numpy as np
 
@@ -8,11 +10,14 @@ from module.base.timer import Timer
 from module.exception import GameStuckError
 from module.logger import logger
 from module.resonance.assets import (
-    ARREST_RESULT, BENTO_CONFIRM_MODAL, BENTO_RESULT_MODAL, DAILY_HOME, DISPATCH_REPORT, EXCHANGE_MODAL_ARROW,
+    AQUARIUM_REWARD, ARREST_RESULT, BENTO_CONFIRM_MODAL, BENTO_RESULT_MODAL, DAILY_HOME, DISPATCH_REPORT, DIVE_BACK,
+    EXCHANGE_MODAL_ARROW,
     FATIGUE_CONFIRM_CANCEL, FATIGUE_CONFIRM_MODAL, LOGIN_DAILY_CHECK_IN, LOGIN_ENTER, LOGIN_REWARD, LOGIN_START,
     LOGIN_UPDATE_CONFIRM, LOGIN_UPDATE_MODAL,
     MAP_ASSIST_PANEL, MAP_DRIVE_ASSIST, NETWORK_RECONNECT_CONFIRM, NETWORK_RECONNECT_MODAL,
-    OP_NEXT, OP_PAUSE, OP_WIN, PRESTIGE_MODAL_CHECK, PRESTIGE_MODAL_CONFIRM,
+    NETWORK_RECONNECT_MODAL_WIDE,
+    OP_DEFEAT, OP_DEFEAT_NEXT, OP_MATERIAL_CLOSE, OP_MATERIAL_CONTEXT, OP_NEXT, OP_PAUSE, OP_WIN,
+    PRESTIGE_MODAL_CHECK, PRESTIGE_MODAL_CONFIRM,
     PASSENGER_LEVEL_UP, PASSENGER_REPORT_LEAFLET, PASSENGER_REVENUE, PRISON_BREAKOUT_BRIEFING,
     PRISON_CRAFT_COMPLETE, PRISON_LEVEL_UP, PRISON_RELEASE_CONFIRM, PRISON_WEEKLY_ACCEPT_CANCEL,
     REST_AREA_SILVER_CANCEL, REST_AREA_SILVER_MODAL,
@@ -20,8 +25,10 @@ from module.resonance.assets import (
     PREP_REWARD_MODAL, SHOP_CANCEL, SHOP_MAX, SHOP_MODAL_PRICE, TAP_BLANK_EXIT, TRADE_BUY_REPORT,
     TRADE_ITEMS_MODAL, TRADE_RESTOCK_CANCEL, TRADE_RESTOCK_MODAL, TRADE_SELL_REPORT,
 )
+from module.resonance.ocr import ResonanceOcr
 from module.resonance.page import (
     page_daily, page_main, page_resonance_activity, page_resonance_bento, page_resonance_city, page_resonance_crew,
+    page_resonance_aquarium_hub, page_resonance_aquarium_shop,
     page_resonance_dispatch, page_resonance_exchange, page_resonance_fatigue, page_resonance_garbage,
     page_resonance_dive_depth, page_resonance_dive_formation, page_resonance_dive_hub,
     page_resonance_dive_interval, page_resonance_dive_map, page_resonance_dive_points, page_resonance_dive_promo,
@@ -29,7 +36,8 @@ from module.resonance.page import (
     page_resonance_island_beach, page_resonance_island_exchange, page_resonance_island_friend,
     page_resonance_island_garbage, page_resonance_island_hub, page_resonance_island_promo,
     page_resonance_island_revenue,
-    page_resonance_prison, page_resonance_prison_admission, page_resonance_prison_daily,
+    page_resonance_prison, page_resonance_prison_admission, page_resonance_prison_admission_filter,
+    page_resonance_prison_daily,
     page_resonance_prison_hub, page_resonance_prison_orders, page_resonance_prison_production,
     page_resonance_prison_roster, page_resonance_prison_warehouse, page_resonance_prison_workshop,
     page_resonance_prison_editor, page_resonance_prison_raw, page_resonance_prison_team,
@@ -45,10 +53,20 @@ from module.resonance.page import (
     page_resonance_trade_warehouse,
     page_resonance_train_formation, page_resonance_train_maint, page_resonance_world_map,
 )
+from module.resonance.passenger_state import passenger_state
+from module.resonance.profit_log import MAX_SINGLE_PROFIT, record_trade_profit
 from module.ui.ui import UI
 
 
 EXCHANGE_MODAL_OFFSET = (300, 6)
+PASSENGER_TOTAL_OCR = ResonanceOcr(
+    (974, 509, 1165, 554), letter=(255, 195, 20), threshold=90, use_preprocess=True,
+    alphabet='0123456789,', name='Passenger total',
+)
+PASSENGER_INCOME_OCR = ResonanceOcr(
+    [(660, 502, 769, 523), (660, 534, 769, 555)], threshold=65, use_preprocess=True,
+    alphabet='0123456789,', name='Passenger income',
+)
 TRANSIT_ENCOUNTER_BOX = (870, 180, 1090, 330)
 TRANSIT_ENCOUNTER_TITLE_BOX = (975, 198, 1045, 260)
 TRANSIT_ENCOUNTER_ALLOWED = (930, 205, 1040, 285)
@@ -256,6 +274,16 @@ def transit_parked_target(image):
     return int(round(drive[0][0])), int(round(drive[0][1]))
 
 
+def read_passenger_revenue(image):
+    total = PASSENGER_TOTAL_OCR.ocr(image)
+    parts = PASSENGER_INCOME_OCR.ocr(image)
+    amounts = [total] + parts
+    if any(not re.fullmatch(r'[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+', text) for text in amounts):
+        return None
+    revenue, ticket, extra = (int(text.replace(',', '')) for text in amounts)
+    return revenue if 0 < revenue <= MAX_SINGLE_PROFIT and revenue == ticket + extra else None
+
+
 class ResonanceUI(UI):
     """UI class of 雷索纳斯."""
 
@@ -264,6 +292,7 @@ class ResonanceUI(UI):
         page_daily, page_resonance_terminal, page_resonance_dispatch,
         page_resonance_prep, page_resonance_survey, page_resonance_operations, page_resonance_operation_detail,
         page_resonance_operation_team, page_resonance_pass, page_resonance_local_shop, page_resonance_shop,
+        page_resonance_aquarium_shop, page_resonance_aquarium_hub,
         page_resonance_exchange,
         page_resonance_crew, page_resonance_mail, page_resonance_world_map, page_resonance_map_station,
         page_resonance_fatigue, page_resonance_bento, page_resonance_rest_area, page_resonance_rest_drink,
@@ -282,7 +311,8 @@ class ResonanceUI(UI):
         page_resonance_dive_formation, page_resonance_dive_map, page_resonance_dive_interval,
         page_resonance_prison, page_resonance_prison_orders,
         page_resonance_prison_daily, page_resonance_prison_warehouse, page_resonance_prison_roster,
-        page_resonance_prison_admission, page_resonance_prison_workshop, page_resonance_prison_production,
+        page_resonance_prison_admission_filter, page_resonance_prison_admission,
+        page_resonance_prison_workshop, page_resonance_prison_production,
         page_resonance_prison_editor, page_resonance_prison_raw, page_resonance_prison_team,
         page_resonance_prison_procure, page_resonance_prison_release_list, page_resonance_prison_transfer,
         page_resonance_prison_weekly, page_resonance_prison_weekly_amount,
@@ -320,8 +350,10 @@ class ResonanceUI(UI):
                     break
                 continue
             battle_freeze.reset()
-            if any(self.ui_page_appear(page) for page in self.pages if page is not self.page_main):
-                self.appear_then_click(DAILY_HOME, offset=(5, 5), interval=2)
+            page = next((p for p in self.pages if p is not self.page_main and self.ui_page_appear(p)), None)
+            if page is not None:
+                button = DIVE_BACK if page is page_resonance_dive_hub else DAILY_HOME
+                self.appear_then_click(button, offset=(5, 5), interval=2)
                 if boot_timer.reached() or total_timer.reached():
                     break
                 continue
@@ -334,7 +366,8 @@ class ResonanceUI(UI):
 
     def _network_reconnect_ready(self):
         """Return the confirm Button of the visible reconnect popup, if any."""
-        if (self.appear(NETWORK_RECONNECT_MODAL, offset=NETWORK_RECONNECT_OFFSET)
+        if ((self.appear(NETWORK_RECONNECT_MODAL, offset=NETWORK_RECONNECT_OFFSET)
+             or self.appear(NETWORK_RECONNECT_MODAL_WIDE, offset=NETWORK_RECONNECT_OFFSET))
                 and self.appear(NETWORK_RECONNECT_CONFIRM, offset=NETWORK_RECONNECT_OFFSET)):
             return NETWORK_RECONNECT_CONFIRM
         if (self.appear(SERVER_RETRY_MODAL, offset=NETWORK_RECONNECT_OFFSET)
@@ -419,10 +452,18 @@ class ResonanceUI(UI):
 
     def handle_transit_recovery(self):
         """Resume a restart-interrupted transit without touching return or decoy controls."""
-        if self.appear_then_click(ARREST_RESULT, offset=(5, 5), interval=2):
+        if self.handle_operation_defeat():  # alas-lint: allow - caller waits for transit or arrival.
             return True
-        if self.appear_then_click(TAP_BLANK_EXIT, offset=(40, 100), similarity=0.80, interval=2):
+        if self.appear_then_click(ARREST_RESULT, offset=(5, 5), interval=2):  # alas-lint: allow - outer transit loop verifies dismissal.
             return True
+        blank_exit = dict(offset=(40, 100), similarity=0.80)
+        if self.appear(TAP_BLANK_EXIT, **blank_exit):
+            # A generic exit hint can be visible before the passenger settlement title.
+            for _ in self.loop(skip_first=False, timeout=1):
+                self.device.stuck_record_clear()
+                if self.handle_reward_popup() or not self.appear(TAP_BLANK_EXIT, **blank_exit):  # alas-lint: allow - drop the generic click if the hint disappears.
+                    return True
+            return self.appear_then_click(TAP_BLANK_EXIT, interval=2, **blank_exit)
         timer = getattr(self, '_transit_recovery_timer', None)
         if timer is None:
             timer = Timer(2)
@@ -472,11 +513,43 @@ class ResonanceUI(UI):
             return True
         return False
 
-    def handle_reward_popup(self):
-        if self.handle_prison_breakout_briefing():
+    def _handle_passenger_revenue(self):
+        offset = (5, 5)
+        if not self.appear(PASSENGER_REVENUE, offset=offset):  # alas-lint: allow - decline unrelated frames.
+            return False
+        if not self.get_interval_timer(PASSENGER_REVENUE, interval=2).reached():
             return True
-        if self.appear_then_click(PASSENGER_REVENUE, offset=(5, 5), interval=2):
+
+        config_name = getattr(self.config, 'config_name', '') or 'default'
+        journal = passenger_state(config_name)
+        if (journal.get('ready') and journal.get('origin') and journal.get('target')
+                and journal.get('day') and journal.get('leg') in (0, 1)):
+            previous = None
+            settle = Timer(0.6).start()
+            for image in self.loop(timeout=4):
+                self.device.stuck_record_clear()
+                if not self.appear(PASSENGER_REVENUE, offset=offset):  # alas-lint: allow - stop OCR outside the popup.
+                    logger.warning('客运结算弹窗在金额核对前消失，本次收益未记账')
+                    return True
+                revenue = read_passenger_revenue(image)
+                if revenue is not None and revenue == previous and settle.reached():
+                    recorded = record_trade_profit(
+                        config_name, revenue, from_city=journal['origin'], to_city=journal['target'],
+                        passenger_leg=f"{journal['day']}:{journal['leg']}",
+                    )
+                    if recorded is not None:
+                        logger.info('客运到站收益: %+d (%s -> %s)', revenue, journal['origin'], journal['target'])
+                    break
+                previous = revenue
+            else:
+                logger.warning('客运结算金额未能核对，本次收益未记账')
+
+        if self.appear_then_click(PASSENGER_REVENUE, offset=offset, interval=2):
             logger.info('雷索纳斯客运已到站结算')
+        return True
+
+    def handle_reward_popup(self):
+        if self.handle_prison_breakout_briefing() or self._handle_passenger_revenue():
             return True
         if self.appear_then_click(PASSENGER_LEVEL_UP, offset=(10, 10), similarity=0.78, interval=2):
             logger.info('雷索纳斯客运等级提升弹窗已关闭')
@@ -485,6 +558,8 @@ class ResonanceUI(UI):
             logger.info('雷索纳斯整顿中心升级弹窗已关闭')
             return True
         if self.appear_then_click(PASSENGER_REPORT_LEAFLET, offset=(5, 5), interval=2):
+            return True
+        if self.appear_then_click(AQUARIUM_REWARD, offset=(5, 5), interval=2):
             return True
         if self.appear_then_click(LOGIN_REWARD, offset=(5, 5), interval=2):
             return True
@@ -511,6 +586,16 @@ class ResonanceUI(UI):
 
     def handle_operation_victory(self):
         return self.operation_victory_ready() and self.appear_then_click(OP_NEXT, offset=(6, 6), interval=2)
+
+    def operation_defeat_ready(self):
+        return (
+            self.appear(OP_DEFEAT, offset=(10, 10))
+            and self.appear(OP_DEFEAT_NEXT, offset=(6, 6))
+            and self.image_color_count(OP_DEFEAT_NEXT, (255, 255, 255), threshold=45, count=2000)
+        )
+
+    def handle_operation_defeat(self):
+        return self.operation_defeat_ready() and self.appear_then_click(OP_DEFEAT_NEXT, offset=(6, 6), interval=2)
 
     def handle_shop_preview(self):
         offset = (5, 5)
@@ -544,7 +629,10 @@ class ResonanceUI(UI):
         return self.appear_then_click(TRADE_ITEMS_MODAL, offset=offset, interval=2)
 
     def ui_additional(self):
-        if self.handle_network_reconnect():
+        if self.handle_network_reconnect() or self.handle_operation_defeat():
+            return True
+        if (self.appear(OP_MATERIAL_CONTEXT, offset=(5, 5), similarity=0.94)
+                and self.appear_then_click(OP_MATERIAL_CLOSE, offset=(5, 5), similarity=0.94, interval=1)):
             return True
         if (self.appear(PRISON_RELEASE_CONFIRM, offset=(5, 5), similarity=0.92)
                 and self.appear_then_click(PRISON_WEEKLY_ACCEPT_CANCEL, offset=(5, 5), interval=2)):

@@ -32,8 +32,13 @@ from module.trickcal.assets import (
     EVENT_SELECT_DECK,
     EVENT_SHOP_CANCEL,
     EVENT_SHOP_REWARD,
+    EVENT_STAGE_ARROW_NEXT,
+    EVENT_STAGE_ARROW_PREVIOUS,
+    EVENT_STAGE_DETAIL_CLOSE,
+    EVENT_STAGE_EMPTY_STARS,
+    EVENT_STAGE_LOCK,
+    EVENT_STAGE_MILD_SELECTED,
     EVENT_STAGE_PERFECT_CLEAR,
-    EVENT_STAGE_TITLE,
     EVENT_STAGE_UNCLEARED,
     EVENT_STAMINA_BUY,
     EVENT_SWEEP_BTN,
@@ -74,9 +79,15 @@ EVENT_ENTRY_AREA = (325, 140, 392, 212)
 EVENT_DIFF_MILD_AREA = (804, 646, 944, 692)
 EVENT_DIFF_MEDIUM_AREA = (964, 646, 1102, 692)
 EVENT_DIFF_HARD_AREA = (1122, 646, 1260, 692)
+EVENT_CAROUSEL_DIFF_AREAS = {
+    EVENT_DIFF_MILD_AREA: (699, 655, 790, 687),
+    EVENT_DIFF_MEDIUM_AREA: (928, 655, 994, 687),
+    EVENT_DIFF_HARD_AREA: (1130, 655, 1226, 687),
+}
 EVENT_QUICK_AREA = (840, 634, 902, 682)
 EVENT_AUTO_AREA = (1182, 634, 1244, 682)
-# Focused frontier stage house on 微微辣 (e.g. stage 10 when cleared).
+# The carousel opens from the star row between the arrows, below the stage artwork.
+EVENT_STAGE_CAROUSEL_AREA = (222, 669, 296, 695)
 EVENT_STAGE_FOCUS_AREA = (340, 310, 438, 410)
 EVENT_STAMINA_AREA = (896, 26, 1002, 53)
 
@@ -248,22 +259,61 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
         logger.warning('Timed out opening theme theater event')
         return False
 
+    def _stage_carousel_appear(self):
+        return self.ui_page_appear(page_event_stage) and (
+            self.appear(EVENT_STAGE_ARROW_NEXT, offset=(8, 8))
+            or self.appear(EVENT_STAGE_ARROW_PREVIOUS, offset=(8, 8))
+            or self.appear(EVENT_STAGE_MILD_SELECTED, offset=(8, 8))
+        )
+
     def _diff_locked(self, button):
-        """Return True if a locked difficulty pill is both template- and grey-matched."""
+        if self._stage_carousel_appear():
+            dx = 215 if button is EVENT_DIFF_HARD_LOCKED else 0
+            return self.appear(EVENT_STAGE_LOCK, offset=(dx - 8, -6, dx + 8, 6), similarity=0.90)
         return (
             self.appear(button, offset=EVENT_OFFSET)
             and button.appear_on(self.device.image, threshold=DIFF_LOCKED_COLOR_THRESHOLD)
         )
 
-    def _switch_difficulty(self, area, tap_name, label):
+    def _switch_difficulty(self, area, tap_name, label, carousel=False):
         """Select a difficulty pill on `page_event_stage` and wait for stage redraw."""
         logger.info(f'Switch difficulty to {label}')
         self.device.click_record_clear()
-        self.device.click(_area_button(area, tap_name))  # alas-lint: allow - caller ensures page_event_stage and unlocked pill
-        settle = Timer(1.0).start()
-        for _ in self.loop(timeout=2):
-            if settle.reached() and self.ui_page_appear(page_event_stage):
-                return
+        if carousel:
+            if self._switch_carousel_difficulty(area, tap_name):
+                return True
+        elif self.ui_page_appear(page_event_stage):
+            self.device.click(_area_button(area, tap_name))  # alas-lint: allow - caller checks the lock
+            settle = Timer(1.0).start()
+            for _ in self.loop(timeout=2):
+                if settle.reached() and self.ui_page_appear(page_event_stage):
+                    return True
+        logger.warning(f'Could not confirm difficulty {label}')
+        return False
+
+    def _switch_carousel_difficulty(self, area, tap_name):
+        tap_area = EVENT_CAROUSEL_DIFF_AREAS[area]
+        previous = None
+        for _ in self.loop(timeout=5):
+            if self.ui_additional():
+                continue
+            if self._stage_carousel_appear():
+                if area == EVENT_DIFF_MILD_AREA and self.appear(EVENT_STAGE_MILD_SELECTED, offset=(8, 8)):
+                    return True
+                if self.appear(EVENT_STAGE_DETAIL_CLOSE, offset=(8, 8)):
+                    if self.appear(EVENT_STAGE_DETAIL_CLOSE, offset=(8, 8), interval=1):
+                        self.device.click(EVENT_STAGE_DETAIL_CLOSE)
+                    continue
+                caption = crop(self.device.image, tap_area).astype(np.int16)
+                if previous is None:
+                    previous = caption
+                    settle = Timer(1.0).start()
+                    self.device.click(_area_button(tap_area, tap_name))  # alas-lint: allow - carousel and closed detail confirmed above, caller checks the lock
+                elif area != EVENT_DIFF_MILD_AREA and settle.reached():
+                    # The target caption must redraw after the tap; the page title stays put.
+                    if np.mean(np.abs(caption - previous)) > 8:
+                        return True
+        return False
 
     def event_battle_clear(self):
         """
@@ -272,9 +322,11 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
         """
         logger.hr('Event battle', level=2)
         self.ui_ensure(page_event_stage)
+        carousel = self._stage_carousel_appear()
 
-        if self._diff_locked(EVENT_DIFF_MEDIUM_LOCKED):
-            self._switch_difficulty(EVENT_DIFF_MILD_AREA, 'EVENT_DIFF_MILD_TAP', '微微辣')
+        if carousel or self._diff_locked(EVENT_DIFF_MEDIUM_LOCKED):
+            if not self._switch_difficulty(EVENT_DIFF_MILD_AREA, 'EVENT_DIFF_MILD_TAP', '微微辣', carousel):
+                return
             self.event_clear_current_difficulty('微微辣')
             if getattr(self, '_out_of_stamina', False):
                 return
@@ -285,8 +337,9 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
             logger.info('中辣 is still locked, stop battle progression')
             return
 
-        if self._diff_locked(EVENT_DIFF_HARD_LOCKED):
-            self._switch_difficulty(EVENT_DIFF_MEDIUM_AREA, 'EVENT_DIFF_MEDIUM_TAP', '中辣')
+        if carousel or self._diff_locked(EVENT_DIFF_HARD_LOCKED):
+            if not self._switch_difficulty(EVENT_DIFF_MEDIUM_AREA, 'EVENT_DIFF_MEDIUM_TAP', '中辣', carousel):
+                return
             self.event_clear_current_difficulty('中辣')
             if getattr(self, '_out_of_stamina', False):
                 return
@@ -297,8 +350,8 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
             logger.info('变态辣 is still locked, stop battle progression')
             return
 
-        self._switch_difficulty(EVENT_DIFF_HARD_AREA, 'EVENT_DIFF_HARD_TAP', '变态辣')
-        self.event_clear_current_difficulty('变态辣')
+        if self._switch_difficulty(EVENT_DIFF_HARD_AREA, 'EVENT_DIFF_HARD_TAP', '变态辣', carousel):
+            self.event_clear_current_difficulty('变态辣')
 
     def _read_event_stamina(self):
         """Read current stamina from top bar (`cur/cap`), or None if unreadable."""
@@ -323,16 +376,31 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
             and EVENT_SWEEP_BTN.appear_on(self.device.image, threshold=SWEEP_BTN_COLOR_THRESHOLD)
         )
 
-    def _open_focused_stage_detail(self):
+    def _open_focused_stage_detail(self, uncleared=False):
         """Open stage detail on the focused stage if not already open."""
         tap_retry = Timer(2.0)
         for _ in self.loop(timeout=STAGE_OPEN_TIMEOUT):
-            if self.appear(EVENT_SELECT_DECK, offset=EVENT_OFFSET) or self.appear(EVENT_SWEEP_BTN, offset=EVENT_OFFSET):
+            if uncleared and self.appear(EVENT_STAGE_PERFECT_CLEAR, offset=EVENT_OFFSET):
+                return False
+            if self.ui_additional():
+                if getattr(self, '_out_of_stamina', False):
+                    return False
+                continue
+            if self.appear(EVENT_SELECT_DECK, offset=EVENT_OFFSET) or (
+                not uncleared and self.appear(EVENT_SWEEP_BTN, offset=EVENT_OFFSET)
+            ):
                 return True
             if self.ui_page_appear(page_event_stage) and tap_retry.reached():
-                tap_retry.reset()
-                logger.info('Tap focused stage on 微微辣')
-                self.device.click(_area_button(EVENT_STAGE_FOCUS_AREA, 'EVENT_STAGE_FOCUS_TAP'))  # alas-lint: allow - guarded by ui_page_appear(page_event_stage)
+                if uncleared:
+                    stage = self._uncleared_stage()
+                elif self._stage_carousel_appear():
+                    stage = _area_button(EVENT_STAGE_CAROUSEL_AREA, 'EVENT_STAGE_CAROUSEL_TAP')
+                else:
+                    stage = _area_button(EVENT_STAGE_FOCUS_AREA, 'EVENT_STAGE_FOCUS_TAP')
+                if stage is not None:
+                    tap_retry.reset()
+                    logger.info('Tap event stage')
+                    self.device.click(stage)  # alas-lint: allow - guarded by page_event_stage and the current stage check above
         return False
 
     def _open_sweep_dialog(self):
@@ -441,7 +509,10 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
             logger.info('Out of stamina, skip sweep')
             return False
         self.ui_ensure(page_event_stage)
-        self._switch_difficulty(EVENT_DIFF_MILD_AREA, 'EVENT_DIFF_MILD_TAP', '微微辣')
+        if not self._switch_difficulty(
+            EVENT_DIFF_MILD_AREA, 'EVENT_DIFF_MILD_TAP', '微微辣', self._stage_carousel_appear()
+        ):
+            return False
 
         stamina = self._read_event_stamina()
         if stamina is not None and stamina < SWEEP_STAMINA_COST:
@@ -519,17 +590,18 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
                 self.device.click(BACK)
         return False
 
-    def _stage_uncleared_appear(self):
-        """
-        Detect an uncleared stage ribbon using luminance matching.
-
-        Ribbon backing changes colour across difficulties (teal in 微微辣,
-        yellow in 中辣) while the 3 unlit dark diamonds keep the same contrast,
-        unlike cleared golden stars.
-        """
-        return EVENT_STAGE_UNCLEARED.match_luma(
+    def _uncleared_stage(self):
+        """Locate the focused empty stars or the legacy uncleared ribbon."""
+        if self._stage_carousel_appear():
+            if self.match_template_color(EVENT_STAGE_EMPTY_STARS, offset=(8, 8), threshold=25):
+                return _area_button(EVENT_STAGE_CAROUSEL_AREA, 'EVENT_STAGE_CAROUSEL_TAP')
+            return None
+        # The old ribbon backing changes colour by difficulty.
+        if EVENT_STAGE_UNCLEARED.match_luma(
             self.device.image, offset=STAGE_UNCLEARED_OFFSET, similarity=0.85
-        )
+        ):
+            return EVENT_STAGE_UNCLEARED
+        return None
 
     def event_clear_current_difficulty(self, name):
         """
@@ -543,29 +615,14 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
             bool: True if a sortie ran and returned to `page_event_stage`.
         """
         logger.hr(f'Clear difficulty: {name}', level=3)
-        found = False
         for _ in self.loop(timeout=4):
-            if self._stage_uncleared_appear():
-                found = True
+            if self._uncleared_stage() is not None:
                 break
-        if not found:
+        else:
             logger.info(f'{name}: no uncleared stage found, skip')
             return False
 
-        detail_opened = False
-        stage_retry = Timer(2.0)
-        for _ in self.loop(timeout=STAGE_OPEN_TIMEOUT):
-            if self.appear(EVENT_STAGE_PERFECT_CLEAR, offset=EVENT_OFFSET):
-                logger.info(f'{name}: stage already perfectly cleared, skip')
-                return False
-            if self.appear(EVENT_SELECT_DECK, offset=EVENT_OFFSET):
-                detail_opened = True
-                break
-            if self._stage_uncleared_appear() and stage_retry.reached():
-                stage_retry.reset()
-                logger.info(f'{name}: tap uncleared stage')
-                self.device.click(EVENT_STAGE_UNCLEARED)  # alas-lint: allow - guarded by _stage_uncleared_appear() match_luma on this frame
-        if not detail_opened:
+        if not self._open_focused_stage_detail(uncleared=True):
             logger.warning(f'{name}: stage detail panel did not open')
             return False
 

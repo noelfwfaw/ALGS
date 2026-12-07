@@ -45,6 +45,28 @@ class TestResonanceLogin(unittest.TestCase):
         self.assertIs(ui.ui_current, ui.page_main)
         self.assertEqual(ui.device.click.call_args_list, [call(button) for button in flow])
 
+    def test_login_can_return_home_from_a_saved_dive_hub(self):
+        self.addCleanup(server.set_server, server.server)
+        server.set_server('resonance')
+        from module.resonance.assets import DAILY_HOME, DIVE_BACK, MAIN_CHECK
+        from module.resonance.resonance_ui import ResonanceUI
+
+        fixtures = os.path.join(ROOT, 'dev_tools', 'fixtures', 'resonance', 'deep_dive')
+        hub = load_image(os.path.join(fixtures, 'resume_hub.png'))
+        promo = load_image(os.path.join(fixtures, 'weekly_points.png'))
+        x1, y1, x2, y2 = DAILY_HOME.area
+        promo[y1:y2, x1:x2] = load_image(DAILY_HOME.file)[y1:y2, x1:x2]
+        ui = ResonanceUI.__new__(ResonanceUI)
+        ui.interval_timer = {}
+        ui.device = Mock()
+        frames = iter((hub, promo, load_image(MAIN_CHECK.file)))
+        ui.device.screenshot.side_effect = lambda: setattr(ui.device, 'image', next(frames))
+
+        ui.app_start()
+
+        self.assertIs(ui.ui_current, ui.page_main)
+        self.assertEqual(ui.device.click.call_args_list, [call(DIVE_BACK), call(DAILY_HOME)])
+
     def test_update_popup_screenshot_and_login_download_flow(self):
         self.addCleanup(server.set_server, server.server)
         server.set_server('resonance')

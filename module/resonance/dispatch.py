@@ -8,10 +8,17 @@ import numpy as np
 from module.base.button import Button
 from module.base.timer import Timer
 from module.base.utils import load_image
-from module.exception import GameStuckError
+from module.exception import GameStuckError, TaskFailed
 from module.logger import logger
 from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
+from module.resonance.dispatch_stock import (
+    DISPATCH_MATERIALS, dispatch_day, dispatch_time, load_dispatch_stock, save_dispatch_stock,
+)
+from module.resonance.dispatch_vision import (
+    PREVIEW_ITEM_BOX, detail_button, item_template, material_slot, read_dispatch_report,
+    read_owned_material,
+)
 from module.resonance.page import page_resonance_dispatch
 from module.resonance.resonance_ui import ResonanceUI
 
@@ -60,6 +67,7 @@ def _box_button(box, name):
 
 PLUS_SLOT_BTN = _box_button((128, 550, 174, 598), 'DISPATCH_PLUS_0')
 CLAIM_BTN = _box_button((950, 618, 1150, 658), 'DISPATCH_CLAIM')
+MATERIAL_PREVIEW_BTN = _box_button((992, 490, 1046, 544), 'DISPATCH_MATERIAL_PREVIEW')
 
 TEAM_COUNT_OCR = Ocr(
     (555, 42, 625, 75),
@@ -188,10 +196,100 @@ def parse_card_remaining_minutes(image, card_idx):
 class ResonanceDispatch(ResonanceUI):
     """Claim finished dispatches and send up to 2 squads on configured commissions."""
 
+    _dispatch_stock = None
+
+    def _save_stock(self, record):
+        if not save_dispatch_stock(self.config.config_name, self._dispatch_stock, record):
+            self.config.task_delay(minute=5)
+            raise TaskFailed('Dispatch inventory changed concurrently')
+        self._dispatch_stock = record
+
+    def _read_material_detail(self, key):
+        button = detail_button(key)
+        x1, y1, x2, y2 = PREVIEW_ITEM_BOX
+        retry = Timer(1).start()
+        previous = amount = None
+        for image in self.loop(timeout=8):
+            if self.appear(button, offset=OFFSET):
+                amount = read_owned_material(image)
+                if amount is not None and amount == previous:
+                    break
+                previous, amount = amount, None
+            elif self.ui_page_appear(page_resonance_dispatch, offset=OFFSET):
+                previous = None
+                if retry.reached() and item_template(key).match(image[y1:y2, x1:x2], similarity=0.85):
+                    self.device.click(MATERIAL_PREVIEW_BTN)
+                    retry.reset()
+
+        for _ in self.loop(timeout=5):
+            if self.appear_then_click(button, offset=OFFSET, interval=1):
+                continue
+            if self.ui_page_appear(page_resonance_dispatch, offset=OFFSET):
+                return amount
+        return None
+
+    def _calibrate_stock(self):
+        day = dispatch_day()
+        if self._dispatch_stock and self._dispatch_stock.get('day') == day:
+            return
+        stock = {}
+        for key in DISPATCH_MATERIALS:
+            for image in self.loop(timeout=4):
+                slot = material_slot(image, key, CARD_XRANGES)
+                if slot is not None and self.ui_page_appear(page_resonance_dispatch, offset=OFFSET):
+                    break
+            else:
+                return
+            if not self._select_card(slot):
+                return
+            amount = self._read_material_detail(key)
+            if amount is None:
+                return
+            stock[key] = amount
+        now = dispatch_time()
+        if dispatch_day(now) == day:
+            timestamp = now.isoformat(timespec='seconds')
+            self._save_stock(dict(day=day, stock=stock, calibrated_at=timestamp, updated_at=timestamp))
+
+    def _non_idle_materials(self, image):
+        active = set()
+        for key in DISPATCH_MATERIALS:
+            slot = material_slot(image, key, CARD_XRANGES)
+            if slot is None:
+                return None
+            if classify_card_state(image, slot) != 'idle':
+                active.add(key)
+        return active
+
+    def _read_claim_report(self):
+        previous = None
+        for image in self.loop(timeout=2):
+            if self.appear(assets.DISPATCH_REPORT, offset=OFFSET):
+                rewards = read_dispatch_report(image)
+                if rewards is not None and rewards == previous:
+                    return rewards
+                previous = rewards
+            elif self.ui_page_appear(page_resonance_dispatch, offset=OFFSET):
+                break
+            else:
+                previous = None
+        return None
+
+    def _finish_stock_claim(self, before, uncertain_before, report):
+        after = self._non_idle_materials(self.device.image)
+        if before is None or after is None or before - after != report.keys():
+            return False
+        record = dict(self._dispatch_stock, uncertain=uncertain_before)
+        if report:
+            record['stock'] = {key: amount + report.get(key, 0) for key, amount in record['stock'].items()}
+            record['updated_at'] = dispatch_time().isoformat(timespec='seconds')
+        self._save_stock(record)
+        return True
+
     def _select_card(self, card_idx):
         """Tap one of the 5 top dispatch cards and wait until its white selection brackets appear."""
         cx1, cx2 = CARD_XRANGES[card_idx]
-        card_btn = _box_button((cx1 + 30, 140, cx2 - 30, 320), f'DISPATCH_CARD_{card_idx}')
+        card_btn = _box_button((cx1 + 30, 140, cx2 - 30, 280), f'DISPATCH_CARD_{card_idx}')
         retry = Timer(1.2)
         for _ in self.loop(timeout=8):
             if self.handle_reward_popup() or self.appear_then_click(assets.DISPATCH_REPORT, offset=OFFSET, interval=2):
@@ -211,40 +309,49 @@ class ResonanceDispatch(ResonanceUI):
         """Select a non-idle card; return ('running', minutes) or claim it and return ('claimed', None)."""
         if not self._select_card(card_idx):
             return 'idle', None
-        if self.appear(assets.DISPATCH_RECALL, offset=OFFSET) or is_recall_red_visible(self.device.image):
-            return 'running', parse_card_remaining_minutes(self.device.image, card_idx)
-        if classify_card_state(self.device.image, card_idx) == 'idle':
-            return 'claimed', None
-        if any(is_duration_selected(self.device.image, dur) for dur in DURATION_BOXES):
-            return 'idle', None
 
-        retry = Timer(2)
         settle = Timer(1.2)
-        claimed = False
+        closed_report = False
         clicked_claim = False
+        tracking = self._dispatch_stock and self._dispatch_stock.get('day') == dispatch_day()
+        before = report = None
+        uncertain_before = False
         for _ in self.loop(timeout=12):
-            if self.handle_reward_popup() or self.appear_then_click(assets.DISPATCH_REPORT, offset=OFFSET, interval=2):
-                claimed = True
-                settle.reset()
+            if self.appear(assets.DISPATCH_REPORT, offset=OFFSET):
+                if tracking and clicked_claim and not closed_report and report is None:
+                    report = self._read_claim_report()
+                if self.appear_then_click(assets.DISPATCH_REPORT, offset=OFFSET, interval=2):
+                    closed_report = clicked_claim
+                    settle.reset()
+            elif self.ui_additional():
                 continue
-            if claimed:
-                if settle.reached():
-                    return 'claimed', None
-                continue
-            if self.ui_page_appear(page_resonance_dispatch, offset=OFFSET):
+            elif self.ui_page_appear(page_resonance_dispatch, offset=OFFSET):
+                if closed_report:
+                    if not tracking or (report is not None and self._finish_stock_claim(before, uncertain_before, report)):
+                        return 'claimed', None
+                    if report is None or settle.reached():
+                        logger.warning('Dispatch report did not reconcile with the completed cards')
+                        return 'claimed', None
+                    continue
+                if clicked_claim or not is_card_selected(self.device.image, card_idx):
+                    # The cards can reset while the report is still opening.
+                    continue
                 if self.appear(assets.DISPATCH_RECALL, offset=OFFSET) or is_recall_red_visible(self.device.image):
                     return 'running', parse_card_remaining_minutes(self.device.image, card_idx)
                 if classify_card_state(self.device.image, card_idx) == 'idle':
-                    if clicked_claim:
-                        # Claiming resets the card header right before DISPATCH_REPORT pops up.
-                        claimed = True
-                        settle.reset()
-                        continue
                     return 'claimed', None
-                if retry.reached():
-                    self.device.click(CLAIM_BTN)
-                    clicked_claim = True
-                    retry.reset()
+                if any(is_duration_selected(self.device.image, dur) for dur in DURATION_BOXES):
+                    return 'idle', None
+                if tracking:
+                    before = self._non_idle_materials(self.device.image)
+                    uncertain_before = self._dispatch_stock.get('uncertain', False)
+                    # Persist uncertainty in case the process stops after the claim takes effect.
+                    self._save_stock(dict(self._dispatch_stock, uncertain=True))
+                self.device.click(CLAIM_BTN)
+                clicked_claim = True
+        if clicked_claim:
+            self.config.task_delay(minute=5)
+            raise TaskFailed('Dispatch report did not open and return to the dispatch page')
         return 'idle', None
 
     def _next_unseen_non_idle_slot(self, seen):
@@ -378,13 +485,25 @@ class ResonanceDispatch(ResonanceUI):
 
     def run(self):
         """Claim completed dispatches, dispatch up to 2 configured tasks, return to main, and schedule."""
+        smart = self.config.ResonanceDispatch_SmartBalance is True
+        self._dispatch_stock = load_dispatch_stock(self.config.config_name) if smart else None
         self.ui_ensure(page_resonance_dispatch, skip_first_screenshot=False)
         remaining = self.claim_completed_and_scan()
 
-        configured = []
-        for key in (self.config.ResonanceDispatch_Task1, self.config.ResonanceDispatch_Task2):
-            if key in DISPATCH_CARDS and key not in configured:
-                configured.append(key)
+        tasks = []
+        calibration_failed = False
+        if smart:
+            self._calibrate_stock()
+            record = self._dispatch_stock
+            calibration_failed = not record or record.get('day') != dispatch_day()
+            if not calibration_failed and not record.get('uncertain'):
+                tasks = sorted(DISPATCH_MATERIALS, key=record['stock'].get)
+            else:
+                logger.warning('Dispatch smart balance is waiting for verified inventory')
+        else:
+            for key in (self.config.ResonanceDispatch_Task1, self.config.ResonanceDispatch_Task2):
+                if key in DISPATCH_CARDS and key not in tasks:
+                    tasks.append(key)
 
         duration = self.config.ResonanceDispatch_Duration
         if duration not in DURATION_BOXES:
@@ -393,7 +512,7 @@ class ResonanceDispatch(ResonanceUI):
         team_info = parse_team_count(self.device.image)
         used, total = team_info if team_info is not None else (len(remaining), 2)
 
-        for task_key in configured:
+        for task_key in tasks:
             if used >= total:
                 break
             if find_idle_task_slot(self.device.image, task_key) is None:
@@ -404,6 +523,10 @@ class ResonanceDispatch(ResonanceUI):
                 used += 1
 
         self.ui_goto_main()
+        if calibration_failed:
+            delay = min(15, max(5, min(remaining) + 1)) if remaining else 15
+            self.config.task_delay(minute=delay)
+            raise TaskFailed('Dispatch inventory calibration could not be verified')
         if remaining:
             delay = max(5, min(remaining) + 1)
             logger.info('琐呐派遣委托完成，预计 %d 分钟后收取', delay)

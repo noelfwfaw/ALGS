@@ -77,6 +77,7 @@ GRADUATE_RECIPES = ('真丝睡衣', '阿妮塔连体衣', '西服', '羽绒服',
 GOOD_TRAITS = ('细致', '热情', '幽默', '孤僻')
 MILD_BAD_TRAITS = ('贪吃', '消极', '胆小')
 BAD_TRAITS = ('暴戾', '冲动', '胆小', '消极', '叛逆', '执拗', '贪婪', '贪吃')
+ADMISSION_TRAITS = GOOD_TRAITS + MILD_BAD_TRAITS + ('贪婪', '叛逆', '执拗', '冲动', '暴戾', '懒惰')
 PERSONALITY = {'细致': 4, '热情': 3, '幽默': 2, '孤僻': 1, '懒惰': -1}
 CLOTH_RECIPES = frozenset({
     '牛仔布', '无纺布', '纯棉布料', '灯芯绒', '羊毛布料', '法兰绒',
@@ -468,16 +469,6 @@ def move_for_claim(capacity, output, other_capacity, stack, reserved):
     shortage = output - (capacity[1] - capacity[0])
     can_move = min(other_capacity[1] - other_capacity[0], max(0, stack - reserved))
     return min(shortage, can_move) if shortage > 0 and can_move > 0 else 0
-
-
-def admission_need(residents, level, expiring=0):
-    if not residents or level is None:
-        return 0
-    # Match the gradual build-out without assuming that optional rooms are unlocked.
-    shops = 1 + sum(level >= milestone for milestone in (6, 16, 26, 36, 46))
-    current, capacity = residents
-    target = min(capacity, shops * 36)
-    return max(0, min(capacity - current, target - max(0, current - expiring)))
 
 
 def order_prisoner_candidates(candidates, raw=False):

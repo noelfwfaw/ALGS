@@ -17,7 +17,7 @@ from module.resonance.fatigue import server_day_key
 from module.resonance.map_nav import MAP_COORDS_05X
 from module.resonance.page import page_main, page_resonance_passenger_hub
 from module.resonance.passenger_state import passenger_path
-from module.resonance.train_formation import ResonanceTrainFormation
+from module.resonance.train_formation import FormationCargoBlocked, ResonanceTrainFormation
 from module.resonance.trade_parse import parse_fraction_text
 
 
@@ -99,14 +99,44 @@ def station_cards(image):
 
 
 class ResonancePassenger(ResonanceTrainFormation):
-    """Recruit and reconcile one destination on the current trade leg."""
+    """Recruit passengers and use the caravan's cargo sale before changing cars."""
 
     def save_passenger(self, journal):
         path = passenger_path(self.config.config_name)
         path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write(str(path), json.dumps(journal, ensure_ascii=False))
 
-    def mount_passenger_formation(self, journal):
+    def _replace_passenger_formation(self, slot, before, after, sell_first, trade_state, in_editor=False):
+        for attempt in range(2):
+            if sell_first:
+                if in_editor and not self.discard_formation_edit():
+                    raise GameStuckError('Could not close formation edit before selling cargo')
+                try:
+                    can_edit = self._sell_formation_cargo(trade_state)
+                except GameStuckError as exc:
+                    logger.warning('编组变更前交易所卖货未完成: %s', exc)
+                    can_edit = False
+                if not can_edit:
+                    self.config.task_delay(minute=10)
+                    raise FormationCargoBlocked('Could not confirm cargo was within capacity after visiting the exchange')
+                in_editor = False
+            if not in_editor:
+                self.ui_goto_main()
+            try:
+                if not self.stage_tail_carriages(slot, before, after) or not self.apply_formation_edit():
+                    raise GameStuckError('Could not stage or apply the passenger carriage replacements')
+            except FormationCargoBlocked:
+                if not self.discard_formation_edit():
+                    raise GameStuckError('Could not discard the blocked train formation edit')
+                if attempt:
+                    self.config.task_delay(minute=10)
+                    raise
+                in_editor = False
+                sell_first = True
+            else:
+                return
+
+    def mount_passenger_formation(self, journal, trade_state):
         totals = self.formation_overview()
         if totals is None:
             raise GameStuckError('Could not verify train capacity before passenger service')
@@ -115,7 +145,7 @@ class ResonancePassenger(ResonanceTrainFormation):
             if seats[1] > journal['formation']['seat_limit']:
                 return cargo
             if not seats[0] and not journal.get('action'):
-                self.restore_passenger_formation(journal)
+                self.restore_passenger_formation(journal, trade_state)
             else:
                 raise GameStuckError('Passenger formation does not match the active checkpoint')
         if seats[0] or seats[1] != 64:
@@ -139,33 +169,39 @@ class ResonancePassenger(ResonanceTrainFormation):
         journal['formation'] = {'slot': slot, 'before': before, 'after': after, 'seat_limit': seats[1],
                                 'cargo_limit': cargo[1]}
         self.save_passenger(journal)
-        if not self.stage_tail_carriages(slot, before, after) or not self.apply_formation_edit():
-            raise GameStuckError('Passenger formation could not be applied')
+        self._replace_passenger_formation(slot, before, after, cargo[0] > 0, trade_state, in_editor=True)
         totals = self.formation_overview()
-        if totals is None or totals[1] != (0, 192) or totals[2][0] != cargo[0]:
+        if totals is None or totals[1] != (0, 192) or totals[2][0] > totals[2][1]:
             raise GameStuckError('Passenger formation totals did not match the staged switch')
         return totals[2]
 
-    def restore_passenger_formation(self, journal):
+    def restore_passenger_formation(self, journal, trade_state):
         formation = journal.get('formation')
         if not formation:
             return
         totals = self.formation_overview()
         if totals is None or totals[1][0]:
             raise GameStuckError('Cannot restore freight while passengers may be aboard')
-        restored = totals
-        if totals[1][1] != formation['seat_limit']:
+        seat_limit = formation['seat_limit']
+        if totals[1][1] == seat_limit:
+            self.ui_goto_main()
+            tail = self.inspect_formation_tail(include_garage=False)
+            if not self.discard_formation_edit():
+                raise GameStuckError('Could not close freight formation inspection')
+            if tail is None or tail[0] != formation['slot'] or sorted(tail[1]) != sorted(formation['before']):
+                raise GameStuckError('Could not confirm the original freight cars were already installed')
+        else:
             if totals[1][1] != 192:
                 raise GameStuckError('Unknown formation during passenger recovery')
-            self.ui_goto_main()
-            if not self.stage_tail_carriages(formation['slot'], formation['after'], formation['before']):
-                raise GameStuckError('Could not identify the original freight cars in the garage')
-            if not self.apply_formation_edit():
-                raise GameStuckError('Could not apply the restored freight formation')
-            restored = self.formation_overview()
-        if (restored is None or restored[1] != (0, formation['seat_limit'])
-                or restored[2] != (totals[2][0], formation.get('cargo_limit', restored[2][1]))):
+            current, capacity = totals[2]
+            self._replace_passenger_formation(
+                formation['slot'], formation['after'], formation['before'], current > capacity, trade_state,
+            )
+            totals = self.formation_overview()
+        if totals is None or totals[1] != (0, seat_limit) or totals[2][0] > totals[2][1]:
             raise GameStuckError('Freight capacity was not confirmed after restoring formation')
+        if formation.get('cargo_limit', totals[2][1]) != totals[2][1]:
+            logger.info('货运编组已确认，当前载货上限 %s（原记录 %s）', totals[2][1], formation['cargo_limit'])
         journal.pop('formation')
         self.save_passenger(journal)
         self.ui_goto_main()

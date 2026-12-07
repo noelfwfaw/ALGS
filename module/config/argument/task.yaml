@@ -280,6 +280,9 @@ Resonance:
       - ResonanceDispatch
     ResonanceDaily:
       - Scheduler
+    ResonanceMaterialPlanner:
+      - Scheduler
+      - ResonanceMaterialPlanner
     ResonanceOperations:
       - Scheduler
       - ResonanceOperations

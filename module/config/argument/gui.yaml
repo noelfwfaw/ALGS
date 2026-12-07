@@ -203,3 +203,96 @@ Queue:
   Resumed:
   StartedAll:
   StoppedAll:
+
+ResonanceRawBalance:
+  Title:
+  Help:
+  Empty:
+  Material:
+  Stock:
+  StockTime:
+  Supply:
+  LineTime:
+  Demand:
+  Net:
+  Status:
+  Unknown:
+  Idle:
+  Surplus:
+  Deficit:
+  Balanced:
+  棉花:
+  亚麻:
+  蚕丝:
+  羽绒:
+  羊毛:
+  缝纫工具包:
+  绣线:
+  太空棉:
+  芳纶纤维:
+  雪纺:
+  尼龙:
+  涤纶:
+
+ResonancePrisonStatus:
+  Title:
+
+ResonanceDispatchStock:
+  Title:
+  Empty:
+  Uncertain:
+  Calibration:
+  Updated:
+  Material:
+  Quantity:
+  drill:
+  enhance:
+  collect:
+  materialize:
+
+ResonanceMaterialPlanner:
+  Title:
+  Catalog:
+  Material:
+  Stage:
+  Target:
+  Owned:
+  Status:
+  Empty:
+  Invalid:
+  Pending:
+  Queued:
+  Complete:
+  Scanning:
+  Fighting:
+  NoAttempts:
+  NoClarity:
+  Unavailable:
+  Interrupted:
+  Verify:
+  GoldPart:
+  MoleGlasses:
+  PowerUnit:
+  BlastSac:
+  SawWheel:
+  BirchTentacle:
+  NoiseEnzyme:
+  GuardHelmet:
+  NightBamboo:
+  DragonSkull:
+  DragonSpine:
+  DragonTail:
+  DrowsyShell:
+  SlumberVine:
+  CalamityVine:
+  FireControl:
+  StudyWick:
+  AncientRoots:
+  DarkRemains:
+  Countermeasure:
+  DustBone:
+  SplitSkull:
+  SplitRib:
+  SlumberWood:
+  TwilightThorn:
+  WanderingEye:

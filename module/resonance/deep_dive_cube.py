@@ -82,7 +82,8 @@ def pawn(image, zoomed):
     templates = [(assets.TEMPLATE_DIVE_PAWN, 73, scales)]
     if not zoomed:
         templates.append((assets.TEMPLATE_DIVE_PAWN_DIM, 48, (0.88, 1.0, 1.09)))
-    templates.append((assets.TEMPLATE_DIVE_PAWN_BODY, 21, scales))
+    # Pawns on the far edge of the larger cube are smaller even in the reset view.
+    templates.append((assets.TEMPLATE_DIVE_PAWN_BODY, 21, scales if zoomed else (0.48, 0.50, 0.52) + scales))
     for template, offset, sizes in templates:
         source = template.image
         score, (x, y), scale = max(
@@ -142,8 +143,12 @@ def action_points(image, position, move):
     r, g, b = image[y1:y2, x1:x2].transpose(2, 0, 1)
     if move:
         return _move_points(r, g, b, (x1, y1), position)
-    if position is None:
-        return {}
+    hidden_pawn = position is None
+    if hidden_pawn:
+        if cube_size(image) != 4:
+            return {}
+        # The plane badge covers the back corner pawn and clips its upper arrows.
+        position = surface_cells(4)[(0, 0, 3, 3)]
     mask = ((r < 115) & (g > 190) & (b > 198)).astype(np.uint8) * 255
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -160,6 +165,11 @@ def action_points(image, position, move):
         # The arrow sits beyond its 90° label along the same diagonal.
         if direction not in found or abs(dx) > abs(found[direction][0] - position[0]):
             found[direction] = (x, y)
+    if hidden_pawn:
+        left, right = found.get((0, 1)), found.get((1, 1))
+        if left and right and abs(left[0] + right[0] - 2 * position[0]) <= 16 and abs(left[1] - right[1]) <= 6:
+            return {(0, 1): left, (1, 1): right}
+        return {}
     return found
 
 
@@ -170,12 +180,18 @@ def _move_points(r, g, b, origin, position):
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     points = []
     for contour in contours:
-        _, y, width, height = cv2.boundingRect(contour)
+        x, y, width, height = cv2.boundingRect(contour)
         if 120 <= width <= 200 and 63 <= height <= 115 and cv2.contourArea(contour) >= 260:
             xs, ys = contour[:, 0, :].T
-            # The tips remain at the center when a glow cuts off either side.
-            tips = xs[(ys < y + 6) | (ys > y + height - 7)]
-            points.append((int(np.median(tips)) + origin[0], y + height // 2 + origin[1]))
+            # A glow can hide a tip. Use the side tips only when both are on the same center line.
+            left = np.median(ys[xs < x + 6])
+            right = np.median(ys[xs > x + width - 7])
+            if abs(left - right) <= 8:
+                center = x + width // 2, int((left + right) / 2)
+            else:
+                tips = xs[(ys < y + 6) | (ys > y + height - 7)]
+                center = int(np.median(tips)), y + height // 2
+            points.append((center[0] + origin[0], center[1] + origin[1]))
     midpoints = [((x + ax) // 2, (y + ay) // 2) for (x, y), (ax, ay) in combinations(points, 2)
                  if 175 <= abs(x - ax) <= 248 and 75 <= abs(y - ay) <= 135]
     if midpoints:
@@ -196,7 +212,7 @@ def surface_cells(size):
     last = size - 1
     top = {
         3: ((640, 104), (850, 193), (640, 288), (430, 193)),
-        4: ((640, 76), (882, 173), (640, 295), (398, 173)),
+        4: ((640, 80), (887, 181), (640, 309), (393, 181)),
     }[size]
     projection = cv2.getPerspectiveTransform(
         np.float32(((0, 0), (0, size), (size, size), (size, 0))), np.float32(top))

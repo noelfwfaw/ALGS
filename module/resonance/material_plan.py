@@ -1,0 +1,120 @@
+"""Supported Siege rewards, ordered targets and per-profile planner progress."""
+
+import json
+import re
+from datetime import datetime, time, timedelta
+from pathlib import Path
+
+from deploy.atomic import atomic_read_bytes, atomic_write
+from module.resonance.dispatch_stock import SERVER_TZ, dispatch_day
+
+
+TASK = 'ResonanceMaterialPlanner'
+
+# Stage, displayed reward slot, zh-CN, zh-TW, en-US, ja-JP.
+MATERIALS = {
+    'GoldPart': ('Order', 0, '纯金零件', '純金零件', 'Pure Gold Part', '純金部品'),
+    'MoleGlasses': ('Order', 1, '鼹鼠的墨镜', '鼴鼠的墨鏡', 'Mole Sunglasses', 'モグラのサングラス'),
+    'PowerUnit': ('Order', 2, '动力单元', '動力單元', 'Power Unit', '動力ユニット'),
+    'BlastSac': ('Blade', 0, '爆虫鸣袋', '爆蟲鳴袋', 'Blast Bug Sound Sac', '爆虫の鳴き袋'),
+    'SawWheel': ('Blade', 1, '劫掠锯轮', '劫掠鋸輪', 'Raider Saw Wheel', '略奪の鋸車'),
+    'BirchTentacle': ('Blade', 2, '桦树触手', '樺樹觸手', 'Birch Tentacle', 'カバノキの触手'),
+    'NoiseEnzyme': ('Lantern', 0, '噪音激酶', '噪音激酶', 'Noise Kinase', '騒音キナーゼ'),
+    'GuardHelmet': ('Lantern', 1, '镇护盔', '鎮護盔', 'Guard Helmet', '鎮護の兜'),
+    'NightBamboo': ('Lantern', 2, '夜行笠', '夜行笠', 'Nightwalker Hat', '夜行笠'),
+    'DragonSkull': ('Material', 0, '骨龙头骨', '骨龍頭骨', 'Bone Dragon Skull', '骨竜の頭骨'),
+    'DragonSpine': ('Material', 1, '骨龙脊骨', '骨龍脊骨', 'Bone Dragon Spine', '骨竜の脊骨'),
+    'DragonTail': ('Material', 2, '骨龙尾骨', '骨龍尾骨', 'Bone Dragon Tailbone', '骨竜の尾骨'),
+    'DrowsyShell': ('Knight', 0, '昏瞑头壳', '昏瞑頭殼', 'Drowsy Skull Shell', '昏瞑の頭殻'),
+    'SlumberVine': ('Knight', 1, '深眠缠枝', '深眠纏枝', 'Deep Slumber Vine', '深眠の絡み枝'),
+    'CalamityVine': ('Knight', 2, '祸链缠枝', '禍鏈纏枝', 'Calamity Chain Vine', '禍鎖の絡み枝'),
+    'FireControl': ('Think', 0, '火控单元', '火控單元', 'Fire Control Unit', '火器管制ユニット'),
+    'StudyWick': ('Think', 1, '笃学灯芯', '篤學燈芯', 'Diligence Wick', '篤学の灯芯'),
+    'AncientRoots': ('Think', 2, '远祖的根系', '遠祖的根系', 'Ancient Ancestor Roots', '遠祖の根系'),
+    'DarkRemains': ('Report', 1, '冥霆遗存', '冥霆遺存', 'Nether Thunder Remains', '冥霆の遺存'),
+    'Countermeasure': ('Report', 2, '对策系统载体', '對策系統載體', 'Countermeasure System Carrier', '対策システム媒体'),
+    'DustBone': ('Large', 0, '尘鸣坚骨', '塵鳴堅骨', 'Dustsong Hard Bone', '塵鳴の堅骨'),
+    'SplitSkull': ('Large', 1, '裂首骨龙头骨', '裂首骨龍頭骨', 'Split-head Bone Dragon Skull', '裂首骨竜の頭骨'),
+    'SplitRib': ('Large', 2, '裂首骨龙胸骨', '裂首骨龍胸骨', 'Split-head Bone Dragon Sternum', '裂首骨竜の胸骨'),
+    'SlumberWood': ('Total', 0, '深眠木', '深眠木', 'Deep Slumber Wood', '深眠木'),
+    'TwilightThorn': ('Total', 1, '薄暮坚棘刺', '薄暮堅棘刺', 'Twilight Hard Thorn', '薄暮の堅い棘'),
+    'WanderingEye': ('Total', 2, '游星之眼', '遊星之眼', 'Wandering Star Eye', '遊星の眼'),
+}
+MATERIAL_ALIASES = {
+    alias.casefold(): key
+    for key, (_, _, *names) in MATERIALS.items()
+    for alias in (key, *names)
+}
+
+
+def parse_targets(text):
+    """Return ordered targets or the first invalid line (1-based)."""
+    if not isinstance(text, str):
+        return {}, 1
+    targets = {}
+    for line_no, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            continue
+        name, _, amount = line.partition('=')
+        key = MATERIAL_ALIASES.get(name.strip().casefold())
+        if not key or key in targets or not re.fullmatch(r'[0-9]{1,9}', amount.strip()):
+            return {}, line_no
+        target = int(amount)
+        if not target:
+            return {}, line_no
+        targets[key] = target
+    return targets, None
+
+
+def state_path(config_name):
+    return Path('config/state/state.json').with_name(f'resonance_material_planner_{config_name}.json')
+
+
+def load_progress(config_name):
+    data = atomic_read_bytes(str(state_path(config_name)))
+    progress = json.loads(data) if data else {}
+    if isinstance(progress, dict) and isinstance(progress.get('materials'), dict):
+        return progress
+    return {'materials': {}}
+
+
+def save_progress(config_name, progress):
+    atomic_write(str(state_path(config_name)), json.dumps(progress, ensure_ascii=False, indent=2))
+
+
+def next_reset(now):
+    reset = datetime.combine(now.date(), time(5), tzinfo=SERVER_TZ)
+    if now >= reset:
+        reset += timedelta(days=1)
+    return reset.astimezone().replace(tzinfo=None)
+
+
+def owned_count(progress, key):
+    owned = progress.get('materials', {}).get(key, {}).get('owned')
+    return owned if type(owned) is int and owned >= 0 else None
+
+
+def progress_rows(targets, progress, day):
+    first_pending = True
+    for key, target in targets.items():
+        owned = owned_count(progress, key)
+        if owned is not None and owned >= target:
+            status = 'Complete'
+        elif first_pending:
+            first_pending = False
+            status = 'Pending'
+            if progress.get('day') == day and progress.get('active') == key:
+                status = progress.get('status', 'Pending')
+        else:
+            status = 'Queued'
+        yield key, owned, target, status
+
+
+def planner_owns_siege(config):
+    if config.is_task_enabled(TASK) is not True:
+        return False
+    targets, error = parse_targets(config.cross_get(f'{TASK}.{TASK}.Targets', default=''))
+    if error or not targets:
+        return False
+    progress = load_progress(config.config_name)
+    return any(status != 'Complete' for _, _, _, status in progress_rows(targets, progress, dispatch_day()))

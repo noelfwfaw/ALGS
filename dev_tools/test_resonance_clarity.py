@@ -1,4 +1,3 @@
-import os
 import unittest
 from itertools import count
 from types import SimpleNamespace
@@ -70,15 +69,12 @@ class TestResonanceClarity(unittest.TestCase):
         from module.resonance.clarity import CLARITY_ITEMS, parse_clarity_items, read_clarity_fraction
         from module.resonance.fatigue import FATIGUE_CONFIRM_QTY_OCR
 
-        base = 'screenshots/resonance/replays/'
+        base = 'dev_tools/fixtures/resonance/material_planner/'
         files = {
-            'prompt': base + 'MuMu-20261126-142401-794.png',
-            'page': base + 'MuMu-20261126-142417-540.png',
-            'confirm': base + 'MuMu-20261126-142750-243.png',
+            'prompt': base + 'clarity_prompt.png',
+            'page': base + 'clarity_items.png',
+            'confirm': base + 'clarity_confirm.png',
         }
-        if not all(os.path.exists(p) for p in files.values()):
-            return
-
         imgs = {k: np.array(Image.open(p).convert('RGB')) for k, p in files.items()}
         expected = [
             (assets.CLARITY_PROMPT, {'prompt'}),

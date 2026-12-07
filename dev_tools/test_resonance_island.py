@@ -1642,11 +1642,25 @@ class TestResonanceIsland(unittest.TestCase):
                 clicks = [args[0].name for args, _ in ui.appear_then_click.call_args_list]
                 self.assertEqual(clicks, presses)
 
+    def test_island_exchange_reads_five_and_clicks_first_row_on_real_screenshot(self):
+        from module.resonance import assets, island_exchange as exchange
+
+        ui = _new_island_task()
+        ui.device.image = load_image('dev_tools/fixtures/resonance/island_exchange_ball.png')
+        ui.loop = Mock(return_value=[None])
+        ui.handle_reward_popup = Mock(return_value=False)
+
+        self.assertEqual(exchange._read_ball_quota(ui), 5)
+        self.assertEqual(exchange.run_island_exchange_ball_purchase(ui, daily_limit=5), 0)
+        ui.device.click.assert_called_once_with(assets.ISLAND_EXCHANGE_BUTTON)
+
     def test_island_exchange_counts_previous_purchases_and_stops_on_unclear_quota(self):
         from module.resonance import island_exchange as exchange
 
-        for readings, expected in ((['4', '3'], 2), (['3'], 1), (['2'], 0),
-                                   (['4', '4'], 1), ([''], 0)):
+        for readings, expected in ((['当日剩余4次', '当日剩余3次'], 2),
+                                   (['当日剩余3次'], 1), (['当日剩余2次'], 0),
+                                   (['当日剩余4次', '当日剩余4次'], 1),
+                                   (['当日剩余52次'], 0), (['当日剩余6次'], 0), ([''], 0)):
             with self.subTest(readings=readings):
                 ui = Mock()
                 ui.loop.return_value = [None]

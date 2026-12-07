@@ -1296,6 +1296,7 @@
       "ServerUpdate": "05:00, 18:00"
     },
     "ResonanceDispatch": {
+      "SmartBalance": false,
       "Task1": "patrol",
       "Task2": "drill",
       "Duration": "12h"
@@ -1312,6 +1313,23 @@
       "SuccessInterval": 0,
       "FailureInterval": 120,
       "ServerUpdate": "05:00, 18:00"
+    },
+    "Storage": {
+      "Storage": {}
+    }
+  },
+  "ResonanceMaterialPlanner": {
+    "Scheduler": {
+      "Enable": false,
+      "NextRun": "2020-01-01 00:00:00",
+      "Command": "ResonanceMaterialPlanner",
+      "SuccessInterval": 0,
+      "FailureInterval": 120,
+      "ServerUpdate": "05:00"
+    },
+    "ResonanceMaterialPlanner": {
+      "Targets": "",
+      "UseClarityItem": "none"
     },
     "Storage": {
       "Storage": {}
@@ -1448,6 +1466,7 @@
     },
     "ResonanceDeepDive": {
       "TargetPoints": 2400,
+      "IgnorePoints": false,
       "Depth": "I",
       "Strategy": "guard",
       "Formation": 1
@@ -1555,6 +1574,7 @@
       "RefreshProfile": false,
       "RecycleAtWilderness": false,
       "InvestIslandAtCape": false,
+      "BuyFishAtCape": false,
       "SellWarehouseCities": ""
     },
     "Storage": {

@@ -2,7 +2,7 @@ import os
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from module.base.utils import load_image
 from module.config import server
@@ -21,6 +21,9 @@ class TestResonancePrison(unittest.TestCase):
         strips = load_image(root / 'release_rarity_strips.png')
         self.assertEqual([prisoner_rarity(strips[y:y + 10, 39:158]) for y in (0, 12, 24)],
                          ['rainbow', 'purple', 'blue'])
+        mixed_strip = strips[24:34, 39:158].copy()
+        mixed_strip[:3] = strips[12:15, 39:158]
+        self.assertEqual(prisoner_rarity(mixed_strip), 'purple')
         picker = load_image(root / 'release_picker.png')
         self.assertEqual(find_common_prisoner_release(picker).button, (383, 512, 468, 533))
 
@@ -36,6 +39,210 @@ class TestResonancePrison(unittest.TestCase):
         self.assertIsNone(find_common_prisoner_release(scrolled))
         self.assertIsNone(find_common_prisoner_release(load_image(root / 'release_confirm.png')))
 
+    def test_admission_replays_filter_list_and_transfer_screens(self):
+        from module.resonance import assets
+        from module.resonance.prison import (
+            ADMISSION_FILTER_OPTIONS, ADMISSION_OCCUPANCY, AVAILABLE, OFFSET,
+            admission_cards, admission_filter_selected, admission_selected_count,
+        )
+
+        root = self.fixtures / 'prison_shots'
+        initial = load_image(root / 'admission_list.png')
+        modal = load_image(root / 'admission_filter.png')
+        empty = load_image(root / 'admission_empty.png')
+        filtered = load_image(root / 'admission_filtered.png')
+        self.assertEqual(AVAILABLE.ocr(initial), '19/32')
+        self.assertEqual(ADMISSION_OCCUPANCY.ocr(initial), '132/132')
+        self.assertEqual(admission_selected_count(initial), 0)
+        self.assertTrue(assets.PRISON_ADMISSION_FILTER_CONFIRM.match(modal, offset=OFFSET))
+        self.assertFalse(assets.PRISON_ADMISSION_FILTER.match(modal, offset=OFFSET))
+        self.assertTrue(admission_filter_selected(modal, *ADMISSION_FILTER_OPTIONS['全部']))
+        self.assertFalse(admission_filter_selected(modal, *ADMISSION_FILTER_OPTIONS['细致']))
+        self.assertTrue(assets.PRISON_ADMISSION_EMPTY.match(empty, offset=OFFSET))
+        self.assertEqual(admission_cards(empty), [])
+        self.assertEqual([rarity for _, rarity in admission_cards(initial)], ['purple'] * 6)
+        self.assertEqual([rarity for _, rarity in admission_cards(filtered)], ['purple'] * 3)
+        for name in ('transfer_full', 'transfer_scrolled'):
+            transfer = load_image(root / (name + '.png'))
+            self.assertTrue(assets.PRISON_RELEASE_LIST.match(transfer, offset=OFFSET, similarity=0.92))
+            self.assertFalse(assets.PRISON_ADMISSION_FILTER.match(transfer, offset=OFFSET))
+
+    def test_admission_prioritizes_good_prisoners_and_fills_with_mild_trait(self):
+        from module.resonance import assets, prison
+
+        root = self.fixtures / 'prison_shots'
+        empty = load_image(root / 'admission_empty.png')
+        filtered = load_image(root / 'admission_filtered.png')
+        strips = load_image(root / 'release_rarity_strips.png')
+        blue = filtered.copy()
+        for x, y in ((58, 221), (58, 401), (680, 221)):
+            blue[y:y + 10, x:x + 90] = strips[24:34, 53:143]
+        rainbow = blue.copy()
+        rainbow[221:231, 680:770] = strips[:10, 53:143]
+        self.assertEqual([rarity for _, rarity in prison.admission_cards(blue)], ['blue'] * 3)
+        self.assertEqual([rarity for _, rarity in prison.admission_cards(rainbow)], ['blue', 'blue', 'rainbow'])
+
+        task = prison.ResonancePrison.__new__(prison.ResonancePrison)
+        task.device = SimpleNamespace(image=empty, click_record_clear=Mock(), swipe=Mock())
+        task.appear = lambda button, **kw: button.match(task.device.image, **kw)
+        task.ui_ensure = Mock()
+        task.wait_until_settled = Mock(return_value=True)
+        task.wait_until_still = Mock(return_value=True)
+        trait_views = {'热情': [(blue, rainbow), (blue,)], '幽默': [(rainbow,)], '消极': [(filtered,)]}
+        staged = []
+
+        def set_filter(trait):
+            pool = trait_views.get(trait)
+            frames = pool.pop(0) if pool else (empty,)
+            task.device.image = frames[0]
+            task.device.swipe.side_effect = (lambda *a, **kw: setattr(task.device, 'image', frames[-1]))
+            staged.append(trait)
+            return True
+
+        count = 129
+        admitted = []
+
+        def submit(candidates, residents):
+            nonlocal count
+            self.assertEqual(residents, (count, 132))
+            self.assertEqual(len(candidates), 1)
+            self.assertIn(dict((button.area, rarity) for button, rarity in
+                               prison.admission_cards(task.device.image))[candidates[0].area], ('purple', 'rainbow'))
+            admitted.append(staged[-1])
+            count += 1
+            return True
+
+        task._filter_admission_trait = Mock(side_effect=set_filter)
+        task._submit_admission = Mock(side_effect=submit)
+        with patch.object(prison.ADMISSION_OCCUPANCY, 'ocr', side_effect=lambda _: '%d/132' % count):
+            self.assertTrue(task.admit_local_prisoners((129, 132)))
+        self.assertEqual(admitted, ['热情', '幽默', '消极'])
+        self.assertEqual(staged, ['细致', '热情', '热情', '幽默', '幽默', '孤僻', '贪吃', '消极'])
+        task.device.swipe.assert_called()
+
+    def test_admission_filter_confirms_one_trait_only_after_highlight(self):
+        from module.resonance import assets, prison
+
+        root = self.fixtures / 'prison_shots'
+        modal = load_image(root / 'admission_filter.png')
+        chosen = modal.copy()
+        x, y = prison.ADMISSION_FILTER_OPTIONS['冲动']
+        chosen[y - 22:y - 16, x - 12:x + 12] = modal[170:176, 349:373]
+        chosen[170:176, 349:373] = 25
+        task = prison.ResonancePrison.__new__(prison.ResonancePrison)
+        task.device = SimpleNamespace(image=load_image(root / 'admission_list.png'))
+
+        def click(button):
+            if button is assets.PRISON_ADMISSION_FILTER:
+                task.device.image = modal
+            elif button is assets.PRISON_ADMISSION_FILTER_CONFIRM:
+                task.device.image = load_image(root / 'admission_filtered.png')
+            else:
+                self.assertEqual(button.button, (x - 35, y - 12, x + 35, y + 12))
+                task.device.image = chosen
+
+        task.device.click = Mock(side_effect=click)
+        task.appear = lambda button, **kw: button.match(task.device.image, **kw)
+        task.appear_then_click = lambda button, offset, **kw: (
+            (task.device.click(button), True)[1] if task.appear(button, offset=offset) else False)
+        task.wait_until_settled = lambda button, offset, **kw: task.appear(button, offset=offset)
+        task.wait_until_still = Mock(return_value=True)
+        task.loop = lambda **kw: [task.device.image]
+        self.assertTrue(task._filter_admission_trait('冲动'))
+        self.assertEqual([item[0][0].name for item in task.device.click.call_args_list], [
+            assets.PRISON_ADMISSION_FILTER.name, 'PRISON_ADMISSION_FILTER_OPTION',
+            assets.PRISON_ADMISSION_FILTER_CONFIRM.name,
+        ])
+
+    def test_admission_full_preserves_queue_until_a_place_opens(self):
+        from module.resonance import prison
+
+        task = prison.ResonancePrison.__new__(prison.ResonancePrison)
+        task.count_expiring_residents = Mock(return_value=0)
+        task.ui_ensure = Mock()
+        task._filter_admission_trait = Mock()
+        task.device = SimpleNamespace(image=None)
+        self.assertFalse(task.admit_local_prisoners((132, 132)))
+        task.ui_ensure.assert_not_called()
+        task.count_expiring_residents.return_value = 1
+        with patch.object(prison.RESIDENTS, 'ocr', return_value='132/132'):
+            self.assertFalse(task.admit_local_prisoners((132, 132)))
+        task._filter_admission_trait.assert_not_called()
+
+    def test_admission_requires_matching_selection_count_before_confirming(self):
+        from module.resonance import assets, prison
+
+        image = load_image(self.fixtures / 'prison_shots' / 'admission_filtered.png')
+        candidate = prison.admission_cards(image)[0][0]
+        selected = image.copy()
+        x1, y1, x2, y2 = candidate.area
+        selected[y1:y2, x1:x2] = assets.TEMPLATE_PRISON_ADMISSION_SELECTED.image
+
+        task = prison.ResonancePrison.__new__(prison.ResonancePrison)
+        task.device = SimpleNamespace(image=image, click=Mock())
+        task.appear = lambda button, **kw: button.match(task.device.image, **kw)
+        task.appear_then_click = Mock()
+        task.loop = lambda **kw: [selected]
+        with patch.object(prison, 'admission_selected_count', return_value=2):
+            self.assertFalse(task._submit_admission([candidate], (131, 132)))
+        task.device.click.assert_called_once_with(candidate)
+        task.appear_then_click.assert_not_called()
+
+    def test_disabled_prisoner_transport_skips_filter_and_dispatch(self):
+        from module.resonance.prison import prisoner_transport_status
+
+        root = self.fixtures / 'prison_shots'
+        disabled = load_image(root / 'transfer_prisoners_disabled.png')
+        enabled = load_image(root / 'release_transfer.png')
+        self.assertEqual(prisoner_transport_status(disabled), 'disabled')
+        self.assertEqual(prisoner_transport_status(enabled), 'enabled')
+        self.assertIsNone(prisoner_transport_status(load_image(root / 'transfer_prisoners_modal.png')))
+
+        task, _ = self._replay_prisoner_filter([])
+        task.device.image = disabled
+        task.loop = Mock(side_effect=AssertionError('disabled entry should never wait'))
+        with patch('module.resonance.prison.logger') as logger:
+            self.assertEqual(task.release_common_prisoners(), 0)
+            self.assertFalse(task.transport_prisoners_from_city(
+                '海角城', (131, 132), True))
+            logger.info.assert_called_once()
+            logger.warning.assert_not_called()
+        task.device.click.assert_not_called()
+        task.config.task_delay.assert_not_called()
+
+    def test_raw_balance_tracks_confirmed_inputs_and_last_stock(self):
+        from tempfile import TemporaryDirectory
+        from module.resonance import prison_state
+        from module.resonance.prison import ResonancePrison
+
+        with TemporaryDirectory() as directory, patch.object(
+                prison_state, 'prison_state_path', return_value=Path(directory) / 'prison.json'), patch(
+                    'module.resonance.prison_state.time.time', return_value=1000):
+            task = ResonancePrison.__new__(ResonancePrison)
+            task._state_name = 'test'
+            task._record_batch_materials('羊毛布料', [(0, 2)], output=3)
+            inputs = task._observe_batch_stock('棉花枕头', [(20, 3), (48, 8), (0, 6)])
+            self.assertEqual(inputs, {'棉花': 8, '绣线': 6})
+            self.assertIsNone(task._observe_batch_stock('棉花枕头', [(12, 4)]))
+            task._mark_workshop_started(0, '棉花枕头', 18, 'short', raw_inputs=inputs)
+            task._mark_workshop_started(0, '纯棉布料', 10, 'short', raw_inputs={'棉花': 4})
+            task._mark_workshop_started(1, '牛仔布', 10, 'short')
+            task._mark_raw_started('plant', '棉花', 0, duration_minutes=60, speed=(16, 2))
+            task._mark_raw_idle('sewing')
+            state = prison_state.load_prison_state('test')
+
+        self.assertEqual(prison_state.format_raw_balance({}), [])
+        rows = {row['item']: row for row in prison_state.format_raw_balance(state, now=1100)}
+        cotton = rows['棉花']
+        self.assertEqual((cotton['stock'], cotton['supply'], cotton['demand'], cotton['net'], cotton['status']),
+                         (48, 8, 6, 2, 'Surplus'))
+        self.assertTrue(cotton['stock_time'] and cotton['line_time'])
+        self.assertEqual((rows['绣线']['stock'], rows['绣线']['net'], rows['绣线']['status']), (0, -3, 'Deficit'))
+        self.assertEqual((rows['亚麻']['supply'], rows['亚麻']['demand']), (0, None))
+        self.assertEqual((rows['羊毛']['stock'], rows['羊毛']['supply']), (0, None))
+        expired = {row['item']: row for row in prison_state.format_raw_balance(state, now=9000)}
+        self.assertEqual((expired['棉花']['supply'], expired['棉花']['demand']), (None, 0))
+
     def _replay_prisoner_filter(self, steps):
         from unittest.mock import Mock
         from module.resonance.prison import ResonancePrison
@@ -46,15 +253,31 @@ class TestResonancePrison(unittest.TestCase):
         task = ResonancePrison.__new__(ResonancePrison)
         task.config = SimpleNamespace(task_delay=Mock())
         task.device = Mock(image=transfer)
+        pending_frames = iter(())
+        clock = SimpleNamespace(now=100.0)
+        timer_patch = patch('module.base.timer.time', side_effect=lambda: clock.now)
+        timer_patch.start()
+        self.addCleanup(timer_patch.stop)
 
         def transition(name):
+            nonlocal pending_frames
             action, image = next(steps)
             self.assertEqual(name, action)
-            task.device.image = image
+            if isinstance(image, tuple):
+                pending_frames = iter(image)
+            else:
+                pending_frames = iter(())
+                task.device.image = image
+
+        def frames(skip_first=False, timeout=4):
+            for _ in range(int(timeout * 4)):
+                clock.now += 0.25
+                task.device.image = next(pending_frames, task.device.image)
+                yield task.device.image
 
         task.device.click.side_effect = lambda button: transition(button.name)
         task.device.swipe.side_effect = lambda *args, **kwargs: transition('scroll')
-        task.loop = lambda **kwargs: (task.device.image for _ in range(4))
+        task.loop = frames
         return task, steps
 
     def test_prisoner_filter_scrolls_and_rescans_after_each_release(self):
@@ -88,6 +311,71 @@ class TestResonancePrison(unittest.TestCase):
         self.assertEqual(list(steps), [])
         task.config.task_delay.assert_not_called()
 
+    def test_prisoner_filter_retries_confirmation_and_waits_for_refreshed_list(self):
+        from module.base import timer
+
+        root = self.fixtures / 'prison_shots'
+        transfer = load_image(root / 'release_transfer.png')
+        picker = load_image(root / 'release_picker.png')
+        confirm = load_image(root / 'release_confirm.png')
+        refreshed = picker.copy()
+        refreshed[411:575, 159:1122] = 0
+        fading = refreshed.copy()
+        fading[470:533, 892:1022] = confirm[470:533, 892:1022]
+        task, steps = self._replay_prisoner_filter([
+            ('PRISON_RELEASE_ENTRY', picker),
+            ('PRISON_RELEASE_CARD', (confirm, picker, confirm)),
+            ('PRISON_RELEASE_CONFIRM', confirm),
+            ('PRISON_RELEASE_CONFIRM', (fading,) * 4 + (picker,) * 4 + (refreshed,)),
+            ('scroll', refreshed), ('scroll', refreshed), ('PRISON_RELEASE_LIST', transfer),
+        ])
+        click = task.device.click.side_effect
+        clicks = {}
+
+        def record(button):
+            clicks.setdefault(button.name, []).append(timer.time())
+            click(button)
+
+        swipe = task.device.swipe.side_effect
+
+        def scroll(*args, **kwargs):
+            self.assertIs(task.device.image, refreshed)
+            swipe(*args, **kwargs)
+
+        task.device.click.side_effect = record
+        task.device.swipe.side_effect = scroll
+        self.assertEqual(task.release_common_prisoners(), 1)
+        first, second = clicks['PRISON_RELEASE_CONFIRM']
+        self.assertGreaterEqual(first - clicks['PRISON_RELEASE_CARD'][0], 1.25)
+        self.assertGreaterEqual(second - first, 1.5)
+        self.assertEqual(list(steps), [])
+        task.config.task_delay.assert_not_called()
+
+    def test_prisoner_filter_reports_a_stuck_confirmation_without_closing_the_list(self):
+        from unittest.mock import call
+        from module.exception import GameStuckError
+        from module.resonance import assets
+
+        root = self.fixtures / 'prison_shots'
+        picker = load_image(root / 'release_picker.png')
+        confirm = load_image(root / 'release_confirm.png')
+        task, steps = self._replay_prisoner_filter([
+            ('PRISON_RELEASE_ENTRY', picker), ('PRISON_RELEASE_CARD', confirm),
+        ])
+        click = task.device.click.side_effect
+
+        def ignore_confirm(button):
+            if button is not assets.PRISON_RELEASE_CONFIRM:
+                click(button)
+
+        task.device.click.side_effect = ignore_confirm
+        with self.assertRaises(GameStuckError):
+            task.release_common_prisoners()
+        self.assertGreater(task.device.click.call_args_list.count(call(assets.PRISON_RELEASE_CONFIRM)), 1)
+        task.device.swipe.assert_not_called()
+        self.assertEqual(list(steps), [])
+        task.config.task_delay.assert_not_called()
+
     def test_prisoner_filter_handles_empty_and_stops_on_unconfirmed_release(self):
         from module.exception import TaskFailed
 
@@ -104,7 +392,15 @@ class TestResonancePrison(unittest.TestCase):
              ('PRISON_RELEASE_LIST', transfer)],
         ):
             task, remaining = self._replay_prisoner_filter(steps)
-            self.assertEqual(task.release_common_prisoners(), 0)
+            with patch('module.resonance.prison.logger') as logger:
+                self.assertEqual(task.release_common_prisoners(), 0)
+            if len(steps) == 1:
+                logger.warning.assert_called_once()
+                logger.info.assert_not_called()
+                task.device.swipe.assert_not_called()
+            else:
+                logger.warning.assert_not_called()
+                logger.info.assert_called_once()
             self.assertEqual(list(remaining), [])
         for steps in (
             [('PRISON_RELEASE_ENTRY', picker), ('PRISON_RELEASE_CARD', dispatch)],
@@ -218,7 +514,7 @@ class TestResonancePrison(unittest.TestCase):
 
     def test_prison_plan_rules(self):
         from module.resonance.prison_plan import (
-            WeeklyOrder, admission_need, choose_weekly_orders, expand_recipe_chain,
+            WeeklyOrder, choose_weekly_orders, expand_recipe_chain,
             material_deficits, move_for_claim, order_prisoner_candidates, reserve_orders,
             resolve_raw_needs, weekly_quantity,
         )
@@ -250,9 +546,6 @@ class TestResonancePrison(unittest.TestCase):
         self.assertEqual(move_for_claim((1056, 1100), 100, (125, 1100), 40, 10), 30)
         self.assertEqual(move_for_claim((1056, 1100), 40, (125, 1100), 210, 0), 0)
 
-        self.assertEqual(admission_need((0, 132), 26, 0), 132)
-        self.assertEqual(admission_need((140, 160), 26, 0), 4)
-        self.assertEqual(admission_need((140, 160), 26, 12), 16)
 
         ordered_mfg = order_prisoner_candidates([
             ('懒惰', True, 10, 'lazy'),
@@ -500,7 +793,176 @@ class TestResonancePrison(unittest.TestCase):
         self.assertFalse(task2.start_batch(('纯棉T恤',), staff=False))
         self.assertEqual(popped_clicks, [])
         self.assertEqual(task2._material_needs.get('纯棉布料'), 6)
-        self.assertEqual(recipes_seen, [('纯棉T恤',), ()])
+        self.assertEqual(recipes_seen, [('纯棉T恤',)])
+
+    def test_workshops_share_confirmed_shortages_but_keep_local_failures_retryable(self):
+        from module.resonance import prison
+
+        for counters, short_verified, blocked in (
+                ([(0, 8)], True, True), ([(1, 4)], True, True),
+                ([(1, 8)], True, False), ([(0, 8)], False, False), ([(2, 4)], True, False)):
+            with self.subTest(counters=counters, short_verified=short_verified):
+                task = prison.ResonancePrison.__new__(prison.ResonancePrison)
+                task.config = SimpleNamespace(ResonancePrison_BatchDuration='short')
+                task.device = Mock(image=None)
+                task._material_needs = {}
+                task._abundant_materials = set()
+                task._recipe_ratios = {}
+                task._known_stock = {}
+                task._planned_product = 0
+                task._idle_workshops = set()
+                task.open_first_workshop = Mock(return_value=True)
+                task.handle_workshop_medical = Mock()
+                task.workshop_collection_button = Mock(return_value=None)
+                task.loop = lambda **kw: [None]
+                task.ui_page_appear = Mock(return_value=True)
+                task.choose_idle_workers = Mock(return_value=[Mock(), Mock()])
+                task._selected_workers = Mock(return_value=(2, 18))
+                task._select_duration_tier = Mock(return_value=short_verified)
+                task.appear_then_click = Mock(return_value=True)
+                task.wait_until_appear = Mock(return_value=True)
+                attempted = []
+                selected = None
+
+                def select(preferred):
+                    nonlocal selected
+                    index = task.open_first_workshop.call_args[0][0]
+                    selected = preferred[0]
+                    attempted.append((index, selected))
+                    if selected == '纯棉布料' and index < 2:
+                        return None
+                    return selected
+
+                task.select_recipe = select
+                task.batch_materials = lambda: counters if selected == '牛仔布' else [(20, 4)]
+                task.verify_batch = lambda: selected == '纯棉布料'
+                with patch.object(prison.PRODUCT_WAREHOUSE, 'ocr',
+                                  side_effect=lambda *_: '200/200' if selected == '牛仔布' else '20/200'), \
+                        patch.object(prison.OUTPUT, 'ocr', return_value='20'), \
+                        patch.object(prison.BATCH_POWER, 'ocr', return_value='5'), \
+                        patch.object(prison, '_read_power', return_value=(30, 100)):
+                    first = task._schedule_workshops(
+                        range(2), ('牛仔布',), {'牛仔布': 20}, False, False, False, False, [],
+                    )
+                    indices_opened = [args[0][0] for args in task.open_first_workshop.call_args_list]
+                    remaining = task._schedule_workshops(
+                        range(2, 6), ('牛仔布', '纯棉布料'), {'牛仔布': 20, '纯棉布料': 20},
+                        False, False, False, False, [],
+                    )
+                self.assertEqual(first, (False, []))
+                self.assertTrue(remaining[0])
+                self.assertEqual(indices_opened, [0] if blocked else [0, 1])
+                self.assertEqual([i for i, name in attempted if name == '牛仔布'],
+                                 [0] if blocked else list(range(6)))
+                self.assertIn((2, '纯棉布料'), attempted)
+
+    def test_prison_run_collects_untracked_raw_first_and_retries_only_after_delivery(self):
+        import numpy as np
+        from module.resonance import prison
+
+        for refill in ('none', 'raw', 'procurement'):
+            with self.subTest(refill=refill):
+                task = prison.ResonancePrison.__new__(prison.ResonancePrison)
+                task.device = SimpleNamespace(image=np.zeros((720, 1280, 3), dtype=np.uint8))
+                task.config = SimpleNamespace(config_name='', task_delay=Mock())
+                events = []
+                task._clear_prison_overlay = Mock()
+                task.goto_prison = Mock(return_value=True)
+                task.get_current_city = Mock(return_value='云岫桥基地')
+                task.ui_goto_main = Mock()
+                task.ui_ensure = Mock()
+                task.wait_until_still = Mock()
+                task.appear = lambda button, **kw: button is prison.assets.PRISON_RAW_CLAIM
+                task.raw_room = lambda category: category == 'sewing'
+                task._claim_current_raw_room = lambda category: events.append(('raw_claim', category)) or True
+                task.handle_weekly_orders = lambda *a, **kw: events.append('weekly') or {'法兰绒': 20}
+                task.collect_workshop_products = lambda i: events.append(('collect', i)) or i < 5
+                task.deliver_daily_orders = lambda *a, **kw: events.append('daily') or ['牛仔裤']
+                task._run_transfer_center = Mock(return_value=(False, False))
+
+                def schedule(indices, preferred, demands, *args):
+                    events.append(('schedule', list(indices), set(task._unbuildable_recipes)))
+                    self.assertIn('法兰绒', demands)
+                    self.assertIn('牛仔裤', demands)
+                    task._unbuildable_recipes.add('法兰绒')
+                    task._idle_workshops.add(2)
+                    return False, []
+
+                def procure(reserved, spend):
+                    self.assertEqual(reserved, {'法兰绒': 20})
+                    events.append(('procure', spend))
+                    task._claimed_procurement = not spend or refill == 'procurement'
+                    return spend
+
+                def maintain(staff):
+                    events.append('maintain')
+                    task._claimed_raw_during_maintain = refill == 'raw'
+                    return True
+
+                task._schedule_workshops = schedule
+                task.procure_materials = procure
+                task.maintain_raw_workshops = maintain
+                with patch('module.resonance.caravan.load_trade_state', return_value={}), \
+                        patch('module.resonance.smart_state._read_json_dict', return_value={}), \
+                        patch('module.resonance.passenger_state.passenger_state', return_value={}), \
+                        patch.object(prison.LEVEL, 'ocr', return_value='27'), \
+                        patch.object(prison.RESIDENTS, 'ocr', return_value='100/132'), \
+                        patch.object(prison.assets.TEMPLATE_PRISON_RAW_READY, 'match_multi', return_value=[]), \
+                        patch.object(prison, 'read_raw_amount', return_value='14'), \
+                        patch.object(prison, '_raw_is_running', return_value=True):
+                    task.run()
+
+                expected = ['weekly', ('raw_claim', 'sewing'), ('procure', False)]
+                expected.extend(('collect', i) for i in range(6))
+                expected.extend(['daily', ('schedule', list(range(6)), set()), ('procure', True), 'maintain'])
+                if refill != 'none':
+                    expected.append(('schedule', [2], set()))
+                self.assertEqual(events, expected)
+
+    def test_raw_room_finds_left_shifted_label_without_panning_again(self):
+        import numpy as np
+        from module.resonance import prison
+
+        label = prison.assets.TEMPLATE_PRISON_RAW_SEWING.image
+        height, width = label.shape[:2]
+        x, y = 331, 570
+        image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        image[y:y + height, x:x + width] = label
+        task = prison.ResonancePrison.__new__(prison.ResonancePrison)
+        task.device = Mock(image=image)
+        task.ui_ensure = Mock()
+        task.loop = lambda **kwargs: [image]
+        task.appear = lambda button, **kwargs: button in (prison.assets.PRISON_CENTER, prison.assets.PRISON_RAW)
+        self.assertTrue(task.raw_room('sewing'))
+        self.assertEqual(task.device.click.call_args[0][0].area, (x, y, x + width, y + height))
+        task.device.swipe.assert_not_called()
+
+    def test_procurement_only_reports_confirmed_stock_gain(self):
+        import numpy as np
+        from module.resonance import prison
+
+        for received in (False, True):
+            with self.subTest(received=received):
+                task = prison.ResonancePrison.__new__(prison.ResonancePrison)
+                task.device = Mock(image=np.zeros((720, 1280, 3), dtype=np.uint8))
+                task._material_needs = {}
+                task.ui_ensure = Mock()
+                task.wait_until_still = Mock()
+                task.loop = lambda **kw: range(3)
+                task.appear = Mock(return_value=True)
+                task.appear_then_click = Mock(return_value=False)
+                task.handle_reward_popup = Mock(return_value=False)
+                button = Mock()
+                task.procurement_cards = lambda _: [] if task.device.click.called else [(800, button)]
+
+                def stock(_):
+                    return '20/100' if received and task.device.click.called else '10/100'
+
+                with patch.object(prison.PROCURE_CAPACITY, 'ocr', side_effect=stock), \
+                        patch.object(prison.PROCURE_AMOUNT, 'ocr', return_value=['10']):
+                    self.assertFalse(task.procure_materials({}, spend=False))
+                task.device.click.assert_called_once_with(button)
+                self.assertEqual(task._claimed_procurement, received)
 
     def test_fill_team_picker_handles_delayed_counter_and_confirms(self):
         import numpy as np
@@ -821,7 +1283,7 @@ class TestResonancePrison(unittest.TestCase):
         tx_calls = []
         task.open_transfer_center = lambda: (tx_calls.append('open'), True)[1]
         task.read_transfer_routes = lambda: ({'岚心城': (0, 600)}, True)
-        task.transport_prisoners_from_city = lambda city, res, routes, idle: (tx_calls.append(('prisoner', city)), False)[1]
+        task.transport_prisoners_from_city = lambda city, res, idle: (tx_calls.append(('prisoner', city)), False)[1]
         task.transport_graduate_goods = lambda setting, routes, idle: (tx_calls.append(('sell', setting)), True)[1]
 
         with patch('module.resonance.passenger_state.passenger_state', return_value={}), \
@@ -1730,7 +2192,6 @@ class TestResonancePrison(unittest.TestCase):
         self.assertEqual(delays, [{'minute': 60}])
 
     def test_prisoner_modal_close_waits_and_run_reuses_valid_routes(self):
-        import numpy as np
         from module.resonance import assets
         from module.resonance.prison import ResonancePrison
 
@@ -1738,16 +2199,16 @@ class TestResonancePrison(unittest.TestCase):
         clicks = []
         task = ResonancePrison.__new__(ResonancePrison)
         task.device = SimpleNamespace(
-            image=np.zeros((720, 1280, 3), dtype=np.uint8),
+            image=load_image(self.fixtures / 'prison_shots' / 'release_transfer.png'),
             click=lambda btn: clicks.append(btn.name),
         )
-        task.appear = lambda btn, **kw: btn is assets.PRISON_TRANSFER
+        task.appear = lambda btn, **kw: btn in (assets.PRISON_TRANSFER, assets.PRISON_RELEASE_LIST)
         task.appear_then_click = lambda *a, **kw: False
         task.loop = lambda **kw: [0]
         task.wait_until_still = lambda box, **kw: waits.append(box)
-        with patch('module.resonance.prison.TRANSFER_FIELD.ocr', side_effect=[[''], ['选择需要运输的囚犯'], ['32/132']]):
-            self.assertFalse(task.transport_prisoners_from_city('修格里城', (32, 132), {'修格里城': (75, 475)}, True))
-        self.assertIn('PRISON_TRANSFER_MODAL_CLOSE', clicks)
+        with patch('module.resonance.prison.TRANSFER_FIELD.ocr', side_effect=[[''], ['32/132'], ['']]):
+            self.assertFalse(task.transport_prisoners_from_city('修格里城', (32, 132), True))
+        self.assertIn(assets.PRISON_RELEASE_LIST.name, clicks)
         self.assertIn((880, 240, 1265, 480), waits)
 
         # When both prisoner and overflow sell are needed and prisoner returns False,
@@ -2233,8 +2694,26 @@ class TestResonancePrison(unittest.TestCase):
         self.assertIn(assets.PRISON_TRANSFER_CONFIRM.name, confirm_clicks)
         self.assertIn(assets.PRISON_WEEKLY_ACCEPT_CONFIRM.name, confirm_clicks)
 
-    def test_transport_prisoners_select_all_and_confirm(self):
-        from module.base.utils import load_image
+    def test_transfer_prisoner_candidates_replay(self):
+        from module.resonance.prison import ADMISSION_TRAITS, ResonancePrison, transfer_prisoner_candidates
+
+        root = self.fixtures / 'prison_shots'
+        for name, expected in (
+            ('transfer_mixed_rarities', ['冲动', '贪婪', '消极', '贪婪']),
+            ('transfer_scrolled', ['贪婪', '冲动', '胆小', '贪婪', '懒惰', '孤僻']),
+            ('transfer_prisoners_modal', ['执拗', '贪婪', '执拗', '暴戾', '冲动', '贪吃']),
+        ):
+            with self.subTest(name=name):
+                frame = load_image(root / (name + '.png'))
+                actual = transfer_prisoner_candidates(frame)
+                self.assertEqual([ADMISSION_TRAITS[rank] for _, _, rank in actual], expected)
+        task = ResonancePrison.__new__(ResonancePrison)
+        task.device = SimpleNamespace(image=frame)
+        self.assertEqual(task._transfer_fee(), 0)
+
+    def test_transport_prisoners_scroll_select_and_verify_dispatch_count(self):
+        import numpy as np
+
         from module.resonance import assets
         from module.resonance.prison import OFFSET, ResonancePrison
 
@@ -2250,42 +2729,79 @@ class TestResonancePrison(unittest.TestCase):
         self.assertFalse(assets.PRISON_WEEKLY_ACCEPT_CONFIRM.match(modal_img, offset=OFFSET))
         self.assertFalse(assets.PRISON_WEEKLY_ACCEPT_CONFIRM.match(done_img, offset=OFFSET))
 
-        # 1) Full native flow: routes -> modal -> 一键全选 -> 确认派发 -> 确认 -> dispatched
+        fourth_row = load_image(root / 'transfer_full.png')[419:559, 159:1122]
+        listing = np.concatenate((modal_img[136:559, 159:1122], fourth_row,
+                                  modal_img[559:575, 159:1122]))
+        top = 140
+        selected = []
         clicks = []
         task = ResonancePrison.__new__(ResonancePrison)
         task.interval_timer = {}
 
+        def render():
+            task.device.image = modal_img.copy()
+            task.device.image[136:575, 159:1122] = listing[top:top + 439]
+
+        def swipe(start, end, **kwargs):
+            nonlocal top
+            top = 140 if end[1] < start[1] else 0
+            render()
+
         def fake_click(btn):
             clicks.append(btn.name)
             if btn.name == 'PRISON_TRANSFER_PRISONERS':
-                task.device.image = modal_img
+                render()
+            elif btn.name == 'PRISON_TRANSFER_SELECT_CARD':
+                selected.append(btn.button)
+                x1, y1, x2, y2 = btn.button
+                task.device.image[y1:y2, x1:x2] = 255
             elif btn.name == 'PRISON_TRANSFER_PRISONERS_CONFIRM':
                 task.device.image = confirm_img
             elif btn is assets.PRISON_WEEKLY_ACCEPT_CONFIRM:
                 task.device.image = done_img
+            elif btn is assets.PRISON_WEEKLY_ACCEPT_CANCEL:
+                render()
 
-        task.device = SimpleNamespace(image=routes_img, click=fake_click)
+        task.device = Mock(image=routes_img, click=fake_click, swipe=swipe)
         task.appear = lambda btn, **kw: btn.match(task.device.image, offset=kw.get('offset', OFFSET))
         task.appear_then_click = lambda btn, **kw: (fake_click(btn), True)[1] if task.appear(btn, **kw) else False
-        task.wait_until_still = lambda *a, **kw: None
+        task.wait_until_still = lambda *a, **kw: True
+        task.wait_until_appear = lambda *a, **kw: True
+        task._transfer_fee = lambda: 745 * len(selected)
         task.loop = lambda **kw: [0, 1, 2]
 
-        self.assertTrue(task.transport_prisoners_from_city('修格里城', (32, 132), {'修格里城': (475, 500)}, True))
+        self.assertTrue(task.transport_prisoners_from_city('七号自由港', (131, 132), True))
+        # 孤僻 in the fourth row outranks every initially visible candidate.
+        self.assertEqual(selected, [(1079, 466, 1097, 484)])
         self.assertEqual(clicks, [
             'PRISON_TRANSFER_PRISONERS',
-            'PRISON_TRANSFER_SELECT_ALL',
+            'PRISON_TRANSFER_SELECT_CARD',
             'PRISON_TRANSFER_PRISONERS_CONFIRM',
             assets.PRISON_WEEKLY_ACCEPT_CONFIRM.name,
         ])
 
-        # 2) Toast rejection returns False before touching 一键全选
+        clicks.clear()
+        selected.clear()
+        task.device.image = routes_img
+        self.assertFalse(task.transport_prisoners_from_city('七号自由港', (130, 132), True))
+        self.assertEqual(len(selected), 2)
+        self.assertIn(assets.PRISON_WEEKLY_ACCEPT_CANCEL.name, clicks)
+        self.assertNotIn(assets.PRISON_WEEKLY_ACCEPT_CONFIRM.name, clicks)
+
+        clicks.clear()
+        modal_img = load_image(root / 'transfer_full.png')
+        task.device.image = routes_img
+        self.assertFalse(task.transport_prisoners_from_city('七号自由港', (131, 132), True))
+        self.assertEqual(clicks, ['PRISON_TRANSFER_PRISONERS', assets.PRISON_RELEASE_LIST.name])
+
+        # A toast leaves the candidate list unopened.
         clicks2 = []
         task2 = ResonancePrison.__new__(ResonancePrison)
         task2.device = SimpleNamespace(image=routes_img, click=lambda btn: clicks2.append(btn.name))
         task2.appear = lambda btn, **kw: btn is assets.PRISON_TRANSFER
         task2.wait_until_still = lambda *a, **kw: None
         with patch('module.resonance.prison.TRANSFER_FIELD.ocr', return_value=['暂无可运回的囚犯']):
-            self.assertFalse(task2.transport_prisoners_from_city('修格里城', (32, 132), {'修格里城': (475, 500)}, True))
+            self.assertFalse(task2.transport_prisoners_from_city('修格里城', (32, 132), True))
         self.assertEqual(clicks2, ['PRISON_TRANSFER_PRISONERS'])
 
     def test_raw_workers_and_transfer_city_fuzzy_fallbacks(self):
@@ -2405,10 +2921,10 @@ class TestResonancePrison(unittest.TestCase):
 
         # 3. raw_room('animal') pans left when template sits on right edge (x2 >= 1240)
         from module.base.button import Button
-        edge_btn = Button(area={'resonance': (414, 276, 486, 296)}, color={'resonance': (0, 0, 0)},
-                          button={'resonance': (414, 276, 486, 296)}, name='TEMPLATE_PRISON_RAW_ANIMAL')
-        panned_btn = Button(area={'resonance': (300, 276, 372, 296)}, color={'resonance': (0, 0, 0)},
-                            button={'resonance': (300, 276, 372, 296)}, name='TEMPLATE_PRISON_RAW_ANIMAL')
+        edge_btn = Button(area={'resonance': (1204, 276, 1276, 296)}, color={'resonance': (0, 0, 0)},
+                          button={'resonance': (1204, 276, 1276, 296)}, name='TEMPLATE_PRISON_RAW_ANIMAL')
+        panned_btn = Button(area={'resonance': (650, 276, 722, 296)}, color={'resonance': (0, 0, 0)},
+                            button={'resonance': (650, 276, 722, 296)}, name='TEMPLATE_PRISON_RAW_ANIMAL')
         raw_swipes = []
         raw_clicks = []
         raw_state = {'entered': False}
@@ -4463,10 +4979,12 @@ class TestResonancePrison(unittest.TestCase):
         def fake_schedule(indices, *a, **kw):
             schedule_passes.append(list(indices))
             if len(schedule_passes) == 1:
+                t_run._unbuildable_recipes.add('牛仔布')
                 t_run._has_idle_workshop = True
                 t_run._idle_workshops.add(1)
                 t_run._product_warehouse = (1310, 1350)
                 return False, []
+            self.assertEqual(t_run._unbuildable_recipes, {'牛仔布'})
             return True, ['short']
 
         t_run._schedule_workshops = fake_schedule

@@ -732,6 +732,16 @@ TrickcalPvp:
 
 # ==================== Resonance ====================
 
+ResonanceMaterialPlanner:
+  Targets:
+    type: textarea
+    value: ''
+    valuetype: str
+  UseClarityItem:
+    type: select
+    value: none
+    option: [ none, lollipop, lollipop_gum, all ]
+
 ResonanceOperations:
   ArrestPrisoners: false
   SiegeRuns:
@@ -840,6 +850,7 @@ ResonanceDeepDive:
   TargetPoints:
     value: 2400
     valuetype: int
+  IgnorePoints: false
   Depth:
     value: 'I'
     option: [ 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII' ]
@@ -851,6 +862,7 @@ ResonanceDeepDive:
     option: [ 1, 2, 3, 4 ]
 
 ResonanceDispatch:
+  SmartBalance: false
   Task1:
     type: select
     value: patrol
@@ -953,6 +965,7 @@ ResonanceTrade:
   RefreshProfile: false
   RecycleAtWilderness: false
   InvestIslandAtCape: false
+  BuyFishAtCape: false
   SellWarehouseCities:
     type: textarea
     value: ''

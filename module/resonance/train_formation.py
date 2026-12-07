@@ -3,6 +3,7 @@
 from module.base.button import Button
 from module.base.timer import Timer
 from module.base.utils import crop
+from module.exception import TaskFailed
 from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
 from module.resonance.page import page_main, page_resonance_train_formation
@@ -30,7 +31,10 @@ def read_formation_overview(image):
     if not assets.TRAIN_FORMATION_STATS.match(image, offset=OFFSET):
         return None
     values = tuple(parse_fraction_text(text) for text in OVERVIEW_OCR.ocr(image))
-    if any(value is None or not 0 <= value[0] <= value[1] or value[1] == 0 for value in values):
+    if len(values) != 3 or any(value is None or value[1] == 0 for value in values):
+        return None
+    # The game keeps existing freight when the formation has less cargo capacity.
+    if any(current > capacity for current, capacity in values[:2]):
         return None
     return values
 
@@ -67,20 +71,20 @@ def read_formation_cars(image):
     return cars
 
 
-def read_formation_garage(image):
-    """Return every garage card when the counter and visible cards agree."""
+def read_formation_garage(image, expected_count=None):
+    """Read garage cards, allowing the eighth card to be clipped during a verified swap."""
     if not assets.TRAIN_FORMATION_GARAGE_CAPACITY.match(image, offset=OFFSET):
         return None
     capacity = parse_fraction_text(GARAGE_OCR.ocr(image))
     if capacity is None or not 0 <= capacity[0] <= capacity[1]:
         return None
     count = capacity[0]
-    # shortcut: verify one full row only, add horizontal paging for larger garages.
-    if count > 7:
+    if (expected_count is not None and count != expected_count) or count > (8 if expected_count == 8 else 7):
         return None
     info = assets.TRAIN_FORMATION_GARAGE_INFO
     cards = []
-    for index in range(count):
+    # shortcut: use the seven fully visible cards, add paging if a replacement is off-screen.
+    for index in range(min(count, 7)):
         dx = index * 167
         matched = info.match(image, offset=(dx - 6, -3, dx + 6, 3))
         info.clear_offset()
@@ -90,7 +94,7 @@ def read_formation_garage(image):
     if not cards:
         return []
     names = [normalize_name(text) for text in NAME_OCR.ocr(cards, direct_ocr=True)]
-    if not all(names):
+    if len(names) != len(cards) or not all(names):
         return None
     targets = []
     for index, name in enumerate(names):
@@ -98,6 +102,10 @@ def read_formation_garage(image):
         area = (36 + dx, 581, 115 + dx, 644)
         targets.append((name, Button(area, (), area, name='TRAIN_FORMATION_GARAGE_%d' % index)))
     return targets
+
+
+class FormationCargoBlocked(TaskFailed):
+    """The formation cannot be changed with the current cargo."""
 
 
 class ResonanceTrainFormation(ResonanceUI):
@@ -128,7 +136,7 @@ class ResonanceTrainFormation(ResonanceUI):
             return False
         _, garage = initial
         garage_names = [name for name, _ in garage]
-        if len(garage) >= 7 or not all(garage_names.count(name) == after.count(name) for name in after):
+        if not all(garage_names.count(name) == after.count(name) for name in after):
             return False
         count = len(garage)
         # Removing the last car first lets each replacement use the game's append action.
@@ -211,12 +219,15 @@ class ResonanceTrainFormation(ResonanceUI):
             prev_highest = highest
         return (target_slot in cars and target_slot + 1 in cars) if target_slot is not None else bool(cars)
 
-    def inspect_formation_tail(self):
-        """Return two consecutive trailing cars and all visible garage names."""
+    def inspect_formation_tail(self, include_garage=True):
+        """Return the two consecutive trailing cars and, if requested, the garage names."""
         if not self.open_formation_tail():
             return None
         settle = Timer(0.35, count=2).start()
         for _ in self.loop(skip_first=False, timeout=6):
+            self.device.stuck_record_clear()
+            if self.ui_additional():
+                continue
             if not settle.reached():
                 continue
             cars = read_formation_cars(self.device.image)
@@ -225,9 +236,12 @@ class ResonanceTrainFormation(ResonanceUI):
             highest = max(cars)
             if highest - 1 not in cars:
                 continue
+            names = [cars[index][0] for index in (highest - 1, highest)]
+            if not include_garage:
+                return highest - 1, names, None
             garage = read_formation_garage(self.device.image)
             if garage is not None:
-                return highest - 1, [cars[index][0] for index in (highest - 1, highest)], [name for name, _ in garage]
+                return highest - 1, names, [name for name, _ in garage]
         return None
 
     def _wait_formation_tail(self, first_slot, names, count=None):
@@ -235,15 +249,18 @@ class ResonanceTrainFormation(ResonanceUI):
         expected = dict(enumerate(names, first_slot))
         settle = Timer(0.35, count=2)
         for _ in self.loop(skip_first=False, timeout=5):
+            self.device.stuck_record_clear()
             if self.ui_additional():
                 settle.clear()
                 continue
+            if self.appear(assets.TRAIN_FORMATION_CARGO_BLOCKED, offset=OFFSET):
+                raise FormationCargoBlocked('The game blocked carriage removal because of the loaded cargo')
             cars = read_formation_cars(self.device.image)
             if {slot: name for slot, (name, _) in cars.items() if slot >= first_slot} != expected:
                 settle.clear()
                 continue
-            garage = read_formation_garage(self.device.image)
-            if garage is None or (count is not None and len(garage) != count):
+            garage = read_formation_garage(self.device.image, expected_count=count)
+            if garage is None:
                 settle.clear()
                 continue
             if settle.start().reached():
@@ -254,8 +271,11 @@ class ResonanceTrainFormation(ResonanceUI):
         """Save the staged edit and wait for the editor to close."""
         clicked = False
         for _ in self.loop(skip_first=False, timeout=8):
+            self.device.stuck_record_clear()
             if self.ui_additional():
                 continue
+            if clicked and self.appear(assets.TRAIN_FORMATION_CARGO_BLOCKED, offset=OFFSET):
+                raise FormationCargoBlocked('The game blocked applying the formation because of the loaded cargo')
             if clicked and self.appear(assets.TRAIN_FORMATION_EDIT, offset=OFFSET):
                 return True
             if not clicked and self.appear_then_click(assets.TRAIN_FORMATION_APPLY, offset=OFFSET, interval=1):

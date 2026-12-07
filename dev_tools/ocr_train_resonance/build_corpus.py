@@ -4,6 +4,7 @@
 Reads:
   - `module/resonance/columba_data.json` (cities, goods, skills)
   - `module/resonance/**/*.py` (UI labels, recipes, prison jobs/traits, patterns)
+  - `module/config/config_generated.py` (default exchange offer names)
   - `module/config/i18n/zh-CN.json` (Resonance + general UI Simplified Chinese chars)
   - `screenshots/resonance/` & `dev_tools/fixtures/resonance/` (real backgrounds)
 
@@ -23,6 +24,8 @@ import random
 import re
 
 import cv2
+
+from module.config.config_generated import GeneratedConfig
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 WORK = os.path.join(ROOT, 'dev_tools', 'ocr_train', 'work', 'resonance')
@@ -55,6 +58,10 @@ EXTRA_UI_PHRASES = [
     ('私人仓库', 6), ('进货', 6), ('出货', 6), ('议价', 6), ('抬价', 6), ('砍价', 6),
     ('迷津之火', 5), ('渊藏之火', 5), ('使用疲劳药剂', 5), ('补充疲劳', 5),
     ('海岛商店', 5), ('本地商店', 5), ('交易所', 6), ('货运', 5), ('客运', 5),
+    # Exchange confirmation lines seen in game logs
+    ('一般武装改造凭证×1', 8), ('特殊武装改造特许×1', 8), ('勘测信标×1', 8),
+    ('广告投放券×1', 8), ('银枝薄荷糖×1', 8), ('星云物质（4钛）×1', 8),
+    ('逮捕令×1', 8), ('再交涉请求书×1', 8), ('“一元二次”×1', 8), ('“豆蔻姜百合”×1', 8),
 ]
 
 
@@ -65,7 +72,8 @@ def extract_res_phrases_from_py():
     py_files = sorted(glob.glob(os.path.join(ROOT, 'module', 'resonance', '**', '*.py'), recursive=True))
     str_re = re.compile(r"['\"]([^'\"\n]{1,36})['\"]")
     for path in py_files:
-        text = open(path, encoding='utf-8').read()
+        with open(path, encoding='utf-8') as source:
+            text = source.read()
         cjk_chars.update(re.findall(r'[\u4e00-\u9fff]', text))
         for raw in str_re.findall(text):
             if not re.search(r'[\u4e00-\u9fff]', raw):
@@ -81,8 +89,10 @@ def extract_res_phrases_from_py():
 
 def collect_corpus():
     rng = random.Random(20261204)
-    columba = json.load(open(COLUMBA_FILE, encoding='utf-8'))
-    zh_cn = json.load(open(ZH_CN_FILE, encoding='utf-8'))
+    with open(COLUMBA_FILE, encoding='utf-8') as source:
+        columba = json.load(source)
+    with open(ZH_CN_FILE, encoding='utf-8') as source:
+        zh_cn = json.load(source)
 
     weighted_lines = []
     raw_materials = [
@@ -130,6 +140,11 @@ def collect_corpus():
     # 2. UI phrases & codebase strings
     for phrase, w in EXTRA_UI_PHRASES:
         weighted_lines.append((phrase, w))
+
+    for offer in re.split(r'[,，、;；\n]+', GeneratedConfig.ResonanceExchange_Include):
+        offer = offer.strip()
+        if offer:
+            weighted_lines.append((f'{offer}×1', 8))
 
     for mat in raw_materials:
         weighted_lines.append((mat, 5))

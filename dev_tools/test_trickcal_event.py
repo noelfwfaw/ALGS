@@ -27,6 +27,7 @@ from module.trickcal.assets import (  # noqa: E402
     EVENT_SHOP_CONFIRM,
     EVENT_SHOP_MAX,
     EVENT_SHOP_REWARD,
+    EVENT_STAGE_ARROW_PREVIOUS,
     EVENT_STAGE_PERFECT_CLEAR,
     EVENT_STAGE_TITLE,
     EVENT_STAGE_UNCLEARED,
@@ -48,6 +49,7 @@ from module.trickcal.assets import (  # noqa: E402
 from module.trickcal.event import (  # noqa: E402
     BATTLE_EXIT_OFFSET,
     EVENT_AUTO_AREA,
+    EVENT_DIFF_MEDIUM_AREA,
     EVENT_QUICK_AREA,
     STAGE_UNCLEARED_OFFSET,
     STORY_MENU_OFFSET,
@@ -100,6 +102,20 @@ def _composite(*asset_paths):
         mask = np.any(layer > 0, axis=2)
         canvas[mask] = layer[mask]
     return canvas
+
+
+def _stage_frame(name):
+    return load_image(f'./dev_tools/fixtures/trickcal/event/{name}.png')
+
+
+def _replay_stage(name):
+    ev = _make_event()
+    ev.device.image = _stage_frame(name)
+    ev.appear = lambda button, offset=(20, 20), interval=0, similarity=0.85: button.match(
+        ev.device.image, offset=offset, similarity=similarity
+    )
+    ev.ui_page_appear = TrickcalEvent.ui_page_appear.__get__(ev)
+    return ev
 
 
 class TestTrickcalEvent(unittest.TestCase):
@@ -290,6 +306,7 @@ class TestTrickcalEvent(unittest.TestCase):
     def test_difficulty_progression_and_lock_stop(self):
         # Case A: clears 微微辣, unlocks 中辣, fails/stops before 变态辣.
         ev = _make_event()
+        ev._switch_difficulty = MagicMock(return_value=True)
         # Lock queries:
         # 1. check medium lock before mild (True -> mild needs clearing)
         # 2. check medium lock after mild (False -> unlocked)
@@ -308,6 +325,7 @@ class TestTrickcalEvent(unittest.TestCase):
 
         # Case B: 中辣 already unlocked -> skips 微微辣 and starts at 中辣 -> 变态辣.
         ev = _make_event()
+        ev._switch_difficulty = MagicMock(return_value=True)
         lock_answers_b = {
             EVENT_DIFF_MEDIUM_LOCKED: iter([False, False]),
             EVENT_DIFF_HARD_LOCKED: iter([True, False]),
@@ -336,6 +354,100 @@ class TestTrickcalEvent(unittest.TestCase):
         ev.device.image = unlocked
         ev.appear = MagicMock(return_value=True)
         self.assertFalse(ev._diff_locked(EVENT_DIFF_MEDIUM_LOCKED))
+
+    def test_carousel_progression_starts_with_mild_and_stops_at_locks(self):
+        ev = _replay_stage('stage_1')
+        self.assertFalse(ev.appear(EVENT_STAGE_ARROW_PREVIOUS, offset=(8, 8)))
+        self.assertTrue(ev._stage_carousel_appear())
+        self.assertTrue(ev._diff_locked(EVENT_DIFF_MEDIUM_LOCKED))
+        self.assertTrue(ev._diff_locked(EVENT_DIFF_HARD_LOCKED))
+        ev.event_clear_current_difficulty = MagicMock(return_value=True)
+
+        ev.event_battle_clear()
+
+        ev.event_clear_current_difficulty.assert_called_once_with('微微辣')
+        ev.device.click.assert_not_called()
+
+    def test_carousel_battle_opens_detail_from_star_row_then_selects_deck(self):
+        ev = _replay_stage('stage_2')
+        ev.device.image[476:648, 145:390] = 0  # The stage item changes with the theme.
+        ev.device.image[614:700, 390:478] = 0  # Only the previous arrow remains at the end.
+        ev.device.image[643:697, 684:805] = 0
+        self.assertTrue(ev._stage_carousel_appear())
+        self.assertFalse(ev.appear(EVENT_SELECT_DECK, offset=(20, 20)))
+        ev.event_formation_depart = MagicMock(return_value=True)
+        ev.event_battle_wait = MagicMock(return_value=True)
+
+        def click(button):
+            if button is EVENT_SELECT_DECK:
+                ev.device.image = load_image('./assets/trickcal/trickcal/EVENT_DEPART.png')
+            else:
+                x1, y1, x2, y2 = button.button
+                self.assertTrue(180 <= x1 < x2 <= 340)
+                self.assertTrue(657 <= y1 < y2 <= 709)
+                ev.device.image = _stage_frame('stage_2_detail_113')
+
+        ev.device.click.side_effect = click
+        with patch('module.trickcal.event.Timer') as timer:
+            timer.return_value.reached.return_value = True
+            self.assertTrue(ev.event_clear_current_difficulty('微微辣'))
+
+        self.assertEqual(
+            [call[0][0].name for call in ev.device.click.call_args_list],
+            ['EVENT_STAGE_CAROUSEL_TAP', 'EVENT_SELECT_DECK'],
+        )
+        ev.event_formation_depart.assert_called_once_with()
+        ev.event_battle_wait.assert_called_once_with()
+
+    def test_carousel_sweep_never_clicks_grey_sweep_button(self):
+        ev = _replay_stage('stage_2')
+        ev._read_event_stamina = MagicMock(return_value=55)
+        ev.device.click.side_effect = lambda _: setattr(ev.device, 'image', _stage_frame('stage_2_detail_115'))
+
+        with patch('module.trickcal.event.Timer') as timer:
+            timer.return_value.reached.return_value = True
+            self.assertFalse(ev.event_battle_sweep())
+
+        self.assertEqual([call[0][0].name for call in ev.device.click.call_args_list], ['EVENT_STAGE_CAROUSEL_TAP'])
+        self.assertTrue(ev.ui_page_appear(page_event_stage))
+        self.assertTrue(ev.appear(EVENT_SELECT_DECK, offset=(20, 20)))
+        self.assertFalse(ev._sweep_btn_lit())
+
+    def test_legacy_stage_detail_still_uses_uncleared_ribbon(self):
+        ev = _replay_stage('stage_1')
+        ev.device.image = _composite(
+            './assets/trickcal/trickcal/EVENT_STAGE_TITLE.png',
+            './assets/trickcal/trickcal/EVENT_STAGE_UNCLEARED.png',
+        )
+        ev.device.click.side_effect = lambda _: setattr(ev.device, 'image', _stage_frame('stage_2_detail_115'))
+        with patch('module.trickcal.event.Timer') as timer:
+            timer.return_value.reached.return_value = True
+            self.assertTrue(ev._open_focused_stage_detail(uncleared=True))
+        ev.device.click.assert_called_once_with(EVENT_STAGE_UNCLEARED)
+
+    def test_carousel_difficulty_waits_for_detail_to_close_and_caption_to_redraw(self):
+        ev = _replay_stage('stage_2_detail_115')
+        unlocked = _stage_frame('stage_2')
+        unlocked[651:693, 877:905] = 0  # Model the lock disappearing after unlock.
+
+        def close_detail(button):
+            if button.name == 'EVENT_STAGE_DETAIL_CLOSE':
+                ev.device.image = unlocked
+
+        def redraw_caption(_):
+            ev.device.image[655:687, 928:994] = (200, 200, 200)
+
+        ev.device.click.side_effect = close_detail
+        with patch('module.trickcal.event.Timer') as timer:
+            timer.return_value.start.return_value.reached.return_value = True
+            self.assertFalse(ev._switch_difficulty(EVENT_DIFF_MEDIUM_AREA, 'EVENT_DIFF_MEDIUM_TAP', '中辣', True))
+            self.assertEqual(
+                [call[0][0].name for call in ev.device.click.call_args_list],
+                ['EVENT_STAGE_DETAIL_CLOSE', 'EVENT_DIFF_MEDIUM_TAP'],
+            )
+            ev.device.click.side_effect = redraw_caption
+            self.assertTrue(ev._switch_difficulty(EVENT_DIFF_MEDIUM_AREA, 'EVENT_DIFF_MEDIUM_TAP', '中辣', True))
+        self.assertEqual(ev.device.click.call_args[0][0].area, (928, 655, 994, 687))
 
     def test_offsets_stay_within_screen_and_shift_button_targets(self):
         # 1. Stage uncleared ribbon shifted to stage 3 (+420 px) still matches & shifts button.
@@ -498,7 +610,7 @@ class TestTrickcalEvent(unittest.TestCase):
 
     def test_perfect_clear_toast_aborts_stage_open(self):
         ev = _make_event()
-        ev._stage_uncleared_appear = MagicMock(return_value=True)
+        ev._uncleared_stage = MagicMock(return_value=EVENT_STAGE_UNCLEARED)
         ev.appear = lambda btn, offset=(0, 0), interval=0, similarity=0.85: btn is EVENT_STAGE_PERFECT_CLEAR
         self.assertFalse(ev.event_clear_current_difficulty('中辣'))
         ev.device.click.assert_not_called()

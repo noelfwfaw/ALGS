@@ -454,6 +454,10 @@ class AlGS(GameScheduler):
         from module.resonance.daily import ResonanceDaily
         ResonanceDaily(config=self.config, device=self.device).run()
 
+    def resonance_material_planner(self):
+        from module.resonance.material_planner import ResonanceMaterialPlanner
+        ResonanceMaterialPlanner(config=self.config, device=self.device).run()
+
     def resonance_operations(self):
         from module.resonance.operations import ResonanceOperations
         ResonanceOperations(config=self.config, device=self.device).run()

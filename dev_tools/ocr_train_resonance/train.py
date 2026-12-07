@@ -125,6 +125,17 @@ def try_load_pretrained_backbone(model, model_name):
         return False
 
 
+def extend_ctc_head(model, state_dict, old_size):
+    """Retain existing character rows and move the CTC blank after the appended characters."""
+    state_dict = state_dict.copy()
+    for name in ('linear.weight', 'linear.bias'):
+        expanded = model.state_dict()[name].clone()
+        expanded[:old_size] = state_dict[name][:-1]
+        expanded[-1] = state_dict[name][-1]
+        state_dict[name] = expanded
+    return state_dict
+
+
 @torch.no_grad()
 def evaluate(model, loader, device):
     model.eval()
@@ -182,14 +193,17 @@ def export_onnx(model, vocab, out_path):
     model_cpu.postprocessor = orig_post
 
     onnx_model = onnx.load(out_path)
+    charset = '\n'.join(vocab)
     meta = onnx_model.metadata_props.add()
     meta.key = 'character'
-    meta.value = '\n'.join(vocab)
+    meta.value = charset
     meta2 = onnx_model.metadata_props.add()
     meta2.key = 'preprocess'
     meta2.value = 'cnocr_gray_32_01'
     onnx.checker.check_model(onnx_model)
     onnx.save(onnx_model, out_path)
+    with open(os.path.splitext(out_path)[0] + '.vocab.txt', 'w', encoding='utf-8', newline='\n') as file:
+        file.write(charset + '\n')
     print(f'Exported self-contained ONNX ({len(vocab)} chars) -> {out_path}')
 
 
@@ -202,6 +216,8 @@ def main():
     parser.add_argument('--workers', type=int, default=4)
     parser.add_argument('--no-pretrained', action='store_true')
     parser.add_argument('--resume-weights', default=None)
+    parser.add_argument('--extend-vocab', help='Append new characters from this charset when resuming')
+    parser.add_argument('--freeze-backbone', action='store_true', help='Fine-tune only the CTC classifier')
     parser.add_argument('--dataset-dir', default=os.path.join(WORK, 'dataset'))
     parser.add_argument('--ckpt-name', default='best.pt')
     parser.add_argument('--out-onnx', default=os.path.join(ROOT, 'bin', 'ocr_models', 'resonance_sc_rec.onnx'))
@@ -213,11 +229,18 @@ def main():
     os.makedirs(ckpt_dir, exist_ok=True)
 
     prev = None
-    if args.resume_weights and os.path.exists(args.resume_weights):
-        prev = torch.load(args.resume_weights, map_location='cpu', weights_only=False)
-        vocab = prev.get('vocab') or read_charset(vocab_fp)[0]
+    if args.resume_weights:
+        prev = torch.load(args.resume_weights, map_location='cpu', weights_only=True)
+        vocab = list(prev.get('vocab') or read_charset(vocab_fp)[0])
     else:
         vocab, _ = read_charset(vocab_fp)
+    old_size = len(vocab)
+    if args.extend_vocab:
+        if prev is None or not prev.get('vocab'):
+            parser.error('--extend-vocab requires a checkpoint with a vocabulary')
+        requested, _ = read_charset(args.extend_vocab)
+        known = set(vocab)
+        vocab.extend(ch for ch in dict.fromkeys(requested) if ch not in known)
     vocab_set = set(vocab)
     print(f'Vocab size: {len(vocab)} (CTC classes: {len(vocab) + 1})')
 
@@ -256,11 +279,17 @@ def main():
     model = OcrModel.from_name(args.model_name, vocab)
     has_pretrained = False
     if prev is not None:
-        model.load_state_dict(prev['state_dict'])
+        weights = prev['state_dict']
+        if len(vocab) > old_size:
+            weights = extend_ctc_head(model, weights, old_size)
+        model.load_state_dict(weights)
         print(f'Resumed full weights from {args.resume_weights} (epoch {prev.get("epoch")})')
     elif not args.no_pretrained:
         has_pretrained = try_load_pretrained_backbone(model, args.model_name)
     model = model.to(device)
+    if args.freeze_backbone:
+        model.requires_grad_(False)
+        model.linear.requires_grad_(True)
 
     if has_pretrained:
         param_groups = [
@@ -288,6 +317,9 @@ def main():
     for epoch in range(1, args.epochs + 1):
         t0 = time.time()
         model.train()
+        if args.freeze_backbone:
+            model.encoder.eval()
+            model.decoder.eval()
         train_loss = 0.0
         for step, (imgs, img_lengths, labels, _) in enumerate(train_loader, 1):
             imgs = imgs.to(device, non_blocking=True)

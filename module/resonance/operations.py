@@ -7,6 +7,7 @@ from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
 from module.resonance.arrest import handle_battle_arrest, new_arrest_state
 from module.resonance.clarity import handle_clarity_recovery
+from module.resonance.material_plan import planner_owns_siege
 from module.resonance.page import page_resonance_operation_detail, page_resonance_operations
 from module.resonance.resonance_ui import ResonanceUI
 
@@ -39,6 +40,8 @@ class ResonanceOperations(ResonanceUI):
             ('supply', self.config.ResonanceOperations_SupplyRuns, self.config.ResonanceOperations_SupplyStage),
             ('weekly', self.config.ResonanceOperations_WeeklyRuns, 'Blind_Box'),
         )
+        if plan[0][1] and planner_owns_siege(self.config):
+            plan = plan[1:]
         if any(count for _, count, _ in plan):
             self.ui_ensure(page_resonance_operations, skip_first_screenshot=False)
             for category, count, stage in plan:
@@ -65,8 +68,11 @@ class ResonanceOperations(ResonanceUI):
             if self.start_battle() == 'no_clarity':
                 logger.info('行动汇总澄明度不足，停止后续作战')
                 return 'no_clarity'
-            self.wait_for_victory()
+            result = self.wait_for_victory()
             self.ui_ensure(page_resonance_operations, skip_first_screenshot=False)
+            if result == 'defeat':
+                logger.warning(f'Resonance operation defeated: {category}/{stage}. Ending category for this run.')
+                return 'defeat'
             self.select_category(category)
             if self.read_remaining() != expected:
                 raise GameStuckError('Resonance operation did not consume exactly one reward attempt')
@@ -110,12 +116,13 @@ class ResonanceOperations(ResonanceUI):
                         break
         return visible
 
-    def find_stage(self, category, preferred):
+    def find_stage(self, category, preferred, visible_buttons=None):
+        visible_buttons = visible_buttons or self.visible_open_stages
         seen = set()
         for direction in (-1, 1):
             for _ in range(12):
                 if self.ui_page_appear(page_resonance_operations, offset=OFFSET):
-                    visible = self.visible_open_stages(category)
+                    visible = visible_buttons(category)
                     seen.update(visible)
                     stage = next(iter(visible), None) if preferred == 'Auto' else preferred
                     if stage in visible:
@@ -135,13 +142,14 @@ class ResonanceOperations(ResonanceUI):
                 raise GameStuckError('Resonance operations carousel did not reach its end')
         return None, seen
 
-    def start_battle(self):
+    def start_battle(self, clarity_mode=None):
         sent = False
         for _ in self.loop(skip_first=False, timeout=30):
             if self.appear(assets.OP_PAUSE, offset=OFFSET):
                 return 'started'
             if self.appear(assets.CLARITY_PROMPT, offset=OFFSET) or self.appear(assets.CLARITY_RECOVERY_CHECK, offset=OFFSET):
-                mode = getattr(self.config, 'ResonanceOperations_UseClarityItem', 'none')
+                mode = clarity_mode if clarity_mode is not None else getattr(
+                    self.config, 'ResonanceOperations_UseClarityItem', 'none')
                 if handle_clarity_recovery(self, mode):
                     self.interval_clear((assets.OP_START, assets.OP_START_WIDE))
                     sent = False
@@ -160,12 +168,22 @@ class ResonanceOperations(ResonanceUI):
         raise GameStuckError('Resonance operation battle did not start')
 
     def wait_for_victory(self):
+        """Return 'victory' when ready to settle or 'defeat' after returning from the loss screen."""
         arrest = new_arrest_state() if getattr(self.config, 'ResonanceOperations_ArrestPrisoners', False) is True else None
         auto_confirmed = False
+        defeated = False
         auto_off = Timer(0.5, count=2).start()
         auto_retry = Timer(4)
         for _ in self.loop(timeout=240):
+            if self.handle_operation_defeat():
+                defeated = True
+                continue
             if self.handle_reward_popup():
+                continue
+            if defeated:
+                if (self.ui_page_appear(page_resonance_operation_detail, offset=OFFSET)
+                        or self.ui_page_appear(page_resonance_operations, offset=OFFSET)):
+                    return 'defeat'
                 continue
             victory_ready = self.operation_victory_ready()
             if arrest:
@@ -176,11 +194,11 @@ class ResonanceOperations(ResonanceUI):
                     self.ui_page_appear(page_resonance_operation_detail, offset=OFFSET)
                     or self.ui_page_appear(page_resonance_operations, offset=OFFSET)
                 ):
-                    return
+                    return 'victory'
             if victory_ready:
                 if not auto_confirmed:
                     logger.warning('Resonance operation won before the auto combat switch was confirmed')
-                return
+                return 'victory'
             if self.appear(assets.OP_PAUSE, offset=OFFSET):
                 self.device.stuck_record_clear()
                 if auto_confirmed:

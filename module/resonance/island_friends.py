@@ -232,14 +232,21 @@ def _open_friend_and_visit_first(ui, sort_tab, require_clean=False, skip_current
 def _wait_friend_battle(ui, arrest=False):
     """Click START BATTLE on team panel and wait until back on friend's island."""
     started = False
+    defeated = False
     auto_off = Timer(0.5, count=2).start()
     auto_retry = Timer(4)
     arrest_state = new_arrest_state() if arrest else None
     for _ in ui.loop(timeout=240):
+        if ui.handle_operation_defeat():
+            started = defeated = True
+            ui.device.stuck_record_clear()
+            continue
         if ui.handle_reward_popup():
             continue
         if started and ui.appear(assets.ISLAND_FRIEND_CHECK, offset=OFFSET):
-            return
+            return 'defeat' if defeated else True
+        if defeated:
+            continue
         victory_ready = ui.operation_victory_ready()
         if arrest_state and handle_battle_arrest(ui, arrest_state, victory_ready):
             started = True
@@ -276,8 +283,7 @@ def _click_and_fight_monster(ui, target, arrest=False):
     wait_team = Timer(2.5).start()
     for _ in ui.loop(timeout=10):
         if ui.appear(assets.OP_TEAM, offset=OFFSET):
-            _wait_friend_battle(ui, arrest=arrest)
-            return True
+            return _wait_friend_battle(ui, arrest=arrest)
         if ui.appear(assets.ISLAND_FRIEND_CHECK, offset=OFFSET):
             if not clicked:
                 ui.device.click(_box_button((tx - 18, ty - 18, tx + 18, ty + 18), 'FRIEND_MONSTER'))
@@ -384,7 +390,11 @@ def _clear_monsters_on_friend(ui, assists, arrest=False):
         targets = detect_friend_monsters(ui.device.image)
         if targets:
             for target in targets:
-                if _click_and_fight_monster(ui, target, arrest=arrest):
+                result = _click_and_fight_monster(ui, target, arrest=arrest)
+                if result == 'defeat':
+                    logger.info('好友岛屿作战失败，转访下一位好友')
+                    return assists
+                if result:
                     assists -= 1
                     break
             else:

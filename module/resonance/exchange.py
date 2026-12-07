@@ -4,7 +4,7 @@ import cv2
 
 from module.exception import GameStuckError, TaskFailed
 from module.logger import logger
-from module.resonance.ocr import ResonanceOcr as Ocr
+from module.resonance.ocr import ResonanceOcr as Ocr, get_resonance_ocr
 from module.resonance import assets
 from module.resonance.page import page_resonance_exchange, page_resonance_shop
 from module.resonance.resonance_ui import EXCHANGE_MODAL_OFFSET, ResonanceUI
@@ -86,13 +86,20 @@ class ResonanceExchange(ResonanceUI):
         raise GameStuckError('Resonance exchange could not finish reading its visible offers')
 
     def read_offer_name(self):
-        # The list can scroll long names. The confirmation prints the full name in orange.
-        mask = cv2.inRange(self.image_crop(PROMPT), (145, 55, 0), (255, 226, 106))
-        count, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
-        for index in range(1, count):
-            if stats[index, cv2.CC_STAT_AREA] < 4:
-                mask[labels == index] = 0
-        text = ITEM_NAME.ocr([cv2.cvtColor(mask, cv2.COLOR_GRAY2RGB)], direct_ocr=True)
+        prompt = self.image_crop(PROMPT)
+        if get_resonance_ocr().available():
+            # Red minus blue isolates the orange name and keeps antialiased strokes.
+            red, _, blue = cv2.split(prompt)
+            orange = cv2.subtract(cv2.subtract(red, blue), 12)
+            letters = cv2.convertScaleAbs(orange, alpha=255 / (200 - 12))
+        else:
+            # Legacy cnocr reads the original binary mask.
+            letters = cv2.inRange(prompt, (145, 55, 0), (255, 226, 106))
+            count, labels, stats, _ = cv2.connectedComponentsWithStats(letters)
+            for index in range(1, count):
+                if stats[index, cv2.CC_STAT_AREA] < 4:
+                    letters[labels == index] = 0
+        text = ITEM_NAME.ocr([cv2.cvtColor(letters, cv2.COLOR_GRAY2RGB)], direct_ocr=True)
         match = re.fullmatch(r'(.+?)[×xX*]\d+', normalize_name(text))
         return match[1] if match else None
 
