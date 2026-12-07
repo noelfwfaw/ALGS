@@ -61,9 +61,15 @@ jobs:
             'scheduler_emulator_idle', 'starsavior_crash', 'starsavior_recruitment', 'starsavior_reset_notice', 'starsavior_resume_skip',
             'ui_page_isolation', 'updater', 'webui_lang'
           )
+          $failed = @()
           foreach ($module in $modules) {
             & ./toolkit/python.exe -B -m unittest "dev_tools.test_$module"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if ($LASTEXITCODE -ne 0) { $failed += $module }
           }
           node dev_tools/test_rogue_event_selector.js
-          exit $LASTEXITCODE
+          if ($LASTEXITCODE -ne 0) { $failed += 'rogue_event_selector' }
+          if ($failed.Count -gt 0) {
+            Write-Host "FAILED MODULES: $($failed -join ', ')"
+            exit 1
+          }
+          exit 0
