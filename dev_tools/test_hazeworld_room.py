@@ -172,7 +172,9 @@ class TestRoomPullCore(unittest.TestCase):
             },
             'HazeworldArmor': {'NiaiCount': 2, 'SobekCount': 3, 'LeviathanCount': 0},
         }
-        room.room_pull_core(40)
+        with patch('module.hazeworld.room.next_week_refresh',
+                   return_value=datetime.now() + timedelta(days=7)):
+            room.room_pull_core(40)
 
         room.config.task_delay.assert_called_once()
         self.assertEqual(room.config.task_delay.call_args[1]['task'], 'HazeworldArmor')
