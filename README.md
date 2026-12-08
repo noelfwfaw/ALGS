@@ -5,7 +5,7 @@
 **单模拟器多游戏任务调度脚本**
 
 ![games](https://img.shields.io/badge/games-8-success?style=flat-square)
-![tasks](https://img.shields.io/badge/tasks-89-blue?style=flat-square)
+![tasks](https://img.shields.io/badge/tasks-90-blue?style=flat-square)
 ![release](https://img.shields.io/github/v/release/noelfwfaw/ALGS?style=flat-square)
 ![python](https://img.shields.io/badge/python-3.7.6-blue?style=flat-square&logo=python&logoColor=white)
 ![platform](https://img.shields.io/badge/platform-Windows-informational?style=flat-square&logo=windows&logoColor=white)
