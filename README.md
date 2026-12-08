@@ -26,6 +26,8 @@ AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)
 
 各游戏支持的服务器版本见 [游戏服务器适配说明](docs/游戏服务器适配说明.md)。
 
+各游戏的任务、准备条件和运行说明见 [游戏功能说明](docs/游戏功能说明/README.md)。
+
 ## 📖 目录
 
 - [支持的游戏](#games)
