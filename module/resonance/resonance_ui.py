@@ -14,12 +14,12 @@ from module.resonance.assets import (
     EXCHANGE_MODAL_ARROW,
     FATIGUE_CONFIRM_CANCEL, FATIGUE_CONFIRM_MODAL, LOGIN_DAILY_CHECK_IN, LOGIN_ENTER, LOGIN_REWARD, LOGIN_START,
     LOGIN_UPDATE_CONFIRM, LOGIN_UPDATE_MODAL,
-    MAP_ASSIST_PANEL, MAP_DRIVE_ASSIST, NETWORK_RECONNECT_CONFIRM, NETWORK_RECONNECT_MODAL,
+    MAIN_VISIT_CITY, MAP_ASSIST_PANEL, MAP_DRIVE_ASSIST, NETWORK_RECONNECT_CONFIRM, NETWORK_RECONNECT_MODAL,
     NETWORK_RECONNECT_MODAL_WIDE,
     OP_DEFEAT, OP_DEFEAT_NEXT, OP_MATERIAL_CLOSE, OP_MATERIAL_CONTEXT, OP_NEXT, OP_PAUSE, OP_WIN,
     PRESTIGE_MODAL_CHECK, PRESTIGE_MODAL_CONFIRM,
     PASSENGER_LEVEL_UP, PASSENGER_REPORT_LEAFLET, PASSENGER_REVENUE, PRISON_BREAKOUT_BRIEFING,
-    PRISON_CRAFT_COMPLETE, PRISON_LEVEL_UP, PRISON_RELEASE_CONFIRM, PRISON_WEEKLY_ACCEPT_CANCEL,
+    PRISON_CRAFT_COMPLETE, PRISON_DAILY_REPORT, PRISON_LEVEL_UP, PRISON_RELEASE_CONFIRM, PRISON_WEEKLY_ACCEPT_CANCEL,
     REST_AREA_SILVER_CANCEL, REST_AREA_SILVER_MODAL,
     SERVER_RETRY_CONFIRM, SERVER_RETRY_MODAL,
     PREP_REWARD_MODAL, SHOP_CANCEL, SHOP_MAX, SHOP_MODAL_PRICE, TAP_BLANK_EXIT, TRADE_BUY_REPORT,
@@ -70,15 +70,15 @@ PASSENGER_INCOME_OCR = ResonanceOcr(
 TRANSIT_ENCOUNTER_BOX = (870, 180, 1090, 330)
 TRANSIT_ENCOUNTER_TITLE_BOX = (975, 198, 1045, 260)
 TRANSIT_ENCOUNTER_ALLOWED = (930, 205, 1040, 285)
-TRANSIT_HUD_BOX = (480, 30, 830, 130)
-TRANSIT_STATION_MARKER_ALLOWED = (515, 40, 560, 70)
+TRANSIT_HUD_BOX = (515, 43, 763, 57)
 TRANSIT_DESTINATION_TEXT_BOX = (590, 24, 720, 52)
-TRANSIT_REMAINING_TEXT_BOX = (585, 108, 740, 126)
-TRANSIT_CABIN_BOX = (680, 650, 790, 710)
+TRANSIT_REMAINING_TEXT_BOX = (575, 68, 710, 86)
+TRANSIT_CABIN_BOX = (730, 635, 800, 683)
 TRANSIT_SPEED_BOX = (620, 635, 670, 685)
-TRANSIT_SPEED_ALLOWED = (625, 640, 660, 680)
-TRANSIT_B_BOX = (1085, 625, 1140, 670)
-TRANSIT_B_GLYPH_BOX = (1088, 628, 1125, 668)
+TRANSIT_SPEED_ALLOWED = (638, 650, 642, 660)
+TRANSIT_B_BOX = (1174, 619, 1212, 659)
+TRANSIT_B_GLYPH_BOX = (1184, 626, 1203, 649)
+TRANSIT_B_SELECTOR_BOX = (1167, 611, 1190, 629)
 TRANSIT_D_BOX = (1195, 590, 1270, 640)
 TRANSIT_D_ALLOWED = (1220, 598, 1263, 634)
 TRANSIT_FORBIDDEN_BOXES = (
@@ -129,6 +129,29 @@ class _TransitFreezeGuard:
             self.timer.reset()
             return False
         return self.timer.reached()
+
+
+class _TransitBrakeRecovery:
+    """Confirm a stopped cab across frames and allow three spaced D presses."""
+
+    def __init__(self):
+        self.timer = Timer(3, count=1)
+        self.attempts = 0
+
+    def ready(self):
+        if not self.timer.start().reached():
+            return False
+        if self.attempts >= 3:
+            raise GameStuckError('Resonance train stayed in B at zero speed after three D presses')
+        return True
+
+    def pressed(self):
+        self.attempts += 1
+        self.timer.reset()
+
+    def clear(self):
+        self.timer.clear()
+        self.attempts = 0
 
 
 def _inside_box(point, box):
@@ -191,8 +214,8 @@ def _white_glyph_ready(image, box):
     x1, y1, x2, y2 = box
     mask = image[y1:y2, x1:x2].min(axis=2) > 160
     _, _, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8))
-    return any(s[cv2.CC_STAT_AREA] >= 120 and 15 <= s[cv2.CC_STAT_WIDTH] <= 30
-               and 20 <= s[cv2.CC_STAT_HEIGHT] <= 40 for s in stats[1:])
+    return any(s[cv2.CC_STAT_AREA] >= 45 and 5 <= s[cv2.CC_STAT_WIDTH] <= 11
+               and 12 <= s[cv2.CC_STAT_HEIGHT] <= 20 for s in stats[1:])
 
 
 def _dark_text_ready(image, box):
@@ -244,12 +267,11 @@ def transit_encounter_target(image):
 
 def transit_parked_target(image):
     """Return enabled D only on an unobscured, destination-bound, stopped cab."""
-    marker = _yellow_component(image, TRANSIT_HUD_BOX, min_area=120)
+    marker = _yellow_component(image, TRANSIT_HUD_BOX, min_area=60)
     if marker is None:
         return None
-    (_, _, width, height), centroid = marker
-    marker_center = (centroid[0] + TRANSIT_HUD_BOX[0], centroid[1] + TRANSIT_HUD_BOX[1])
-    if width < 20 or height < 12 or not _inside_box(marker_center, TRANSIT_STATION_MARKER_ALLOWED):
+    (_, _, width, height), _ = marker
+    if not (10 <= width <= 17 and 9 <= height <= 14):
         return None
     if not (_white_text_ready(image, TRANSIT_DESTINATION_TEXT_BOX)
             and _white_text_ready(image, TRANSIT_REMAINING_TEXT_BOX)
@@ -259,9 +281,10 @@ def transit_parked_target(image):
     if brake is None:
         return None
     (_, _, brake_width, brake_height), brake_center = brake
-    if brake_width < 15 or brake_height < 15 or not _inside_box(brake_center, (1105, 635, 1138, 670)):
+    if brake_width < 15 or brake_height < 15 or not _inside_box(brake_center, (1182, 626, 1202, 648)):
         return None
-    if not _white_glyph_ready(image, TRANSIT_B_GLYPH_BOX):
+    if not (_white_glyph_ready(image, TRANSIT_B_GLYPH_BOX)
+            and _yellow_component(image, TRANSIT_B_SELECTOR_BOX, min_area=60)):
         return None
     speed = _hole_glyph_targets(image, TRANSIT_SPEED_BOX, min_brightness=75,
                                 outer_bounds=(8, 20, 30, 45), hole_bounds=(3, 8, 15, 30))
@@ -325,13 +348,15 @@ class ResonanceUI(UI):
         boot_timer = Timer(LOGIN_BOOT_IDLE_TIMEOUT).start()
         total_timer = Timer(LOGIN_BOOT_MAX_TIMEOUT).start()
         battle_freeze = _TransitFreezeGuard()
+        brake = _TransitBrakeRecovery()
+        restarted_dive = False
         for _ in self.loop(skip_first=False):
             self.device.stuck_record_clear()
             if self.handle_update_popup():
                 boot_timer.reset()
                 total_timer.reset()
                 battle_freeze.reset()
-            if self.handle_operation_victory() or self.handle_reward_popup() or self.handle_transit_recovery():
+            if self.handle_transit_recovery(brake):
                 boot_timer.reset()
                 battle_freeze.reset()
                 if total_timer.reached():
@@ -352,8 +377,16 @@ class ResonanceUI(UI):
             battle_freeze.reset()
             page = next((p for p in self.pages if p is not self.page_main and self.ui_page_appear(p)), None)
             if page is not None:
-                button = DIVE_BACK if page is page_resonance_dive_hub else DAILY_HOME
-                self.appear_then_click(button, offset=(5, 5), interval=2)
+                if page is page_resonance_dive_map:
+                    if not restarted_dive:
+                        logger.info('Resonance resumed inside the Deep Dive cube, restarting to reach the main page')
+                        self.device.app_stop()
+                        super().app_start()
+                        restarted_dive = True
+                        boot_timer.reset()
+                else:
+                    button = DIVE_BACK if page is page_resonance_dive_hub else DAILY_HOME
+                    self.appear_then_click(button, offset=(5, 5), interval=2)
                 if boot_timer.reached() or total_timer.reached():
                     break
                 continue
@@ -450,14 +483,18 @@ class ResonanceUI(UI):
         """Locate enabled D in the current stopped transit frame."""
         return transit_parked_target(self.device.image)
 
-    def handle_transit_recovery(self):
-        """Resume a restart-interrupted transit without touching return or decoy controls."""
-        if self.handle_operation_defeat():  # alas-lint: allow - caller waits for transit or arrival.
+    def handle_transit_recovery(self, brake):
+        """Handle transit overlays, encounter choices and a persistently braked cab."""
+        if (self.handle_reward_popup() or self.handle_operation_victory()
+                or self.handle_operation_defeat()):  # alas-lint: allow - caller waits for transit or arrival.
+            brake.clear()
             return True
         if self.appear_then_click(ARREST_RESULT, offset=(5, 5), interval=2):  # alas-lint: allow - outer transit loop verifies dismissal.
+            brake.clear()
             return True
         blank_exit = dict(offset=(40, 100), similarity=0.80)
         if self.appear(TAP_BLANK_EXIT, **blank_exit):
+            brake.clear()
             # A generic exit hint can be visible before the passenger settlement title.
             for _ in self.loop(skip_first=False, timeout=1):
                 self.device.stuck_record_clear()
@@ -468,19 +505,19 @@ class ResonanceUI(UI):
         if timer is None:
             timer = Timer(2)
             self._transit_recovery_timer = timer
-        if not timer.reached():
-            return False
         target = self.transit_encounter_target()
-        name = 'TRANSIT_GUARD_ENCOUNTER'
-        allowed = TRANSIT_ENCOUNTER_ALLOWED
-        radius = 24
-        if target is None:
+        if target is not None:
+            brake.clear()
+            if not timer.reached():
+                return False
+            name, allowed, radius = 'TRANSIT_GUARD_ENCOUNTER', TRANSIT_ENCOUNTER_ALLOWED, 24
+        else:
             target = self.transit_parked_target()
-            name = 'TRANSIT_RESUME_D'
-            allowed = TRANSIT_D_ALLOWED
-            radius = 16
-        if target is None:
-            return False
+            if (target is None or self.appear(OP_PAUSE, offset=(5, 5))
+                    or self.appear(MAIN_VISIT_CITY, offset=(8, 8))):
+                brake.clear()
+                return False
+            name, allowed, radius = 'TRANSIT_RESUME_D', TRANSIT_D_ALLOWED, 8
         x, y = target
         area = (x - radius, y - radius, x + radius, y + radius)
         if not (allowed[0] <= area[0] and allowed[1] <= area[1]
@@ -488,6 +525,12 @@ class ResonanceUI(UI):
             return False
         if any(_boxes_overlap(area, forbidden) for forbidden in TRANSIT_FORBIDDEN_BOXES):
             return False
+        if name == 'TRANSIT_RESUME_D':
+            if not brake.ready():
+                # The cab shares the home page icon. Keep waiting for confirmation.
+                return True
+            logger.info('Resonance transit stopped in B at zero speed, pressing D (%d/3)', brake.attempts + 1)
+            brake.pressed()
         button = Button(area=area, color=(0, 0, 0), button=area, name=name)
         self.device.click(button)  # alas-lint: allow - custom current-frame color/glyph judgment.
         timer.reset()
@@ -550,6 +593,9 @@ class ResonanceUI(UI):
 
     def handle_reward_popup(self):
         if self.handle_prison_breakout_briefing() or self._handle_passenger_revenue():
+            return True
+        if self.appear_then_click(PRISON_DAILY_REPORT, offset=(10, 10), interval=2):
+            logger.info('已点击关闭整顿中心日报')
             return True
         if self.appear_then_click(PASSENGER_LEVEL_UP, offset=(10, 10), similarity=0.78, interval=2):
             logger.info('雷索纳斯客运等级提升弹窗已关闭')

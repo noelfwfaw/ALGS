@@ -389,6 +389,72 @@ class TestResonanceTrade(unittest.TestCase):
             self.assertTrue(assets.PASSENGER_LEAFLET_SEND.match(settled_img, offset=OFFSET))
             assets.PASSENGER_LEAFLET_SEND.clear_offset()
 
+    def test_passenger_print_waits_for_verified_slider_selection(self):
+        from module.resonance import assets
+        from module.resonance.passenger import OFFSET, PRINT_AMOUNT, PRINT_COST, ResonancePassenger
+
+        task = ResonancePassenger.__new__(ResonancePassenger)
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        frame[379:403, 501:514] = 255
+        task.device = Mock(image=frame)
+        task.loop = Mock(side_effect=[range(2), range(6)])
+        task.passenger_press = Mock(return_value=True)
+        task._wait_modal_settled = Mock(return_value=True)
+        task.appear = Mock(return_value=True)
+        task.appear_then_click = Mock(return_value=True)
+        task.passenger_wait = Mock(return_value=True)
+        task.save_passenger = Mock()
+        journal = {}
+
+        with patch.object(PRINT_AMOUNT, 'ocr', side_effect=[
+            '1/238', '1/238', '1/238', '102/285', '9/285', '9/238', '9/238', '9/238',
+        ]), patch.object(PRINT_COST, 'ocr', side_effect=[
+            '300', '300', '300', '0600', '2700', '0600', '2700', '2700',
+        ]):
+            self.assertTrue(task.passenger_print(9, journal, 1, 238))
+
+        task.device.swipe.assert_called_once_with(
+            (507, 391), (516, 391), name='PASSENGER_PRINT_SLIDER', distance_check=False,
+        )
+        task.appear_then_click.assert_called_once_with(assets.PASSENGER_PRINT_SEND, offset=OFFSET, interval=1)
+        self.assertEqual(journal['action'], {'kind': 'print', 'stock': 1, 'quota': 238})
+
+    def test_passenger_leaflets_tries_remaining_stock_after_failed_print(self):
+        from types import SimpleNamespace
+        from module.resonance import assets
+        from module.resonance.passenger import LEAFLET_AMOUNT, OFFSET, ResonancePassenger
+
+        for readout, sent in [('4/4', True), ('10/4', False)]:
+            with self.subTest(readout=readout):
+                task = ResonancePassenger.__new__(ResonancePassenger)
+                task.config = SimpleNamespace(ResonanceTrade_PassengerReprint=True)
+                task.device = Mock()
+                task.loop = Mock(return_value=range(2))
+                task.passenger_mode = Mock(return_value=True)
+                task.passenger_leaflet_numbers = Mock(return_value=((4, 500), (183, 192), 235))
+                task.passenger_print = Mock(return_value=False)
+                task.passenger_select_destination = Mock(return_value=True)
+                task.passenger_press = Mock(return_value=True)
+                task.passenger_wait = Mock(return_value=True)
+                task.appear = Mock(side_effect=lambda button, **kwargs: button is assets.PASSENGER_LEAFLET_SEND)
+                task.appear_then_click = Mock(return_value=True)
+                task.save_passenger = Mock()
+                journal = {}
+
+                with patch.object(LEAFLET_AMOUNT, 'ocr', return_value=readout):
+                    self.assertEqual(task.passenger_leaflets('岚心城', journal), not sent)
+
+                task.passenger_print.assert_called_once_with(6, journal, 4, 235)
+                task.passenger_press.assert_any_call(assets.PASSENGER_PRINT_CANCEL, assets.PASSENGER_LEAFLET_DEST)
+                if sent:
+                    task.appear_then_click.assert_called_once_with(
+                        assets.PASSENGER_LEAFLET_SEND, offset=OFFSET, interval=1,
+                    )
+                    self.assertEqual(journal['action'], {'kind': 'leaflet', 'stock': 4, 'seats': 183})
+                else:
+                    task.appear_then_click.assert_not_called()
+                    self.assertNotIn('action', journal)
+
     def test_restart_does_not_repost_consumed_passenger_ad(self):
         from module.resonance.fatigue import server_day_key
         from module.resonance.passenger import AD_NUMBERS, ResonancePassenger

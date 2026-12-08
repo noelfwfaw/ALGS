@@ -199,7 +199,8 @@ class TestResonanceProfit(unittest.TestCase):
                         yield frame
 
                 ui.loop = loop
-                self.assertTrue(ui.handle_transit_recovery() if transit else ui.handle_reward_popup())
+                self.assertTrue(ui.handle_transit_recovery(resonance_ui._TransitBrakeRecovery())
+                                if transit else ui.handle_reward_popup())
                 return ui
 
             with patch('module.resonance.passenger_state.passenger_path', return_value=journal_file), \
@@ -237,7 +238,34 @@ class TestResonanceProfit(unittest.TestCase):
             self.assertEqual(summary['passenger_30d'], 8482 + 564723)
             self.assertEqual(summary['daily_rows'][0]['delta'], 564723 - 8482)
 
-    def test_profit_panel_renders_passenger_and_book_columns(self):
+    def test_prison_profit_rolls_over_at_0500_and_expires_after_30_days(self):
+        from module.resonance.profit_log import record_trade_profit, summarize_profit_history
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'profit_log.json')
+            reset = datetime(2026, 11, 26, 5)
+            before_reset = reset - timedelta(minutes=1)
+            record_trade_profit('TEST', 90000, path=path, now=reset - timedelta(days=30), prison_order='牛仔布')
+            record_trade_profit('TEST', 1000, path=path, now=before_reset - timedelta(days=1))
+            record_trade_profit('TEST', 24381, path=path, now=before_reset, prison_order='牛仔布')
+            record_trade_profit('TEST', 24381, path=path, now=before_reset, prison_order='牛仔布')
+            self.assertEqual(summarize_profit_history('TEST', path=path, now=before_reset)['today_prison'], 48762)
+
+            summary = summarize_profit_history('TEST', path=path, now=reset)
+            self.assertEqual(summary['today_prison'], 0)
+            self.assertEqual(summary['prison_30d'], 48762)
+            self.assertEqual(summary['total_30d'], 49762)
+            self.assertEqual([row['prison_total'] for row in summary['daily_rows']], [48762, 0])
+
+            record_trade_profit('TEST', 80838, path=path, now=reset, prison_order='纯棉布料')
+            summary = summarize_profit_history('TEST', path=path, now=reset)
+            self.assertEqual(summary['today_total'], 80838)
+            self.assertEqual(summary['today_prison'], 80838)
+            self.assertEqual(summary['prison_30d'], 129600)
+            self.assertEqual(summary['today_restock']['unknown_count'], 0)
+            self.assertIn('监狱 80,838', summary['overview_line'])
+
+    def test_profit_panel_renders_caravan_passenger_prison_and_book_columns(self):
         from module.resonance.profit_log import record_trade_profit, summarize_profit_history
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -246,9 +274,10 @@ class TestResonanceProfit(unittest.TestCase):
             record_trade_profit('TEST', 100, path=path, now=now, restock_used=0)
             record_trade_profit('TEST', 200, path=path, now=now)
             record_trade_profit('TEST', 8482, '修格里城', '曼德矿场', path=path, now=now, passenger_leg='2026-11-26:0')
+            record_trade_profit('TEST', 24381, path=path, now=now, prison_order='牛仔布')
             summary = summarize_profit_history('TEST', path=path, now=now)
-            self.assertEqual(summary['today_total'], 8782)
-            self.assertEqual(summary['today_count'], 3)
+            self.assertEqual(summary['today_total'], 33163)
+            self.assertEqual(summary['today_count'], 4)
             self.assertEqual(summary['today_passenger'], 8482)
             self.assertIn('其中客运 8,482', summary['overview_line'])
 
@@ -269,12 +298,14 @@ class TestResonanceProfit(unittest.TestCase):
                 gui._render_resonance_profit_body(summary)
 
             rows, = put_table.call_args_list[0][0]
-            self.assertEqual([row[4] for row in rows], ['—', '—', '0'])
-            self.assertEqual(rows[0][1:4], ['客运', '修格里城 -> 曼德矿场', '+8,482'])
-            self.assertEqual([row[1] for row in rows[1:]], ['跑商', '跑商'])
-            self.assertEqual(put_table.call_args_list[0][1]['header'], ['时间', '类型', '路线', '单次收益', '进货书用量'])
+            self.assertEqual([row[4] for row in rows], ['—', '—', '—', '0'])
+            self.assertEqual(rows[0][1:4], ['监狱', '牛仔布', '+24,381'])
+            self.assertEqual(rows[1][1:4], ['客运', '修格里城 -> 曼德矿场', '+8,482'])
+            self.assertEqual([row[1] for row in rows[2:]], ['跑商', '跑商'])
+            self.assertEqual(put_table.call_args_list[0][1]['header'], ['时间', '类型', '路线 / 订单', '单次收益', '进货书用量'])
             daily_rows, = put_table.call_args_list[1][0]
-            self.assertEqual(daily_rows[0][2:4], ['8,782', '8,482'])
+            self.assertEqual(daily_rows[0][2:6], ['33,163', '300', '8,482', '24,381'])
+            self.assertEqual(put_table.call_args_list[1][1]['header'][3:6], ['跑商', '客运', '监狱'])
             self.assertIn('其中客运：8,482', put_html.call_args_list[0][0][0])
             self.assertIn(
                 call('今日进货书：0（仅已记录，缺 1 笔） ｜ 近30天进货书：0（仅已记录，缺 1 笔）'),

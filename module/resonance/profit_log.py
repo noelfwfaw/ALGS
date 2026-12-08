@@ -1,4 +1,4 @@
-"""30-day caravan and passenger profit ledger for 雷索纳斯 (Resonance Solstice)."""
+"""30-day caravan, passenger and daily prison order profit ledger for Resonance."""
 
 from datetime import datetime, timedelta
 import html
@@ -71,7 +71,7 @@ def _prune_old_days(days_dict, keep_days=PROFIT_RETENTION_DAYS, now=None):
 
 
 def record_trade_profit(config_name, profit, from_city='', to_city='', estimated=False,
-                        path=PROFIT_LOG_PATH, now=None, restock_used=None, passenger_leg=None):
+                        path=PROFIT_LOG_PATH, now=None, restock_used=None, passenger_leg=None, prison_order=None):
     """Append a settlement, skipping a passenger leg already recorded under this profile."""
     cur = now or datetime.now()
     key = str(config_name or 'default')
@@ -103,6 +103,8 @@ def record_trade_profit(config_name, profit, from_city='', to_city='', estimated
             trade['restock_used'] = int(restock_used)
         if passenger_leg is not None:
             trade.update(kind='passenger', passenger_leg=passenger_leg)
+        elif prison_order is not None:
+            trade.update(kind='prison', order=prison_order)
         trades.append(trade)
         updated = {
             'total': int(day_entry.get('total', 0)) + val,
@@ -174,7 +176,7 @@ def summarize_restock_usage(trades, restock_events=()):
     known = 0
     missing = 0
     for trade in trades:
-        if not isinstance(trade, dict) or trade.get('kind') == 'passenger':
+        if not isinstance(trade, dict) or trade.get('kind') in ('passenger', 'prison'):
             continue
         used = trade.get('restock_used')
         if used is None:
@@ -208,14 +210,18 @@ def _compute_daily_rows(days):
             delta = total - prev_total
             pct = round(delta / float(abs(prev_total)) * 100.0, 1) if prev_total else None
         delta_text, delta_color = format_profit_delta(delta, pct)
+        by_kind = {'passenger': 0, 'prison': 0}
+        for trade in entry.get('trades') or []:
+            if isinstance(trade, dict) and trade.get('kind') in ('passenger', 'prison'):
+                by_kind[trade['kind']] += int(trade.get('profit', 0))
+        passenger, prison = by_kind['passenger'], by_kind['prison']
         chrono.append({
             'date': day_key,
             'count': count,
             'total': total,
-            'passenger_total': sum(
-                int(trade.get('profit', 0)) for trade in (entry.get('trades') or [])
-                if isinstance(trade, dict) and trade.get('kind') == 'passenger'
-            ),
+            'caravan_total': total - passenger - prison,
+            'passenger_total': passenger,
+            'prison_total': prison,
             'delta': delta,
             'pct': pct,
             'delta_text': delta_text,
@@ -242,6 +248,8 @@ def summarize_profit_history(config_name, path=PROFIT_LOG_PATH, now=None, days_l
 
     today_row = row_by_date.get(today_key)
     today_passenger = today_row['passenger_total'] if today_row else 0
+    today_prison = today_row['prison_total'] if today_row else 0
+    today_caravan = today_total - today_passenger - today_prison
     today_delta = today_row['delta'] if today_row else None
     today_pct = today_row['pct'] if today_row else None
     today_delta_text, today_delta_color = format_profit_delta(today_delta, today_pct)
@@ -261,14 +269,15 @@ def summarize_profit_history(config_name, path=PROFIT_LOG_PATH, now=None, days_l
     overview_line = ''
     if today_count > 0:
         suffix = f'{today_count} 笔｜{today_delta_text}' if today_delta is not None else f'{today_count} 笔'
-        overview_line = f'今日利润 {today_total:,}（{suffix}）'
-        if today_passenger:
-            overview_line += f'，其中客运 {today_passenger:,}'
+        overview_line = (f'今日利润 {today_total:,}（{suffix}），跑商 {today_caravan:,}'
+                         f'，其中客运 {today_passenger:,}，监狱 {today_prison:,}')
 
     return {
         'today_key': today_key,
         'today_total': today_total,
+        'today_caravan': today_caravan,
         'today_passenger': today_passenger,
+        'today_prison': today_prison,
         'today_count': today_count,
         'today_avg': today_avg,
         'today_delta': today_delta,
@@ -277,7 +286,9 @@ def summarize_profit_history(config_name, path=PROFIT_LOG_PATH, now=None, days_l
         'today_delta_color': today_delta_color,
         'today_trades': today_trades,
         'total_30d': total_30d,
+        'caravan_30d': sum(row['caravan_total'] for row in daily_rows),
         'passenger_30d': sum(row['passenger_total'] for row in daily_rows),
+        'prison_30d': sum(row['prison_total'] for row in daily_rows),
         'count_30d': count_30d,
         'active_days': active_days,
         'avg_day_30d': avg_day_30d,

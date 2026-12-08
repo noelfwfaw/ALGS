@@ -10,7 +10,7 @@ from module.exception import GameStuckError, TaskFailed
 from module.logger import logger
 from module.resonance import assets as a
 from module.resonance.deep_dive_cube import (
-    action_points, cube_actions, cube_size, inspiration_near, nearest_cell, pawn, singularity,
+    action_points, cube_actions, cube_size, inspiration_near, nearest_cell, pawn, singularity, singularity_cell,
 )
 from module.resonance.local_shop import week_reset
 from module.resonance.ocr import ResonanceOcr
@@ -131,6 +131,7 @@ class ResonanceDeepDive(ResonanceUI):
             if ignore_points:
                 continue
             current, _ = self.read_points()
+            logger.info(f'识海深潜周积分 {points} → {current}')
             dry_runs = dry_runs + 1 if current <= points else 0
             if dry_runs >= 2:
                 self._fail('识海深潜连续两局未增加打捞积分')
@@ -255,12 +256,13 @@ class ResonanceDeepDive(ResonanceUI):
                 continue
             if self._press(a.DIVE_ENTER):
                 continue
-            if self.handle_cards():
+            if self.handle_cards() is not None:
                 continue
             self.ui_additional()
         raise GameStuckError('识海深潜开局未到达魔方地图')
 
     def handle_cards(self):
+        """Return None outside a card popup, or whether its action advanced."""
         if any(self._see(b) for b in (a.DIVE_DICE, a.DIVE_BUFF, a.DIVE_LOSE_BUFF)):
             centers = (295, 467, 640, 812, 985)
             if any(self.image_color_count((x - 13, 505, x + 13, 532), (255, 255, 255),
@@ -268,7 +270,10 @@ class ResonanceDeepDive(ResonanceUI):
                 return self._press(a.DIVE_CARD_CONFIRM)
             return self._press(a.DIVE_CARD_CHOOSE, offset=(9, 12), similarity=0.88) or self._press(
                 a.DIVE_CARD_CHOOSE, offset=(545, 12), similarity=0.88)
-        return any(self._press(button) for button in (a.DIVE_DISMISS, a.DIVE_DISMISS_ITEMS, a.DIVE_RECOVERED))
+        for button in (a.DIVE_DISMISS, a.DIVE_DISMISS_ITEMS, a.DIVE_RECOVERED):
+            if self._see(button):
+                return self._press(button)
+        return None
 
     def handle_event(self):
         result_timer = self.get_interval_timer('dive_event_result', interval=0.65)
@@ -313,12 +318,14 @@ class ResonanceDeepDive(ResonanceUI):
         timeout = 45
         auto_confirmed = False
         auto_off = Timer(0.5, count=2)
+        card_settle_until = 0
         self._next_action = None
-        self._fallback = 0
+        self._fallback = {True: 0, False: 0}
         self._scanned = False
-        self._scan_right = False
-        self._scan_direction = None
+        self._scanned_boss = None
         self._resetting_view = False
+        self._arrow_wait = Timer(1.5, count=3)
+        self._rotation_reopened = False
         self._rejected_options = set()
         self._move_options = {}
         self._node_started = 0
@@ -367,29 +374,34 @@ class ResonanceDeepDive(ResonanceUI):
                 handled = self.start_battle()
             elif self._see(a.DIVE_INTERVAL):
                 handled = self._press(a.DIVE_NEXT_PLANE)
-                self._fallback = 0
+                self._fallback = {True: 0, False: 0}
                 self._next_action = None
                 self._scanned = False
-                self._scan_direction = None
+                self._scanned_boss = None
                 self._resetting_view = False
                 self._rejected_options.clear()
             elif self._see(a.DIVE_TELEPORT):
                 handled = self._press(a.DIVE_TELEPORT_CONFIRM)
-            elif self.handle_cards():
-                handled = True
-            elif self._press(a.DIVE_SUMMARY_CONFIRM):
-                handled = True
-            elif self._see(a.DIVE_ENEMY):
-                self._next_action = None
-                self._scanned = False
-                self._scan_direction = None
-                self._resetting_view = False
-                self._rejected_options.clear()
-                continue
-            elif self._see(a.DIVE_PLANE) and self._see(a.DIVE_PLAYER):
-                handled = self.play_turn()
             else:
-                handled = self.ui_additional()
+                card_action = self.handle_cards()
+                if card_action is not None:
+                    card_settle_until = now + 1.25
+                    handled = card_action
+                elif self._press(a.DIVE_SUMMARY_CONFIRM):
+                    handled = True
+                elif self._see(a.DIVE_ENEMY):
+                    self._next_action = None
+                    self._scanned = False
+                    self._scanned_boss = None
+                    self._resetting_view = False
+                    self._arrow_wait.clear()
+                    self._rotation_reopened = False
+                    self._rejected_options.clear()
+                    continue
+                elif self._see(a.DIVE_PLANE) and self._see(a.DIVE_PLAYER):
+                    handled = now >= card_settle_until and self.play_turn()
+                else:
+                    handled = self.ui_additional()
             if handled:
                 action_started = monotonic()
                 timeout = 45
@@ -439,6 +451,11 @@ class ResonanceDeepDive(ResonanceUI):
             if (self._press(a.DIVE_ROTATE_CONFIRM, interval=4)
                     and self.wait_until_disappear(a.DIVE_ROTATE_UNDO, offset=OFFSET, timeout=4, settle=2)):
                 self._next_action = None
+                self._scanned = False
+                self._scanned_boss = None
+                self._resetting_view = True
+                self._arrow_wait.clear()
+                self._rotation_reopened = False
                 return True
             return False
         move = not self._see(a.DIVE_MOVE_DONE)
@@ -460,46 +477,67 @@ class ResonanceDeepDive(ResonanceUI):
         if not moving:
             self._move_options = {}
         if moving or rotating:
-            return self.choose_cube_action(moving)
+            if self.choose_cube_action(moving):
+                self._arrow_wait.clear()
+                return True
+            if rotating and not moving:
+                return self.reopen_rotation()
+            return False
+        self._arrow_wait.clear()
         self._rejected_options.clear()
         size = cube_size(self.device.image)
         player = pawn(self.device.image, zoomed=False)
         boss = singularity(self.device.image)
         self._next_action = None
-        if player and boss and size:
-            point, side = boss
-            player_cell = nearest_cell(size, player)
-            x, y = point
-            if side:
-                x += 42 if x < 390 else -42 if x > 910 else 0
-                y += 18
-            else:
-                y += 68
-            boss_cell = nearest_cell(size, (x, y), side)
-            if player_cell and boss_cell:
-                path = cube_actions(size, player_cell, boss_cell, move, rotate)
-                if path:
-                    self._next_action = path[0]
-        if boss is None and rotate and not move and not self._scanned and self._see(a.DIVE_RESET_VIEW):
+        player_cell = nearest_cell(size, player) if player else None
+        boss_cell = singularity_cell(size, boss) or self._scanned_boss
+        if player_cell and boss_cell:
+            path = cube_actions(size, player_cell, boss_cell, move, rotate)
+            if path:
+                self._next_action = path[0]
+        if not boss_cell and player_cell and rotate and not self._scanned and self._see(a.DIVE_RESET_VIEW):
             self._scanned = True
-            right = self._scan_right
-            self._scan_right = not right
-            for _ in range(2):
-                if not self._see(a.DIVE_RESET_VIEW):
-                    break
-                self.device.swipe((680, 305), (680 + (420 if right else -420), 305),
-                                  duration=0.62, name='DIVE_CUBE_LOOK')
-                if not self.wait_for_cube_view():
-                    break
-                if singularity(self.device.image):
-                    self._scan_direction = (0 if right else 1, -1)
-                    break
+            self._scanned_boss = self.look_behind(size, player_cell)
             self._resetting_view = self._press(a.DIVE_RESET_VIEW)
             return self._resetting_view
         if self._next_action is None:
-            # Scan a different row or column after each turn when the boss is on a hidden face.
-            self._next_action = ('move' if move else 'rotate', *(self._scan_direction or (-1, 0)))
-        return self._press(a.DIVE_MOVE if self._next_action[0] == 'move' else a.DIVE_ROTATE, interval=3)
+            # Expose a new face while the move is still available.
+            self._next_action = ('rotate' if rotate else 'move', -1, 0)
+        moving = self._next_action[0] == 'move'
+        return (self._press(a.DIVE_MOVE if moving else a.DIVE_ROTATE, interval=3)
+                and self.wait_until_appear(a.DIVE_MOVE_ACTIVE if moving else a.DIVE_ROTATE_ACTIVE,
+                                           offset=OFFSET, timeout=3, settle=2))
+
+    def look_behind(self, size, player_cell):
+        # Each swipe turns the camera about 45°. Stop if a round banner or popup interrupts it.
+        for _ in range(4):
+            if not self._see(a.DIVE_RESET_VIEW):
+                return None
+            self.device.swipe((680, 305), (260, 305), duration=0.62, name='DIVE_CUBE_LOOK')
+            if not self.wait_for_cube_view():
+                return None
+        last = size - 1
+        looked_pawn = pawn(self.device.image, zoomed=False)
+        if not looked_pawn or nearest_cell(size, looked_pawn) != (
+                last - player_cell[0], last - player_cell[1], last, 3):
+            return None
+        cell = singularity_cell(size, singularity(self.device.image))
+        if cell and cell[3] != 3:
+            row, column, level, face = cell
+            return last - row, last - column, level, -face
+        return None
+
+    def reopen_rotation(self):
+        if (self._rotation_reopened or self._see(a.DIVE_ROTATE_UNDO)
+                or not self._arrow_wait.start().reached()):
+            return False
+        self._rotation_reopened = True
+        logger.info('识海深潜旋转选向未出现，重新打开旋转')
+        if (self._press(a.DIVE_ROTATE_ACTIVE)
+                and self.wait_until_disappear(a.DIVE_ROTATE_ACTIVE, offset=OFFSET, timeout=3, settle=2)):
+            return True
+        self._resetting_view = self._press(a.DIVE_RESET_VIEW)
+        return self._resetting_view
 
     def choose_cube_action(self, moving):
         image = self.device.image
@@ -515,7 +553,16 @@ class ResonanceDeepDive(ResonanceUI):
         options = {d: point for d, point in options.items() if (moving, d) not in self._rejected_options}
         if not options:
             return False
-        direction = self._next_action[1:] if self._next_action else ()
+        action = 'move' if moving else 'rotate'
+        direction = self._next_action[1:] if self._next_action and self._next_action[0] == action else ()
+        if not moving and direction not in options and player:
+            size = cube_size(image)
+            player_cell = nearest_cell(size, player)
+            boss_cell = singularity_cell(size, singularity(image))
+            if player_cell and boss_cell:
+                path = cube_actions(size, player_cell, boss_cell, not self._see(a.DIVE_MOVE_DONE), True)
+                if path and path[0][0] == action:
+                    direction = path[0][1:]
         boss = singularity(image, zoomed=True) if moving else None
         if boss:
             (x, y), _ = boss
@@ -524,8 +571,8 @@ class ResonanceDeepDive(ResonanceUI):
             if abs(px - x) < 58 and abs(py - y - 105) < 50:
                 direction = nearest
         if direction not in options:
-            direction = sorted(options)[self._fallback % len(options)]
-            self._fallback += 1
+            direction = sorted(options)[self._fallback[moving] % len(options)]
+            self._fallback[moving] += 1
             if moving:
                 count, candidate = max((inspiration_near(image, p), d) for d, p in options.items())
                 if count >= 75:

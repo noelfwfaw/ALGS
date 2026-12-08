@@ -38,7 +38,7 @@ class WebuiLangReloadTest(unittest.TestCase):
                 self.assertEqual(label.call_args[0][0], strings[prefix + 'Uncertain'])
 
     def test_resonance_panels_keep_their_foldouts_during_polling(self):
-        from module.resonance import prison_state
+        from module.resonance import prison_state, profit_log
         from module.webui.app import AlasGUI
         from pywebio.io_ctrl import scope2dom
         from pywebio.session.base import Session
@@ -72,7 +72,10 @@ class WebuiLangReloadTest(unittest.TestCase):
                     patch.object(session, 'send_task_command') as send, \
                     patch.object(lang, 'dic_lang', {language: lang._load(language)}), \
                     patch.object(lang, 'LANG', language), \
-                    patch.object(prison_state, 'load_prison_state', side_effect=[state, state, updated_state]), \
+                    patch.object(prison_state, 'load_prison_state',
+                                 side_effect=[state, state, updated_state, updated_state]), \
+                    patch.object(profit_log, 'summarize_profit_history',
+                                 side_effect=[{'today_prison': amount} for amount in (24381, 24381, 24381, 0)]), \
                     patch.object(prison_state.time, 'time', return_value=1010):
                 gui._init_resonance_prison_card()
                 commands = [call[0][0] for call in send.call_args_list]
@@ -88,6 +91,7 @@ class WebuiLangReloadTest(unittest.TestCase):
                 balance_outputs = [spec for spec in outputs if spec['scope'] == balance_body]
                 self.assertEqual([spec['type'] for spec in prison_outputs].count('table'), 2)
                 self.assertTrue(any('冲锋衣' in str(spec) for spec in prison_outputs))
+                self.assertTrue(any('今日订单利润：24,381 铁盟币' in str(spec) for spec in prison_outputs))
                 self.assertEqual([spec['type'] for spec in balance_outputs], ['text', 'table'])
 
                 callback, delay, pending_delete = gui.task_handler.add.call_args[0]
@@ -105,7 +109,13 @@ class WebuiLangReloadTest(unittest.TestCase):
                         self.assertIn('#' + spec['set_scope'], (prison_body, balance_body))
                     else:
                         self.assertIn(spec.get('scope', spec.get('clear')), (prison_body, balance_body))
+
                 self.assertTrue(any('1,234' in str(cmd['spec']) for cmd in commands))
+                send.reset_mock()
+                callback()
+                commands = [call[0][0] for call in send.call_args_list]
+                self.assertEqual([cmd['spec']['clear'] for cmd in commands if 'clear' in cmd['spec']], [prison_body])
+                self.assertTrue(any('今日订单利润：0 铁盟币' in str(cmd) for cmd in commands))
 
     def test_raw_balance_table_and_translations(self):
         from module.resonance.prison_state import record_raw_batch, record_raw_stock, record_workshop_batch

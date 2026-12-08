@@ -880,14 +880,16 @@ class AlasGUI(RogueSettingsPanel, Frame):
         clear("resonance_profit_body")
         with use_scope("resonance_profit_body"):
             if summary["active_days"] == 0:
-                put_text("暂无收益记录，跑商卖出或客运到站结算后自动统计。").style(
+                put_text("暂无收益记录，跑商卖出、客运到站和整顿中心日单交货后自动统计。").style(
                     "--arg-help--"
                 )
                 return
             today_html = (
                 f"今日利润：<b>{summary['today_total']:,}</b>"
                 f"（{summary['today_count']} 笔，均笔 {summary['today_avg']:,}）"
+                f" ｜ 跑商：{summary['today_caravan']:,}"
                 f" ｜ 其中客运：{summary['today_passenger']:,}"
+                f" ｜ 监狱：{summary['today_prison']:,}"
                 f" ｜ 较前日：{format_delta_html(summary['today_delta_text'], summary['today_delta_color'])}"
             )
             put_html(today_html).style("--arg-title--")
@@ -896,17 +898,20 @@ class AlasGUI(RogueSettingsPanel, Frame):
             put_text(
                 f"近30天累计：{summary['total_30d']:,}（{summary['active_days']} 天 / "
                 f"{summary['count_30d']} 笔，日均 {summary['avg_day_30d']:,}）"
-                f" ｜ 其中客运：{summary['passenger_30d']:,}{best_part}"
+                f" ｜ 跑商：{summary['caravan_30d']:,} ｜ 客运：{summary['passenger_30d']:,}"
+                f" ｜ 监狱：{summary['prison_30d']:,}{best_part}"
             ).style("--arg-help--")
             put_text(
                 f"今日进货书：{summary['today_restock']['text']}"
                 f" ｜ 近30天进货书：{summary['restock_30d']['text']}"
             ).style("--arg-help--")
             if summary["today_trades"]:
+                kind_labels = {"passenger": "客运", "prison": "监狱"}
                 trade_rows = [
                     [
                         tr.get("time", ""),
-                        "客运" if tr.get("kind") == "passenger" else "跑商",
+                        kind_labels.get(tr.get("kind"), "跑商"),
+                        tr.get("order", "—") if tr.get("kind") == "prison" else
                         f"{tr.get('from') or '?'} -> {tr.get('to') or '?'}",
                         f"{tr.get('profit', 0):+,}" + (" (预估)" if tr.get("estimated") else ""),
                         '—' if tr.get("restock_used") is None else f"{tr['restock_used']:,}",
@@ -915,7 +920,7 @@ class AlasGUI(RogueSettingsPanel, Frame):
                 ]
                 put_collapse(
                     f"今日收益明细（{summary['today_count']} 笔）",
-                    [put_table(trade_rows, header=["时间", "类型", "路线", "单次收益", "进货书用量"])],
+                    [put_table(trade_rows, header=["时间", "类型", "路线 / 订单", "单次收益", "进货书用量"])],
                     open=False,
                 )
             daily_rows = [
@@ -923,25 +928,28 @@ class AlasGUI(RogueSettingsPanel, Frame):
                     row["date"],
                     row["count"],
                     f"{row['total']:,}",
+                    f"{row['caravan_total']:,}",
                     f"{row['passenger_total']:,}",
+                    f"{row['prison_total']:,}",
                     put_html(format_delta_html(row["delta_text"], row["delta_color"])),
                 ]
                 for row in summary["daily_rows"]
             ]
             put_collapse(
                 f"近30天每日利润与涨跌（{summary['active_days']} 天）",
-                [put_table(daily_rows, header=["日期", "笔数", "当日利润", "其中客运", "较前日涨跌"])],
+                [put_table(daily_rows, header=["日期", "笔数", "当日利润", "跑商", "客运", "监狱", "较前日涨跌"])],
                 open=True,
             )
 
     def _alas_update_resonance_market_status(self):
         """Return a 3s polling callback refreshing Resonance market & profit cards on updates."""
         from module.resonance.market import load_market_status
-        from module.resonance.profit_log import load_profit_days, summarize_profit_history
+        from module.resonance.profit_log import load_profit_days, profit_day_key, summarize_profit_history
 
         last = {
             "market": load_market_status(self.alas_name),
             "profit": load_profit_days(self.alas_name),
+            "day": profit_day_key(),
         }
 
         def _update():
@@ -952,8 +960,10 @@ class AlasGUI(RogueSettingsPanel, Frame):
                 last["market"] = record
                 self._render_resonance_market_body(record)
             profit_days = load_profit_days(self.alas_name)
-            if profit_days != last["profit"]:
+            day = profit_day_key()
+            if profit_days != last["profit"] or day != last["day"]:
                 last["profit"] = profit_days
+                last["day"] = day
                 self._render_resonance_profit_body(summarize_profit_history(self.alas_name))
 
         return _update
@@ -1093,6 +1103,7 @@ class AlasGUI(RogueSettingsPanel, Frame):
     def _init_resonance_prison_card(self) -> None:
         """Render live ResonancePrison orders and active production card with polling."""
         from module.resonance.prison_state import load_prison_state
+        from module.resonance.profit_log import summarize_profit_history
 
         with use_scope("groups"):
             # Polling clears only the inner scopes so each <details> keeps its open state.
@@ -1113,7 +1124,7 @@ class AlasGUI(RogueSettingsPanel, Frame):
                 ),
             ).style("--group-card--")
         state = load_prison_state(self.alas_name)
-        self._render_resonance_prison_body(state)
+        self._render_resonance_prison_body(state, summarize_profit_history(self.alas_name)["today_prison"])
         self._render_resonance_raw_balance_body(state)
         self.task_handler.add(self._alas_update_resonance_prison_status(), 3, True)
 
@@ -1147,11 +1158,12 @@ class AlasGUI(RogueSettingsPanel, Frame):
                 )],
             )
 
-    def _render_resonance_prison_body(self, state) -> None:
+    def _render_resonance_prison_body(self, state, today_prison) -> None:
         from module.resonance.prison_state import format_prison_status
 
         clear("resonance_prison_body")
         with use_scope("resonance_prison_body"):
+            put_text(f"今日订单利润：{today_prison:,} 铁盟币").style("--arg-help--")
             status = format_prison_status(state)
             if not status["has_data"]:
                 put_text("暂无整顿中心运行记录，运行一次整顿中心任务后将自动显示订单与生产进度。").style(
@@ -1226,22 +1238,28 @@ class AlasGUI(RogueSettingsPanel, Frame):
     def _alas_update_resonance_prison_status(self):
         """Return a 3s polling callback refreshing ResonancePrison orders & production card."""
         from module.resonance.prison_state import load_prison_state
+        from module.resonance.profit_log import summarize_profit_history
 
         last = {
             "state": load_prison_state(self.alas_name),
             "minute": int(time.time() // 60),
+            "profit": summarize_profit_history(self.alas_name)["today_prison"],
         }
 
         def _update():
             if not self.alas_name or not self.visible or self.page != "ResonancePrison":
                 return
             state = load_prison_state(self.alas_name)
+            profit = summarize_profit_history(self.alas_name)["today_prison"]
             cur_min = int(time.time() // 60)
             has_running = bool(state.get("workshops") or state.get("raw_workshops"))
-            if state != last["state"] or (has_running and cur_min != last["minute"]):
+            state_changed = state != last["state"] or (has_running and cur_min != last["minute"])
+            if state_changed or profit != last["profit"]:
+                last["profit"] = profit
+                self._render_resonance_prison_body(state, profit)
+            if state_changed:
                 last["state"] = state
                 last["minute"] = cur_min
-                self._render_resonance_prison_body(state)
                 self._render_resonance_raw_balance_body(state)
 
         return _update

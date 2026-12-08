@@ -494,6 +494,69 @@ class TestResonanceMap(unittest.TestCase):
             'the 「诱饵气球」 option must not be selected',
         )
 
+    def test_travel_to_recovers_persistent_b_with_moving_background(self):
+        from module.exception import GameStuckError
+        from module.resonance import assets
+        from module.resonance.map_nav import ResonanceMapNav
+        from module.resonance.resonance_ui import transit_encounter_target, transit_parked_target
+
+        parked = load_image(os.path.join(_REPO_ROOT, 'dev_tools', 'fixtures', 'resonance',
+                                         'trade_shots', 'transit_braked_encounter.png'))
+        self.assertEqual(transit_parked_target(parked), (1247, 615))
+        self.assertIsNone(transit_encounter_target(parked))
+        self.assertIsNone(transit_parked_target(_blank_with(assets.MAIN_CHECK, assets.MAIN_VISIT_CITY)))
+        no_brake_selection = parked.copy()
+        no_brake_selection[611:629, 1167:1187] = 0
+        self.assertIsNone(transit_parked_target(no_brake_selection))
+
+        station = load_image(assets.MAP_DEPART.file)
+        battle = _blank_with(assets.OP_PAUSE)
+        victory = _blank_with(assets.OP_WIN, assets.OP_NEXT)
+        main = _blank_with(assets.MAIN_CHECK, assets.MAIN_VISIT_CITY)
+        for case in ('battle', 'brief stop', 'no response'):
+            with self.subTest(case=case):
+                feed = _TransitFeed([
+                    {'frame': station, 'advance_on': ('MAP_DEPART',)},
+                    {'frame': parked, 'hold': 3 if case == 'brief stop' else 300,
+                     'advance_on': ('D',) if case == 'battle' else ()},
+                ])
+                if case == 'battle':
+                    feed.states.extend([{'frame': battle, 'hold': 3},
+                                        {'frame': victory, 'advance_on': ('OP_NEXT',)}])
+                feed.states.append({'frame': main})
+                nav = ResonanceMapNav.__new__(ResonanceMapNav)
+                nav.device = Mock(image=station)
+                nav.interval_timer = {}
+                nav.select_city_on_map = Mock()
+                clock = [100.]
+                pressed = []
+
+                def screenshot():
+                    clock[0] += 1
+                    frame = feed.screenshot().copy()
+                    if feed.frame is parked:
+                        frame[400:520, 400:550] = 55 * (int(clock[0]) % 2)
+                    nav.device.image = frame
+
+                def click(button):
+                    if _click_kind(button) == 'D':
+                        pressed.append(clock[0])
+                    feed.click(button)
+
+                nav.device.screenshot.side_effect = screenshot
+                nav.device.click.side_effect = click
+                with patch('module.base.timer.time', side_effect=lambda: clock[0]):
+                    if case == 'no response':
+                        with self.assertRaisesRegex(GameStuckError, 'three D presses'):
+                            nav.travel_to('汇流塔', configure_assist=False)
+                        self.assertEqual(len(pressed), 3)
+                        self.assertGreaterEqual(pressed[1] - pressed[0], 3)
+                        self.assertGreaterEqual(pressed[2] - pressed[1], 3)
+                    else:
+                        self.assertTrue(nav.travel_to('汇流塔', configure_assist=False))
+                        expected = ['MAP_DEPART', 'D', 'OP_NEXT'] if case == 'battle' else ['MAP_DEPART']
+                        self.assertEqual([_click_kind(c[0][0]) for c in nav.device.click.call_args_list], expected)
+
     def test_travel_to_resumes_drive_after_guard_encounter(self):
         """The journey entry must survive a guard encounter and resume the drive at the stop."""
         from module.resonance import assets

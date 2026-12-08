@@ -44,6 +44,7 @@ from module.resonance.prison_state import (
     workshop_keys_for_index,
 )
 from module.resonance.profile import ResonanceProfile
+from module.resonance.profit_log import MAX_SINGLE_PROFIT, record_trade_profit
 from module.resonance.trade_parse import parse_fraction_text
 
 
@@ -77,6 +78,7 @@ AVAILABLE = Ocr((170, 669, 259, 699), lang='cnocr', alphabet='0123456789/', name
 ADMISSION_OCCUPANCY = Ocr((445, 669, 550, 699), lang='cnocr', alphabet='0123456789/', name='Admission occupancy')
 ADMISSION_SELECTED = Ocr([], lang='cnocr', alphabet='0123456789', name='Admission selection count')
 ORDER_AMOUNT = Ocr((927, 267, 1018, 311), lang='cnocr', alphabet='0123456789', name='Prison order quantity')
+ORDER_REWARD = Ocr((605, 562, 687, 578), alphabet='0123456789', name='Prison order coin reward')
 ORDER_STOCK = Ocr((805, 636, 882, 660), lang='cnocr', letter=(240, 240, 240), threshold=128,
                   alphabet='0123456789', name='Prison order stock', use_preprocess=True)
 ORDER_ACTION = Ocr((898, 599, 1034, 649), lang='cnocr', name='Prison order action')
@@ -326,9 +328,11 @@ def _transfer_scroll_delta(before, after, direction):
     """Measure a single scroll by checking the overlapping card pixels."""
     if _same_release_view(before, after):
         return 0
-    top = 180
+    # Inertia can move the list farther than the gesture. Require at least half a viewport to overlap.
+    limit = before.shape[0] // 2
+    top = limit - 76 if direction > 0 else limit
     matches = cv2.matchTemplate(after, before[top:top + 76], cv2.TM_CCOEFF_NORMED).ravel()
-    start, stop = (top + 1, top + 175) if direction > 0 else (top - 174, top)
+    start, stop = (top + 1, top + limit + 1) if direction > 0 else (top - limit, top)
     delta = int(matches[start:stop].argmax()) + start - top
     old, new = (before[:-delta], after[delta:]) if delta > 0 else (before[-delta:], after[:delta])
     return delta if cv2.absdiff(old, new).mean() < 2 else None
@@ -1871,6 +1875,7 @@ class ResonancePrison(ResonanceProfile):
         kept_daily = []
         daily_latest_stock = {}
         daily_unmet_totals = {}
+        profile = getattr(self, '_state_name', '')
         self._daily_deficits = {}
         self._daily_reserved = {}
         self._daily_deleted_count = 0
@@ -1977,54 +1982,59 @@ class ResonancePrison(ResonanceProfile):
                 index += 1
                 continue
             prev_name = ''
+            reward = prison_number(ORDER_REWARD.ocr(image)) if profile else None
             if self.appear(assets.PRISON_DAILY, offset=OFFSET):
                 self.device.click(prison_button('PRISON_ORDER_DELIVER', (876, 600, 1035, 654)))
+            else:
+                break
             receipt = False
-            delivered_ok = False
+            previous_card = ''
             for _ in self.loop(skip_first=False, timeout=8):
+                self.device.stuck_record_clear()
                 if self.appear_then_click(assets.TAP_BLANK_EXIT, offset=(40, 100), similarity=0.80, interval=2):
                     receipt = True
+                    previous_card = ''
                     continue
                 if self.handle_reward_popup():
-                    receipt = True
+                    previous_card = ''
                     continue
                 if self.appear(assets.PRISON_DAILY, offset=OFFSET):
                     updated_name = ORDER_NAMES.ocr(self.device.image).strip().replace(' ', '')
                     remaining_stock = prison_number(ORDER_STOCK.ocr(self.device.image))
-                    if receipt or (updated_name != name) or (
-                            updated_name == name and remaining_stock is not None and remaining_stock < stock):
-                        logger.info('已交付整顿中心订单 %s', name)
-                        if isinstance(known_stock, dict) and updated_name == name and remaining_stock is not None:
-                            known_stock[name] = max(0, int(remaining_stock))
-                        delivered_ok = True
+                    stock_consumed = updated_name == name and remaining_stock == stock - amount
+                    card_replaced = updated_name and updated_name != name and (receipt or updated_name == previous_card)
+                    if stock_consumed or card_replaced:
                         break
+                    previous_card = updated_name
+                else:
+                    previous_card = ''
             else:
                 logger.warning('未确认整顿中心订单已经交付')
                 unmet_orders.append({
                     'name': name, 'amount': int(amount or 0), 'stock': int(stock or 0), 'status': '待交付',
                 })
                 break
-            if delivered_ok:
-                post_stock = (
-                    max(0, int(remaining_stock))
-                    if (updated_name == name and remaining_stock is not None)
-                    else max(0, int(stock or 0) - int(amount or 0))
-                )
-                daily_latest_stock[name] = post_stock
-                if isinstance(known_stock, dict):
-                    known_stock[name] = post_stock
-                delivered_orders.append({
-                    'name': name, 'amount': int(amount or 0), 'stock': int(stock or 0), 'status': '已交付',
-                })
-                # Delivering spawns a fresh order at row 0 and re-sorts the list, so rescan from top.
-                wanted.clear()
-                unmet_orders.clear()
-                kept_daily.clear()
-                daily_unmet_totals.clear()
-                self._daily_reserved.clear()
-                unlocked_slots = 0
-                index = 0
-                prev_name = ''
+            logger.info('已交付整顿中心订单 %s', name)
+            if profile:
+                if reward and 0 < reward <= MAX_SINGLE_PROFIT:
+                    record_trade_profit(profile, reward, prison_order=name)
+                else:
+                    logger.warning('整顿中心日单 %s 的铁盟币奖励未能识别，本单收益未记账', name)
+            post_stock = stock - amount
+            daily_latest_stock[name] = post_stock
+            if isinstance(known_stock, dict):
+                known_stock[name] = post_stock
+            delivered_orders.append({
+                'name': name, 'amount': amount, 'stock': stock, 'status': '已交付',
+            })
+            # Delivering spawns a fresh order at row 0 and re-sorts the list, so rescan from top.
+            wanted.clear()
+            unmet_orders.clear()
+            kept_daily.clear()
+            daily_unmet_totals.clear()
+            self._daily_reserved.clear()
+            unlocked_slots = 0
+            index = 0
         if delete_bad and kept_daily:
             slot_count = max(unlocked_slots, max(e['index'] for e in kept_daily) + 1)
             overloaded = select_overloaded_daily_order_indices(
@@ -2830,12 +2840,22 @@ class ResonancePrison(ResonanceProfile):
         if self.appear(assets.PRISON_EDITOR, offset=OFFSET):
             self.device.click(prison_button(f'PRISON_EDITOR_CELL_{row}_{col}', (x + 24, y + 18, x + 110, y + 92)))
             self.wait_until_still((25, 560, 745, 705), timeout=1.0, skip_first_screenshot=False)
-            target_btn = (prison_button('PRISON_SEAT_SWAP', (114, 650, 148, 686))
-                          if occupied else prison_button('PRISON_SEAT_ADD', (40, 580, 140, 685)))
+        else:
+            return False
+        if occupied:
             if self.appear(assets.PRISON_EDITOR, offset=OFFSET):
-                self.device.click(target_btn)
-                return self.wait_until_appear(assets.PRISON_TEAM_CONFIRM, offset=OFFSET, timeout=5,
-                                              skip_first_screenshot=False)
+                self.device.click(prison_button('PRISON_SEAT_SWAP', (114, 650, 148, 686)))
+                return self.wait_until_appear(assets.PRISON_TEAM_CONFIRM, offset=OFFSET, timeout=5)
+            return False
+        self.interval_clear(assets.PRISON_SEAT_ADD)
+        for _ in self.loop(skip_first=False, timeout=5):
+            self.device.stuck_record_clear()
+            if self.appear(assets.PRISON_TEAM_CONFIRM, offset=OFFSET):
+                return True
+            if self.ui_additional():
+                continue
+            if self.appear(assets.PRISON_EDITOR, offset=OFFSET):
+                self.appear_then_click(assets.PRISON_SEAT_ADD, offset=OFFSET, interval=1.5)
         return False
 
     def _confirm_single_seat(self, area, name):
@@ -4535,6 +4555,11 @@ class ResonancePrison(ResonanceProfile):
                                 started = True
                                 started_tiers.extend(ws3_tiers)
                             self._refresh_material_needs(demands, wanted, graduate)
+            elif need_prisoner_tx and not has_committed_freight:
+                self._run_transfer_center(
+                    city, residents, graduate, need_prisoner_tx=True, need_sell_tx=False,
+                    overflow_sell=False, sell_setting=sell_setting,
+                )
             record_prison_summary(
                 self._get_prison_state(),
                 level=level,

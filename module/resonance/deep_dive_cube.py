@@ -1,8 +1,8 @@
 """Read the player's cube view and plan actions on surface cells."""
 
-from collections import deque
 from functools import lru_cache
-from itertools import combinations
+from heapq import heappop, heappush
+from itertools import combinations, count
 
 import cv2
 import numpy as np
@@ -16,21 +16,20 @@ BOARD = (210, 55, 988, 617)
 
 
 def cube_actions(size, player, boss, move, rotate):
-    """Plan until both pieces share a cell, replanning after each enemy turn."""
-    todo = deque([(player, boss, move, rotate, ())])
+    """Reach the singularity in the fewest turns, then the fewest actions."""
+    sequence = count()
+    todo = [(0, 0, next(sequence), player, boss, move, rotate, ())]
     visited = set()
     while todo:
-        player, boss, move, rotate, path = todo.popleft()
+        turns, steps, _, player, boss, move, rotate, path = heappop(todo)
         if player == boss:
             return path
         state = player, boss, move, rotate
         if state in visited:
             continue
         visited.add(state)
-        if len(path) >= 2 * size:
-            continue
         if not move and not rotate:
-            todo.append((player, boss, True, True, path))
+            heappush(todo, (turns + 1, steps, next(sequence), player, boss, True, True, path))
             continue
         normal_axis = abs(player[3]) - 1
         for axis in range(3):
@@ -40,7 +39,8 @@ def cube_actions(size, player, boss, move, rotate):
                 if move and 0 <= player[axis] + direction < size:
                     cell = list(player)
                     cell[axis] += direction
-                    todo.append((tuple(cell), boss, False, rotate, path + (('move', axis, direction),)))
+                    heappush(todo, (turns, steps + 1, next(sequence), tuple(cell), boss, False, rotate,
+                                    path + (('move', axis, direction),)))
                 if rotate:
                     slice_axis = 3 - axis - normal_axis
                     level = player[slice_axis]
@@ -48,7 +48,8 @@ def cube_actions(size, player, boss, move, rotate):
                     sense = direction * normal_sign
                     a = roll(player, axis, normal_axis, sense, size)
                     b = roll(boss, axis, normal_axis, sense, size) if boss[slice_axis] == level else boss
-                    todo.append((a, b, move, False, path + (('rotate', axis, direction),)))
+                    heappush(todo, (turns, steps + 1, next(sequence), a, b, move, False,
+                                    path + (('rotate', axis, direction),)))
     return ()
 
 
@@ -143,13 +144,37 @@ def action_points(image, position, move):
     r, g, b = image[y1:y2, x1:x2].transpose(2, 0, 1)
     if move:
         return _move_points(r, g, b, (x1, y1), position)
-    hidden_pawn = position is None
-    if hidden_pawn:
-        if cube_size(image) != 4:
-            return {}
+    bright = (r < 115) & (g > 190) & (b > 198)
+    if position is not None:
+        found = _rotation_points(bright, position)
+        if found:
+            return found
+    elif cube_size(image) == 4:
         # The plane badge covers the back corner pawn and clips its upper arrows.
         position = surface_cells(4)[(0, 0, 3, 3)]
-    mask = ((r < 115) & (g > 190) & (b > 198)).astype(np.uint8) * 255
+        found = _rotation_points(bright, position)
+        if _rotation_pair(found.get((0, 1)), found.get((1, 1)), position[0]):
+            return {(0, 1): found[(0, 1)], (1, 1): found[(1, 1)]}
+
+    # The singularity glow can hide the back pawn and dim all four arrows.
+    position = surface_cells(3)[(0, 0, 2, 3)]
+    red = r.astype(np.int16)
+    cyan = (r < 115) & (g > 95) & (b > 103) & (g - red > 37) & (b - red > 43)
+    found = _rotation_points(cyan, position, horizontal=(87, 113))
+    if (_rotation_pair(found.get((1, -1)), found.get((0, -1)), position[0])
+            and _rotation_pair(found.get((0, 1)), found.get((1, 1)), position[0])
+            and 78 <= found[(0, 1)][1] - found[(1, -1)][1] <= 91):
+        return found
+    return {}
+
+
+def _rotation_pair(left, right, center):
+    return left and right and abs(left[0] + right[0] - 2 * center) <= 16 and abs(left[1] - right[1]) <= 6
+
+
+def _rotation_points(cyan, position, horizontal=(55, 155)):
+    x1, y1, _, _ = BOARD
+    mask = cyan.astype(np.uint8) * 255
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     found = {}
@@ -158,18 +183,13 @@ def action_points(image, position, move):
         x += x1 + width // 2
         y += y1 + height // 2
         dx, dy = x - position[0], y - position[1]
-        if not (25 <= width <= 53 and 12 <= height <= 28 and 55 <= abs(dx) <= 155
+        if not (25 <= width <= 53 and 12 <= height <= 28 and horizontal[0] <= abs(dx) <= horizontal[1]
                 and 19 <= abs(dy) <= 80 and 160 <= cv2.contourArea(contour) <= 550):
             continue
         direction = _direction(dx, dy)
         # The arrow sits beyond its 90° label along the same diagonal.
         if direction not in found or abs(dx) > abs(found[direction][0] - position[0]):
             found[direction] = (x, y)
-    if hidden_pawn:
-        left, right = found.get((0, 1)), found.get((1, 1))
-        if left and right and abs(left[0] + right[0] - 2 * position[0]) <= 16 and abs(left[1] - right[1]) <= 6:
-            return {(0, 1): left, (1, 1): right}
-        return {}
     return found
 
 
@@ -241,6 +261,18 @@ def nearest_cell(size, point, side=False):
     distances = ((abs(x - px) + abs(y - py) * 1.6, cell) for cell, (px, py) in candidates)
     distance, cell = min(distances)
     return cell if distance < 53 else None
+
+
+def singularity_cell(size, boss):
+    if boss is None:
+        return None
+    (x, y), side = boss
+    if side:
+        x += 42 if x < 390 else -42 if x > 910 else 0
+        y += 18
+    else:
+        y += 68
+    return nearest_cell(size, (x, y), side)
 
 
 def cube_size(image):

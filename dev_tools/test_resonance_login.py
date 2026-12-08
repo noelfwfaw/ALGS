@@ -67,6 +67,25 @@ class TestResonanceLogin(unittest.TestCase):
         self.assertIs(ui.ui_current, ui.page_main)
         self.assertEqual(ui.device.click.call_args_list, [call(DIVE_BACK), call(DAILY_HOME)])
 
+    def test_login_cold_restarts_once_when_launched_into_the_saved_dive_cube(self):
+        self.addCleanup(server.set_server, server.server)
+        server.set_server('resonance')
+        from module.resonance.assets import LOGIN_ENTER, MAIN_CHECK
+        from module.resonance.resonance_ui import ResonanceUI
+
+        cube = load_image(os.path.join(ROOT, 'dev_tools', 'fixtures', 'resonance', 'deep_dive',
+                                       'rotation_singularity_glow_4.png'))
+        ui = ResonanceUI.__new__(ResonanceUI)
+        ui.interval_timer = {}
+        ui.device = Mock()
+        frames = iter((cube, cube, load_image(LOGIN_ENTER.file), load_image(MAIN_CHECK.file)))
+        ui.device.screenshot.side_effect = lambda: setattr(ui.device, 'image', next(frames))
+        ui.app_start()
+        self.assertEqual(ui.device.app_start.call_count, 2)
+        ui.device.app_stop.assert_called_once_with()
+        ui.device.click.assert_called_once_with(LOGIN_ENTER)
+        self.assertIs(ui.ui_current, ui.page_main)
+
     def test_update_popup_screenshot_and_login_download_flow(self):
         self.addCleanup(server.set_server, server.server)
         server.set_server('resonance')
@@ -235,6 +254,42 @@ class TestResonanceLogin(unittest.TestCase):
         self.assertEqual(ui.device.click.call_args_list, [call(NETWORK_RECONNECT_CONFIRM)] * 2)
         ui.device.app_stop.assert_not_called()
         ui.app_start.assert_not_called()
+
+    def test_app_start_confirms_brake_before_accepting_the_shared_main_icon(self):
+        self.addCleanup(server.set_server, server.server)
+        server.set_server('resonance')
+        from module.resonance.assets import MAIN_CHECK, MAIN_VISIT_CITY, OP_NEXT, OP_PAUSE, OP_WIN
+        from module.resonance.resonance_ui import ResonanceUI
+
+        parked = load_image(os.path.join(ROOT, 'dev_tools', 'fixtures', 'resonance',
+                                          'trade_shots', 'transit_braked_encounter.png'))
+        battle = load_image(OP_PAUSE.file)
+        victory = np.maximum(load_image(OP_WIN.file), load_image(OP_NEXT.file))
+        main = np.maximum(load_image(MAIN_CHECK.file), load_image(MAIN_VISIT_CITY.file))
+        ui = ResonanceUI.__new__(ResonanceUI)
+        ui.interval_timer = {}
+        ui.device = Mock(image=parked)
+        self.assertTrue(ui.is_in_main())
+        clock = [100.]
+
+        def screenshot():
+            clock[0] += 1
+            clicks = [c[0][0].name for c in ui.device.click.call_args_list]
+            if 'OP_NEXT' in clicks:
+                ui.device.image = main
+            elif 'TRANSIT_RESUME_D' in clicks:
+                ui.device.image = battle if clock[0] < 108. else victory
+            else:
+                ui.device.image = parked
+
+        ui.device.screenshot.side_effect = screenshot
+        with patch('module.base.timer.time', side_effect=lambda: clock[0]):
+            ui.app_start()
+        self.assertIs(ui.ui_current, ui.page_main)
+        drive, next_button = [c[0][0] for c in ui.device.click.call_args_list]
+        self.assertEqual(drive.name, 'TRANSIT_RESUME_D')
+        self.assertEqual(drive.button, (1239, 607, 1255, 623))
+        self.assertIs(next_button, OP_NEXT)
 
     def test_app_start_survives_interrupted_transit_battle_and_catches_frozen_battle(self):
         self.addCleanup(server.set_server, server.server)

@@ -24,7 +24,8 @@ class TestResonanceAquarium(unittest.TestCase):
         self.aquarium = aquarium
         self.ui = ResonanceUI.__new__(ResonanceUI)
         self.ui.device = Mock()
-        self.ui.config = SimpleNamespace(config_name='test', ResonanceTrade_BuyFishAtCape=True)
+        self.ui.config = SimpleNamespace(config_name='test', ResonanceTrade_BuyFishAtCape=True,
+                                         Emulator_ControlMethod='nemu_ipc')
         self.ui.interval_timer = {}
         self.ui.ui_goto_main = Mock()
         self.ui.ui_loading_appear = Mock(return_value=False)
@@ -59,44 +60,73 @@ class TestResonanceAquarium(unittest.TestCase):
                 self.assertEqual(set(cards.values()), {state})
         self.assertFalse(self.aquarium.aquarium_cards(self.frames['reward']))
 
-    def replay(self, start=1, sold_out=False, amounts=('1000000', '756000'), complete=True):
-        """Slide real card crops across a synthetic four-row list."""
+    def test_card_with_obscured_coin_is_still_available(self):
+        frame = self.frames['batch_on'].copy()
+        frame[407:428, 1064:1085] = 0
+        cards = self.aquarium.aquarium_cards(frame)
+        self.assertEqual(len(cards), 6)
+        self.assertEqual(cards[1064, 315], 'available')
+
+    def replay(self, start=100, sold_out=False, amounts=('1000000', '756000'), complete=True,
+               skip_once=False, drop_click=False, delayed_total=False, reward=True):
+        """Replay a long list with pixel scrolling, clipped rows and an odd last item."""
         assets = self.aquarium.assets
-        first_row = start
+        scroll = start
         batch = sold_out
         bought = sold_out
         selected = set()
         events = []
-        rows = (0, 1, 2, 0)
-        heights = (148, 315, 481)
+        rows = (0, 1, 2, 1, 0, 2, 1)
+        heights = (148, 315, 482)
+        stock = {(row, col) for row in range(len(rows)) for col in range(2)} - {(6, 1), (1, 1)}
+        bottom = 148 + 6 * 167 + 160 - 642
 
         def render():
             frame = self.frames['batch_on' if batch else 'batch_off'].copy()
-            for slot, item in enumerate(range(first_row, first_row + 3)):
-                y, source_y = heights[slot], heights[rows[item]]
+            frame[145:643, 472:1256] = (6, 28, 50)
+            for item, template in enumerate(rows):
+                y, source_y = 148 + item * 167 - scroll, heights[template]
+                top, end = max(y, 145), min(y + 160, 643)
+                if top >= end:
+                    continue
                 for col, x in enumerate((472, 866)):
-                    state = 'sold_out' if bought else 'selected' if (item, col) in selected else 'batch_on'
-                    frame[y:y + 160, x:x + 385] = self.frames[state][source_y:source_y + 160, x:x + 385]
+                    card = (item, col)
+                    if card == (6, 1):
+                        continue
+                    state = 'sold_out' if bought or card not in stock else 'selected' if card in selected else 'batch_on'
+                    frame[top:end, x:x + 385] = self.frames[state][
+                        source_y + top - y:source_y + end - y, x:x + 385]
+                    if card == (1, 0) and top <= y + 92 and y + 113 <= end:
+                        frame[y + 92:y + 113, x + 198:x + 219] = 0
             self.ui.device.image = frame
 
-        def swipe(start, end, **kwargs):
-            nonlocal first_row
+        def drag(start, end, **kwargs):
+            nonlocal scroll, skip_once
             self.assertTrue(batch)
-            direction = -1 if end[1] > start[1] else 1
-            events.append('top' if direction < 0 else 'bottom')
-            first_row = max(0, min(first_row + direction, 1))
+            distance = start[1] - end[1]
+            events.append('top' if distance < 0 else 'bottom')
+            if skip_once and distance > 0:
+                skip_once = False
+                distance = bottom
+                events.append('overscroll')
+            scroll = max(0, min(scroll + distance, bottom))
             render()
 
         def click(button):
-            nonlocal batch, bought
+            nonlocal batch, bought, drop_click
             if button is assets.AQUARIUM_BATCH_OFF:
                 events.append('batch')
                 batch = True
             elif button is assets.AQUARIUM_CONFIRM:
-                self.assertEqual(len(selected), 8)
+                self.assertEqual(selected, stock)
+                self.assertEqual(scroll, bottom)
                 events.append('confirm')
                 if complete:
-                    self.ui.device.image = self.frames['reward']
+                    if reward:
+                        self.ui.device.image = self.frames['reward']
+                        return
+                    bought = True
+                render()
                 return
             elif button is assets.AQUARIUM_REWARD:
                 events.append('reward')
@@ -104,17 +134,23 @@ class TestResonanceAquarium(unittest.TestCase):
             else:
                 self.assertTrue(batch)
                 _, _, x, y = button.name.split('_')
-                row = min(range(3), key=lambda i: abs(int(y) - heights[i] - 92)) + first_row
+                row = round((int(y) + scroll - 148) / 167)
                 card = (row, int(int(x) > 1000))
+                self.assertIn(card, stock)
                 self.assertNotIn(card, selected)
+                if drop_click:
+                    drop_click = False
+                    events.append('ignored click')
+                    return
                 selected.add(card)
                 events.append(card)
             render()
 
         render()
-        self.ui.device.swipe.side_effect = swipe
+        self.ui.device.drag.side_effect = drag
         self.ui.device.click.side_effect = click
-        with patch.object(self.aquarium.AMOUNTS_OCR, 'ocr', return_value=amounts) as ocr:
+        readings = [('1000000', '0'), amounts, amounts] if delayed_total else None
+        with patch.object(self.aquarium.AMOUNTS_OCR, 'ocr', return_value=amounts, side_effect=readings) as ocr:
             success = self.aquarium._buy_all(self.ui)
         return success, events, ocr.call_count
 
@@ -123,9 +159,29 @@ class TestResonanceAquarium(unittest.TestCase):
         self.assertTrue(success)
         self.assertEqual(events[:4], ['batch', 'top', 'top', 'top'])
         self.assertEqual([event for event in events if isinstance(event, tuple)],
-                         [(row, col) for row in range(4) for col in range(2)])
+                         [(row, col) for row in range(7) for col in range(2) if (row, col) not in {(6, 1), (1, 1)}])
         self.assertLess(events.index('bottom'), events.index((3, 0)))
+        self.assertEqual(events.count('bottom'), 7)
         self.assertEqual(events[-2:], ['confirm', 'reward'])
+
+    def test_unverified_drag_restarts_from_top_without_losing_selections(self):
+        success, events, _ = self.replay(skip_once=True)
+        self.assertTrue(success)
+        self.assertEqual(events[events.index('overscroll') + 1], 'top')
+        self.assertIn(80, [abs(call[0][0][1] - call[0][1][1]) for call in self.ui.device.drag.call_args_list])
+        self.assertEqual(events[-2:], ['confirm', 'reward'])
+
+    def test_unconfirmed_card_click_is_retried_on_rescan(self):
+        success, events, _ = self.replay(drop_click=True)
+        self.assertTrue(success)
+        self.assertIn('ignored click', events)
+        self.assertEqual(events[-2:], ['confirm', 'reward'])
+
+    def test_waits_for_total_and_verifies_sold_cards_without_reward_popup(self):
+        success, events, reads = self.replay(delayed_total=True, reward=False)
+        self.assertTrue(success)
+        self.assertEqual(reads, 3)
+        self.assertEqual(events[-1], 'confirm')
 
     def test_sold_out_list_is_scanned_without_a_purchase(self):
         success, events, calls = self.replay(sold_out=True)
@@ -150,13 +206,21 @@ class TestResonanceAquarium(unittest.TestCase):
         frame = self.frames['batch_on'].copy()
         frame[148:642, 472:857] = self.frames['batch_on'][148:642, 866:1251]
         frame[148:642, 866:1251] = self.frames['batch_on'][148:642, 472:857]
-        self.ui.device.swipe.side_effect = lambda *args, **kwargs: setattr(self.ui.device, 'image', frame)
+        self.ui.device.drag.side_effect = lambda *args, **kwargs: setattr(self.ui.device, 'image', frame)
+        self.assertIsNone(self.aquarium._scroll_list(self.ui, -1))
+
+    def test_scroll_detects_when_overlapping_cards_lose_their_selection(self):
+        self.ui.device.image = self.frames['selected']
+        frame = self.frames['batch_on'].copy()
+        frame[145:643, 472:1256] = (6, 28, 50)
+        frame[195:521, 472:1256] = self.frames['batch_on'][315:641, 472:1256]
+        self.ui.device.drag.side_effect = lambda *args, **kwargs: setattr(self.ui.device, 'image', frame)
         self.assertIsNone(self.aquarium._scroll_list(self.ui, -1))
 
     def test_scroll_settles_on_cards_even_when_background_changes(self):
         first = self.frames['batch_on']
         second = first.copy()
-        second[150:640, 482:523] ^= 180
+        second[150:640, 20:160] ^= 180
         self.ui.device.image = first
 
         def frames(**kwargs):

@@ -13,7 +13,8 @@ from module.resonance.page import (
     page_main, page_resonance_map_station, page_resonance_trade_hub, page_resonance_world_map,
 )
 from module.resonance.resonance_ui import (
-    ResonanceUI, TRANSIT_FREEZE_DIFF, TRANSIT_FREEZE_MIN_FRAMES, TRANSIT_FREEZE_TIMEOUT, _TransitFreezeGuard,
+    ResonanceUI, TRANSIT_FREEZE_DIFF, TRANSIT_FREEZE_MIN_FRAMES, TRANSIT_FREEZE_TIMEOUT,
+    _TransitBrakeRecovery, _TransitFreezeGuard,
 )
 from module.resonance.shop import normalize_name
 
@@ -448,11 +449,13 @@ class ResonanceMapNav(ResonanceUI):
 
         settled = 0
         freeze_guard = _TransitFreezeGuard()
+        brake = _TransitBrakeRecovery()
         for _ in self.loop(skip_first=False, timeout=timeout):
             self.device.stuck_record_clear()
             handled, skip_clicks = self._handle_depart_confirm(skip_timer, skip_clicks)
-            if (handled or self.handle_reward_popup() or self.handle_operation_victory()
-                    or self.handle_transit_recovery()):
+            if handled:
+                brake.clear()
+            if handled or self.handle_transit_recovery(brake):
                 freeze_guard.reset()
                 settled = 0
                 continue

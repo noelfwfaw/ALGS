@@ -18,7 +18,7 @@ from module.resonance.crew_scan import (
     match_crew_role, parse_crew_roster_page,
 )
 from module.resonance.map_nav import (
-    MAP_COORDS_05X, _TransitFreezeGuard, _make_point_button, canonical_city_name,
+    MAP_COORDS_05X, _TransitBrakeRecovery, _TransitFreezeGuard, _make_point_button, canonical_city_name,
 )
 from module.resonance.page import page_main, page_resonance_crew
 from module.resonance.shop import normalize_name
@@ -187,10 +187,10 @@ class ResonanceProfile(ResonanceTrade):
         """Wait until the train finishes any active transit and docks on page_main."""
         settled = 0
         freeze_guard = _TransitFreezeGuard()
+        brake = _TransitBrakeRecovery()
         for _ in self.loop(skip_first=False, timeout=timeout):
             self.device.stuck_record_clear()
-            if (self.handle_reward_popup() or self.handle_operation_victory()
-                    or self.handle_transit_recovery()):
+            if self.handle_transit_recovery(brake):
                 freeze_guard.reset()
                 settled = 0
                 continue

@@ -48,6 +48,8 @@ class TestResonanceDeepDive(unittest.TestCase):
         self.assertEqual(cube_actions(3, player, (2, 0, 1, 1), False, True)[0], ('rotate', 0, 1))
         self.assertEqual(roll(roll(player, 0, 2, 1, 3), 0, 2, -1, 3), player)
         self.assertTrue(cube_actions(4, (0, 0, 3, 3), (3, 3, 3, 3), True, True))
+        # The far corner takes seven actions when each turn requires both controls.
+        self.assertEqual(len(cube_actions(3, (0, 0, 2, 3), (2, 2, 2, 3), True, True)), 7)
 
     def test_cube_recognition_on_move_and_edge_rotation(self):
         from module.resonance.deep_dive_cube import action_points, cube_size, nearest_cell, pawn, singularity
@@ -140,6 +142,7 @@ class TestResonanceDeepDive(unittest.TestCase):
         task._next_action = ('rotate', 1, 1)
         task._rejected_options = set()
         task._move_options = {}
+        task._arrow_wait = Mock()
         task.wait_until_appear = Mock(return_value=True)
         task._tap = Mock()
         self.assertTrue(task._see(a.DIVE_ROTATE_ACTIVE))
@@ -147,13 +150,98 @@ class TestResonanceDeepDive(unittest.TestCase):
         task._tap.assert_called_once_with((725, 126), 'DIVE_ROTATE_ARROW')
         task.wait_until_appear.assert_called_once_with(a.DIVE_ROTATE_UNDO, offset=(5, 5), timeout=3, settle=3)
 
+    def test_second_rotation_without_arrows_reopens_selection_once(self):
+        from module.resonance import deep_dive
+        from module.resonance.deep_dive_cube import action_points, pawn
+
+        task = deep_dive.ResonanceDeepDive.__new__(deep_dive.ResonanceDeepDive)
+        task.device = Mock()
+        task.interval_timer = {}
+        task._node_started = 0
+        task._resetting_view = False
+        task._move_options = {}
+        task._rejected_options = set()
+        task._arrow_wait = Mock()
+        task._arrow_wait.start.return_value.reached.side_effect = (False, True) * 2
+        task.wait_until_disappear = Mock(return_value=True)
+        task._press = Mock(return_value=True)
+
+        for hour in (10, 12):
+            with self.subTest(hour=hour):
+                task.device.image = load_image(str(FIXTURES / f'rotation_second_{hour}.png'))
+                task._rotation_reopened = False
+                task._press.reset_mock()
+                self.assertTrue(task._see(deep_dive.a.DIVE_ROTATE_ACTIVE))
+                self.assertEqual(action_points(task.device.image, pawn(task.device.image, False), False), {})
+                self.assertFalse(task.play_turn())
+                task._press.assert_not_called()
+                self.assertTrue(task.play_turn())
+                self.assertFalse(task.play_turn())
+                task._press.assert_called_once_with(deep_dive.a.DIVE_ROTATE_ACTIVE)
+                task.device.click.assert_not_called()
+
+    def test_rotation_selects_dim_arrows_through_singularity_glow(self):
+        from module.resonance import deep_dive
+
+        a = deep_dive.a
+        for index in range(1, 5):
+            with self.subTest(frame=index):
+                task = deep_dive.ResonanceDeepDive.__new__(deep_dive.ResonanceDeepDive)
+                frame = load_image(str(FIXTURES / f'rotation_singularity_glow_{index}.png'))
+                task.device = Mock(image=frame)
+                task.interval_timer = {}
+                task._node_started = 0
+                task._resetting_view = False
+                task._next_action = ('rotate', 1, 1)
+                task._rejected_options = set()
+                task._move_options = {}
+                task._arrow_wait = Mock()
+                task.wait_until_appear = Mock(return_value=True)
+                task.reopen_rotation = Mock()
+                task._tap = Mock()
+                self.assertTrue(task._see(a.DIVE_ROTATE_ACTIVE))
+                self.assertTrue(task.play_turn())
+                (x, y), name = task._tap.call_args[0]
+                self.assertEqual(name, 'DIVE_ROTATE_ARROW')
+                self.assertTrue(737 <= x <= 744 and 162 <= y <= 170)
+                task.wait_until_appear.assert_called_once_with(a.DIVE_ROTATE_UNDO, offset=(5, 5), timeout=3, settle=3)
+                task.reopen_rotation.assert_not_called()
+                frame[69:96, 520:565] = 0
+                self.assertEqual(deep_dive.action_points(frame, None, move=False), {})
+
+    def test_card_popup_blocks_cube_actions_until_dismiss_animation_finishes(self):
+        from module.resonance import deep_dive
+
+        a = deep_dive.a
+        task = deep_dive.ResonanceDeepDive.__new__(deep_dive.ResonanceDeepDive)
+        task.device = Mock()
+        task._press = Mock(return_value=False)
+        task.image_color_count = Mock(return_value=True)
+        task.play_turn = Mock(return_value=True)
+        board = {a.DIVE_PLANE, a.DIVE_PLAYER}
+        frames = (board | {a.DIVE_DICE}, board | {a.DIVE_DICE}, board, board, {a.DIVE_HUB})
+        visible = set()
+
+        def loop(**kwargs):
+            for frame in frames:
+                visible.clear()
+                visible.update(frame)
+                yield
+
+        task._see = lambda button: button in visible
+        task.loop = loop
+        with patch.object(deep_dive, 'monotonic', side_effect=(100, 100, 101, 102, 103, 103)):
+            task.play_dive()
+        task.play_turn.assert_called_once()
+        self.assertEqual(task._press.call_args_list[0][0], (a.DIVE_CARD_CONFIRM,))
+
     def test_move_aims_at_the_clipped_outline_and_retries_a_different_tile(self):
         from module.resonance.deep_dive import ResonanceDeepDive
 
         task = ResonanceDeepDive.__new__(ResonanceDeepDive)
         task.device = Mock(image=load_image(str(FIXTURES / 'move_clipped_outline.png')))
         task._next_action = ('move', 1, -1)
-        task._fallback = 0
+        task._fallback = {True: 0, False: 0}
         task._rejected_options = set()
         task._move_options = {}
         task._tap = Mock()
@@ -187,6 +275,43 @@ class TestResonanceDeepDive(unittest.TestCase):
         self.assertTrue(task.choose_cube_action(moving=True))
         task._tap.assert_called_once_with((640, 249), 'DIVE_MOVE_TILE')
 
+    def test_action_open_waits_for_the_expected_mode(self):
+        from module.resonance import deep_dive
+
+        task = deep_dive.ResonanceDeepDive.__new__(deep_dive.ResonanceDeepDive)
+        task.device = Mock(image=load_image(str(FIXTURES / 'move_plan_before_flash.png')))
+        task.interval_timer = {}
+        task._node_started = 0
+        task._resetting_view = False
+        task._arrow_wait = Mock()
+        task._scanned_boss = None
+        task._rejected_options = set()
+        task.wait_until_appear = Mock(return_value=True)
+        self.assertTrue(task.play_turn())
+        self.assertEqual(task.device.click.call_args[0][0].name, 'DIVE_MOVE')
+        task.wait_until_appear.assert_called_once_with(
+            deep_dive.a.DIVE_MOVE_ACTIVE, offset=(5, 5), timeout=3, settle=2)
+
+    def test_move_fallback_does_not_skip_rotation_directions(self):
+        from module.resonance import deep_dive
+
+        task = deep_dive.ResonanceDeepDive.__new__(deep_dive.ResonanceDeepDive)
+        task.device = Mock()
+        task._next_action = None
+        task._fallback = {True: 0, False: 0}
+        task._rejected_options = set()
+        task.wait_until_appear = Mock(return_value=True)
+        task._tap = Mock()
+        options = {(0, -1): (400, 200), (0, 1): (400, 300), (1, -1): (800, 200), (1, 1): (800, 300)}
+        with patch.multiple(deep_dive, pawn=Mock(return_value=None), singularity=Mock(return_value=None),
+                            action_points=Mock(side_effect=lambda *args, **kwargs: options.copy()),
+                            inspiration_near=Mock(return_value=0)):
+            for _ in range(len(options)):
+                task._move_options = options.copy()
+                self.assertTrue(task.choose_cube_action(moving=True))
+                self.assertTrue(task.choose_cube_action(moving=False))
+        self.assertEqual([call[0][0] for call in task._tap.call_args_list[1::2]], list(options.values()))
+
     def test_map_actions_wait_for_the_node_transition(self):
         from module.resonance import deep_dive
 
@@ -197,6 +322,7 @@ class TestResonanceDeepDive(unittest.TestCase):
         task._resetting_view = False
         task._rejected_options = set()
         task._node_map_ready = deep_dive.Timer(1.2, count=2)
+        task._arrow_wait = Mock()
         task.choose_cube_action = Mock(return_value=True)
         clock = [1000]
 
@@ -213,26 +339,28 @@ class TestResonanceDeepDive(unittest.TestCase):
                 self.assertTrue(task.play_turn())
                 task.choose_cube_action.assert_called_once_with(False)
 
-    def test_hidden_singularity_scan_checks_both_swipes_and_resets_view(self):
+    def test_hidden_singularity_scan_maps_the_back_face_before_using_move(self):
         from module.resonance import deep_dive
 
         task = deep_dive.ResonanceDeepDive.__new__(deep_dive.ResonanceDeepDive)
         task.device = Mock()
         task.interval_timer = {}
         task._node_started = 0
-        task._scanned = task._scan_right = False
+        task._scanned = False
+        task._scanned_boss = None
+        task._arrow_wait = Mock()
         task._resetting_view = False
         task._rejected_options = set()
-        task._see = lambda button: button in (deep_dive.a.DIVE_MOVE_DONE, deep_dive.a.DIVE_RESET_VIEW)
+        task._see = lambda button: button is deep_dive.a.DIVE_RESET_VIEW
         task._press = Mock(return_value=True)
         task.image_crop = Mock()
         task.wait_for_cube_view = Mock(return_value=True)
-        with patch.multiple(deep_dive, cube_size=Mock(return_value=None), pawn=Mock(return_value=None),
-                            singularity=Mock(side_effect=(None, None, ((345, 330), True)))):
+        with patch.multiple(deep_dive, cube_size=Mock(return_value=3), pawn=Mock(side_effect=(
+                (712, 164), (568, 226))), singularity=Mock(side_effect=(None, ((345, 330), True)))):
             with patch.object(deep_dive.a.TEMPLATE_DIVE_TELEPORT, 'match_result', return_value=(0, None)):
                 self.assertTrue(task.play_turn())
-        self.assertEqual(task.device.swipe.call_count, 2)
-        self.assertEqual(task._scan_direction, (1, -1))
+        self.assertEqual(task.device.swipe.call_count, 4)
+        self.assertEqual(task._scanned_boss, (0, 2, 2, -1))
         task._press.assert_called_once_with(deep_dive.a.DIVE_RESET_VIEW)
         task.wait_for_cube_view.side_effect = (False, True)
         self.assertFalse(task.play_turn())
@@ -619,6 +747,16 @@ class TestResonanceDeepDive(unittest.TestCase):
         self.assertEqual(task.play_dive.call_count, 2)
         task.config.task_delay.assert_called_once_with(minute=30)
         task.claim_points.assert_not_called()
+
+    def test_two_zero_settlements_after_the_weekly_total_increased(self):
+        task = self.make_task((300, 600, 600, 600))
+        task.play_dive.side_effect = (300, 0, 0)
+
+        with self.assertRaises(TaskFailed):
+            task.run()
+
+        self.assertEqual(task.play_dive.call_count, 3)
+        task.config.task_delay.assert_called_once_with(minute=30)
 
     def test_target_above_reward_milestone_keeps_diving_until_reached(self):
         task = self.make_task((2300, 2400, 3400, 3400, 3700))

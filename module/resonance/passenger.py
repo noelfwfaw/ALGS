@@ -331,32 +331,67 @@ class ResonancePassenger(ResonanceTrainFormation):
     def _wait_modal_settled(self, controls, timeout=5):
         """Wait until modal body controls settle after opening animation."""
         for _ in self.loop(skip_first=False, timeout=timeout):
+            self.device.stuck_record_clear()
             if all(self.appear(control, offset=OFFSET) for control in controls):
                 return True
         return False
+
+    def _passenger_print_selection(self, previous=None):
+        confirmed = None
+        quantity, cost, currency = None, None, False
+        for _ in self.loop(skip_first=False, timeout=3):
+            self.device.stuck_record_clear()
+            quantity = parse_fraction_text(PRINT_AMOUNT.ocr(self.device.image))
+            cost = _digits(PRINT_COST.ocr(self.device.image))
+            currency = self.appear(assets.PASSENGER_PRINT_CURRENCY, offset=OFFSET)
+            if (quantity is not None and 0 < quantity[0] <= quantity[1]
+                    and cost == 300 * quantity[0] and currency
+                    and (previous is None or (quantity[1] == previous[1] and quantity[0] != previous[0]))):
+                if confirmed == quantity:
+                    return quantity
+                confirmed = quantity
+            else:
+                confirmed = None
+        logger.warning('加印传单选量未确认（前次数量 %s，当前数量 %s，价格 %s，铁盟币图标 %s）',
+                       previous, quantity, cost, currency)
+        return None
 
     def passenger_print(self, amount, journal, stock, quota):
         if not (self.passenger_press(assets.PASSENGER_LEAFLET_PRINT, assets.PASSENGER_PRINT_QUANTITY)
                 and self._wait_modal_settled((assets.PASSENGER_PRINT_MAX, assets.PASSENGER_PRINT_SEND))):
             raise GameStuckError('Passenger leaflet printing dialog unavailable')
-        quantity = parse_fraction_text(PRINT_AMOUNT.ocr(self.device.image))
-        if quantity is None or quantity[1] <= 0:
-            raise GameStuckError('Passenger print quantity unreadable')
+        quantity = self._passenger_print_selection()
+        if quantity is None:
+            return False
         amount = min(amount, quantity[1])
-        if amount == quantity[1]:
-            if self.appear_then_click(assets.PASSENGER_PRINT_MAX, offset=OFFSET, interval=1):
-                self.device.screenshot()
-        elif amount != quantity[0]:
-            x = 508 + round(264 * (amount - 1) / max(1, quantity[1] - 1))
-            area = (x - 2, 387, x + 2, 395)
-            if self.appear(assets.PASSENGER_PRINT_QUANTITY, offset=OFFSET):
-                self.device.click(Button(area, (), area, name='PASSENGER_PRINT_SLIDER'))
-                self.device.screenshot()
-        quantity = parse_fraction_text(PRINT_AMOUNT.ocr(self.device.image))
-        cost = _digits(PRINT_COST.ocr(self.device.image))
-        currency = self.appear(assets.PASSENGER_PRINT_CURRENCY, offset=OFFSET)
-        if quantity is None or not 0 < quantity[0] <= amount or cost != 300 * quantity[0] or not currency:
-            logger.warning('加印传单数量或价格校验失败，保留当前乘客')
+        for _ in range(4):
+            if quantity[0] == amount:
+                break
+            if amount == quantity[1]:
+                selected = self.appear_then_click(assets.PASSENGER_PRINT_MAX, offset=OFFSET, interval=1)
+                if not selected:
+                    return False
+            elif abs(amount - quantity[0]) <= 3 and self.appear(assets.PASSENGER_PRINT_QUANTITY, offset=OFFSET):
+                x = 827 if amount > quantity[0] else 453
+                area = (x - 3, 375, x + 3, 383)
+                self.device.click(Button(area, (), area, name='PASSENGER_PRINT_STEP'))
+            elif self.appear(assets.PASSENGER_PRINT_QUANTITY, offset=OFFSET):
+                # The white thumb spans multiple rows, unlike the thin track.
+                rail = self.device.image[382:400, 498:784]
+                thumb = np.flatnonzero((rail.min(axis=2) >= 225).all(axis=0))
+                if not (9 <= len(thumb) <= 15 and thumb[-1] - thumb[0] == len(thumb) - 1):
+                    logger.warning('加印传单滑块无法识别（目标 %s，当前 %s）', amount, quantity)
+                    return False
+                start = 498 + round((int(thumb[0]) + int(thumb[-1])) / 2)
+                x = 507 + round(267 * (amount - 1) / (quantity[1] - 1))
+                self.device.swipe((start, 391), (x, 391), name='PASSENGER_PRINT_SLIDER', distance_check=False)
+            else:
+                return False
+            quantity = self._passenger_print_selection(previous=quantity)
+            if quantity is None:
+                return False
+        if quantity[0] != amount:
+            logger.warning('加印传单未选到目标数量（目标 %s，当前 %s）', amount, quantity)
             return False
         journal['action'] = {'kind': 'print', 'stock': stock, 'quota': quota}
         self.save_passenger(journal)
@@ -387,12 +422,19 @@ class ResonancePassenger(ResonanceTrainFormation):
                 return True
         if seats[0] >= seats[1]:
             return True
-        if stock[0] < 10:
-            if not quota or not getattr(self.config, 'ResonanceTrade_PassengerReprint', True):
-                return True
+        if stock[0] < 10 and quota and getattr(self.config, 'ResonanceTrade_PassengerReprint', True):
             amount = min(quota, stock[1] - stock[0], max(10 - stock[0], seats[1] - seats[0] - stock[0]))
-            return not self.passenger_print(amount, journal, stock[0], quota)
+            if amount > 0:
+                if self.passenger_print(amount, journal, stock[0], quota):
+                    return False
+                if not self.passenger_press(assets.PASSENGER_PRINT_CANCEL, assets.PASSENGER_LEAFLET_DEST):
+                    raise GameStuckError('Could not close the unconfirmed leaflet print dialog')
+                logger.warning('加印传单未完成，尝试使用现有库存 %s 张（载客 %s/%s）', stock[0], *seats)
+        if not stock[0]:
+            logger.warning('传单库存为空，保留当前乘客（载客 %s/%s，加印额度 %s）', *seats, quota)
+            return True
         if not self.passenger_select_destination('leaflet', target):
+            logger.warning('无法确认传单派发目的地 %s（载客 %s/%s，库存 %s）', target, *seats, stock[0])
             return True
         # The rightmost distribution site is the last option offered by the game.
         if self.appear(assets.PASSENGER_LEAFLET_PLACE, offset=OFFSET):
@@ -407,13 +449,15 @@ class ResonancePassenger(ResonanceTrainFormation):
             self.device.click(Button(place, (), place, name='PASSENGER_LEAFLET_SITE'))
         if not self.passenger_wait(assets.PASSENGER_LEAFLET_NEXT, timeout=3):
             raise GameStuckError('Could not select a leaflet distribution site')
-        if not (self.passenger_press(assets.PASSENGER_LEAFLET_NEXT, assets.PASSENGER_LEAFLET_QUANTITY)
-                and self._wait_modal_settled((assets.PASSENGER_LEAFLET_MAX, assets.PASSENGER_LEAFLET_SEND))):
+        if not self.passenger_press(assets.PASSENGER_LEAFLET_NEXT, assets.PASSENGER_LEAFLET_QUANTITY):
             raise GameStuckError('Could not open the leaflet distribution quantity')
+        if stock[0] >= 10 and not self._wait_modal_settled((assets.PASSENGER_LEAFLET_MAX, assets.PASSENGER_LEAFLET_SEND)):
+            raise GameStuckError('Could not verify the leaflet distribution controls')
         quantity = None
         for _ in self.loop(skip_first=False, timeout=5):
+            self.device.stuck_record_clear()
             parsed = parse_fraction_text(LEAFLET_AMOUNT.ocr(self.device.image))
-            if (parsed is not None and 0 < parsed[0] <= stock[0]
+            if (parsed is not None and 0 < parsed[0] <= parsed[1] <= stock[0]
                     and parsed[0] in (parsed[1], parsed[1] - parsed[1] % 10)):
                 if self.appear(assets.PASSENGER_LEAFLET_SEND, offset=OFFSET):
                     quantity = parsed
@@ -421,6 +465,9 @@ class ResonancePassenger(ResonanceTrainFormation):
             if self.appear(assets.PASSENGER_LEAFLET_MAX, offset=OFFSET):
                 self.appear_then_click(assets.PASSENGER_LEAFLET_MAX, offset=OFFSET, interval=1)
         if quantity is None:
+            if stock[0] < 10:
+                logger.warning('现有 %s 张传单没有可校验的派发数量，保留当前乘客（载客 %s/%s）', stock[0], *seats)
+                return True
             raise GameStuckError('Could not verify selected leaflet quantity')
         journal['action'] = {'kind': 'leaflet', 'stock': stock[0], 'seats': seats[0]}
         self.save_passenger(journal)
