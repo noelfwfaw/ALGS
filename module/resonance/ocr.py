@@ -207,6 +207,8 @@ class ResonanceOcr:
         """Recognize crop(s) matching `module.ocr.ocr.Ocr.ocr` return-type semantics."""
         rec = get_resonance_ocr()
         if not rec.available():
+            if direct_ocr and isinstance(image, np.ndarray):
+                image = [image]
             return self._get_fallback().ocr(image, direct_ocr=direct_ocr)
 
         start_time = time.time()

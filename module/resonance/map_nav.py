@@ -260,7 +260,7 @@ def _docked_train_position(image):
     arrows = []
     for (_, _, w, h, area), (x, y) in zip(stats[1:], centers[1:]):
         if 20 <= w <= 32 and 20 <= h <= 32 and 190 <= area <= 360:
-            cx, cy = x1 + round(x), y1 + round(y)
+            cx, cy = int(x1 + round(x)), int(y1 + round(y))
             r, g, b = image[cy - 18:cy + 18, cx - 18:cx + 18].transpose(2, 0, 1)
             if ((r > 200) & (g > 140) & (b < 125)).sum() >= 20:
                 arrows.append((cx, cy))

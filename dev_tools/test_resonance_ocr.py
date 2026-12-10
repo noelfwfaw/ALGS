@@ -174,6 +174,13 @@ class TestResonanceOcr(unittest.TestCase):
             self.assertEqual(single.ocr(preview), 'FALLBACK_OK')
         fake_fallback.ocr.assert_called_once_with(preview, direct_ocr=False)
 
+        # A direct crop must reach the fallback as one image, not as an array of rows.
+        fake_fallback.reset_mock()
+        with patch('module.resonance.ocr.get_resonance_ocr', return_value=missing_rec), \
+                patch.object(multi_empty_btns, '_get_fallback', return_value=fake_fallback):
+            self.assertEqual(multi_empty_btns.ocr(crop, direct_ocr=True), 'FALLBACK_OK')
+        fake_fallback.ocr.assert_called_once_with([crop], direct_ocr=True)
+
     def test_live_trade_buy_lanxin_screenshot_if_present(self):
         path = 'screenshots/resonance/trade_buy_lanxin_20261204.png'
         if not os.path.exists(path):
