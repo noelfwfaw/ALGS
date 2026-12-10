@@ -322,6 +322,7 @@ dev_tools/fixtures/resonance/daily_like/*
 dev_tools/fixtures/resonance/passenger/*
 !dev_tools/fixtures/resonance/passenger/settlement_*.png
 !dev_tools/fixtures/resonance/passenger/leaflet_report.png
+!dev_tools/fixtures/resonance/passenger/print_price_11700.png
 !dev_tools/fixtures/resonance/trade_hub.png
 !dev_tools/fixtures/resonance/formation_tail.png
 !dev_tools/fixtures/resonance/island_beach_garbage.png

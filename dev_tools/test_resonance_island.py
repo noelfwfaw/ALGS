@@ -1705,6 +1705,29 @@ class TestResonanceIsland(unittest.TestCase):
         self.assertNotIn('OP_BACK', clicked)
         self.assertIn('ISLAND_HUB_VOLLEYBALL', clicked)
 
+    def test_volleyball_recovers_from_patrol_map_inside_island(self):
+        from module.resonance import assets
+        from module.resonance.island_volleyball import _close_volleyball_mode_select, _open_and_check_volleyball
+
+        patrol = _blank_with(assets.ISLAND_PATROL_MAP_CHECK, assets.OP_BACK)
+        hub = _blank_with(assets.ISLAND_HUB_CHECK, assets.ISLAND_HUB_VOLLEYBALL)
+        mode = _blank_with(assets.VB_MODE_MATCH)
+        for close in (False, True):
+            with self.subTest(close=close):
+                task = _new_island_task()
+                frames = iter([patrol, hub] if close else [patrol, hub, mode])
+                task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
+                task.goto_island_hub = Mock()
+                with patch('module.base.timer.time', side_effect=count(100, 0.2)), \
+                        patch('module.resonance.island_volleyball.read_volleyball_attempts', return_value=(1, 3)):
+                    if close:
+                        _close_volleyball_mode_select(task)
+                    else:
+                        self.assertEqual(_open_and_check_volleyball(task), (1, 3))
+                task.goto_island_hub.assert_not_called()
+                self.assertEqual([args[0].name for args, _ in task.device.click.call_args_list],
+                                 ['OP_BACK'] if close else ['OP_BACK', 'ISLAND_HUB_VOLLEYBALL'])
+
     def test_failed_island_exchange_still_tries_using_stock(self):
         task = _new_island_task(promo_type='none', play_vb=True, buy_vb_ball=True,
                                 collect_income=False, friend_fight=False, friend_clean=False)

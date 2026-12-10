@@ -12,7 +12,7 @@ from module.logger import logger
 from module.resonance.assets import (
     AQUARIUM_REWARD, ARREST_RESULT, BENTO_CONFIRM_MODAL, BENTO_RESULT_MODAL, BOOK_MAZE_GATE_DISMISS,
     DAILY_HOME, DISPATCH_REPORT, DIVE_BACK,
-    DIVE_LEAVE_TEMPORARILY,
+    DIVE_LEAVE_TEMPORARILY, DIVE_POINTS_OVERLAY,
     EXCHANGE_MODAL_ARROW,
     FATIGUE_CONFIRM_CANCEL, FATIGUE_CONFIRM_MODAL, LOGIN_DAILY_CHECK_IN, LOGIN_ENTER, LOGIN_REWARD, LOGIN_START,
     LOGIN_UPDATE_CONFIRM, LOGIN_UPDATE_MODAL,
@@ -37,7 +37,7 @@ from module.resonance.page import (
     page_resonance_dive_strategy,
     page_resonance_island_beach, page_resonance_island_exchange, page_resonance_island_friend,
     page_resonance_island_garbage, page_resonance_island_hub, page_resonance_island_promo,
-    page_resonance_island_revenue,
+    page_resonance_island_patrol_map, page_resonance_island_revenue,
     page_resonance_prison, page_resonance_prison_admission, page_resonance_prison_admission_filter,
     page_resonance_prison_daily,
     page_resonance_prison_hub, page_resonance_prison_orders, page_resonance_prison_production,
@@ -330,7 +330,7 @@ class ResonanceUI(UI):
         page_resonance_passenger_destination, page_resonance_passenger_offer,
         page_resonance_passenger_hub, page_resonance_passenger_manage,
         page_resonance_island_promo, page_resonance_island_exchange, page_resonance_island_beach,
-        page_resonance_island_revenue,
+        page_resonance_island_patrol_map, page_resonance_island_revenue,
         page_resonance_island_friend, page_resonance_island_garbage,
         # The prison hub also shows the generic activity sidebar.
         page_resonance_prison_hub, page_resonance_dive_promo, page_resonance_activity,
@@ -718,7 +718,12 @@ class ResonanceUI(UI):
                 or self.handle_operation_victory()
                 or self.handle_shop_preview() or self.handle_trade_report() or self.handle_trade_modal()):
             return True
-        return any(
+        if any(
             self.appear_then_click(button, offset=(5, 5), interval=2)
             for button in (LOGIN_DAILY_CHECK_IN, LOGIN_START, LOGIN_ENTER, PREP_REWARD_MODAL, DISPATCH_REPORT)
-        )
+        ):
+            return True
+        # The deep-dive task claims its points rewards before dismissing this overlay.
+        if self.appear(DIVE_POINTS_OVERLAY, offset=(5, 5), similarity=0.86):
+            return False
+        return self.appear_then_click(TAP_BLANK_EXIT, offset=(40, 100), similarity=0.80, interval=2)

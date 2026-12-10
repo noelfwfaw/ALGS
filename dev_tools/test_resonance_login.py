@@ -450,3 +450,19 @@ class TestResonanceLogin(unittest.TestCase):
         self.assertTrue(ui.ui_additional())
         self.assertEqual(ui._network_reconnect_failures, 0)
         self.assertEqual(ui.device.click.call_args_list, [call(SERVER_RETRY_CONFIRM)])
+
+    def test_tap_blank_exit_hint_dismisses_dialog_without_dedicated_handler(self):
+        self.addCleanup(server.set_server, server.server)
+        server.set_server('resonance')
+        from module.resonance.assets import TAP_BLANK_EXIT
+        from module.resonance.resonance_ui import ResonanceUI
+
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        x1, y1, x2, y2 = TAP_BLANK_EXIT.area
+        frame[y1:y2, x1:x2] = load_image(TAP_BLANK_EXIT.file, TAP_BLANK_EXIT.area)
+        ui = ResonanceUI.__new__(ResonanceUI)
+        ui.device = Mock(image=frame)
+        ui.interval_timer = {}
+
+        self.assertTrue(ui.ui_additional())
+        self.assertEqual(ui.device.click.call_args_list, [call(TAP_BLANK_EXIT)])

@@ -1,6 +1,8 @@
 """Passenger recruitment on an already chosen Resonance trade leg."""
 
 import json
+from pathlib import Path
+import time
 
 import cv2
 import numpy as np
@@ -8,8 +10,9 @@ import numpy as np
 from deploy.atomic import atomic_write
 from module.base.button import Button
 from module.base.timer import Timer
-from module.base.utils import crop
+from module.base.utils import crop, save_image
 from module.exception import GameStuckError
+from module.log_retention import prune_diagnostics
 from module.logger import logger
 from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
@@ -39,7 +42,7 @@ LEAFLET_AMOUNT = Ocr((658, 342, 760, 373), lang='cnocr', threshold=110, alphabet
                      name='Passenger leaflet dispatch')
 PRINT_AMOUNT = Ocr((596, 350, 686, 381), lang='cnocr', threshold=110, alphabet='0123456789/',
                    name='Passenger leaflet print')
-PRINT_COST = Ocr((587, 438, 645, 464), lang='cnocr', threshold=110, alphabet='0123456789',
+PRINT_COST = Ocr((565, 438, 645, 464), lang='cnocr', threshold=110, alphabet='0123456789',
                  name='Passenger print price')
 STATIONS = tuple(MAP_COORDS_05X) + ('7号自由港', '武林源')
 STATION_OCR = Ocr([], lang='cnocr', letter=(0, 0, 0), threshold=115,
@@ -222,11 +225,30 @@ class ResonancePassenger(ResonanceTrainFormation):
     def passenger_mode(self, mode):
         self.ui_ensure(page_resonance_passenger_hub, skip_first_screenshot=False)
         entry, dest, _, _ = MODES[mode]
-        if self.passenger_press(entry, dest):
-            return dest
+        for _ in self.loop(skip_first=False, timeout=8):
+            self.device.stuck_record_clear()
+            if self.appear(dest, offset=OFFSET):
+                return dest
+            if self.ui_additional():
+                continue
+            if self.appear(assets.PASSENGER_HUB, offset=OFFSET):
+                self.appear_then_click(entry, offset=OFFSET, interval=3)
         if self.appear(assets.PASSENGER_HUB, offset=OFFSET):
+            x1, y1, x2, y2 = entry.area
+            self._save_passenger_diagnostic(mode, (x1 - 20, y1 - 20, x2 + 20, y2 + 20))
             return None
         raise GameStuckError('Passenger recruitment mode did not open: %s' % mode)
+
+    def _save_passenger_diagnostic(self, kind, area):
+        folder = Path(self.config.SCREEN_SHOT_SAVE_FOLDER) / ('resonance_passenger_' + kind)
+        path = folder / ('%d.png' % (int(time.time() * 1000)))
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            save_image(crop(self.device.image, area), str(path))
+            prune_diagnostics(folder, 'screenshot')
+            logger.warning('客运判据未确认，已保存局部截图 %s', path)
+        except OSError as exc:
+            logger.warning('无法保存客运诊断图 %s: %s', path, exc)
 
     def passenger_select_destination(self, mode, target):
         check, offer = MODES[mode][1:3]
@@ -268,9 +290,8 @@ class ResonancePassenger(ResonanceTrainFormation):
         if self.passenger_mode(mode) is None:
             if journal.get('action'):
                 raise GameStuckError('Pending passenger advertisement cannot be verified')
-            journal['ad_done'] = True
-            self.save_passenger(journal)
-            return
+            logger.warning('揽客大厅未能进入 %s，保留当前客运段', mode)
+            return False
         attempts, stock, seats = AD_NUMBERS.ocr(self.device.image)
         attempts, stock, seats = parse_fraction_text(attempts), _digits(stock), parse_fraction_text(seats)
         if attempts not in ((0, 1), (1, 1)) or stock is None or seats is None or not 0 <= seats[0] <= seats[1]:
@@ -282,17 +303,16 @@ class ResonancePassenger(ResonanceTrainFormation):
                 journal.pop('action')
                 journal['ad_done'] = True
                 self.save_passenger(journal)
-                return
+                return True
             if seats[0] or stock != pending['stock'] or journal['day'] != server_day_key():
                 raise GameStuckError('Cannot reconcile passenger advertisement')
         if attempts[0] == 0 or seats[0] >= seats[1]:
             journal['ad_done'] = True
             self.save_passenger(journal)
-            return
+            return True
         if not self.passenger_select_destination(mode, target):
-            journal['ad_done'] = True
-            self.save_passenger(journal)
-            return
+            logger.warning('无法确认 %s 广告的目的地 %s，保留当前客运段', mode, target)
+            return False
         button = MODES[mode][3]
         costs = None
         for _ in self.loop(skip_first=False, timeout=5):
@@ -308,7 +328,7 @@ class ResonancePassenger(ResonanceTrainFormation):
             journal['ad_done'] = True
             journal.pop('action', None)
             self.save_passenger(journal)
-            return
+            return True
         shift = row * 197
         offset = (-6, shift - 5, 6, shift + 5)
         available = self.appear(button, offset=offset)
@@ -318,7 +338,7 @@ class ResonancePassenger(ResonanceTrainFormation):
         self.save_passenger(journal)
         if self.appear_then_click(button, offset=offset, interval=1):
             if self.passenger_wait(assets.PASSENGER_REPORT_LEAFLET, timeout=18):
-                return
+                return True
         raise GameStuckError('Passenger advertisement was not confirmed')
 
     def passenger_leaflet_numbers(self):
@@ -354,6 +374,7 @@ class ResonancePassenger(ResonanceTrainFormation):
                 confirmed = None
         logger.warning('加印传单选量未确认（前次数量 %s，当前数量 %s，价格 %s，铁盟币图标 %s）',
                        previous, quantity, cost, currency)
+        self._save_passenger_diagnostic('print', (350, 345, 1010, 592))
         return None
 
     def passenger_print(self, amount, journal, stock, quota):
@@ -454,6 +475,8 @@ class ResonancePassenger(ResonanceTrainFormation):
         if stock[0] >= 10 and not self._wait_modal_settled((assets.PASSENGER_LEAFLET_MAX, assets.PASSENGER_LEAFLET_SEND)):
             raise GameStuckError('Could not verify the leaflet distribution controls')
         quantity = None
+        max_clicked = False
+        parsed = None
         for _ in self.loop(skip_first=False, timeout=5):
             self.device.stuck_record_clear()
             parsed = parse_fraction_text(LEAFLET_AMOUNT.ocr(self.device.image))
@@ -462,11 +485,13 @@ class ResonancePassenger(ResonanceTrainFormation):
                 if self.appear(assets.PASSENGER_LEAFLET_SEND, offset=OFFSET):
                     quantity = parsed
                     break
-            if self.appear(assets.PASSENGER_LEAFLET_MAX, offset=OFFSET):
-                self.appear_then_click(assets.PASSENGER_LEAFLET_MAX, offset=OFFSET, interval=1)
+            if not max_clicked and parsed is not None and 0 <= parsed[0] <= parsed[1] <= stock[0]:
+                max_clicked = self.appear_then_click(assets.PASSENGER_LEAFLET_MAX, offset=OFFSET, interval=1)
         if quantity is None:
+            self._save_passenger_diagnostic('leaflet', (414, 328, 1030, 540))
             if stock[0] < 10:
-                logger.warning('现有 %s 张传单没有可校验的派发数量，保留当前乘客（载客 %s/%s）', stock[0], *seats)
+                logger.warning('现有 %s 张传单没有可校验的派发数量（数量 %s，最多已点击 %s，载客 %s/%s）',
+                               stock[0], parsed, max_clicked, *seats)
                 return True
             raise GameStuckError('Could not verify selected leaflet quantity')
         journal['action'] = {'kind': 'leaflet', 'stock': stock[0], 'seats': seats[0]}
@@ -481,10 +506,14 @@ class ResonancePassenger(ResonanceTrainFormation):
         for _ in range(10):
             self.ui_ensure(page_main, skip_first_screenshot=False)
             if not journal.get('ad_done'):
-                self.passenger_ad(mode, journal['target'], journal)
+                if not self.passenger_ad(mode, journal['target'], journal):
+                    self.ui_goto_main()
+                    return False
             elif mode == 'channel' or self.passenger_leaflets(journal['target'], journal):
                 self.ui_goto_main()
-                return
+                return True
         logger.warning('本轮揽客操作次数达到上限，保留已上车乘客')
         if journal.get('action'):
             raise GameStuckError('Pending passenger action needs reconciliation')
+        self.ui_goto_main()
+        return False

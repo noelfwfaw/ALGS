@@ -663,9 +663,13 @@ class TestResonanceDeepDive(unittest.TestCase):
         claimed = load_image(str(FIXTURES / 'points_claimed.png'))
         self.assertIsNone(claimable_points_card(claimed))
 
-    def test_reward_is_clicked_once_and_confirmed_before_closing(self):
+    def test_reward_is_claimed_before_closing_even_with_blank_exit_hint(self):
+        from module.resonance import assets as a
+
+        claimable = load_image(str(FIXTURES / 'points_claimable.png'))
+        self.assertTrue(a.TAP_BLANK_EXIT.match(claimable, offset=(40, 100), similarity=0.80))
         task = self.replay_points(
-            ('hub', 'claimable'), ('claimable', 'claimable', 'received', 'claimed', 'hub'))
+            ('hub', claimable), ('claimable', 'claimable', 'received', 'claimed', 'hub'))
         task.claim_points()
         self.assertEqual([call[0][0].name for call in task.device.click.call_args_list],
                          ['DIVE_REWARDS', 'DIVE_POINTS_CLAIM', 'LOGIN_REWARD', 'DIVE_DISMISS'])

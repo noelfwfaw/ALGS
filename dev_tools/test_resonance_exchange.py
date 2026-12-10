@@ -14,6 +14,12 @@ class TestResonanceExchange(unittest.TestCase):
         self.addCleanup(server.set_server, server.server)
         server.set_server('resonance')
 
+    def test_exit_uses_shop_back_button(self):
+        from module.resonance import assets
+        from module.resonance.page import page_main, page_resonance_exchange
+
+        self.assertIs(page_resonance_exchange.links[page_main], assets.OP_BACK)
+
     def test_confirmation_names_from_real_prompt_crops(self):
         from module.resonance.exchange import PROMPT, ResonanceExchange
 

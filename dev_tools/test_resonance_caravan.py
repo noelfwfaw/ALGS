@@ -134,6 +134,42 @@ class TestResonanceCaravan(unittest.TestCase):
         task._verify_transit_arrival.assert_called_once_with('汇流塔')
         task._finish_passenger_leg.assert_called_once_with('汇流塔', state)
 
+    def test_passenger_recovery_defers_empty_or_unfinished_departure(self):
+        from module.resonance.caravan import ResonanceCaravan
+
+        for city, passengers, ready in (('岚心城', 0, False), ('岚心城', 0, True),
+                                        ('岚心城', 12, False), ('汇流塔', 0, False)):
+            with self.subTest(city=city, passengers=passengers, ready=ready):
+                task = ResonanceCaravan.__new__(ResonanceCaravan)
+                journal = task._passenger = {
+                    'leg': 1, 'first_origin': '海角城', 'origin': '岚心城', 'target': '汇流塔',
+                    'ready': ready, 'formation': {'slot': 5},
+                }
+                task.config = Mock()
+                task.formation_overview = Mock(return_value=(None, (passengers, 192), None))
+                task.recruit_passengers = Mock(return_value=False)
+                task.restore_passenger_formation = Mock()
+                task.save_passenger = Mock()
+                task.ui_goto_main = Mock()
+                task._resume_pending_transit = Mock()
+                freight = {'bought_city': '岚心城', 'target_city': '汇流塔'}
+                result = task._resume_passenger_leg(city, freight, False, 'none', False, {}, {})
+                self.assertEqual(journal['leg'], 1)
+                self.assertEqual(journal['first_origin'], '海角城')
+                self.assertEqual(freight['target_city'], '汇流塔')
+                self.assertEqual(task.recruit_passengers.call_count, int(city == '岚心城' and not ready))
+                task._resume_pending_transit.assert_not_called()
+                if passengers:
+                    self.assertEqual(result, (None, False))
+                    self.assertEqual(journal['target'], '汇流塔')
+                    task.config.task_delay.assert_called_once_with(minute=30)
+                    task.restore_passenger_formation.assert_not_called()
+                else:
+                    self.assertEqual(result, (city, False))
+                    self.assertNotIn('target', journal)
+                    self.assertTrue(task._passenger_unavailable)
+                    task.restore_passenger_formation.assert_called_once_with(journal, freight)
+
     def test_restart_passenger_via_wilderness_settles_freight_before_second_leg(self):
         from module.resonance.caravan import ResonanceCaravan, load_trade_state
         from module.resonance.columba import PRESTIGE_CITIES
@@ -167,6 +203,7 @@ class TestResonanceCaravan(unittest.TestCase):
 
                 def recruit(checkpoint):
                     events.append(('recruit', checkpoint['origin'], checkpoint['target']))
+                    return True
 
                 def sell(raise_target=0):
                     events.append(('sell', city[0], raise_target))
@@ -504,6 +541,19 @@ class TestResonanceCaravan(unittest.TestCase):
         self.assertEqual([item[0] for item in flow.mock_calls], ['recruit', 'buy', 'depart', 'finish'])
         self.assertIs(flow.buy.call_args[0][0], leg)
 
+        task._passenger = {'day': server_day_key(), 'leg': 0}
+        task._plan_leg_for_mode.return_value = None
+        task.formation_overview.return_value = ((34500, 39060), (0, 192), (31, 839))
+        task.restore_passenger_formation = Mock()
+        task.config.task_delay = Mock()
+        flow.reset_mock()
+        with patch('module.resonance.caravan.clear_trade_state'):
+            self.assertEqual(task._execute_one_leg(city, prices, cfg, {}, opts), (None, False))
+        self.assertEqual([item[0] for item in flow.mock_calls], ['recruit'])
+        self.assertEqual(task._passenger, {'day': server_day_key(), 'leg': 0})
+        task._plan_leg_for_mode.assert_called_once()
+        task.restore_passenger_formation.assert_called_once()
+
     def test_passenger_transfers_then_runs_both_directed_routes(self):
         from module.resonance.caravan import ResonanceCaravan
         from module.resonance.columba import load_columba_data
@@ -537,6 +587,7 @@ class TestResonanceCaravan(unittest.TestCase):
                 def ad(mode, target, checkpoint):
                     checkpoint['ad_done'] = True
                     ads.append((mode, checkpoint['origin'], target))
+                    return True
 
                 ads = []
                 task.mount_passenger_formation = Mock(side_effect=mount)

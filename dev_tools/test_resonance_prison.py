@@ -979,7 +979,7 @@ class TestResonancePrison(unittest.TestCase):
                                       click=lambda btn: None, screenshot=lambda: None)
         task.raw_room = lambda cat: cat == 'plant'
         task.select_raw_recipe = lambda mat: True
-        task.fill_team_picker = lambda limit, raw=False: False
+        task.fill_team_picker = Mock(return_value=False)
         task.start_raw_batch = lambda mat: False
         task.wait_until_appear = lambda *a, **kw: True
         task.loop = lambda **kw: [0, 1]
@@ -1350,6 +1350,49 @@ class TestResonancePrison(unittest.TestCase):
         self.assertIn('PRISON_TEAM_MEMBER_0', clicked)
         self.assertIn(assets.PRISON_TEAM_CONFIRM.name, clicked)
 
+    def test_raw_picker_verifies_last_worker_against_workshop_capacity(self):
+        from module.resonance import assets, prison
+
+        task = prison.ResonancePrison.__new__(prison.ResonancePrison)
+        task.device = SimpleNamespace(image=Mock(), click=Mock(), swipe=Mock())
+        task.loop = Mock(return_value=[None] * 4)
+        task.appear = Mock(return_value=True)
+        task.appear_then_click = Mock(return_value=True)
+        task._read_picker_card = Mock(return_value={
+            'trait': '细致', 'role_match': False, 'days': 7, 'area': (28, 85, 214, 292),
+        })
+        with patch.object(prison, 'find_picker_rows', return_value=[85]), \
+                patch.object(prison.PICKED_TEAM, 'ocr', side_effect=['9/10', '10/1', '10/11', '9/10', '10/10']):
+            self.assertTrue(task.fill_team_picker(10, raw=True, capacity=10))
+        task.device.click.assert_called_once()
+        task.device.swipe.assert_not_called()
+        task.appear_then_click.assert_called_once_with(assets.PRISON_TEAM_CONFIRM, offset=prison.OFFSET, interval=2)
+
+        task.device.click.reset_mock()
+        task.appear_then_click.reset_mock()
+        with patch.object(prison, 'find_picker_rows', return_value=[85]), \
+                patch.object(prison.PICKED_TEAM, 'ocr', side_effect=['9/10'] + ['10/11'] * 4):
+            self.assertFalse(task.fill_team_picker(10, raw=True, capacity=10))
+        task.device.click.assert_called_once()
+        task.device.swipe.assert_not_called()
+        task.appear_then_click.assert_not_called()
+        self.assertFalse(getattr(task, '_picker_exhausted_raw', False))
+
+        task.device.click.reset_mock()
+        with patch.object(prison.PICKED_TEAM, 'ocr', return_value='0/1'):
+            self.assertFalse(task.fill_team_picker(10, raw=True, capacity=10))
+        task.device.click.assert_not_called()
+
+    def test_picked_team_ocr_includes_fifth_digit_position(self):
+        import numpy as np
+
+        from module.resonance.prison import PICKED_TEAM
+
+        image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        # Original picker glyphs arranged as 10/10 so the last glyph crosses x=230.
+        image[654:686, 173:256] = load_image(self.fixtures / 'prison_shots' / 'picker_counter_10_of_10.png')
+        self.assertEqual(PICKED_TEAM.ocr(image), '10/10')
+
     def test_picker_rewind_only_removes_settled_gestures_from_click_guard(self):
         from collections import deque
 
@@ -1365,7 +1408,8 @@ class TestResonancePrison(unittest.TestCase):
         device.image[85:292, 28:214] = 180
         device.stuck_record_clear = Mock()
         task.appear = Mock(return_value=True)
-        task.loop = lambda **kwargs: [device.image] * 2
+        task.loop = lambda **kwargs: [device.image] * 3
+        task._save_picker_scroll_diagnostics = Mock()
 
         def swipe(*args, name, **kwargs):
             device.click_record_add(name)
@@ -1384,7 +1428,8 @@ class TestResonancePrison(unittest.TestCase):
         self.assertEqual(device.swipe.call_count, 13)
 
         moving = device.image.copy()
-        moving[85:292, 28:214] ^= 32
+        moving[85:292, 28:214] = 0
+        moving[140:347, 28:214] = 180
         task.loop = lambda **kwargs: [device.image, moving]
         self.assertFalse(task._rewind_picker_top(steps=6))
         self.assertEqual(device.swipe.call_count, 14)
@@ -1395,9 +1440,13 @@ class TestResonancePrison(unittest.TestCase):
 
         from module.resonance.prison import ResonancePrison
 
-        def frame(y, backdrop):
+        strip = load_image(self.fixtures / 'prison_shots' / 'picker_card_strip.png')
+
+        def frame(y, backdrop, glow=0):
             image = np.full((720, 1280, 3), backdrop, dtype=np.uint8)
-            image[y:y + 207, 28:214] = 210
+            image[y:y + 207, 28:140] = strip
+            card_art = image[y + 16:y + 130, 32:140]
+            card_art[:] = np.minimum(card_art.astype(np.int16) + glow, 255)
             return image
 
         task = ResonancePrison.__new__(ResonancePrison)
@@ -1406,10 +1455,10 @@ class TestResonancePrison(unittest.TestCase):
         task.appear = Mock(return_value=True)
         task._confirm_single_seat = Mock(return_value=True)
         candidate = {'key': 'next', 'trait': '细致', 'job': '质量主管', 'area': (28, 155, 214, 362)}
-        final_frame = frame(155, 70)
+        final_frame = frame(155, 70, 16)
 
         def replay(**kwargs):
-            for image in (frame(130, 20), frame(155, 40), final_frame):
+            for image in (frame(130, 20), frame(155, 40), frame(155, 50, 8), final_frame):
                 task.device.image = image
                 yield image
 
@@ -1421,6 +1470,35 @@ class TestResonancePrison(unittest.TestCase):
         task.device.swipe.assert_called_once()
         task.device.click_record_remove.assert_called_once_with('PRISON_PICKER_SCROLL')
         task._confirm_single_seat.assert_called_once_with(candidate['area'], 'PRISON_PICK_CARD_155_0')
+
+    def test_picker_timeout_saves_only_id_free_card_strips(self):
+        from tempfile import TemporaryDirectory
+
+        import numpy as np
+
+        from module.resonance.prison import ResonancePrison
+
+        task = ResonancePrison.__new__(ResonancePrison)
+        before = np.zeros((720, 1280, 3), dtype=np.uint8)
+        before[85:292, 28:214] = 180
+        before[259:283, 148:213] = 255  # Prisoner ID coordinates.
+        after = np.roll(before, 60, axis=0)
+        task.device = SimpleNamespace(image=before, drag=Mock(), swipe=Mock(),
+                                      stuck_record_clear=Mock(), click_record_remove=Mock())
+        task.appear = Mock(return_value=True)
+        task.loop = Mock(return_value=[before, after])
+        with TemporaryDirectory() as folder:
+            task.config = SimpleNamespace(SCREEN_SHOT_SAVE_FOLDER=folder, Emulator_ControlMethod='MaaTouch')
+            self.assertIsNone(task._scroll_picker())
+            paths = list((Path(folder) / 'prison_picker_scroll').glob('*.png'))
+            self.assertEqual(len(paths), 1)
+            diagnostic = load_image(paths[0])
+        self.assertEqual(diagnostic.shape, (1120, 600, 3))
+        self.assertEqual(diagnostic.max(), 180)
+        np.testing.assert_array_equal(diagnostic[560:, :100], after[72:632, 40:140])
+        task.device.drag.assert_called_once()
+        task.device.swipe.assert_not_called()
+        task.device.click_record_remove.assert_not_called()
 
     def test_picker_never_uses_fallback_coordinates_after_unsettled_scroll(self):
         from module.resonance.prison import ResonancePrison
@@ -1659,8 +1737,8 @@ class TestResonancePrison(unittest.TestCase):
         page1[210:230, 50:190] = (40, 180, 80)  # busy green badge -> skipped cleanly after first card read? Let's keep 2 idle cards per page
         page1[210:230, 50:190] = 200
         page1[85:297, 235:433] = 200
-        page2[85:297, 28:226] = 210
-        page2[85:297, 235:433] = 210
+        page2[85:297, 28:226] = 160
+        page2[85:297, 235:433] = 160
 
         clicked = []
         swipes = []
@@ -1757,7 +1835,9 @@ class TestResonancePrison(unittest.TestCase):
 
     def test_leader_job_ocr_and_picker_same_view_helpers(self):
         import numpy as np
-        from module.resonance.prison import ResonancePrison, _picker_same_view, parse_leader_job
+        from module.resonance.prison import (
+            ResonancePrison, _picker_card_strips, _picker_edges, _picker_same_view, parse_leader_job,
+        )
 
         self.assertEqual(parse_leader_job('质主管'), '质量主管')
         self.assertEqual(parse_leader_job('包头'), '包工头')
@@ -1768,10 +1848,12 @@ class TestResonancePrison(unittest.TestCase):
         img_a[85:292, 28:214] = 180
         img_b = img_a.copy()
         img_b[101, 102] = 181
-        self.assertTrue(_picker_same_view(img_a, img_b))
+        before = _picker_card_strips(img_a)
+        edges = _picker_edges(before)
+        self.assertTrue(_picker_same_view(before, _picker_card_strips(img_b), edges))
         img_c = img_a.copy()
-        img_c[85:292, 28:214] = 190
-        self.assertFalse(_picker_same_view(img_a, img_c))
+        img_c[85:292, 28:214] = 220
+        self.assertFalse(_picker_same_view(before, _picker_card_strips(img_c), edges))
 
         task = ResonancePrison.__new__(ResonancePrison)
         task.device = SimpleNamespace(image=np.full((720, 1280, 3), 80, dtype=np.uint8))
@@ -3898,7 +3980,7 @@ class TestResonancePrison(unittest.TestCase):
         t_retry.wait_until_appear = lambda btn, **kw: (
             True if btn is assets.PRISON_TEAM_CONFIRM else False
         )
-        t_retry.fill_team_picker = lambda limit, raw=False: False
+        t_retry.fill_team_picker = Mock(return_value=False)
         t_retry._fill_raw_tab(4, is_backup=True)
         self.assertEqual(retry_state['tab_taps'], 2)
         self.assertIn('PRISON_RAW_SELECT_TEAM', retry_state['clicks'])

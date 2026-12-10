@@ -889,13 +889,45 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
             self.restore_passenger_formation(journal, trade_state)
         self.ui_goto_main()
 
+    def _defer_empty_passenger_leg(self, trade_state):
+        journal = self._passenger
+        logger.warning('客运第 %s 段未确认载客，保留段数并在本轮改跑货运', journal['leg'] + 1)
+        self._passenger_unavailable = True
+        self._clear_passenger_leg(journal)
+        self.save_passenger(journal)
+        self.restore_passenger_formation(journal, trade_state)
+
+    def _prepare_passenger_departure(self, trade_state):
+        journal = self._passenger
+        recruited = journal.get('ready') or self.recruit_passengers(journal)
+        totals = self.formation_overview()
+        if totals is None:
+            raise GameStuckError('Passenger train load could not be verified before departure')
+        if not totals[1][0]:
+            self._defer_empty_passenger_leg(trade_state)
+        elif not recruited:
+            logger.warning('揽客未完成且车上还有乘客，保留当前客运断点，30 分钟后重试')
+            self.config.task_delay(minute=30)
+        elif not journal.get('ready'):
+            journal['ready'] = True
+            self.save_passenger(journal)
+        self.ui_goto_main()
+        return bool(totals[1][0] and recruited)
+
     def _resume_passenger_leg(self, city, trade_state, use_ramming, item_mode, use_bento, data, roles):
         journal = self._passenger
         target, origin = journal.get('target'), journal.get('origin')
         if not target:
             return city, False
         if city == target:
-            self._finish_passenger_leg(city, trade_state)
+            if journal.get('ready'):
+                self._finish_passenger_leg(city, trade_state)
+            else:
+                totals = self.formation_overview()
+                if totals is None or totals[1][0] or journal.get('action'):
+                    raise GameStuckError('Passenger arrival has an unfinished recruitment checkpoint')
+                self._defer_empty_passenger_leg(trade_state)
+                self.ui_goto_main()
             return city, False
         via = journal.get('via', False)
         if city != origin and not (via and city == WILDERNESS_CITY):
@@ -916,19 +948,10 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
             self.save_passenger(journal)
             self.restore_passenger_formation(journal, trade_state)
             return city, False
-        if not journal.get('ready'):
-            if city != origin:
-                raise GameStuckError('Passenger recruitment was interrupted away from its origin')
-            self.recruit_passengers(journal)
-            journal['ready'] = True
-            self.save_passenger(journal)
-        totals = self.formation_overview()
-        if totals is None:
-            raise GameStuckError('Passenger train load could not be verified before recovery')
-        if not totals[1][0] and not trade_state:
-            self._advance_passenger_leg(trade_state)
-            return city, False
-        self.ui_goto_main()
+        if not journal.get('ready') and city != origin:
+            raise GameStuckError('Passenger recruitment was interrupted away from its origin')
+        if not self._prepare_passenger_departure(trade_state):
+            return (None if journal.get('target') else city), False
         if not trade_state:
             trade_state.update(bought_city=origin, target_city=target, via_wilderness=via, wilderness_done=False)
             self._persist_transit_state(trade_state)
@@ -1093,18 +1116,11 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
                 )
                 self._passenger.update(origin=current_city, target=plan['to_city'], via=via_wilderness)
                 self.save_passenger(self._passenger)
-                self.recruit_passengers(self._passenger)
-                self._passenger['ready'] = True
-                self.save_passenger(self._passenger)
-                totals = self.formation_overview()
-                if totals is None:
-                    raise GameStuckError('Passenger train load could not be verified before departure')
-                passenger = bool(totals[1][0])
+                passenger = self._prepare_passenger_departure(state)
                 if not passenger:
-                    self._advance_passenger_leg(state)
-                    if not plan['leg'].get('combinations'):
-                        return current_city, assist_done
-                self.ui_goto_main()
+                    if self._passenger.get('target'):
+                        return None, assist_done
+                    plan = None
             else:
                 self._passenger_unavailable = True
                 passenger = False

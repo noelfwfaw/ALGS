@@ -169,7 +169,7 @@ STORE_AMOUNT = Ocr((550, 371, 730, 401), lang='cnocr', letter=(240, 240, 240), t
 STORE_AMOUNT_2X = Ocr([], lang='cnocr', letter=(240, 240, 240), threshold=128,
                       alphabet='0123456789/', name='Prison transfer amount 2x', use_preprocess=True)
 STORE_NAME = Ocr((553, 252, 741, 280), lang='cnocr', name='Prison transfer item')
-PICKED_TEAM = Ocr((168, 654, 230, 686), lang='cnocr', letter=(220, 140, 140), threshold=160,
+PICKED_TEAM = Ocr((173, 654, 256, 686), lang='cnocr', letter=(220, 140, 140), threshold=160,
                   alphabet='0123456789/', name='Prison picked team')
 CARD_DAYS = Ocr([], lang='cnocr', letter=(215, 175, 65), threshold=120, alphabet='0123456789', name='Prison card days')
 CARD_ROLE = Ocr([], lang='cnocr', letter=(245, 245, 245), threshold=110, alphabet='织造剪裁', name='Prison card role')
@@ -425,24 +425,30 @@ def parse_leader_job(text):
     return ''
 
 
-def _picker_cards(image):
-    rows = image[85:632:4]
+def _picker_card_strips(image):
+    # Keep the left part of each card, clear of the ID at x+120 even in clipped rows.
     columns = 28 + 207 * np.arange(6)
-    # The bright left border distinguishes cards from the animated scene behind them.
-    rail = rows[:, columns + 2].max(axis=2).astype(np.int16)
-    background = rows[:, columns - 2].max(axis=2)
-    pixels = rows[:, columns[:, None] + np.arange(2, 186, 8)]
-    return np.where((rail - background > 35)[:, :, None, None], pixels, 0)
+    return image[72:632, columns[:, None] + np.arange(12, 112), :]
 
 
-def _picker_same_view(img_a, img_b):
-    if img_a is None or img_b is None or img_a.shape != img_b.shape:
-        return False
-    cards_a = _picker_cards(img_a)
-    cards_b = _picker_cards(img_b)
-    card_rows = (cards_a != 0).any(axis=(2, 3)) | (cards_b != 0).any(axis=(2, 3))
-    diff = np.abs(cards_a.astype(np.int16) - cards_b).mean(axis=(2, 3))
-    return bool(np.all(diff.sum(axis=0) < 2 * np.maximum(card_rows.sum(axis=0), 1)))
+def _picker_edges(strips):
+    # Card borders and nameplates have sharp horizontal edges across most of a column.
+    gray = strips[:, :, ::4].mean(axis=3)
+    return ((np.abs(np.diff(gray, axis=0)) >= 35).mean(axis=2) >= 0.75).astype(np.uint8)
+
+
+def _picker_edges_match(a, b):
+    kernel = np.ones((3, 1), dtype=np.uint8)
+    missed = (a > cv2.dilate(b, kernel)).sum() + (b > cv2.dilate(a, kernel)).sum()
+    return missed <= (a.sum() + b.sum()) / 4
+
+
+def _picker_same_view(before, after, edges):
+    # Detect a different row landing at the same y, without comparing the animated gaps.
+    pixels = np.abs(before[:, :, ::4].astype(np.int16) - after[:, :, ::4]).max(axis=3)
+    visible = cv2.dilate(edges, np.ones((31, 1), dtype=np.uint8)).astype(bool)
+    changed = ((pixels[1:] >= 26) & visible[:, :, None]).sum(axis=(0, 2))
+    return np.all(changed <= visible.sum(axis=0) * pixels.shape[2] * 0.15)
 
 
 def _card_matches_candidate(entry, target_cand):
@@ -1357,7 +1363,7 @@ class ResonancePrison(ResonanceProfile):
             if (self.wait_until_appear(assets.PRISON_TEAM_CONFIRM, offset=OFFSET, timeout=7,
                                        skip_first_screenshot=False)
                     or self.appear(assets.PRISON_TEAM_SELECT, offset=OFFSET)):
-                filled = self.fill_team_picker(limit, raw=True)
+                filled = self.fill_team_picker(limit, raw=True, capacity=limit)
                 if filled:
                     self.wait_until_appear(assets.PRISON_RAW, offset=OFFSET, timeout=6,
                                            skip_first_screenshot=False)
@@ -2723,25 +2729,53 @@ class ResonancePrison(ResonanceProfile):
         visible = any(self.appear(button, offset=OFFSET) for button in buttons)
         if not visible:
             return None
-        before = self.device.image.copy()
+        before = _picker_card_strips(self.device.image)
+        before_edges = _picker_edges(before)
         if rewind:
             name = 'PRISON_PICKER_REWIND'
-            self.device.swipe((640, 220), (640, 560), duration=0.45, name=name)
+            start, end = (640, 220), (640, 560)
         else:
             name = 'PRISON_PICKER_SCROLL'
-            self.device.swipe((640, 480), (640, 230), duration=0.55, name=name)
-        previous = None
-        for image in self.loop(skip_first=False, timeout=3):
+            start, end = (640, 480), (640, 230)
+        control = getattr(getattr(self, 'config', None), 'Emulator_ControlMethod', '')
+        if control in ('minitouch', 'uiautomator2', 'scrcpy', 'MaaTouch', 'nemu_ipc'):
+            self.device.drag(start, end, segments=4, shake=(0, 0), point_random=(0, 0, 0, 0),
+                             shake_random=(0, 0, 0, 0), hold_duration=0.25, name=name)
+        else:
+            self.device.swipe(start, end, duration=0.7, name=name)
+        reference = after = None
+        stable = 0
+        for image in self.loop(skip_first=False, timeout=4):
             self.device.stuck_record_clear()
             if any(self.appear(button, offset=OFFSET) for button in buttons):
-                if _picker_same_view(image, previous):
-                    self.device.click_record_remove(name)
-                    return not _picker_same_view(image, before)
-                previous = image
+                after = _picker_card_strips(image)
+                edges = _picker_edges(after)
+                if reference is not None and _picker_edges_match(reference, edges):
+                    stable += 1
+                    if stable >= 2:
+                        self.device.click_record_remove(name)
+                        return (not _picker_edges_match(before_edges, edges)
+                                or not _picker_same_view(before, after, edges))
+                else:
+                    reference, stable = edges, 0
             else:
-                previous = None
-        logger.warning('囚犯候选列表滚动后未稳定')
+                reference, stable = None, 0
+        logger.warning('囚犯候选列表滚动后未稳定（%s，滚动后曾识别到选人界面=%s）', name, after is not None)
+        if after is not None:
+            self._save_picker_scroll_diagnostics(before, after)
         return None
+
+    def _save_picker_scroll_diagnostics(self, before, after):
+        folder = Path(self.config.SCREEN_SHOT_SAVE_FOLDER) / 'prison_picker_scroll'
+        path = folder / ('%d.png' % (time.time() * 1000))
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            save_image(np.vstack((np.hstack(before.transpose(1, 0, 2, 3)),
+                                  np.hstack(after.transpose(1, 0, 2, 3)))), path)
+            prune_diagnostics(folder, 'screenshot')
+            logger.info('已保存候选列表诊断 %s（上：滚动前，下：最后可识别帧）', path)
+        except OSError as exc:
+            logger.warning('保存候选列表滚动诊断失败：%s', exc)
 
     def _scan_picker_candidates(self, raw=False, max_pages=6, detailed=True, role_char=None):
         """Scan visible and scrolled pages of the prisoner picker, returning unique candidates."""
@@ -2784,10 +2818,10 @@ class ResonancePrison(ResonanceProfile):
                 return moved is False
         return True
 
-    def fill_team_picker(self, limit, raw=False, role_char=None):
+    def fill_team_picker(self, limit, raw=False, role_char=None, capacity=None):
         image = self.device.image
         current = prison_fraction(PICKED_TEAM.ocr(image))
-        if current is None:
+        if current is None or (capacity is not None and current[1] != capacity):
             return False
         count = min(limit, current[1]) - current[0]
         if count <= 0:
@@ -2830,15 +2864,17 @@ class ResonancePrison(ResonanceProfile):
                     checked = None
                     for _ in self.loop(skip_first=False, timeout=1.5):
                         checked = prison_fraction(PICKED_TEAM.ocr(self.device.image))
-                        if checked and checked[0] > selected:
-                            count -= checked[0] - selected
-                            selected = checked[0]
+                        if checked and checked[1] == current[1] and checked[0] == selected + 1:
+                            count -= 1
+                            selected += 1
                             break
-                        if checked and checked[0] < selected:
-                            break
-                    if checked is None or checked[0] < selected:
+                    else:
+                        if checked == (selected, current[1]):
+                            continue
+                        logger.warning('未能核对选人计数（已确认 %s/%s），停止继续补位', selected, current[1])
+                        moved = None
                         break
-            if count <= 0 or page_idx == 5 or not hasattr(self.device, 'swipe'):
+            if moved is None or count <= 0 or page_idx == 5 or not hasattr(self.device, 'swipe'):
                 break
             moved = self._scroll_picker(team=True)
             if not moved:

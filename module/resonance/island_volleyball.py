@@ -14,7 +14,9 @@ from module.logger import logger
 from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
 from module.resonance.fatigue import server_day_key
-from module.resonance.page import page_main, page_resonance_island_beach, page_resonance_terminal
+from module.resonance.page import (
+    page_main, page_resonance_island_beach, page_resonance_island_patrol_map, page_resonance_terminal,
+)
 from module.resonance.smart_state import _read_json_dict, _write_json_dict
 
 
@@ -190,6 +192,13 @@ def _returned_to_other_page(ui):
     return any(ui.ui_page_appear(page, offset=OFFSET) for page in VOLLEYBALL_RETURN_PAGES)
 
 
+def _leave_patrol_map(ui):
+    if ui.ui_page_appear(page_resonance_island_patrol_map, offset=OFFSET):
+        ui.appear_then_click(assets.OP_BACK, offset=OFFSET, interval=2)
+        return True
+    return False
+
+
 def play_single_volleyball_match(ui):
     """Play one complete beach volleyball match.
 
@@ -282,6 +291,7 @@ def _open_and_check_volleyball(ui):
     """
     mode_seen = False
     for _ in ui.loop(skip_first=False, timeout=15):
+        ui.device.stuck_record_clear()
         if ui.appear(assets.VB_MODE_MATCH, offset=OFFSET):
             mode_seen = True
             attempts = read_volleyball_attempts(ui.device.image)
@@ -290,6 +300,8 @@ def _open_and_check_volleyball(ui):
             continue
         if ui.appear(assets.ISLAND_HUB_CHECK, offset=OFFSET):
             ui.appear_then_click(assets.ISLAND_HUB_VOLLEYBALL, offset=OFFSET, interval=2)
+            continue
+        if _leave_patrol_map(ui):
             continue
         if _returned_to_other_page(ui):
             ui.goto_island_hub()
@@ -321,8 +333,11 @@ def _close_volleyball_mode_select(ui):
         out: page_resonance_island_hub
     """
     for _ in ui.loop(skip_first=False, timeout=15):
+        ui.device.stuck_record_clear()
         if ui.appear(assets.ISLAND_HUB_CHECK, offset=OFFSET):
             return
+        if _leave_patrol_map(ui):
+            continue
         if _returned_to_other_page(ui):
             ui.goto_island_hub()
             return

@@ -337,6 +337,40 @@ class TestResonanceTrade(unittest.TestCase):
             assets.PASSENGER_POST_MAGAZINE.clear_offset()
             self.assertEqual(OFFER_COSTS.ocr(settled_img), ['x3', 'x1', 'x1'])
 
+    def test_passenger_mode_waits_for_channel_after_hub_is_visible(self):
+        from module.resonance import assets
+        from module.resonance.passenger import OFFSET, ResonancePassenger
+
+        task = ResonancePassenger.__new__(ResonancePassenger)
+        task.device = Mock()
+        task.ui_ensure = Mock()
+        task.ui_additional = Mock(return_value=False)
+        task._save_passenger_diagnostic = Mock()
+        task.save_passenger = Mock()
+
+        def frames(**kwargs):
+            for visible in (
+                    {assets.PASSENGER_HUB}, {assets.PASSENGER_HUB, assets.PASSENGER_CHANNEL},
+                    {assets.PASSENGER_AD_DEST}):
+                task.device.image = visible
+                yield
+
+        task.loop = Mock(side_effect=frames)
+        task.appear = Mock(side_effect=lambda button, **_: button in task.device.image)
+        task.appear_then_click = Mock(side_effect=task.appear)
+        self.assertIs(task.passenger_mode('channel'), assets.PASSENGER_AD_DEST)
+        self.assertIn(call(assets.PASSENGER_CHANNEL, offset=OFFSET, interval=3),
+                      task.appear_then_click.call_args_list)
+        task._save_passenger_diagnostic.assert_not_called()
+
+        task.loop = Mock(return_value=range(3))
+        task.device.image = {assets.PASSENGER_HUB}
+        journal = {'leg': 0}
+        self.assertFalse(task.passenger_ad('channel', '岚心城', journal))
+        self.assertNotIn('ad_done', journal)
+        task.save_passenger.assert_not_called()
+        task._save_passenger_diagnostic.assert_called_once()
+
     def test_passenger_leaflets_waits_for_modal_settle_and_max_update(self):
         from module.resonance import assets
         from module.resonance.passenger import LEAFLET_AMOUNT, OFFSET, ResonancePassenger
@@ -419,19 +453,28 @@ class TestResonanceTrade(unittest.TestCase):
         task.appear_then_click.assert_called_once_with(assets.PASSENGER_PRINT_SEND, offset=OFFSET, interval=1)
         self.assertEqual(journal['action'], {'kind': 'print', 'stock': 1, 'quota': 238})
 
+    def test_passenger_print_price_keeps_leading_digit(self):
+        from module.resonance.passenger import PRINT_COST
+
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        price = load_image('dev_tools/fixtures/resonance/passenger/print_price_11700.png')
+        frame[438:464, 563:643] = price
+        self.assertEqual(PRINT_COST.ocr(frame), '11700')
+
     def test_passenger_leaflets_tries_remaining_stock_after_failed_print(self):
         from types import SimpleNamespace
         from module.resonance import assets
         from module.resonance.passenger import LEAFLET_AMOUNT, OFFSET, ResonancePassenger
 
-        for readout, sent in [('4/4', True), ('10/4', False)]:
-            with self.subTest(readout=readout):
+        for readouts, sent in [(('3/3',) * 4, True), (('10/3',) * 4, False),
+                               (('0/3', '', '0/3', '0/3'), False)]:
+            with self.subTest(readouts=readouts):
                 task = ResonancePassenger.__new__(ResonancePassenger)
                 task.config = SimpleNamespace(ResonanceTrade_PassengerReprint=True)
                 task.device = Mock()
-                task.loop = Mock(return_value=range(2))
+                task.loop = Mock(return_value=range(4))
                 task.passenger_mode = Mock(return_value=True)
-                task.passenger_leaflet_numbers = Mock(return_value=((4, 500), (183, 192), 235))
+                task.passenger_leaflet_numbers = Mock(return_value=((3, 500), (183, 192), 235))
                 task.passenger_print = Mock(return_value=False)
                 task.passenger_select_destination = Mock(return_value=True)
                 task.passenger_press = Mock(return_value=True)
@@ -439,21 +482,28 @@ class TestResonanceTrade(unittest.TestCase):
                 task.appear = Mock(side_effect=lambda button, **kwargs: button is assets.PASSENGER_LEAFLET_SEND)
                 task.appear_then_click = Mock(return_value=True)
                 task.save_passenger = Mock()
+                task._save_passenger_diagnostic = Mock()
                 journal = {}
 
-                with patch.object(LEAFLET_AMOUNT, 'ocr', return_value=readout):
+                with patch.object(LEAFLET_AMOUNT, 'ocr', side_effect=readouts):
                     self.assertEqual(task.passenger_leaflets('岚心城', journal), not sent)
 
-                task.passenger_print.assert_called_once_with(6, journal, 4, 235)
+                task.passenger_print.assert_called_once_with(7, journal, 3, 235)
                 task.passenger_press.assert_any_call(assets.PASSENGER_PRINT_CANCEL, assets.PASSENGER_LEAFLET_DEST)
                 if sent:
                     task.appear_then_click.assert_called_once_with(
                         assets.PASSENGER_LEAFLET_SEND, offset=OFFSET, interval=1,
                     )
-                    self.assertEqual(journal['action'], {'kind': 'leaflet', 'stock': 4, 'seats': 183})
+                    self.assertEqual(journal['action'], {'kind': 'leaflet', 'stock': 3, 'seats': 183})
                 else:
-                    task.appear_then_click.assert_not_called()
+                    if readouts[0] == '0/3':
+                        task.appear_then_click.assert_called_once_with(
+                            assets.PASSENGER_LEAFLET_MAX, offset=OFFSET, interval=1,
+                        )
+                    else:
+                        task.appear_then_click.assert_not_called()
                     self.assertNotIn('action', journal)
+                    task._save_passenger_diagnostic.assert_called_once()
 
     def test_restart_does_not_repost_consumed_passenger_ad(self):
         from module.resonance.fatigue import server_day_key
