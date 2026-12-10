@@ -4,8 +4,13 @@ import json
 import re
 from datetime import datetime, time, timedelta
 from pathlib import Path
+from uuid import uuid4
+
+from filelock import FileLock
 
 from deploy.atomic import atomic_read_bytes, atomic_write
+from module.config.deep import deep_get, deep_set
+from module.config.utils import DEFAULT_TIME
 from module.resonance.dispatch_stock import SERVER_TZ, dispatch_day
 
 
@@ -82,6 +87,34 @@ def save_progress(config_name, progress):
     atomic_write(str(state_path(config_name)), json.dumps(progress, ensure_ascii=False, indent=2))
 
 
+def recheck_path(config_name):
+    return state_path(config_name).with_suffix('.recheck')
+
+
+def recheck_lock(config_name):
+    path = recheck_path(config_name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return FileLock(f'{path}.lock', timeout=5)
+
+
+def pending_recheck(config_name, progress):
+    token = atomic_read_bytes(str(recheck_path(config_name))).decode('ascii')
+    return token if token and token != progress.get('rechecked') else None
+
+
+def queue_recheck(config_name, config_updater):
+    # Keep the request independent of the ledger lock held during gameplay.
+    with recheck_lock(config_name):
+        atomic_write(str(recheck_path(config_name)), uuid4().hex)
+        config = config_updater.read_file(config_name)
+        next_run = f'{TASK}.Scheduler.NextRun'
+        now = datetime.now().replace(microsecond=0)
+        if (deep_get(config, f'{TASK}.Scheduler.Enable', False)
+                and deep_get(config, next_run, DEFAULT_TIME) > now):
+            deep_set(config, next_run, now)
+            config_updater.write_file(config_name, config)
+
+
 def next_reset(now):
     reset = datetime.combine(now.date(), time(5), tzinfo=SERVER_TZ)
     if now >= reset:
@@ -117,4 +150,6 @@ def planner_owns_siege(config):
     if error or not targets:
         return False
     progress = load_progress(config.config_name)
+    if pending_recheck(config.config_name, progress):
+        return True
     return any(status != 'Complete' for _, _, _, status in progress_rows(targets, progress, dispatch_day()))

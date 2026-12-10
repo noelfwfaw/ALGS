@@ -118,7 +118,7 @@ class ResonanceDeepDive(ResonanceUI):
         if any(self._see(button) for button in (
                 a.DIVE_PLANE, a.DIVE_INTERVAL, a.DIVE_BATTLE_TEAM, a.DIVE_BATTLE_WIN, a.DIVE_BATTLE_LOSE,
                 a.DIVE_COMPLETE, a.DIVE_INTERRUPTED, a.DIVE_DICE, a.DIVE_BUFF, a.DIVE_LOSE_BUFF,
-                a.DIVE_SHOP, a.DIVE_EVENT, a.DIVE_EVENT_RESULT, a.DIVE_TELEPORT)):
+                a.DIVE_SHOP, a.DIVE_EVENT, a.DIVE_EVENT_RESULT, a.DIVE_TELEPORT, a.DIVE_LEAVE_TEMPORARILY)):
             logger.info('识海深潜恢复本局')
             self.play_dive()
         self.open_promo()
@@ -219,7 +219,7 @@ class ResonanceDeepDive(ResonanceUI):
         last_action = None
         for _ in self.loop(timeout=75):
             self.device.stuck_record_clear()
-            if self._see(a.DIVE_PLANE):
+            if self._see(a.DIVE_PLANE) or self._see(a.DIVE_LEAVE_TEMPORARILY, similarity=0.90):
                 return
             if self._see(a.DIVE_FORMATION):
                 if imported:
@@ -313,6 +313,19 @@ class ResonanceDeepDive(ResonanceUI):
         return False
 
     def play_dive(self):
+        if not self._play_dive_until_hub():
+            return
+        logger.info('识海深潜已暂离，继续本局')
+        for _ in self.loop(timeout=15):
+            self.device.stuck_record_clear()
+            if self._see(a.DIVE_HUB) and self._press(a.DIVE_CONTINUE):
+                if self.wait_until_disappear(a.DIVE_HUB, offset=OFFSET, timeout=8, settle=2):
+                    if self._play_dive_until_hub():
+                        self._fail('识海深潜恢复后再次暂离')
+                    return
+        self._fail('未能继续已暂离的识海深潜')
+
+    def _play_dive_until_hub(self):
         action_started = monotonic()
         overall_deadline = action_started + 2400
         timeout = 45
@@ -330,13 +343,21 @@ class ResonanceDeepDive(ResonanceUI):
         self._move_options = {}
         self._node_started = 0
         self._node_map_ready = Timer(1.2, count=2)
+        leaving = False
         for _ in self.loop(skip_first=False):
             self.device.stuck_record_clear()
             if self._see(a.DIVE_HUB):
-                return
+                return leaving
             now = monotonic()
             if now - action_started > timeout or now > overall_deadline:
                 raise GameStuckError('识海深潜等待画面推进超时')
+            if leaving:
+                continue
+            if self.handle_dive_leave_dialog():
+                leaving = True
+                action_started = now
+                timeout = 45
+                continue
             if self._node_map_ready.started() and not self._see(a.DIVE_PLAYER):
                 self._node_map_ready.clear()
             if self._see(a.DIVE_BATTLE_LOADING):

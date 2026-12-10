@@ -41,6 +41,22 @@ class TestResonanceBookMaze(unittest.TestCase):
         self.addCleanup(server.set_server, server.server)
         server.set_server('resonance')
 
+    def test_frozen_battle_restarts_before_the_expedition_timeout(self):
+        from itertools import repeat
+
+        from module.exception import GameStuckError
+        from module.resonance import assets
+
+        task = _new_book_maze_task()
+        task.device.image = _blank_with(assets.OP_PAUSE)
+        task.loop = Mock(return_value=repeat(None, 100))
+        task._ensure_auto_battle = Mock()
+
+        with patch('module.base.timer.time', side_effect=count(100, 2)):
+            with self.assertRaisesRegex(GameStuckError, 'battle screen frozen'):
+                task._run_maze_loop()
+        self.assertLess(task._ensure_auto_battle.call_count, 100)
+
     def test_real_screenshots_asset_matrix_and_vision(self):
         from module.resonance import assets
         from module.resonance.book_maze import (
@@ -328,6 +344,37 @@ class TestResonanceBookMaze(unittest.TestCase):
         task.ui_goto_main.assert_called_once_with()
         task.config.task_delay.assert_called_once_with(server_update=True)
 
+    def test_fork_without_movement_saves_progress_after_bounded_clicks(self):
+        from module.exception import TaskFailed
+        from module.resonance import assets
+        from module.resonance.book_maze import MAZE_BOARD_MAX_ATTEMPTS
+
+        board = _blank_with(assets.BOOK_MAZE_MAP_BTN)
+        board[490:512, 627:654] = (65, 81, 215)
+        board[238:263, 615:640] = (20, 210, 250)
+        board[292:317, 660:685] = (20, 210, 250)
+        animated = board.copy()
+        animated[245:250, 620:630] = (100, 240, 255)
+        moved = board.copy()
+        moved[350:450, 280:750] = (115, 90, 60)
+        task = _new_book_maze_task()
+        task._open_book_maze_hub = Mock(return_value=True)
+        task._enter_maze_run = Mock(return_value='entered')
+        task.device.image = board
+        task._pause_leave_maze = Mock(return_value=True)
+        frames = iter([animated, moved] + [moved] * 24)
+        task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
+        with patch('module.base.timer.time', side_effect=count(200, 3.0)):
+            with self.assertRaises(TaskFailed):
+                task.run()
+
+        clicks = [call[0][0].name for call in task.device.click.call_args_list]
+        self.assertEqual(clicks[:3], ['BOOK_MAZE_NODE', 'BOOK_MAZE_NODE_1', 'BOOK_MAZE_NODE'])
+        self.assertEqual(len(clicks), 2 + MAZE_BOARD_MAX_ATTEMPTS)
+        task._pause_leave_maze.assert_called_once_with()
+        task.ui_goto_main.assert_called_once_with()
+        task.config.task_delay.assert_called_once_with(minute=10)
+
     def test_event_ribbon_fallback_and_maze_board_selection(self):
         from module.resonance import assets
         from module.resonance.book_maze import detect_event_ribbons, detect_maze_nodes
@@ -502,6 +549,30 @@ class TestResonanceBookMaze(unittest.TestCase):
         self.assertEqual(deep_get(zh, 'Task.ResonanceBookMaze.name'), '琐呐书林迷津')
         self.assertIn('UseClarityItem', deep_get(zh, 'ResonanceBookMaze') or {})
         self.assertIn('InvestIslandAtCape', deep_get(zh, 'ResonanceTrade') or {})
+
+    def test_pause_leave_dismisses_gate_unlock_after_defeat(self):
+        from module.resonance import assets
+
+        gate = load_image('dev_tools/fixtures/resonance/book_maze_gate_unlocked.png')
+        board = _blank_with(assets.BOOK_MAZE_MAP_BTN, assets.BOOK_MAZE_BACK)
+        self.assertFalse(assets.BOOK_MAZE_GATE_DISMISS.match(board, offset=(5, 5), similarity=0.90))
+        task = _new_book_maze_task()
+        task.device.image = gate
+        self.assertTrue(task._in_maze_page())
+        task.device.image = _blank_with(assets.OP_DEFEAT, assets.OP_DEFEAT_NEXT)
+        self.assertTrue(task.operation_defeat_ready())
+        frames = iter([
+            gate, board, _blank_with(assets.BOOK_MAZE_PAUSE_LEAVE),
+            _blank_with(assets.BOOK_MAZE_HUB_CHECK),
+        ])
+        task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
+        with patch('module.base.timer.time', side_effect=count(100, 0.5)):
+            self.assertTrue(task._pause_leave_maze())
+        self.assertEqual(
+            [click[0][0].name for click in task.device.click.call_args_list],
+            ['OP_DEFEAT_NEXT', 'BOOK_MAZE_GATE_DISMISS', 'BOOK_MAZE_BACK', 'BOOK_MAZE_PAUSE_LEAVE'],
+        )
+        self.assertGreater(assets.BOOK_MAZE_GATE_DISMISS.button[1], assets.BOOK_MAZE_GATE_UNLOCK.button[3])
 
     def test_book_maze_clarity_recovery_and_pause_leave_scheduling(self):
         from module.resonance import assets

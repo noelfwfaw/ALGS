@@ -545,7 +545,7 @@ GROUPS = {
     'ResonanceTrade': {
         'zh-CN': {
             '_info': {
-                'help': '自动扫描货舱、全城市声望与乘员共振，接入实时物价计算最优路线；若当前城市非最佳起点则自动 0 进货书接驳前往。行驶辅助默认强制开启自动进站、自动急行弹丸与自动护卫迎击。开启「启用三客厢客运」后，每日优先跑完两趟最远客运并自动换回原货厢，之后回归正常跑商；重启时优先恢复未完客运行程。',
+                'help': '自动扫描货舱、全城市声望与乘员共振，接入实时物价计算最优路线；若当前城市非最佳起点则自动 0 进货书接驳前往。行驶辅助默认强制开启自动进站、自动急行弹丸与自动护卫迎击。开启「启用三客厢客运」后，每日优先跑完两条固定客运线路并自动换回原货厢，之后回归正常跑商；重启时优先恢复未完客运行程。',
             },
             'MarketFilter': {
                 'help': '智能环路按整圈利润、行驶和议价疲劳、进货书计算每点折算疲劳收益。积累48个半小时时段后按近14天历史分位定门槛：P分位指超过对应比例的历史时段（常态≥P50即前50%、较好≥P70即前30%、大行情≥P85即前15%）。其他路线按行情指数15、25、40筛选。',
@@ -556,11 +556,11 @@ GROUPS = {
                 'help': '【准备条件】① 未跑客运时车上只保留自带基础客厢（总览显示 0/64 且无乘客），切勿手动提前换上客厢；'
                         '② 车库内备好恰好两节以「标准客厢」开头的客厢，且车库当前车厢总数 ≤ 6 节并留有至少 1 格空位（单屏最多显示 7 张卡，卸下原货厢需要 1 个可见空位）；'
                         '③ 列车总编组至少 6 节（支持滑到 10+ 节车尾），车尾最后两节待替换货厢须各自改名区分、名称同时含「货」「厢」（如重型货厢1、重型货厢2），且不可与车库内任何车厢重名；宠物别墅等需常驻的家具不要放在车尾两节货厢中。'
-                        '【运行流程】每日 05:00 重置，开启后每天优先跑完两趟满疲劳可达的最远客运（第 1 趟频道广播，第 2 趟杂志广告加传单补满 192 人），完成后自动换回原货厢再回归正常跑商。'
+                        '【运行流程】每日 05:00 重置，开启后每天优先各跑一次「岚心城 → 汇流塔」和「海角城 → 岚心城」，先跑接驳疲劳较低起点的线路（第 1 趟频道广播，第 2 趟杂志广告加传单补座），完成后自动换回原货厢再回归正常跑商。'
                         '换厢后的剩余货舱会顺路带盈利货：默认 0 进货书不议价；仅当该客运段本身达到所设行情门槛，且剩余疲劳与保底留书后进货书充足时，自动升级为投书与砍/抬价。'
                         '【注意事项】① 中途停脚本或异常重启后无需手动换厢，直接重启即可按断点续传（已挂客厢直接复用、已扣次的广告不重复发、完成或异常退出后自动还原货厢；注意续传发车时本趟不再补买顺路货）；'
                         '② 客运进行中请勿手动拆装车厢或把车开去非目标城市，否则断点校验会报错保护；'
-                        '③ 剩余疲劳不够跑最远站时会等待恢复或按设置吃便当/用疲劳道具，不会降级跑近程短途；'
+                        '③ 剩余疲劳不足时会等待恢复或按设置吃便当、用疲劳道具；'
                         '④ 当日两趟未完成前「海岛宣传」会自动推迟以免误耗传单/广告券，未完客运期间整顿中心也会避让。',
             },
             'UseSilverBranch': {
@@ -571,13 +571,9 @@ GROUPS = {
                 'name': '客运传单不足时付费加印',
                 'help': '第二趟杂志+传单补座时，若仍有空座但传单库存不足 10 张，是否在每周 250 张额度内按 300 铁盟币/张付费加印；关闭后只用现有传单库存。',
             },
-            'PassengerPreferCape': {
-                'name': '海岛有空位时客运优先走海角城',
-                'help': '「全局自动最优」单程且已启用「海岛物语」时，若海岛游客尚有空位，且改飞海角城的收益和效率均不低于原线 95%（不增耗疲劳），优先改道海角城载客过去以补充游客。',
-            },
             'PassengerAllowEmpty': {
                 'name': '行情不佳时仍空车发客运',
-                'help': '开启（默认）后，每日优先按最远可达站（手动模式下取指定另一端）跑完当日两趟客运，不受行情门槛或物价暂不可用限制；关闭则仅在当前市场通过行情门槛时才发客运。',
+                'help': '开启（默认）后，每日优先跑完当日两条固定客运线路，不受行情门槛或物价暂不可用限制；关闭则仅在当前市场通过行情门槛时才发客运。',
             },
             'RestockReserveBooks': {
                 'name': '进货书保底数量',
@@ -614,11 +610,11 @@ GROUPS = {
                 'help': '【準備條件】① 未跑客運時車上僅保留自帶基礎客廂（總覽顯示 0/64 且無乘客），切勿手動提前換上客廂；'
                         '② 車庫內備妥恰好兩節以「標準客廂」開頭的客廂，且車庫目前車廂總數 ≤ 6 節並留有至少 1 格空位（單屏最多顯示 7 張卡，卸下原貨廂需要 1 個可見空位）；'
                         '③ 列車總編組至少 6 節（支援滑到 10+ 節車尾），車尾最後兩節待替換貨廂須各自改名區分、名稱同時含「貨」「廂」（如重型貨廂1、重型貨廂2），且不可與車庫內任何車廂重名；寵物別墅等需常駐的家具不要放在車尾兩節貨廂中。'
-                        '【運行流程】每日 05:00 重置，開啟後每天優先跑完兩趟滿疲勞可達的最遠客運（第 1 趟頻道廣播，第 2 趟雜誌廣告加傳單補滿 192 人），完成後自動換回原貨廂再回歸正常跑商。'
+                        '【運行流程】每日 05:00 重置，開啟後每天優先各跑一次「嵐心城 → 匯流塔」和「海角城 → 嵐心城」，先跑接駁疲勞較低起點的路線（第 1 趟頻道廣播，第 2 趟雜誌廣告加傳單補位），完成後自動換回原貨廂再回歸正常跑商。'
                         '換廂後的剩餘貨艙會順路帶盈利貨：預設 0 進貨書不議價；僅當該客運段本身達到所設行情門檻，且剩餘疲勞與保底留書後進貨書充足時，自動升級為投書與砍/抬價。'
                         '【注意事項】① 中途停腳本或異常重啟後無需手動換廂，直接重啟即可按斷點續傳（已掛客廂直接複用、已扣次的廣告不重複發、完成或異常退出後自動還原貨廂；注意續傳發車時本趟不再補買順路貨）；'
                         '② 客運進行中請勿手動拆裝車廂或把車開去非目標城市，否則斷點校驗會報錯保護；'
-                        '③ 剩餘疲勞不夠跑最遠站時會等待恢復或按設置吃便當/用疲勞道具，不會降級跑近程短途；'
+                        '③ 剩餘疲勞不足時會等待恢復或按設置吃便當、用疲勞道具；'
                         '④ 當日兩趟未完成前「海島宣傳」會自動推遲以免誤耗傳單/廣告券，未完客運期間整頓中心也會避讓。',
             },
             'UseSilverBranch': {
@@ -629,13 +625,9 @@ GROUPS = {
                 'name': '客運傳單不足時付費加印',
                 'help': '第二趟補座仍有空位且傳單不足 10 張時，在每週 250 張額度內按 300 鐵盟幣/張付費加印；關閉則僅用現有庫存。',
             },
-            'PassengerPreferCape': {
-                'name': '海島有空位時客運優先走海角城',
-                'help': '「全局自動最優」單程且已啟用「海島物語」時，若海島仍有遊客空位且改走海角城收益/效率均不低於原線 95%（不增疲勞），優先改走海角城。',
-            },
             'PassengerAllowEmpty': {
                 'name': '行情不佳時仍空車發客運',
-                'help': '開啟（預設）後，每日優先按最遠可達站（手動模式下取指定另一端）跑完當日兩趟客運，不受行情門檻或物價暫不可用限制；關閉則僅在當前市場通過行情門檻時才發客運。',
+                'help': '開啟（預設）後，每日優先跑完當日兩條固定客運路線，不受行情門檻或物價暫不可用限制；關閉則僅在當前市場通過行情門檻時才發客運。',
             },
             'RestockReserveBooks': {
                 'name': '進貨書保底數量',
@@ -672,11 +664,11 @@ GROUPS = {
                 'help': 'Prep: (1) Keep only the built-in base passenger car aboard (0/64 with 0 passengers) when idle — do NOT manually swap in passenger cars beforehand; '
                         '(2) Keep exactly two "标准客厢*" passenger cars in the garage with at most 6 total garage cars and at least 1 free slot (single-screen view holds up to 7 cards and needs 1 visible slot to unload); '
                         '(3) Total formation must be >= 6 cars (supports scrolling to 10+ tail cars); give the last two tail freight cars distinct names containing both "货" and "厢" (e.g. 重型货厢1, 重型货厢2) that do not collide with any garage car name, and avoid placing permanent furniture such as pet villas in those two tail cars. '
-                        'Flow: Resets daily at 05:00; runs the two farthest reachable passenger legs first (leg 1 channel ad, leg 2 magazine ad + leaflets up to 192 seats), restores the original tail freight cars, then resumes normal trading. '
+                        'Flow: Resets daily at 05:00; runs Lanxin City → Confluence Tower and Cape City → Lanxin City once each, starting with the lowest repositioning fatigue (leg 1 channel ad, leg 2 magazine ad + leaflets), restores the original tail freight cars, then resumes normal trading. '
                         'Remaining cargo space carries profitable goods along the way (0 restock books and no negotiation by default; automatically upgrades to restock books + bargain/raise only when this leg meets your market threshold and has enough fatigue and reserve-safe books). '
                         'Notes: (1) Safe to stop or restart mid-run without swapping cars manually — checkpoints reuse mounted cars, skip already-consumed ads, and auto-restore freight cars when finished/exiting (note: resumed trips in progress depart without extra cargo shopping); '
                         '(2) Do not manually edit train cars or drive to another city while a passenger checkpoint is active; '
-                        '(3) If remaining fatigue cannot reach the farthest city, it waits/recovers (using bento/fatigue items if enabled) rather than downgrading to short hops; '
+                        '(3) If fatigue is insufficient, it waits for recovery or uses the enabled bento or fatigue items; '
                         '(4) Island Promotion defers until both daily passenger legs finish, and Reforming Center yields to active passenger checkpoints.',
             },
             'UseSilverBranch': {
@@ -687,13 +679,9 @@ GROUPS = {
                 'name': 'Pay to reprint passenger leaflets when low',
                 'help': 'On leg 2, if empty seats remain and flyer stock drops below 10, pays 300 coins per flyer within the 250/week print quota; disable to only spend existing stock.',
             },
-            'PassengerPreferCape': {
-                'name': 'Prefer Cape City when Island has space',
-                'help': 'In single-leg auto trading with Island Story enabled, switches passenger destination to Cape City when tourist space remains and profit/metric stays >=95% without extra fatigue.',
-            },
             'PassengerAllowEmpty': {
                 'name': 'Dispatch empty passenger legs below market gate',
-                'help': 'When on (default), always runs today\'s two daily passenger legs to the farthest reachable city (or the other endpoint in manual mode) regardless of market gate or unavailable prices; when off, runs passenger legs only when the market passes the threshold.',
+                'help': 'When on (default), runs both daily passenger routes regardless of market gate or unavailable prices; when off, runs passenger legs only when the market passes the threshold.',
             },
             'RestockReserveBooks': {
                 'name': 'Restock book reserve threshold',
@@ -737,11 +725,11 @@ GROUPS = {
                 'help': '【事前準備】① 非運行時は基本客車のみ搭載（0/64・乗客0）にし、手動で先に客車を付け替えないでください；'
                         '② 車庫に「标准客厢」で始まる客車をちょうど2両用意し、車庫の総車両数を6両以下かつ空き枠1以上にしてください（1画面最大7枚表示・取外し時に空き枠が1つ必要）；'
                         '③ 編成は6両以上（10両以上の最後尾スクロール対応）とし、最後尾の貨車2両は互いに別名（「货」「厢」を含む例：重型货厢1／2）で車庫内の車両と重複させず、ペットハウス等の常設家具を乗せないでください。'
-                        '【運行フロー】毎日05:00リセットで、最大疲労で到達できる最遠都市への旅客2便（1便目チャンネル広告、2便目雑誌広告＋チラシで最大192人）を優先運行し、完了後に元の貨車へ戻ってから通常交易へ移行します。'
+                        '【運行フロー】毎日05:00リセットで、「嵐心城 → 合流塔」と「ケープシティ → 嵐心城」の2路線を1便ずつ、回送の疲労が少ない出発地から運行し（1便目はチャンネル広告、2便目は雑誌広告＋チラシ）、完了後に元の貨車へ戻ってから通常交易へ移行します。'
                         '空き貨物枠では利益商品を同載します（既定は仕入本0・交渉なし。該当区間が相場しきい値を満たし、残り疲労と温存下限後の仕入本が十分な場合のみ自動で仕入本・交渉ありに昇格）。'
                         '【注意事項】① 途中で停止・再起動しても手動で車両を戻す必要はなく、チェックポイントから自動再開します（装着済み客車を再利用、消費済み広告は再送信せず、完了・終了時に元貨車を自動復元。再開出発時は追加買い付けを行いません）；'
                         '② 旅客進行中は手動で車両編成を変更したり他都市へ移動しないでください（整合性エラーで停止します）；'
-                        '③ 残り疲労が最遠都市に足りない場合は回復や弁当・疲労アイテムを待ち、近距離便へ妥協しません；'
+                        '③ 疲労が不足する場合は自然回復を待つか、設定に応じて弁当や疲労回復アイテムを使います；'
                         '④ 当日2便の完了前は島物語の宣伝が自動延期され、再開待ち中は整頓センターも譲歩します。',
             },
             'UseSilverBranch': {
@@ -752,13 +740,9 @@ GROUPS = {
                 'name': '旅客チラシ不足時に有料で追加印刷',
                 'help': '2便目のチラシ配布で空席が残り在庫が10枚未満のとき、週上限250枚の範囲で1枚300鉄盟幣払って追加印刷します。オフにすると手持ち分のみ使います。',
             },
-            'PassengerPreferCape': {
-                'name': '島に空きがある時はケープシティを優先',
-                'help': '全体自動最適（片道）かつ島物語有効時、観光客枠に空きがあり、ケープシティ便の利益・効率が元経路の95%以上（疲労増なし）なら目的地を切り替えます。',
-            },
             'PassengerAllowEmpty': {
                 'name': '相場不振時でも空荷で旅客運行を行う',
-                'help': 'オン（既定）にすると相場しきい値未満や価格取得不可でも毎日まず最遠到達都市（手動時は指定の対向都市）へ当日2便の旅客運行を完了します。オフにすると相場条件を満たす場合のみ運行します。',
+                'help': 'オン（既定）にすると相場しきい値未満や価格取得不可でも毎日固定の2路線を優先運行します。オフにすると相場条件を満たす場合のみ運行します。',
             },
             'RecycleAtWilderness': {
                 'name': '荒野駅でついでに無料ゴミ回収',
@@ -936,9 +920,9 @@ CONFIG_TEXT = {'Task.ResonanceMail.name': ('瑣吶郵件領取', 'Resonance Mail
                                      'Choose 4, 8, 12 or 20 hours.',
                                      '4・8・12・20時間から選択します。'),
  'ResonanceTrade._info.name': ('跑商設置', 'Trading settings', '交易設定'),
- 'ResonanceTrade._info.help': ('自動掃描貨艙、全城市聲望與乘員共振，接入實時物價計算最優路線；若當前城市非最佳起點則自動 0 進貨書接駁前往。行駛輔助預設強制開啟自動進站、自動急行彈丸與自動護衛迎擊。開啟「啟用三客廂客運」後，每日優先跑完兩趟最遠客運並自動換回原貨廂，之後回歸正常跑商；重啟時優先恢復未完客運行程。',
-                               'Use cargo, city reputation, crew resonance and live prices to plan routes (repositioning with 0 restock books). Auto arrival, express bullets, and escort interception stay on. Enabling Passenger runs the two farthest daily passenger legs first, restores freight cars, then resumes normal trading; restarts recover active passenger checkpoints first.',
-                               '貨物、名声、乗員共鳴と現在価格から最適経路を計画し（回送時は仕入本0）、自動入駅・急行弾丸・護衛迎撃を常時有効化します。旅客運行有効時は毎日最遠2便を優先運行して元編成へ戻した後に通常交易へ移行し、再開時は旅客現場を最優先で復旧します。'),
+ 'ResonanceTrade._info.help': ('自動掃描貨艙、全城市聲望與乘員共振，接入實時物價計算最優路線；若當前城市非最佳起點則自動 0 進貨書接駁前往。行駛輔助預設強制開啟自動進站、自動急行彈丸與自動護衛迎擊。開啟「啟用三客廂客運」後，每日優先跑完兩條固定客運路線並自動換回原貨廂，之後回歸正常跑商；重啟時優先恢復未完客運行程。',
+                               'Use cargo, city reputation, crew resonance and live prices to plan routes (repositioning with 0 restock books). Auto arrival, express bullets, and escort interception stay on. Enabling Passenger runs both fixed daily passenger routes first, restores freight cars, then resumes normal trading; restarts recover active passenger checkpoints first.',
+                               '貨物、名声、乗員共鳴と現在価格から最適経路を計画し（回送時は仕入本0）、自動入駅・急行弾丸・護衛迎撃を常時有効化します。旅客運行有効時は毎日固定の2路線を優先運行して元編成へ戻した後に通常交易へ移行し、再開時は旅客現場を最優先で復旧します。'),
  'ResonanceTrade.RouteMode.name': ('路線模式', 'Route mode', '経路モード'),
  'ResonanceTrade.ManualCityA.name': ('手動城市 A', 'Manual city A', '手動都市A'),
  'ResonanceTrade.ManualCityA.help': ('僅路線模式為「手動雙城往返」時生效；不在 A/B 任意一城時將 0 進貨書接駁至更近的一端。',
@@ -1176,6 +1160,11 @@ for index, language in enumerate(LANGS):
 
 PLANNER_TEXT = {
     'Title': ('材料规划进度', '材料規劃進度', 'Material planner progress', '素材計画の進捗'),
+    'Recheck': ('手动重新检测一次', '手動重新檢測一次', 'Recheck stock once', '在庫を手動で再確認'),
+    'RecheckQueued': ('已排队，等待材料规划重新读取游戏库存。', '已排隊，等待材料規劃重新讀取遊戲庫存。',
+                      'Stock recheck queued for the material planner.', '素材計画の在庫再確認を予約しました。'),
+    'RecheckError': ('无法确认重新检测已排期，请重试。', '無法確認重新檢測已排程，請重試。',
+                     'Could not confirm the stock recheck was scheduled. Try again.', '在庫再確認の予約を確認できませんでした。もう一度お試しください。'),
     'Catalog': ('可规划的材料', '可規劃的材料', 'Supported materials', '計画できる素材'),
     'Material': ('材料', '材料', 'Material', '素材'),
     'Stage': ('关卡', '關卡', 'Stage', 'ステージ'),
@@ -1221,6 +1210,17 @@ for index, (language, name, help_text, target, target_help, recovery_help) in en
     GROUPS['Gui'][language]['ResonanceMaterialPlanner'] = {
         **{key: translations[index] for key, translations in PLANNER_TEXT.items()},
         **{key: values[index + 2] for key, values in MATERIALS.items()},
+    }
+
+
+for language, (name, help_text) in zip(LANGS, (
+    ('雷索纳斯每日点赞', '打开 Today → 排行榜 → 全部玩家，依次给前三名点赞并关闭奖励弹窗。每天 05:00 排期。'),
+    ('雷索納斯每日按讚', '打開 Today → 排行榜 → 全部玩家，依序給前三名按讚並關閉獎勵視窗。每天 05:00 排程。'),
+    ('Resonance Daily Likes', 'Open Today, then Rankings and All Players. Like the top three players and close the reward pop-ups. Scheduled daily at 05:00.'),
+    ('レゾナンス デイリーいいね', 'Todayからランキングの全プレイヤーを開き、上位3名に順番にいいねを付けて報酬画面を閉じます。毎日05:00に実行します。'),
+)):
+    GROUPS.setdefault('Task', {}).setdefault(language, {})['ResonanceDailyLike'] = {
+        'name': name, 'help': help_text,
     }
 
 

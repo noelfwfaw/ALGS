@@ -38,11 +38,18 @@ class TestResonanceAquarium(unittest.TestCase):
         timer.return_value.start.return_value.reached.return_value = True
         self.frames = {path.stem: load_image(path) for path in FIXTURES.glob('*.png')}
 
-    def test_city_hub_and_shop_navigation(self):
+    def test_main_city_hub_and_shop_navigation(self):
+        for city in ('city', 'city_day'):
+            with self.subTest(city=city):
+                self.ui.device.click.reset_mock()
+                self.ui.interval_timer.clear()
+                self.navigate_from_city(city)
+
+    def navigate_from_city(self, city):
         assets = self.aquarium.assets
         self.ui.device.image = np.maximum(load_image(assets.MAIN_CHECK.file), load_image(assets.MAIN_VISIT_CITY.file))
         next_frame = {
-            assets.MAIN_VISIT_CITY.name: self.frames['city'],
+            assets.MAIN_VISIT_CITY.name: self.frames[city],
             assets.AQUARIUM_CITY_ENTRY.name: self.frames['hub'],
             assets.AQUARIUM_BUY_ENTRY.name: self.frames['batch_off'],
         }
@@ -50,6 +57,20 @@ class TestResonanceAquarium(unittest.TestCase):
         self.assertTrue(self.aquarium._open_aquarium(self.ui))
         self.assertEqual([call[0][0].name for call in self.ui.device.click.call_args_list],
                          [assets.MAIN_VISIT_CITY.name, assets.AQUARIUM_CITY_ENTRY.name, assets.AQUARIUM_BUY_ENTRY.name])
+
+    def test_city_exit_does_not_stop_on_shared_main_icon(self):
+        from module.ui.ui import UI
+
+        assets = self.aquarium.assets
+        self.ui.device.image = self.frames['city_day']
+        self.assertTrue(self.ui.appear(assets.MAIN_CHECK, offset=(5, 5)))
+        main = load_image(assets.MAIN_CHECK.file)
+        self.ui.device.click.side_effect = lambda _: setattr(self.ui.device, 'image', main)
+
+        UI.ui_goto_main(self.ui)
+
+        self.ui.device.click.assert_called_once_with(assets.DAILY_HOME)
+        self.assertIs(self.ui.ui_current, self.aquarium.page_main)
 
     def test_real_shop_card_states(self):
         for frame, state in (('batch_off', 'available'), ('batch_on', 'available'),
@@ -67,10 +88,35 @@ class TestResonanceAquarium(unittest.TestCase):
         self.assertEqual(len(cards), 6)
         self.assertEqual(cards[1064, 315], 'available')
 
+    def test_top_clipped_card_keeps_its_position_and_state(self):
+        for fixture, state in (('selected', 'selected'), ('sold_out', 'sold_out'), ('batch_on', 'available')):
+            with self.subTest(state=state):
+                source = self.frames[fixture]
+                frame = source.copy()
+                frame[145:643, 472:1256] = 0
+                frame[146:269, 472:1256] = source[185:308, 472:1256]
+                cards = self.aquarium.aquarium_cards(frame)
+                self.assertEqual(cards, {(670, 109): state, (1064, 109): state})
+
+    def test_scroll_preserves_selection_on_shared_card_clipped_at_top(self):
+        source = self.frames['selected']
+        before = source.copy()
+        before[145:643, 472:1256] = 0
+        before[253:413, 472:1256] = source[148:308, 472:1256]
+        for fixture, expected in (('selected', True), ('batch_on', None)):
+            with self.subTest(fixture=fixture):
+                self.ui.device.image = before
+                after = source.copy()
+                after[145:643, 472:1256] = 0
+                after[146:269, 472:1256] = self.frames[fixture][185:308, 472:1256]
+                self.ui.device.drag.side_effect = lambda *_, **__: setattr(self.ui.device, 'image', after)
+                self.assertIs(self.aquarium._scroll_list(self.ui, -1), expected)
+
     def replay(self, start=100, sold_out=False, amounts=('1000000', '756000'), complete=True,
                skip_once=False, drop_click=False, delayed_total=False, reward=True):
         """Replay a long list with pixel scrolling, clipped rows and an odd last item."""
         assets = self.aquarium.assets
+        self.ui.interval_timer.clear()
         scroll = start
         batch = sold_out
         bought = sold_out
@@ -171,6 +217,23 @@ class TestResonanceAquarium(unittest.TestCase):
         self.assertIn(80, [abs(call[0][0][1] - call[0][1][1]) for call in self.ui.device.drag.call_args_list])
         self.assertEqual(events[-2:], ['confirm', 'reward'])
 
+    def test_retry_reopens_shop_when_viewport_is_still_unstable(self):
+        aquarium = self.aquarium
+        self.ui.device.image = self.frames['batch_on']
+        empty_viewport = self.frames['batch_on'].copy()
+        empty_viewport[145:643, 472:1256] = 0
+        self.ui.device.drag.side_effect = lambda *args, **kwargs: setattr(self.ui.device, 'image', empty_viewport)
+        self.assertIsNone(aquarium._scan_list(self.ui, 144))
+
+        def reopen(_):
+            self.ui.device.image = self.frames['sold_out']
+            self.ui.device.drag.side_effect = None
+            return True
+
+        with patch.object(aquarium, '_open_aquarium', side_effect=reopen) as open_shop:
+            self.assertIs(aquarium._scan_list(self.ui, 80, reopen_if_unstable=True), False)
+        open_shop.assert_called_once_with(self.ui)
+
     def test_unconfirmed_card_click_is_retried_on_rescan(self):
         success, events, _ = self.replay(drop_click=True)
         self.assertTrue(success)
@@ -231,6 +294,37 @@ class TestResonanceAquarium(unittest.TestCase):
         self.ui.loop = frames
         self.ui.wait_until_still.return_value = False
         self.assertIs(self.aquarium._scroll_list(self.ui, 1), False)
+
+    def test_stationary_cards_settle_when_rail_edge_flickers(self):
+        first = self.frames['selected']
+        second = first.copy()
+        second[148:150, 491:494] = 0
+        self.assertIn((670, 150), self.aquarium.aquarium_cards(second))
+        self.ui.device.image = first
+
+        def frames(**kwargs):
+            for frame in (first, second, first, second):
+                self.ui.device.image = frame
+                yield frame
+
+        self.ui.loop = frames
+        self.assertIs(self.aquarium._scroll_list(self.ui, -1), False)
+
+    def test_slow_scroll_does_not_settle_as_rail_jitter(self):
+        from module.base.timer import Timer
+
+        def frames(**kwargs):
+            for offset in range(6):
+                shift = np.roll(self.frames['selected'], offset, axis=0)
+                frame = self.frames['selected'].copy()
+                frame[145:643, 472:1256] = shift[145:643, 472:1256]
+                self.ui.device.image = frame
+                yield frame
+
+        self.ui.loop = frames
+        times = iter(range(1, 10))
+        with patch.object(self.aquarium, 'Timer', Timer), patch('module.base.timer.time', side_effect=lambda: next(times)):
+            self.assertIsNone(self.aquarium._stable_cards(self.ui))
 
     def test_city_option_daily_reset_and_unconfirmed_retry(self):
         aquarium = self.aquarium

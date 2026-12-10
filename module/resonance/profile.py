@@ -20,7 +20,7 @@ from module.resonance.crew_scan import (
 from module.resonance.map_nav import (
     MAP_COORDS_05X, _TransitBrakeRecovery, _TransitFreezeGuard, _make_point_button, canonical_city_name,
 )
-from module.resonance.page import page_main, page_resonance_crew
+from module.resonance.page import PROFILE_OUTSIDE_BTN, page_main, page_resonance_crew
 from module.resonance.shop import normalize_name
 from module.resonance.trade import ResonanceTrade, parse_fraction_text
 
@@ -38,7 +38,6 @@ PRESTIGE_LIST_BOX = (720, 300, 1175, 615)
 CREW_GRID_BOX = (40, 90, 1240, 660)
 
 MAIN_AVATAR_BTN = _make_point_button(157, 663, 'MAIN_AVATAR', radius=25)
-PROFILE_OUTSIDE_BTN = _make_point_button(970, 370, 'PROFILE_OUTSIDE', radius=30)
 
 MAIN_CITY_OCR = Ocr([], lang='cnocr', threshold=128, name='Main city')
 DRAWER_NUM_OCR = Ocr([], lang='cnocr', threshold=128, alphabet='0123456789/', name='Drawer bar')

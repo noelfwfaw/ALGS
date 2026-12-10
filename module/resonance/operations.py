@@ -87,13 +87,16 @@ class ResonanceOperations(ResonanceUI):
         raise GameStuckError(f'Resonance operation category did not open: {category}')
 
     def read_remaining(self):
+        previous = None
         for _ in self.loop(timeout=8):
+            result = None
             if self.ui_page_appear(page_resonance_operations, offset=OFFSET):
-                if self.appear(assets.OP_EMPTY, offset=(2, 2), similarity=0.94):
-                    return 0
                 result = REMAINING.ocr(self.device.image)
-                if result in ('0/3', '1/3', '2/3', '3/3'):
+                if result not in ('0/3', '1/3', '2/3', '3/3'):
+                    result = '0/3' if self.appear(assets.OP_EMPTY, offset=(2, 2), similarity=0.94) else None
+                if result is not None and result == previous:
                     return int(result[0])
+            previous = result
         raise GameStuckError('Resonance operation reward counter was unreadable')
 
     def visible_open_stages(self, category):
@@ -167,8 +170,8 @@ class ResonanceOperations(ResonanceUI):
                     continue
         raise GameStuckError('Resonance operation battle did not start')
 
-    def wait_for_victory(self):
-        """Return 'victory' when ready to settle or 'defeat' after returning from the loss screen."""
+    def wait_for_victory(self, on_victory=None):
+        """Observe victory before optional arrest, then return the battle outcome."""
         arrest = new_arrest_state() if getattr(self.config, 'ResonanceOperations_ArrestPrisoners', False) is True else None
         auto_confirmed = False
         defeated = False
@@ -186,6 +189,11 @@ class ResonanceOperations(ResonanceUI):
                     return 'defeat'
                 continue
             victory_ready = self.operation_victory_ready()
+            if victory_ready and on_victory is not None:
+                on_victory()
+                on_victory = None
+                if not self.operation_victory_ready():
+                    continue
             if arrest:
                 if handle_battle_arrest(self, arrest, victory_ready):
                     self.device.stuck_record_clear()

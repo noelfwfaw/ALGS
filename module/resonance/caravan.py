@@ -2,7 +2,6 @@
 
 import copy
 from datetime import datetime, timedelta
-from itertools import combinations
 import re
 
 import numpy as np
@@ -48,7 +47,7 @@ from module.resonance.wilderness_recycle import ResonanceWildernessRecycle
 
 PROFIT_OCR = Ocr((1050, 534, 1255, 566), lang='cnocr', threshold=128, alphabet='0123456789,+-', name='Sell profit')
 ISLAND_FRIEND_CLEAN = 'ResonanceIsland.ResonanceIsland.FriendClean'
-CAPE_PASSENGER_MIN_PROFIT_RATIO = 0.95
+PASSENGER_ROUTES = {'岚心城': '汇流塔', CAPE_CITY: '岚心城'}
 
 
 def should_sell_warehouse_at(city, setting, prison_transport_sell='none'):
@@ -539,7 +538,7 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
                                       data, item_mode, use_bento, roles=roles)
         return target, target is not None
 
-    def _maybe_drink_rest_area(self, current_city, player_cfg, state, use_ramming, assist_done, data, manual_cities=None):
+    def _maybe_drink_rest_area(self, current_city, player_cfg, state, use_ramming, assist_done, data):
         """Visit nearest rest area to drink sodas when fatigue >= 300 and daily quota remains."""
         use_silver = getattr(getattr(self, 'config', None), 'ResonanceTrade_UseSilverBranch', False) is True
         silver_open = use_silver and not is_silver_branch_exhausted_today()
@@ -557,10 +556,9 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         if rest_city != current_city:
             if max_f - cur_f < travel_f + DRIVE_FATIGUE_BUFFER:
                 return current_city, assist_done
-            # Keep the next passenger departure at its endpoint after a transfer or restart.
+            # A rest-area transfer could change which departure station is nearest.
             if ((getattr(self, '_passenger', None) or {}).get('formation')
-                    or (self._passenger_enabled_today() and current_city in (
-                        self._passenger_city_pair(player_cfg, data, max_f, manual_cities) or ()))):
+                    or self._passenger_enabled_today()):
                 return current_city, assist_done
             logger.info('当前疲劳 %d >= %d，前往最近休息区 %s 喝汽水', cur_f, REST_AREA_MIN_FATIGUE, rest_city)
             self._sell_and_record_profit(current_city, state, raise_target=0)
@@ -700,51 +698,29 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
                     and not getattr(self, '_passenger_unavailable', False)
                     and journal.get('day') == server_day_key() and journal.get('leg', 0) < 2)
 
-    def _passenger_city_pair(self, player_cfg, data, max_fatigue, manual_cities):
-        """Find the farthest pair by direct fatigue, within the actual driving limit."""
+    def _passenger_empty_plan(self, city, player_cfg, data, max_fatigue, prices=None):
+        """Pick the closest viable departure, then use the remaining route on leg two."""
         roles = player_cfg.get('roles', {})
-        if manual_cities is not None:
-            cities = [canonical_city_name(city) for city in manual_cities]
-            if len(set(cities)) != 2 or any(city not in MAP_COORDS_05X for city in cities):
-                return None
-        else:
-            excluded = set(player_cfg.get('excludedCities', ()))
-            cities = sorted(MAP_COORDS_05X.keys() - excluded)
         max_cap = max_fatigue - DRIVE_FATIGUE_BUFFER
         config_name = getattr(self.config, 'config_name', '') or 'default'
-        eligible = []
-        for origin, target in combinations(cities, 2):
-            direct = _calc_fatigue(origin, target, roles, data)
-            if direct <= 0:
-                continue
-            plan = {'from_city': origin, 'to_city': target, 'leg': {'fatigue': direct}}
-            via_wilderness = self._wilderness_stop_for_plan(plan, config_name)
-            cost = self._leg_drive_fatigue(plan, player_cfg, data, via_wilderness)
-            if 0 < cost <= max_cap:
-                eligible.append((direct, -cost, (origin, target)))
-        return max(eligible)[2] if eligible else None
-
-    def _passenger_empty_plan(self, city, player_cfg, data, fatigue, manual_cities=None, prices=None):
-        pair = self._passenger_city_pair(player_cfg, data, fatigue[1], manual_cities)
-        if pair is None:
-            return None
-        roles = player_cfg.get('roles', {})
-        if city in pair:
-            target = pair[1] if city == pair[0] else pair[0]
-            return {'from_city': city, 'to_city': target, 'leg': _empty_leg(city, target, roles, data),
-                    'is_reposition': True, 'is_return': False, 'is_passenger': True}
-
-        config_name = getattr(self.config, 'config_name', '') or 'default'
+        first_origin = self._passenger.get('first_origin') if self._passenger['leg'] == 1 else None
         entries = []
-        for target in pair:
-            leg = _empty_leg(city, target, roles, data)
-            if leg['fatigue'] <= 0:
+        for origin, target in PASSENGER_ROUTES.items():
+            if origin == first_origin:
                 continue
-            plan = {'from_city': city, 'to_city': target, 'leg': leg}
+            plan = {'from_city': origin, 'to_city': target, 'leg': _empty_leg(origin, target, roles, data),
+                    'is_reposition': True, 'is_return': False, 'is_passenger': True}
             via_wilderness = self._wilderness_stop_for_plan(plan, config_name)
             cost = self._leg_drive_fatigue(plan, player_cfg, data, via_wilderness)
-            if 0 < cost <= fatigue[1] - DRIVE_FATIGUE_BUFFER:
-                entries.append((cost, target))
+            if not (plan['leg']['fatigue'] > 0 and 0 < cost <= max_cap):
+                continue
+            if city == origin:
+                return plan
+            transfer = {'from_city': city, 'to_city': origin, 'leg': _empty_leg(city, origin, roles, data)}
+            via_wilderness = self._wilderness_stop_for_plan(transfer, config_name)
+            cost = self._leg_drive_fatigue(transfer, player_cfg, data, via_wilderness)
+            if transfer['leg']['fatigue'] > 0 and 0 < cost <= max_cap:
+                entries.append((cost, origin))
         if entries:
             return _reposition_leg(city, min(entries)[1], prices, player_cfg, data, None)
         return None
@@ -885,33 +861,6 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
             'bargain_target': bargain_pct, 'raise_target': raise_pct,
         }
 
-    def _cape_passenger_plan(self, plan, via_wilderness, prices, player_cfg, data, available, sort_by):
-        """Prefer Cape City for a comparable passenger leg if the island has spare capacity."""
-        if not getattr(self.config, 'ResonanceTrade_PassengerPreferCape', True):
-            return plan, via_wilderness
-        leg = plan['leg']
-        cross_get = getattr(self.config, 'cross_get', None)
-        if (CAPE_CITY in (plan['from_city'], plan['to_city'])
-                or CAPE_CITY in player_cfg.get('excludedCities', ())
-                or leg.get('profit', 0) <= 0 or plan['is_reposition'] or plan['is_return']
-                or not callable(cross_get) or not cross_get('ResonanceIsland.Scheduler.Enable', False)):
-            return plan, via_wilderness
-
-        cape = self._passenger_reprice(dict(plan, to_city=CAPE_CITY), prices, player_cfg, data, available, sort_by)
-        metric = SORT_ALIASES[sort_by]
-        if any(cape['leg'][key] < leg[key] * CAPE_PASSENGER_MIN_PROFIT_RATIO for key in ('profit', metric)):
-            return plan, via_wilderness
-        cape_via = self._wilderness_stop_for_plan(cape, getattr(self.config, 'config_name', '') or 'default')
-        if (self._leg_drive_fatigue(cape, player_cfg, data, cape_via)
-                > self._leg_drive_fatigue(plan, player_cfg, data, via_wilderness)):
-            return plan, via_wilderness
-
-        from module.resonance.island import ResonanceIsland
-        if ResonanceIsland(config=self.config, device=self.device).has_tourist_space():
-            logger.info('海岛尚有空位，客运改走收益接近的海角城路线')
-            return cape, cape_via
-        return plan, via_wilderness
-
     def _finish_passenger_leg(self, city, trade_state):
         journal = self._passenger
         if city != journal.get('target'):
@@ -921,11 +870,20 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
             raise GameStuckError('Passenger arrival could not be verified')
         self._advance_passenger_leg(trade_state)
 
-    def _advance_passenger_leg(self, trade_state):
-        journal = self._passenger
+    @staticmethod
+    def _clear_passenger_leg(journal):
         for key in ('origin', 'target', 'via', 'ad_done', 'action', 'ready'):
             journal.pop(key, None)
+
+    def _advance_passenger_leg(self, trade_state):
+        journal = self._passenger
+        origin = journal.get('origin')
+        if journal['leg'] == 0 and origin in PASSENGER_ROUTES and PASSENGER_ROUTES[origin] == journal.get('target'):
+            journal['first_origin'] = origin
+        self._clear_passenger_leg(journal)
         journal['leg'] += 1
+        if journal['leg'] >= 2:
+            journal.pop('first_origin', None)
         self.save_passenger(journal)
         if journal['leg'] >= 2:
             self.restore_passenger_formation(journal, trade_state)
@@ -942,8 +900,22 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         via = journal.get('via', False)
         if city != origin and not (via and city == WILDERNESS_CITY):
             raise GameStuckError('Passenger train is at an unexpected station')
-        if trade_state.get('target_city', target) != target:
+        if trade_state.get('target_city', target) != target or trade_state.get('bought_city', origin) != origin:
             raise GameStuckError('Passenger and freight destinations disagree')
+        if PASSENGER_ROUTES.get(origin) != target:
+            totals = self.formation_overview()
+            if totals is None:
+                raise GameStuckError('Passenger train load could not be verified before recovery')
+            if totals[1][0]:
+                logger.warning('旧客运断点 %s -> %s 在 %s 仍有乘客，需先在游戏内处理乘客后重试',
+                               origin, target, city)
+                self.ui_goto_main()
+                self.config.task_delay(minute=30)
+                raise TaskFailed('Passengers remain aboard on an unsupported legacy route')
+            self._clear_passenger_leg(journal)
+            self.save_passenger(journal)
+            self.restore_passenger_formation(journal, trade_state)
+            return city, False
         if not journal.get('ready'):
             if city != origin:
                 raise GameStuckError('Passenger recruitment was interrupted away from its origin')
@@ -963,7 +935,7 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         city, drove = self._resume_pending_transit(
             city, trade_state, use_ramming, item_mode, use_bento, data, player_cfg={'roles': roles})
         if city is not None:
-            self._finish_passenger_leg(city, trade_state)
+            self._finish_passenger_leg(self._verify_transit_arrival(target), trade_state)
         return city, drove
 
     def _service_prison_stop(self, city):
@@ -978,9 +950,11 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
             if not prison.goto_prison():
                 return
             residents = prison_fraction(RESIDENTS.ocr(self.device.image))
+            if residents is None or residents[0] >= residents[1]:
+                return
             if city == PRISON_CITY:
                 prison.admit_local_prisoners(residents)
-            elif residents and residents[0] < residents[1] and prison.open_transfer_center():
+            elif prison.open_transfer_center():
                 _, idle_fleet = prison.read_transfer_routes()
                 if idle_fleet and cross_get('ResonancePrison.PrisonerFilter', 'none') == 'blue':
                     prison.release_common_prisoners(retry_minutes=None)
@@ -1044,7 +1018,7 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         if can_sell:
             if use_rest_area:
                 current_city, assist_done = self._maybe_drink_rest_area(
-                    current_city, player_cfg, state, use_ramming, assist_done, data, manual_cities)
+                    current_city, player_cfg, state, use_ramming, assist_done, data)
             if use_bento:
                 self._maybe_use_bento(player_cfg, state, use_rest_area=use_rest_area)
         if not state and (sold or getattr(self, '_yield_check_ready', False)):
@@ -1089,9 +1063,9 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
                     if prices is None:
                         self.config.task_delay(minute=wait_min)
                     return None, assist_done
-            plan = self._passenger_empty_plan(current_city, player_cfg, data, fatigue, manual_cities, prices)
+            plan = self._passenger_empty_plan(current_city, player_cfg, data, fatigue[1], prices)
             if plan is None:
-                logger.warning('琐呐跑商未找到可执行的最远客运路线，30 分钟后重试')
+                logger.warning('当前疲劳上限或地图数据无法支持预定客运或接驳，30 分钟后重试')
                 self.ui_goto_main()
                 self.config.task_delay(minute=30)
                 return None, assist_done
@@ -1327,8 +1301,6 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         state = load_trade_state(self._trade_state_file())
         active = journal.get('formation') or journal.get('target')
         self._passenger = journal if active or getattr(self.config, 'ResonanceTrade_Passenger', False) else None
-        if self._passenger is not None and not active and journal.get('day') != server_day_key():
-            journal.update(day=server_day_key(), leg=0)
         if active:
             self.device.screenshot()
             if (self.appear(assets.TRAIN_FORMATION_DISCARD, offset=(5, 5))
@@ -1337,8 +1309,9 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
                     raise GameStuckError('Interrupted passenger formation edit could not be discarded')
             if not journal.get('target'):
                 self.restore_passenger_formation(journal, state)
-                if journal.get('day') != server_day_key():
-                    journal.update(day=server_day_key(), leg=0)
+        if self._passenger is not None and not journal.get('target') and journal.get('day') != server_day_key():
+            journal.update(day=server_day_key(), leg=0)
+            journal.pop('first_origin', None)
         cleanup = True
         try:
             self._run_trading(state)
@@ -1407,7 +1380,7 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
             return
         if use_rest_area and not state.get('target_city'):
             current_city, assist_done = self._maybe_drink_rest_area(
-                current_city, player_cfg, state, use_ramming, assist_done, data, manual_cities)
+                current_city, player_cfg, state, use_ramming, assist_done, data)
         if use_bento and not state.get('target_city'):
             self._maybe_use_bento(player_cfg, state, use_rest_area=use_rest_area)
 

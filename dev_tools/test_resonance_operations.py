@@ -1,5 +1,6 @@
 import unittest
 from itertools import count
+from pathlib import Path
 from unittest.mock import Mock, call, patch
 
 import numpy as np
@@ -91,13 +92,30 @@ class TestResonanceOperations(unittest.TestCase):
         task.interval_timer = {}
         frames = iter([modal, modal, result, hub])
         task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
+        observed = []
         with patch('module.base.timer.time', side_effect=count(100, 2.0)):
-            task.wait_for_victory()
+            task.wait_for_victory(on_victory=lambda: observed.append(task.device.click.call_count))
         self.assertIs(task.device.image, hub)
+        self.assertEqual(observed, [0])
         self.assertEqual(
             [args[0].name for args, _ in task.device.click.call_args_list],
             ['OP_WIN_ARREST', 'ARREST_MAX', 'ARREST_CONFIRM', 'ARREST_RESULT'],
         )
+
+    def test_reward_counter_requires_two_matching_reads(self):
+        from module.resonance.operations import REMAINING, ResonanceOperations
+
+        task = ResonanceOperations.__new__(ResonanceOperations)
+        fixture = Path(__file__).parent / 'fixtures/resonance/material_planner/siege_020842.png'
+        task.device = Mock(image=load_image(fixture))
+        task.loop = Mock(side_effect=lambda **kwargs: iter(range(4)))
+        self.assertEqual(task.read_remaining(), 0)
+        for count in (1, 2, 3):
+            with self.subTest(remaining=count), patch.object(
+                REMAINING, 'ocr', side_effect=['3/3', 'noise', f'{count}/3', f'{count}/3'],
+            ) as ocr:
+                self.assertEqual(task.read_remaining(), count)
+                self.assertEqual(ocr.call_count, 4)
 
     def test_uses_remaining_attempts_as_weekly_budget(self):
         from module.resonance.operations import ResonanceOperations
@@ -134,9 +152,6 @@ class TestResonanceOperations(unittest.TestCase):
         task.start_battle.assert_called_once_with()
 
     def test_starts_battle_with_wide_start_button(self):
-        import os
-        import numpy as np
-        from PIL import Image
         from module.resonance import assets
         from module.resonance.operations import ResonanceOperations
 
@@ -158,9 +173,9 @@ class TestResonanceOperations(unittest.TestCase):
             [call(assets.OP_START_WIDE), call(assets.OP_TEAM_START)],
         )
 
-        shot = 'screenshots/resonance/replays/MuMu-20261126-141510-589.png'
-        if os.path.exists(shot):
-            im = np.array(Image.open(shot).convert('RGB'))
+        shot = Path('screenshots/resonance/replays/MuMu-20261126-141510-589.png')
+        if shot.exists():
+            im = load_image(shot)
             self.assertTrue(assets.OP_DETAIL.match(im, offset=(5, 5)))
             self.assertFalse(assets.OP_START.match(im, offset=(5, 5)))
             self.assertTrue(assets.OP_START_WIDE.match(im, offset=(120, 15)))

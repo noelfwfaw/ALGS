@@ -5,6 +5,7 @@ Every page is identified by a unique button, and `link()` records "click this
 currently is.
 """
 
+from module.base.button import Button
 from module.resonance.assets import (
     ACTIVITY_ENTRY, ACTIVITY_LIMITED_TAB, BENTO_CHECK, CITY_CHECK, CREW_ROSTER_CHECK, DAILY_CHECK, DAILY_ENTRY,
     DAILY_HOME, DISPATCH_CHECK, EXCHANGE_HQ_TAB, EXCHANGE_HUB, FATIGUE_BENTO_ENTRY, FATIGUE_MODAL_CHECK,
@@ -30,6 +31,8 @@ page_resonance_city = Page(CITY_CHECK)
 page_resonance_main = Page((MAIN_CHECK, MAIN_TERMINAL, MAIN_TRAIN_PREP))
 page_main = page_resonance_main
 page_daily = Page(DAILY_CHECK)
+page_resonance_revenue_report = Page(assets.DAILY_LIKE_REPORT)
+page_resonance_ranking = Page(assets.DAILY_LIKE_RANKING)
 page_resonance_terminal = Page(TERMINAL_CHECK)
 page_resonance_dispatch = Page(DISPATCH_CHECK)
 page_resonance_prep = Page(PREP_CHECK)
@@ -42,6 +45,10 @@ page_resonance_shop = Page((SHOP_HQ, SHOP_HQ_TAB))
 page_resonance_exchange = Page(EXCHANGE_HUB)
 page_resonance_crew = Page(CREW_ROSTER_CHECK)
 page_resonance_mail = Page(MAIL_CHECK)
+page_resonance_profile_drawer = Page(assets.PROFILE_DRAWER_CHECK)
+PROFILE_OUTSIDE_BTN = Button(  # alas-lint: allow - click outside the drawer after matching its template
+    area=(940, 340, 1000, 400), color=(0, 0, 0), button=(940, 340, 1000, 400), name='PROFILE_OUTSIDE',
+)
 page_resonance_activity = Page(ACTIVITY_LIMITED_TAB)
 page_resonance_world_map = Page(MAP_ZOOM_PLUS)
 page_resonance_map_station = Page(MAP_EXCHANGE)
@@ -105,6 +112,10 @@ page_resonance_dive_map = Page(assets.DIVE_PLANE)
 page_resonance_dive_interval = Page(assets.DIVE_INTERVAL)
 
 page_main.link(DAILY_ENTRY, page_daily)
+page_main.link(assets.DAILY_LIKE_TODAY, page_resonance_revenue_report)
+page_resonance_revenue_report.link(assets.DAILY_LIKE_RANKING_ENTRY, page_resonance_ranking)
+page_resonance_revenue_report.link(DAILY_HOME, page_main)
+page_resonance_ranking.link(DAILY_HOME, page_main)
 page_resonance_dive_promo.link(assets.DIVE_ENTER, page_resonance_dive_hub)
 page_resonance_dive_promo.link(DAILY_HOME, page_main)
 page_resonance_dive_hub.link(assets.DIVE_START, page_resonance_dive_depth)
@@ -167,6 +178,7 @@ page_resonance_survey.link(DAILY_HOME, page_main)
 page_resonance_crew.link(DAILY_HOME, page_main)
 page_resonance_crew.link(OP_BACK, page_main)
 page_resonance_mail.link(DAILY_HOME, page_main)
+page_resonance_profile_drawer.link(PROFILE_OUTSIDE_BTN, page_main)
 page_resonance_city.link(DAILY_HOME, page_main)
 page_resonance_city.link(assets.AQUARIUM_CITY_ENTRY, page_resonance_aquarium_hub)
 page_resonance_aquarium_hub.link(assets.AQUARIUM_BUY_ENTRY, page_resonance_aquarium_shop)
@@ -199,7 +211,7 @@ page_resonance_operation_team.link(OP_BACK, page_resonance_operation_detail)
 page_main.link(PASS_ENTRY, page_resonance_pass)
 page_resonance_pass.link(DAILY_HOME, page_main)
 page_main.link(SHOP_ENTRY, page_resonance_shop)
-page_resonance_shop.link(DAILY_HOME, page_main)
+page_resonance_shop.link(OP_BACK, page_main)
 page_resonance_exchange.link(EXCHANGE_HQ_TAB, page_resonance_shop)
 page_resonance_exchange.link(DAILY_HOME, page_main)
 page_resonance_trade_hub.link(DAILY_HOME, page_main)

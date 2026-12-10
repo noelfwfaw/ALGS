@@ -102,7 +102,7 @@ class Device(Screenshot, Control, AppControl):
             self.run_simple_screenshot_benchmark()
 
         # Early init
-        if self.config.is_actual_task:
+        if start_emulator and self.config.is_actual_task:
             if self.config.Emulator_ControlMethod == 'MaaTouch':
                 self.early_maatouch_init()
             if self.config.Emulator_ControlMethod == 'minitouch':
@@ -136,6 +136,11 @@ class Device(Screenshot, Control, AppControl):
             logger.warning('Stopping MuMu6/MuMuX is disabled because it may affect other instances')
             return False
 
+        # A device from the previous task may still be warming up its touch connection.
+        for thread in (self._minitouch_init_thread, self._maatouch_init_thread):
+            if thread is not None:
+                remaining = (deadline - datetime.now()).total_seconds() if deadline is not None else None
+                thread.join(timeout=remaining)
         if deadline is not None and datetime.now() >= deadline:
             return False
         if not self._emulator_function_wrapper(self._emulator_stop):
@@ -309,16 +314,23 @@ class Device(Screenshot, Control, AppControl):
     def click_record_clear(self):
         self.click_record.clear()
 
-    def click_record_remove(self, button):
+    def click_record_remove(self, button, latest_only=False):
         """
         Remove a button from `click_record`
 
         Args:
             button (Button):
+            latest_only (bool): Remove only the most recent matching click.
 
         Returns:
             int: Number of button removed
         """
+        if latest_only:
+            for index in range(len(self.click_record) - 1, -1, -1):
+                if self.click_record[index] == str(button):
+                    del self.click_record[index]
+                    return 1
+            return 0
         removed = 0
         for _ in range(self.click_record.maxlen):
             try:

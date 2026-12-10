@@ -892,6 +892,12 @@ class EventShop:
             # 旧数量去点「购买」，按钮还没响应时那一下就直接丢了。
             self.shop_wait_paint(SHOP_DIALOG_AREA, timeout=3, require_motion=True)
 
+        # Sample the capsule away from the label. Insufficient currency leaves it gray.
+        background = np.median(self.device.image[503:517, 850:885], axis=(0, 1))
+        if background.max() <= 140 and background.max() - background.min() <= 12:
+            logger.info('[Shop] purchase button disabled for %s', item)
+            self.shop_dismiss_dialog()
+            return False
         self.device.click(SHOP_CONFIRM)  # alas-lint: allow - same dialog, same proof
         if not self.wait_until_appear(SHOP_BUY_DONE, offset=(30, 30), timeout=SHOP_DONE_TIMEOUT):
             # 多半是活动币不够买哪怕一个（MAX 已经按余额截过了），偶尔是这一档

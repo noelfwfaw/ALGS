@@ -303,14 +303,15 @@ class TestResonanceMap(unittest.TestCase):
         nav.interval_timer = {}
         nav.ui_ensure = Mock()
 
-        frames = iter([station, hub])
-        nav.device.screenshot.side_effect = lambda: setattr(nav.device, 'image', next(frames))
+        nav.device.click.side_effect = lambda button: setattr(
+            nav.device, 'image', hub if button is assets.MAP_EXCHANGE else station,
+        )
         with patch('module.base.timer.time', side_effect=count(100, 0.6)):
             nav.open_current_city_exchange()
 
         self.assertEqual(nav.device.click.call_args_list[0][0][0].name, 'MAP_CENTER_STATION')
         cx, cy = MAP_CENTER
-        self.assertEqual(nav.device.click.call_args_list[0][0][0].button, (cx - 10, cy - 10, cx + 10, cy + 10))
+        self.assertEqual(_click_center(nav.device.click.call_args_list[0][0][0]), (cx, cy))
         self.assertEqual(nav.device.click.call_args_list[1][0][0].name, 'MAP_EXCHANGE')
         self.assertIs(nav.ui_current, page_resonance_trade_hub)
 
@@ -792,55 +793,22 @@ class TestResonanceMap(unittest.TestCase):
                 prof.wait_until_docked(timeout=900)
         self.assertIn('frozen', str(ctx2.exception))
 
-    def test_open_current_city_exchange_ignores_distant_markers(self):
-        """Station retry must ignore distant markers (>60px from MAP_CENTER) while still snapping nearby ones."""
+    def test_station_retry_does_not_click_map_without_train_marker(self):
+        from module.exception import GameStuckError
         from module.resonance import assets
-        from module.resonance.map_nav import MAP_CENTER, ResonanceMapNav
-        from module.resonance.page import page_resonance_trade_hub
+        from module.resonance.map_nav import ResonanceMapNav
 
         world_map = load_image(assets.MAP_ZOOM_PLUS.file)
         station = load_image(assets.MAP_EXCHANGE.file)
-        hub = load_image(assets.TRADE_HUB_CHECK.file)
-        err_shot = os.path.join(_REPO_ROOT, 'log', 'error', '1795958351962', '2026-11-29_21-19-11-956772.png')
-        map_frame = load_image(err_shot) if os.path.exists(err_shot) else world_map
-
-        def _click_center(btn):
-            return (btn.area[0] + btn.area[2]) // 2, (btn.area[1] + btn.area[3]) // 2
-
-        # 1) Distant red encounter marker at (386, 362) must NOT hijack retry away from MAP_CENTER
         nav = ResonanceMapNav.__new__(ResonanceMapNav)
         nav.device = Mock()
-        nav.device.image = map_frame
+        nav.device.image = station
         nav.interval_timer = {}
-        nav.ui_ensure = Mock()
-        f1 = iter([map_frame, station, hub])
-        nav.device.screenshot.side_effect = lambda: setattr(nav.device, 'image', next(f1))
-        with patch('module.base.timer.time', side_effect=count(100, 2.5)), \
-                patch('module.resonance.map_nav.detect_map_markers_05x',
-                      return_value=[('blue', 239, 364), ('red', 386, 362)]):
-            nav.open_current_city_exchange()
-
-        centers = [_click_center(c[0][0]) for c in nav.device.click.call_args_list]
-        self.assertEqual(centers[:2], [MAP_CENTER, MAP_CENTER])
-        self.assertEqual([c[0][0].name for c in nav.device.click.call_args_list[2:]], ['MAP_EXCHANGE'])
-        self.assertIs(nav.ui_current, page_resonance_trade_hub)
-
-        # 2) Nearby marker within 60px of MAP_CENTER is still snapped to on retry
-        nav2 = ResonanceMapNav.__new__(ResonanceMapNav)
-        nav2.device = Mock()
-        nav2.device.image = world_map
-        nav2.interval_timer = {}
-        nav2.ui_ensure = Mock()
-        f2 = iter([world_map, station, hub])
-        nav2.device.screenshot.side_effect = lambda: setattr(nav2.device, 'image', next(f2))
-        with patch('module.base.timer.time', side_effect=count(100, 2.5)), \
-                patch('module.resonance.map_nav.detect_map_markers_05x',
-                      return_value=[('red', 386, 362), ('gold', 665, 375)]):
-            nav2.open_current_city_exchange()
-
-        centers2 = [_click_center(c[0][0]) for c in nav2.device.click.call_args_list]
-        self.assertEqual(centers2[:2], [MAP_CENTER, (665, 375)])
-        self.assertEqual([c[0][0].name for c in nav2.device.click.call_args_list[2:]], ['MAP_EXCHANGE'])
+        nav.device.click.side_effect = lambda _: setattr(nav.device, 'image', world_map)
+        with patch('module.base.timer.time', side_effect=count(100, 0.6)):
+            with self.assertRaises(GameStuckError):
+                nav.open_current_city_exchange()
+        nav.device.click.assert_called_once_with(assets.MAP_EXCHANGE)
 
     def test_unresponsive_station_never_storms_map_exchange(self):
         """Replay a station that stays visible after the exchange button is pressed.
@@ -880,34 +848,34 @@ class TestResonanceMap(unittest.TestCase):
         self.assertIn('3 MAP_EXCHANGE clicks', str(ctx.exception))
 
     def test_enter_exchange_reopens_station_when_dropped_to_world_map(self):
-        """Replay 02:09 error where 1st MAP_EXCHANGE tap dismissed station back to world map."""
         from module.resonance import assets
         from module.resonance.map_nav import ResonanceMapNav
         from module.resonance.page import page_resonance_trade_hub
 
         station = load_image(assets.MAP_EXCHANGE.file)
-        world_map = load_image(assets.MAP_ZOOM_PLUS.file)
         hub = load_image(assets.TRADE_HUB_CHECK.file)
+        fixtures = os.path.join(_REPO_ROOT, 'dev_tools', 'fixtures', 'resonance', 'map_exchange')
 
-        nav = ResonanceMapNav.__new__(ResonanceMapNav)
-        nav.device = Mock()
-        nav.device.image = station
-        nav.interval_timer = {}
-        after_click = {'n': 0}
-
-        def fake_click(btn):
-            after_click['n'] += 1
-            if btn is assets.MAP_EXCHANGE:
-                nav.device.image = world_map if after_click['n'] == 1 else hub
-            elif btn.name == 'MAP_CENTER_STATION':
+        for name in ('cape_arrow_up', 'wilderness_arrow_up', 'cape_arrow_left'):
+            with self.subTest(name=name):
+                world_map = load_image(os.path.join(fixtures, name + '.png'))
+                nav = ResonanceMapNav.__new__(ResonanceMapNav)
+                nav.device = Mock()
                 nav.device.image = station
+                nav.interval_timer = {}
 
-        nav.device.click.side_effect = fake_click
-        with patch('module.base.timer.time', side_effect=count(100, 1.0)):
-            nav.open_current_city_exchange()
+                def fake_click(btn):
+                    if btn is assets.MAP_EXCHANGE:
+                        nav.device.image = world_map if nav.device.click.call_count == 1 else hub
+                    else:
+                        x, y = _click_center(btn)
+                        self.assertLessEqual(abs(x - 572), 5)
+                        self.assertLessEqual(abs(y - 364), 5)
+                        nav.device.image = station
 
-        self.assertEqual(
-            [c[0][0].name for c in nav.device.click.call_args_list],
-            ['MAP_EXCHANGE', 'MAP_CENTER_STATION', 'MAP_EXCHANGE'],
-        )
-        self.assertIs(nav.ui_current, page_resonance_trade_hub)
+                nav.device.click.side_effect = fake_click
+                with patch('module.base.timer.time', side_effect=count(100, 0.6)):
+                    nav.open_current_city_exchange()
+                self.assertEqual([c[0][0].name for c in nav.device.click.call_args_list],
+                                 ['MAP_EXCHANGE', 'MAP_CENTER_STATION', 'MAP_EXCHANGE'])
+                self.assertIs(nav.ui_current, page_resonance_trade_hub)

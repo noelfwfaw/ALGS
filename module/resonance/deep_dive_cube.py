@@ -144,7 +144,7 @@ def action_points(image, position, move):
     r, g, b = image[y1:y2, x1:x2].transpose(2, 0, 1)
     if move:
         return _move_points(r, g, b, (x1, y1), position)
-    bright = (r < 115) & (g > 190) & (b > 198)
+    bright = _rotation_arrow_centers((r < 115) & (g > 190) & (b > 198))
     if position is not None:
         found = _rotation_points(bright, position)
         if found:
@@ -156,15 +156,18 @@ def action_points(image, position, move):
         if _rotation_pair(found.get((0, 1)), found.get((1, 1)), position[0]):
             return {(0, 1): found[(0, 1)], (1, 1): found[(1, 1)]}
 
-    # The singularity glow can hide the back pawn and dim all four arrows.
-    position = surface_cells(3)[(0, 0, 2, 3)]
+    # The glow can obscure the pawn on any top cell. Require both arrow pairs.
     red = r.astype(np.int16)
     cyan = (r < 115) & (g > 95) & (b > 103) & (g - red > 37) & (b - red > 43)
-    found = _rotation_points(cyan, position, horizontal=(87, 113))
-    if (_rotation_pair(found.get((1, -1)), found.get((0, -1)), position[0])
-            and _rotation_pair(found.get((0, 1)), found.get((1, 1)), position[0])
-            and 78 <= found[(0, 1)][1] - found[(1, -1)][1] <= 91):
-        return found
+    arrows = tuple(_rotation_arrow_centers(cyan))
+    for cell, position in surface_cells(3).items():
+        if cell[3] != 3:
+            continue
+        found = _rotation_points(arrows, position, horizontal=(87, 113))
+        if (_rotation_pair(found.get((1, -1)), found.get((0, -1)), position[0])
+                and _rotation_pair(found.get((0, 1)), found.get((1, 1)), position[0])
+                and 78 <= found[(0, 1)][1] - found[(1, -1)][1] <= 91):
+            return found
     return {}
 
 
@@ -172,19 +175,22 @@ def _rotation_pair(left, right, center):
     return left and right and abs(left[0] + right[0] - 2 * center) <= 16 and abs(left[1] - right[1]) <= 6
 
 
-def _rotation_points(cyan, position, horizontal=(55, 155)):
+def _rotation_arrow_centers(cyan):
     x1, y1, _, _ = BOARD
     mask = cyan.astype(np.uint8) * 255
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    found = {}
     for contour in contours:
         x, y, width, height = cv2.boundingRect(contour)
-        x += x1 + width // 2
-        y += y1 + height // 2
+        if 25 <= width <= 53 and 12 <= height <= 28 and 160 <= cv2.contourArea(contour) <= 550:
+            yield x + x1 + width // 2, y + y1 + height // 2
+
+
+def _rotation_points(arrows, position, horizontal=(55, 155)):
+    found = {}
+    for x, y in arrows:
         dx, dy = x - position[0], y - position[1]
-        if not (25 <= width <= 53 and 12 <= height <= 28 and horizontal[0] <= abs(dx) <= horizontal[1]
-                and 19 <= abs(dy) <= 80 and 160 <= cv2.contourArea(contour) <= 550):
+        if not (horizontal[0] <= abs(dx) <= horizontal[1] and 19 <= abs(dy) <= 80):
             continue
         direction = _direction(dx, dy)
         # The arrow sits beyond its 90° label along the same diagonal.

@@ -90,6 +90,7 @@ class TestResonanceMail(unittest.TestCase):
         from module.resonance.page import page_main
 
         main_frame = _blank_with(assets.MAIN_CHECK)
+        daily_check_in = _blank_with(assets.LOGIN_DAILY_CHECK_IN)
         drawer_frame = _blank_with(assets.PROFILE_DRAWER_CHECK, assets.MAIL_ENTRY)
         mail_empty = _blank_with(assets.MAIL_CHECK, assets.MAIL_CLAIM_ALL)
         mail_claimable = mail_empty.copy()
@@ -105,14 +106,14 @@ class TestResonanceMail(unittest.TestCase):
         task.ui_goto_main = Mock()
         task.device.image = main_frame
 
-        frames = iter([main_frame, drawer_frame, mail_claimable, reward_shifted, mail_empty])
+        frames = iter([main_frame, daily_check_in, drawer_frame, mail_claimable, reward_shifted, mail_empty])
         task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
         with patch('module.base.timer.time', side_effect=count(100, 2.5)):
             task.run()
 
         task.ui_ensure.assert_called_once_with(page_main, skip_first_screenshot=True)
         clicked = [getattr(c[0][0], 'name', str(c[0][0])) for c in task.device.click.call_args_list]
-        self.assertEqual(clicked, ['MAIN_AVATAR', 'MAIL_ENTRY', 'MAIL_CLAIM_ALL', 'LOGIN_REWARD'])
+        self.assertEqual(clicked, ['MAIN_AVATAR', 'LOGIN_DAILY_CHECK_IN', 'MAIL_ENTRY', 'MAIL_CLAIM_ALL', 'LOGIN_REWARD'])
         task.ui_goto_main.assert_called_once()
         task.config.task_delay.assert_called_once_with(server_update=True)
 
@@ -141,3 +142,76 @@ class TestResonanceMail(unittest.TestCase):
         self.assertEqual(clicked, ['MAIL_ENTRY'])
         task.ui_goto_main.assert_called_once()
         task.config.task_delay.assert_called_once_with(server_update=True)
+
+    def test_mail_reopens_drawer_and_verifies_claim_before_returning_home(self):
+        from module.resonance import assets
+        from module.resonance.mail import ResonanceMail
+
+        mail_empty = _blank_with(assets.MAIL_CHECK, assets.MAIL_CLAIM_ALL)
+        mail_claimable = mail_empty.copy()
+        mail_claimable[150:210, 1075:1195] = (40, 140, 230)
+        frame = mail_claimable
+        click_frames = {
+            'MAIL_CLAIM_ALL': _blank_with(assets.PROFILE_DRAWER_CHECK, assets.MAIL_ENTRY),
+            'MAIL_ENTRY': mail_empty,
+            'DAILY_HOME': _blank_with(assets.MAIN_CHECK),
+        }
+
+        def click(button):
+            nonlocal frame
+            frame = click_frames[button.name]
+
+        task = ResonanceMail.__new__(ResonanceMail)
+        task.device = Mock(image=frame, has_cached_image=True)
+        task.config = Mock()
+        task.interval_timer = {}
+        task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', frame)
+        task.device.click.side_effect = click
+        with patch('module.base.timer.time', side_effect=count(100, 0.2)), patch('module.resonance.mail.logger') as log:
+            task.run()
+
+        self.assertEqual([call[0][0].name for call in task.device.click.call_args_list],
+                         ['MAIL_CLAIM_ALL', 'MAIL_ENTRY', 'DAILY_HOME'])
+        log.info.assert_any_call('琐呐邮件领取完成 (claimed=%s)', True)
+        task.config.task_delay.assert_called_once_with(server_update=True)
+
+    def test_shared_navigation_returns_to_main_from_profile_drawer(self):
+        from module.resonance import assets
+        from module.resonance.page import page_main
+        from module.resonance.resonance_ui import ResonanceUI
+
+        drawer = _blank_with(assets.PROFILE_DRAWER_CHECK)
+        main = _blank_with(assets.MAIN_CHECK)
+        for entry in ('ui_goto_main', 'app_start'):
+            with self.subTest(entry=entry):
+                ui = ResonanceUI.__new__(ResonanceUI)
+                ui.device = Mock(image=drawer, has_cached_image=True)
+                ui.config = Mock()
+                ui.interval_timer = {}
+                ui.device.screenshot.side_effect = lambda: setattr(
+                    ui.device, 'image', main if ui.device.click.called else drawer)
+                with patch('module.base.timer.time', side_effect=count(100, 0.5)):
+                    getattr(ui, entry)()
+
+                self.assertEqual(ui.device.click.call_count, 1)
+                self.assertEqual(ui.device.click.call_args[0][0].name, 'PROFILE_OUTSIDE')
+                self.assertIs(ui.ui_current, page_main)
+
+    def test_mail_retries_later_when_claims_remain_unconfirmed(self):
+        from module.exception import TaskFailed
+        from module.resonance import assets
+        from module.resonance.mail import ResonanceMail
+
+        mail = _blank_with(assets.MAIL_CHECK, assets.MAIL_CLAIM_ALL)
+        mail[150:210, 1075:1195] = (40, 140, 230)
+        task = ResonanceMail.__new__(ResonanceMail)
+        task.device = Mock(image=mail)
+        task.config = Mock()
+        task.interval_timer = {}
+        task.ui_goto_main = Mock()
+        with patch('module.base.timer.time', side_effect=count(100, 0.5)), self.assertRaises(TaskFailed):
+            task.run()
+
+        self.assertEqual([call[0][0].name for call in task.device.click.call_args_list], ['MAIL_CLAIM_ALL'] * 3)
+        task.ui_goto_main.assert_called_once_with()
+        task.config.task_delay.assert_called_once_with(minute=10)

@@ -1001,14 +1001,19 @@ class AlasGUI(RogueSettingsPanel, Frame):
 
     def _init_resonance_material_planner_card(self, config) -> None:
         from module.resonance.dispatch_stock import dispatch_day
-        from module.resonance.material_plan import MATERIALS, TASK, load_progress
+        from module.resonance.material_plan import MATERIALS, TASK, load_progress, pending_recheck
 
         prefix = "Gui.ResonanceMaterialPlanner."
         scope = "resonance_material_planner"
         with use_scope("groups"):
             put_scope(
                 "group_ResonanceMaterialProgress",
-                put_collapse(t(prefix + "Title"), put_scope(scope), open=True),
+                put_collapse(
+                    t(prefix + "Title"),
+                    [put_button(t(prefix + "Recheck"), onclick=self._on_click_resonance_material_recheck),
+                     put_scope(scope)],
+                    open=True,
+                ),
             ).style("--group-card--")
             put_scope(
                 "group_ResonanceMaterialCatalog",
@@ -1024,27 +1029,48 @@ class AlasGUI(RogueSettingsPanel, Frame):
             ).style("--group-card--")
 
         path = f"{TASK}.{TASK}.Targets"
-        last = (deep_get(config, path, ""), load_progress(self.alas_name), dispatch_day())
+
+        def snapshot(config):
+            progress = load_progress(self.alas_name)
+            return deep_get(config, path, ""), progress, dispatch_day(), pending_recheck(self.alas_name, progress)
+
+        last = snapshot(config)
         self._render_resonance_material_progress(*last)
 
         def update():
             nonlocal last
             if self.alas_name and self.visible and self.page == TASK:
                 config = self.alas_config.read_file(self.alas_name)
-                current = (deep_get(config, path, ""), load_progress(self.alas_name), dispatch_day())
+                current = snapshot(config)
                 if current != last:
                     last = current
                     self._render_resonance_material_progress(*current)
 
         self.task_handler.add(update, 5, True)
 
-    def _render_resonance_material_progress(self, text, progress, day) -> None:
+    def _on_click_resonance_material_recheck(self) -> None:
+        from module.resonance.material_plan import queue_recheck
+
+        if not self.alas_name:
+            return
+        prefix = "Gui.ResonanceMaterialPlanner."
+        try:
+            queue_recheck(self.alas_name, self.alas_config)
+        except Exception as e:
+            logger.exception(e)
+            toast(t(prefix + "RecheckError"), duration=3, position="right", color="error")
+        else:
+            toast(t(prefix + "RecheckQueued"), duration=3, position="right", color="success")
+
+    def _render_resonance_material_progress(self, text, progress, day, recheck=None) -> None:
         from module.resonance.material_plan import MATERIALS, parse_targets, progress_rows
 
         prefix = "Gui.ResonanceMaterialPlanner."
         targets, invalid = parse_targets(text)
         clear("resonance_material_planner")
         with use_scope("resonance_material_planner"):
+            if recheck:
+                put_text(t(prefix + "RecheckQueued")).style("--arg-help--")
             if invalid:
                 put_text(t(prefix + "Invalid", line=invalid)).style("--arg-help--")
             elif not targets:

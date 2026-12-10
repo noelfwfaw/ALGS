@@ -8,11 +8,13 @@ from module.logger import logger
 from module.resonance import assets
 from module.resonance.dispatch_stock import dispatch_day, dispatch_time
 from module.resonance.material_plan import (
-    MATERIALS, TASK, load_progress, next_reset, owned_count, parse_targets, save_progress, state_path,
+    MATERIALS, TASK, load_progress, next_reset, owned_count, parse_targets, pending_recheck,
+    recheck_lock, save_progress, state_path,
 )
 from module.resonance.ocr import ResonanceOcr
 from module.resonance.operations import CARD_TITLES, OFFSET, STAGE_TEMPLATES, ResonanceOperations
 from module.resonance.page import page_resonance_operations
+from module.resonance.siege_rewards import scan_rewards
 
 
 OWNED = ResonanceOcr((968, 201, 1028, 229), alphabet='0123456789', name='Siege material inventory')
@@ -43,40 +45,44 @@ def read_owned(image, key):
 
 class ResonanceMaterialPlanner(ResonanceOperations):
     def run(self):
-        now = dispatch_time()
-        day = dispatch_day(now)
-        self.config.task_delay(target=next_reset(now), task=TASK)
-        targets, error = parse_targets(self.config.cross_get(f'{TASK}.{TASK}.Targets', default=''))
-        if error:
-            raise TaskFailed(f'Resonance material planner: invalid target on line {error}')
-        if not targets:
-            return
-
         name = self.config.config_name
         path = state_path(name)
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
             with FileLock(str(path) + '.lock', timeout=0):
                 progress = load_progress(name)
-                if progress.get('day') == day:
+                # Snapshot the request together with the scheduling write. A later request keeps its own due time.
+                with recheck_lock(name):
+                    now = dispatch_time()
+                    day = dispatch_day(now)
+                    recheck = pending_recheck(name, progress)
+                    self.config.task_delay(target=next_reset(now), task=TASK)
+                targets, error = parse_targets(self.config.cross_get(f'{TASK}.{TASK}.Targets', default=''))
+                if error:
+                    raise TaskFailed(f'Resonance material planner: invalid target on line {error}')
+                if not targets or (not recheck and progress.get('day') == day):
                     return
                 progress.update(day=day, active=None, status='Pending')
                 save_progress(name, progress)
                 try:
-                    self.run_targets(targets, progress, day)
+                    self.run_targets(targets, progress, day, recheck=bool(recheck))
                 except (GameStuckError, TaskFailed):
                     progress['status'] = 'Interrupted'
                     save_progress(name, progress)
                     raise
+                if recheck and dispatch_day() == day:
+                    progress['rechecked'] = recheck
+                    save_progress(name, progress)
         except Timeout:
             logger.info('Resonance material planner is already running for this profile')
 
-    def run_targets(self, targets, progress, day):
+    def run_targets(self, targets, progress, day, recheck=False):
         name = self.config.config_name
         opened = False
+        remaining = None
         for key, target in targets.items():
             owned = owned_count(progress, key)
-            if owned is not None and owned >= target:
+            if not recheck and owned is not None and owned >= target:
                 continue
             if dispatch_day() != day:
                 break
@@ -87,7 +93,7 @@ class ResonanceMaterialPlanner(ResonanceOperations):
                 self.select_category('siege')
                 opened = True
             record = progress['materials'].get(key, {})
-            if record.get('day') != day or owned is None:
+            if recheck or record.get('day') != day or owned is None:
                 owned = self.scan_material(key)
                 scanned_day = dispatch_day()
                 progress['materials'][key] = {'owned': owned, 'day': scanned_day}
@@ -98,13 +104,22 @@ class ResonanceMaterialPlanner(ResonanceOperations):
             if owned >= target:
                 continue
 
-            remaining = self.read_remaining()
-            if remaining == 0:
-                progress['status'] = 'NoAttempts'
-            elif dispatch_day() == day:
+            if remaining is None:
+                remaining = self.read_remaining()
+            while owned < target and remaining > 0 and dispatch_day() == day:
                 progress['status'] = 'Fighting'
                 save_progress(name, progress)
-                progress['status'] = self.farm_material(key, remaining, day)
+                status, owned = self.farm_material(key, owned, remaining, day)
+                progress['status'] = status
+                progress['materials'][key] = {'owned': owned, 'day': day}
+                save_progress(name, progress)
+                if status != 'Pending':
+                    self.ui_goto_main()
+                    return
+                remaining -= 1
+            if owned >= target:
+                continue
+            progress['status'] = 'NoAttempts' if remaining == 0 else 'Pending'
             save_progress(name, progress)
             break
         if opened:
@@ -135,22 +150,34 @@ class ResonanceMaterialPlanner(ResonanceOperations):
             previous = value
         raise GameStuckError(f'Resonance material inventory did not stabilize: {key}')
 
-    def farm_material(self, key, remaining, day):
+    def farm_material(self, key, owned, remaining, day):
         stage = MATERIALS[key][0]
         found, _ = self.find_stage('siege', stage)
         if found is None:
-            return 'Unavailable'
+            return 'Unavailable', owned
         if dispatch_day() != day:
-            return 'Pending'
+            return 'Pending', owned
         mode = self.config.cross_get(f'{TASK}.{TASK}.UseClarityItem', default='none')
         if self.start_battle(clarity_mode=mode) == 'no_clarity':
-            return 'NoClarity'
-        result = self.wait_for_victory()
+            return 'NoClarity', owned
+        rewards = None
+
+        def read_settlement():
+            nonlocal rewards
+            rewards = scan_rewards(self)
+
+        result = self.wait_for_victory(on_victory=read_settlement)
         self.ui_ensure(page_resonance_operations, skip_first_screenshot=False)
         if result == 'defeat':
-            return 'Defeat'
+            return 'Defeat', owned
         self.select_category('siege')
-        if dispatch_day() == day and self.read_remaining() != remaining - 1:
+        if dispatch_day() != day:
+            return 'Pending', owned
+        if self.read_remaining() != remaining - 1:
             raise GameStuckError('Resonance planner battle did not consume exactly one reward attempt')
-        # shortcut: one verified attempt until a Siege victory replay can confirm actual drops.
-        return 'Verify'
+        if rewards is None:
+            logger.warning(f'Resonance Siege settlement could not be verified, rechecking stock: {key}')
+            return 'Pending', self.scan_material(key)
+        gained = rewards.get(key, 0)
+        logger.info(f'Resonance Siege reward: {key} +{gained}, {remaining - 1}/3 attempts left')
+        return 'Pending', owned + gained

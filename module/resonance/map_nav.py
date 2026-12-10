@@ -20,7 +20,7 @@ from module.resonance.shop import normalize_name
 
 OFFSET = (5, 5)
 MAP_CENTER = (639, 360)
-MAP_CENTER_SNAP_RADIUS = 60
+DOCKED_TRAIN_SEARCH = (499, 250, 779, 470)
 SAFE_VIEWPORT = (150, 110, 1110, 595)
 CLICKABLE_VIEWPORT = (80, 100, 1115, 640)
 ZOOM_SLIDER_X = (1130, 1175)
@@ -250,6 +250,23 @@ def _make_point_button(cx, cy, name, radius=10):
     cx, cy = int(cx), int(cy)
     area = (max(0, cx - radius), max(0, cy - radius), min(1280, cx + radius), min(720, cy + radius))
     return Button(area=area, color=(0, 0, 0), button=area, name=name)
+
+
+def _docked_train_position(image):
+    # The white train arrow rotates over the station icon and obscures its normal color.
+    x1, y1, x2, y2 = DOCKED_TRAIN_SEARCH
+    white = (image[y1:y2, x1:x2].min(axis=2) > 225).astype(np.uint8)
+    _, _, stats, centers = cv2.connectedComponentsWithStats(white)
+    arrows = []
+    for (_, _, w, h, area), (x, y) in zip(stats[1:], centers[1:]):
+        if 20 <= w <= 32 and 20 <= h <= 32 and 190 <= area <= 360:
+            cx, cy = x1 + round(x), y1 + round(y)
+            r, g, b = image[cy - 18:cy + 18, cx - 18:cx + 18].transpose(2, 0, 1)
+            if ((r > 200) & (g > 140) & (b < 125)).sum() >= 20:
+                arrows.append((cx, cy))
+    if len(arrows) == 1:
+        return arrows[0]
+    return None
 
 
 class ResonanceMapNav(ResonanceUI):
@@ -483,29 +500,23 @@ class ResonanceMapNav(ResonanceUI):
         self.ui_goto_main()
         return False
 
-    def _click_center_station(self, snap=False):
-        """Click map center, snapping to nearby markers only on retry."""
+    def _click_center_station(self, allow_center=False):
         if self.ui_page_appear(page_resonance_world_map, offset=OFFSET):
-            cx, cy = MAP_CENTER
-            if snap:
-                max_d2 = MAP_CENTER_SNAP_RADIUS ** 2
-                nearby = [
-                    m for m in detect_map_markers_05x(self.device.image)
-                    if (m[1] - MAP_CENTER[0]) ** 2 + (m[2] - MAP_CENTER[1]) ** 2 <= max_d2
-                ]
-                if nearby:
-                    _, cx, cy = min(
-                        nearby, key=lambda m: (m[1] - MAP_CENTER[0]) ** 2 + (m[2] - MAP_CENTER[1]) ** 2,
-                    )
-            self.device.click(_make_point_button(cx, cy, 'MAP_CENTER_STATION'))
+            point = _docked_train_position(self.device.image)
+            if point is None and allow_center:
+                point = MAP_CENTER
+            if point is not None:
+                self.device.click(_make_point_button(*point, 'MAP_CENTER_STATION', radius=5))
+                return True
+        return False
 
     def _enter_exchange_from_station(self, attempts=3, timeout=6):
         """Click 交易所 on the station panel and verify that the hub page opened.
 
         A tap that lands while the station panel is still fading in is dropped by
         the game without any visible change. If the tap dismisses the station
-        panel back onto the world map instead of opening the exchange hub, reopen
-        the center station before retrying MAP_EXCHANGE.
+        panel back onto the world map instead of opening the exchange hub, use
+        the docked train marker to reopen its station before retrying MAP_EXCHANGE.
 
         Pages:
             in: page_resonance_map_station
@@ -522,20 +533,26 @@ class ResonanceMapNav(ResonanceUI):
         reopen_timer = Timer(2)
         clicks = 0
         reopens = 0
+        panel_visible = False
         for _ in self.loop(skip_first=True, timeout=timeout * attempts + timeout // 2):
+            self.device.stuck_record_clear()
             if self.ui_page_appear(page_resonance_trade_hub, offset=OFFSET):
                 self.ui_current = page_resonance_trade_hub
                 return
-            if self.appear(assets.MAP_EXCHANGE, offset=OFFSET):
-                if clicks < attempts and retry.reached():
+            if self.ui_additional():
+                panel_visible = False
+                continue
+            if self.ui_page_appear(page_resonance_map_station, offset=OFFSET):
+                if panel_visible and clicks < attempts and retry.reached():
                     self.device.click(assets.MAP_EXCHANGE)
                     clicks += 1
                     retry.reset()
                     reopen_timer.reset()
-            elif (clicks < attempts and reopens < attempts
-                  and self.ui_page_appear(page_resonance_world_map, offset=OFFSET)
-                  and reopen_timer.reached()):
-                self._click_center_station(snap=reopens > 0)
+                panel_visible = True
+                continue
+            panel_visible = False
+            if (clicks < attempts and reopens < attempts and reopen_timer.reached()
+                    and self._click_center_station()):
                 reopens += 1
                 reopen_timer.reset()
                 retry.clear()
@@ -551,10 +568,12 @@ class ResonanceMapNav(ResonanceUI):
         retry = Timer(2)
         tried_center = False
         for _ in self.loop(timeout=15):
+            self.device.stuck_record_clear()
+            if self.ui_additional():
+                continue
             if self.ui_page_appear(page_resonance_map_station, offset=OFFSET):
                 break
-            if self.ui_page_appear(page_resonance_world_map, offset=OFFSET) and retry.reached():
-                self._click_center_station(snap=tried_center)
+            if retry.reached() and self._click_center_station(allow_center=not tried_center):
                 tried_center = True
                 retry.reset()
         else:

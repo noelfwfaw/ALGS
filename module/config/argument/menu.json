@@ -132,6 +132,7 @@
       "ResonanceMail",
       "ResonanceDispatch",
       "ResonanceDaily",
+      "ResonanceDailyLike",
       "ResonanceMaterialPlanner",
       "ResonanceOperations",
       "ResonancePreparation",

@@ -125,7 +125,7 @@ class TestResonanceDefeat(unittest.TestCase):
         task.start_battle = Mock(return_value='started')
         task.read_remaining = Mock()
         with patch('module.resonance.material_planner.dispatch_day', return_value='today'):
-            self.assertEqual(task.farm_material('FireControl', 3, 'today'), 'Defeat')
+            self.assertEqual(task.farm_material('FireControl', 3, 3, 'today'), ('Defeat', 3))
         task.read_remaining.assert_not_called()
         self.assertIs(task.ui_current, page_resonance_operations)
         self.assert_clicks(task, 'OP_DEFEAT_NEXT')

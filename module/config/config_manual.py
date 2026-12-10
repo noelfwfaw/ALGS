@@ -73,7 +73,7 @@ class ManualConfig:
     > ChaoszeroArk > ChaoszeroSimulation > ChaoszeroDaily > ChaoszeroPass > ChaoszeroRedeem > ChaoszeroMain > ChaoszeroRogue
     > CrosscoreMain > CrosscoreRedeem > CrosscoreMail > CrosscoreExplore > CrosscoreChip > CrosscoreExercise > CrosscoreWeekly > CrosscoreBase > CrosscoreTask > CrosscorePass
     > TrickcalLogin > TrickcalMail > TrickcalFriend > TrickcalOrder > TrickcalDoll > TrickcalEvent > TrickcalDungeon > TrickcalClass > TrickcalPvp > TrickcalTask > TrickcalShop > TrickcalNormalShop > TrickcalPass
-    > ResonanceMail > ResonanceDispatch > ResonanceMaterialPlanner > ResonanceOperations > ResonancePreparation > ResonanceIsland > ResonancePrison > ResonanceBookMaze > ResonanceDeepDive > ResonanceDaily > ResonancePass > ResonanceShop > ResonanceExchange > ResonanceLocalShop > ResonanceTrade
+    > ResonanceMail > ResonanceDailyLike > ResonanceDispatch > ResonanceMaterialPlanner > ResonanceOperations > ResonancePreparation > ResonanceIsland > ResonancePrison > ResonanceBookMaze > ResonanceDeepDive > ResonanceDaily > ResonancePass > ResonanceShop > ResonanceExchange > ResonanceLocalShop > ResonanceTrade
     > PromiliaActivity
     """
 

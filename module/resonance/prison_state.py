@@ -8,6 +8,7 @@ from pathlib import Path
 
 from deploy.atomic import atomic_write
 from module.resonance.prison_plan import RAW_ROOMS, RAW_TO_ROOM, RECIPE_INPUTS, raw_hourly_rate
+from module.resonance.profit_log import profit_day_key as prisoner_maintenance_day
 
 RAW_CATEGORY_NAMES = (
     ('plant', '植物纤维'),
@@ -39,9 +40,26 @@ def _normalize_state(state):
     raw = state.get('raw_workshops')
     state['workshops'] = ws if isinstance(ws, dict) else {}
     state['raw_workshops'] = raw if isinstance(raw, dict) else {}
-    for key in ('raw_stock', 'raw_idle_at'):
+    for key in ('raw_stock', 'raw_idle_at', 'prisoner_maintenance', 'prisoner_transfer_empty_until'):
         if key in state and not isinstance(state[key], dict):
             state.pop(key)
+    maintenance = state.get('prisoner_maintenance', {})
+    if 'full' in maintenance:
+        state['prisoner_maintenance'] = {key: day for key, day in maintenance.items() if key != 'full'}
+    arranged = state.get('staff_arranged')
+    if isinstance(arranged, dict):
+        state['staff_arranged'] = {
+            key: snapshot for key, snapshot in arranged.items()
+            if isinstance(key, str) and key.isdecimal() and _valid_staff_snapshot(snapshot)
+        }
+    else:
+        state.pop('staff_arranged', None)
+    pending = state.get('procurement_pending')
+    if 'procurement_pending' in state:
+        if isinstance(pending, list):
+            state['procurement_pending'] = [name for name in pending if isinstance(name, str) and name]
+        else:
+            state.pop('procurement_pending')
     if 'owned_recipes' in state:
         owned = state.get('owned_recipes')
         if isinstance(owned, (list, tuple, set)):
@@ -78,6 +96,22 @@ def _normalize_state(state):
         else:
             state.pop('summary', None)
     return state
+
+
+def _valid_staff_snapshot(snapshot):
+    if not isinstance(snapshot, dict):
+        return False
+    residents = snapshot.get('residents')
+    valid_residents = residents is None or (
+        isinstance(residents, list) and len(residents) == 2
+        and all(type(count) is int for count in residents)
+        and 0 <= residents[0] <= residents[1] and residents[1] > 0
+    )
+    return (
+        valid_residents and isinstance(snapshot.get('day'), str)
+        and isinstance(snapshot.get('role'), str) and isinstance(snapshot.get('leader_pref'), str)
+        and type(snapshot.get('rearrange')) is bool and type(snapshot.get('level')) is int
+    )
 
 
 def get_owned_recipes(state):
@@ -158,6 +192,11 @@ def prune_stale_entries(state, now=None, max_overdue_seconds=7200):
         ]
         for key in stale:
             bucket.pop(key, None)
+            changed = True
+    empty_until = state.get('prisoner_transfer_empty_until', {})
+    for city, deadline in list(empty_until.items()):
+        if not isinstance(deadline, (int, float)) or not deadline > cur_now:
+            del empty_until[city]
             changed = True
     return changed
 
@@ -458,6 +497,21 @@ def record_daily_orders(state, entries, now=None):
     orders['daily'] = cleaned
     orders['updated_at'] = cur_now
     state['orders'] = orders
+
+
+def cached_order_reserves(state):
+    """Protect last seen outstanding orders during pre-delivery overflow clearing."""
+    orders = state.get('orders') or {}
+    weekly, daily = {}, {}
+    for row in orders.get('weekly', ()):
+        total, progress = row.get('total'), row.get('progress')
+        if row.get('accepted') and type(total) is int and type(progress) is int and total > progress >= 0:
+            weekly[row['name']] = weekly.get(row['name'], 0) + total - progress
+    for row in orders.get('daily', ()):
+        amount = row.get('amount')
+        if row.get('status') not in ('已删除', '已交付') and type(amount) is int and amount > 0:
+            daily[row['name']] = daily.get(row['name'], 0) + amount
+    return weekly, daily
 
 
 def _pair_list(pair):

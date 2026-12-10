@@ -3,10 +3,10 @@
 import numpy as np
 
 from module.base.timer import Timer
-from module.exception import GameStuckError
+from module.exception import GameStuckError, TaskFailed
 from module.logger import logger
 from module.resonance import assets
-from module.resonance.page import page_main, page_resonance_mail
+from module.resonance.page import page_main, page_resonance_mail, page_resonance_profile_drawer
 from module.resonance.profile import MAIN_AVATAR_BTN
 from module.resonance.resonance_ui import ResonanceUI
 
@@ -37,7 +37,7 @@ class ResonanceMail(ResonanceUI):
         if self.ui_page_appear(page_resonance_mail, offset=OFFSET):
             self.ui_current = page_resonance_mail
             return True
-        if self.appear(assets.PROFILE_DRAWER_CHECK, offset=OFFSET):
+        if self.ui_page_appear(page_resonance_profile_drawer, offset=OFFSET):
             return False
         self.ui_ensure(page_main, skip_first_screenshot=True)
         return False
@@ -49,10 +49,12 @@ class ResonanceMail(ResonanceUI):
         avatar_retry = Timer(2)
         self.interval_clear(assets.MAIL_ENTRY)
         for _ in self.loop(timeout=15):
+            if self.ui_additional():
+                continue
             if self.ui_page_appear(page_resonance_mail, offset=OFFSET):
                 self.ui_current = page_resonance_mail
                 return
-            if self.appear(assets.PROFILE_DRAWER_CHECK, offset=OFFSET):
+            if self.ui_page_appear(page_resonance_profile_drawer, offset=OFFSET):
                 self.appear_then_click(assets.MAIL_ENTRY, offset=OFFSET, interval=2)
                 continue
             if self.ui_page_appear(page_main, offset=OFFSET) and avatar_retry.reached():
@@ -61,30 +63,35 @@ class ResonanceMail(ResonanceUI):
         raise GameStuckError('Resonance mailbox did not open')
 
     def claim_all_mail(self):
-        """Click '一键领取' when claimable mail exists, dismiss reward popups, and return True if claimed."""
-        self.interval_clear(assets.MAIL_CLAIM_ALL)
-        self.interval_clear(assets.LOGIN_REWARD)
+        """Claim available mail and confirm the mailbox has settled with no claimable mail left."""
+        self.interval_clear((assets.MAIL_CLAIM_ALL, assets.LOGIN_REWARD))
         settle = Timer(1.2).start()
         clicks = 0
-        claimed = False
         for _ in self.loop(timeout=30):
-            if self.handle_reward_popup():
-                claimed = True
+            self.device.stuck_record_clear()
+            if self.ui_additional():
                 settle = Timer(1.5).start()
                 continue
-            if self.ui_page_appear(page_resonance_mail, offset=OFFSET):
+            if self.ui_page_appear(page_resonance_profile_drawer, offset=OFFSET):
+                if self.appear_then_click(assets.MAIL_ENTRY, offset=OFFSET, interval=2):
+                    logger.info('领取期间返回资料侧栏，重新打开邮箱核对')
+                    settle = Timer(3.0).start()
+                continue
+            if self.ui_page_appear(page_resonance_mail, offset=OFFSET) and settle.reached():
                 if has_claimable_mail(self.device.image):
                     if clicks >= 3:
-                        return claimed
+                        break
                     if self.appear_then_click(assets.MAIL_CLAIM_ALL, offset=OFFSET, interval=2):
                         clicks += 1
                         settle = Timer(3.0).start()
                 else:
-                    if clicks > 0:
-                        claimed = True
-                    if settle.reached():
-                        return claimed
-        return claimed
+                    return clicks > 0
+        if not (self.ui_page_appear(page_resonance_mail, offset=OFFSET)
+                or self.ui_page_appear(page_resonance_profile_drawer, offset=OFFSET)):
+            raise GameStuckError('Resonance mail claim did not return to the mailbox or profile drawer')
+        self.ui_goto_main()
+        self.config.task_delay(minute=10)
+        raise TaskFailed('Resonance mail claim could not be confirmed')
 
     def run(self):
         """Claim all mailbox attachments, return to main, and schedule next server update."""

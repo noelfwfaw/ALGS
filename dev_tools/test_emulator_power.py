@@ -48,6 +48,21 @@ class EmulatorIdentityTest(unittest.TestCase):
 
 
 class DeviceInitTest(unittest.TestCase):
+    def test_idle_shutdown_probe_does_not_warm_up_touch(self):
+        for method, init_name in (('minitouch', 'early_minitouch_init'), ('MaaTouch', 'early_maatouch_init')):
+            with self.subTest(method=method):
+                device = Device.__new__(Device)
+                device.config = SimpleNamespace(
+                    EmulatorInfo_Emulator='MuMuPlayer12', Emulator_ScreenshotMethod='ADB',
+                    Emulator_ControlMethod=method, is_template_config=False, is_actual_task=True,
+                )
+                with patch.object(Screenshot, '__init__'), patch.object(Device, 'screenshot_interval_set'), \
+                        patch.object(Device, 'method_check'), patch.object(Device, init_name) as warm_up:
+                    device.__init__(start_emulator=False)
+                    warm_up.assert_not_called()
+                    device.__init__()
+                    warm_up.assert_called_once_with()
+
     def test_disconnected_probe_does_not_start_emulator(self):
         error = EmulatorNotRunningError('offline')
         device = Device.__new__(Device)
@@ -142,6 +157,19 @@ class DeviceEmulatorStopTest(unittest.TestCase):
         self.wrapper.assert_called_once_with(self.device._emulator_stop)
         self.device.list_device.assert_called_once_with()
         self.device.emulator_stop.assert_not_called()
+
+    def test_touch_warmup_finishes_before_emulator_shutdown(self):
+        calls = Mock()
+        self.device._minitouch_init_thread = calls.minitouch
+        self.device._maatouch_init_thread = calls.maatouch
+        self.device._emulator_function_wrapper = calls.stop
+        self.device.list_device.return_value = SelectedGrids([])
+        self.assertTrue(self.device.emulator_stop_and_wait())
+        self.assertEqual(calls.mock_calls, [
+            call.minitouch.join(timeout=None),
+            call.maatouch.join(timeout=None),
+            call.stop(self.device._emulator_stop),
+        ])
 
     def test_missing_matching_serial_is_stopped(self):
         self.device.list_device.return_value = SelectedGrids([
@@ -301,9 +329,9 @@ class MuMuManagerApiTest(unittest.TestCase):
         )
         with patch('module.device.platform.platform_windows.subprocess.run',
                    side_effect=[subprocess.TimeoutExpired('MuMuManager', 20)] + [info_running] * 6), \
-                patch('module.device.platform.platform_windows.time.sleep') as sleep:
+                patch('module.device.platform.platform_windows.time') as clock:
             self.assertFalse(PlatformWindows._mumu_manager_api(self.console, 8, 'shutdown_player'))
-        self.assertEqual(sleep.call_count, 5)
+        self.assertEqual(clock.sleep.call_args_list, [call(2)] * 5)
 
 
 class MuMuControlTest(unittest.TestCase):

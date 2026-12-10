@@ -11,6 +11,24 @@ class TestResonanceShop(unittest.TestCase):
         self.addCleanup(server.set_server, server.server)
         server.set_server('resonance')
 
+    def test_hq_shop_exit_uses_its_back_button_when_local_shop_also_matches(self):
+        from module.resonance import assets
+        from module.resonance.page import page_main, page_resonance_shop
+        from module.resonance.shop import ResonanceShop
+
+        task = ResonanceShop.__new__(ResonanceShop)
+        task.device = Mock()
+        task.interval_timer = {}
+        task.device.image = sum(load_image(button.file) for button in (
+            assets.SHOP_HQ, assets.LOCAL_SHOP_CHECK, assets.OP_BACK,
+        ))
+        task.device.click.side_effect = lambda button: setattr(task.device, 'image', load_image(assets.MAIN_CHECK.file))
+
+        self.assertIs(task.ui_get_current_page(), page_resonance_shop)
+        self.assertTrue(task.ui_goto_main())
+        task.device.click.assert_called_once_with(assets.OP_BACK)
+        self.assertIs(task.ui_current, page_main)
+
     def test_currency_is_checked_again_after_selecting_maximum(self):
         from module.resonance import assets
         from module.resonance.shop import GOLD_BALANCE, GOLD_TOTAL, QUANTITY, ResonanceShop

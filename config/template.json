@@ -1318,6 +1318,19 @@
       "Storage": {}
     }
   },
+  "ResonanceDailyLike": {
+    "Scheduler": {
+      "Enable": false,
+      "NextRun": "2020-01-01 00:00:00",
+      "Command": "ResonanceDailyLike",
+      "SuccessInterval": 0,
+      "FailureInterval": 120,
+      "ServerUpdate": "05:00"
+    },
+    "Storage": {
+      "Storage": {}
+    }
+  },
   "ResonanceMaterialPlanner": {
     "Scheduler": {
       "Enable": false,
@@ -1549,7 +1562,6 @@
     "ResonanceTrade": {
       "Passenger": false,
       "PassengerReprint": true,
-      "PassengerPreferCape": true,
       "PassengerAllowEmpty": true,
       "RouteMode": "auto",
       "ManualCityA": "阿妮塔发射中心",

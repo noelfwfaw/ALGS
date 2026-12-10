@@ -209,6 +209,92 @@ class TestResonanceDeepDive(unittest.TestCase):
                 frame[69:96, 520:565] = 0
                 self.assertEqual(deep_dive.action_points(frame, None, move=False), {})
 
+    def test_timeout_frames_find_rotation_arrows_to_the_right_of_the_back_corner(self):
+        from module.resonance import deep_dive
+
+        a = deep_dive.a
+        for attempt in ('first', 'resume'):
+            with self.subTest(attempt=attempt):
+                frame = load_image(str(FIXTURES / f'rotation_glow_right_{attempt}.png'))
+                self.assertIsNone(deep_dive.pawn(frame, zoomed=False))
+                options = deep_dive.action_points(frame, None, move=False)
+                self.assertEqual(set(options), {(0, -1), (1, -1), (0, 1), (1, 1)})
+                x, y = options[(1, 1)]
+                self.assertTrue(812 <= x <= 820 and 195 <= y <= 204)
+                task = deep_dive.ResonanceDeepDive.__new__(deep_dive.ResonanceDeepDive)
+                task.device = Mock(image=frame)
+                task.interval_timer = {}
+                task._node_started = 0
+                task._resetting_view = False
+                task._next_action = ('rotate', 1, 1)
+                task._rejected_options = set()
+                task._move_options = {}
+                task._arrow_wait = Mock()
+                task.wait_until_appear = Mock(return_value=True)
+                task._tap = Mock()
+                task.reopen_rotation = Mock()
+                self.assertTrue(task.play_turn())
+                task._tap.assert_called_once_with((x, y), 'DIVE_ROTATE_ARROW')
+                task.wait_until_appear.assert_called_once_with(a.DIVE_ROTATE_UNDO, offset=(5, 5), timeout=3, settle=3)
+                task.reopen_rotation.assert_not_called()
+                frame[100:124, 590:633] = 0
+                self.assertEqual(deep_dive.action_points(frame, None, move=False), {})
+
+    def test_shared_ui_leaves_the_dive_without_settling_it(self):
+        from module.resonance import assets as a
+        from module.resonance.resonance_ui import ResonanceUI
+
+        ui = ResonanceUI.__new__(ResonanceUI)
+        ui.device = Mock(image=load_image(str(FIXTURES / 'leave_dialog.png')))
+        ui.interval_timer = {}
+        self.assertTrue(ui.ui_additional())
+        ui.device.click.assert_called_once_with(a.DIVE_LEAVE_TEMPORARILY)
+        self.assertEqual(a.DIVE_LEAVE_TEMPORARILY.button, (723, 313, 779, 375))
+
+    def test_startup_resumes_the_dive_after_the_leave_dialog(self):
+        from module.resonance import assets as a
+
+        popup = load_image(str(FIXTURES / 'leave_dialog.png'))
+        saved = load_image(str(FIXTURES / 'resume_hub.png'))
+        resumed = load_image(str(FIXTURES / 'rotation_glow_right_resume.png'))
+        finished = load_image(str(FIXTURES / 'points_hub.png'))
+        task = self.make_task((1800,))
+        del task._see, task.play_dive
+        task.device.image = popup
+        task.interval_timer = {}
+        # Every screenshot reuses the current frame until a verified click changes it.
+        task.device.screenshot.side_effect = [None] * 8
+        transitions = {a.DIVE_LEAVE_TEMPORARILY.name: saved, a.DIVE_CONTINUE.name: resumed}
+        task.device.click.side_effect = lambda button: setattr(task.device, 'image', transitions[button.name])
+        task.play_turn = Mock(side_effect=lambda: setattr(task.device, 'image', finished) or True)
+
+        task.run()
+
+        self.assertEqual([args[0].name for args, _ in task.device.click.call_args_list],
+                         ['DIVE_LEAVE_TEMPORARILY', 'DIVE_CONTINUE'])
+        task.play_turn.assert_called_once()
+        task.prepare_dive.assert_not_called()
+        task.read_points.assert_called_once()
+        task.claim_points.assert_called_once()
+
+    def test_leave_dialog_cannot_start_a_new_dive_when_the_save_is_unavailable(self):
+        from module.resonance.deep_dive import ResonanceDeepDive
+
+        popup = load_image(str(FIXTURES / 'leave_dialog.png'))
+        hub = load_image(str(FIXTURES / 'points_hub.png'))
+        task = ResonanceDeepDive.__new__(ResonanceDeepDive)
+        task.device = Mock(image=popup)
+        task.config = Mock()
+        task.interval_timer = {}
+        task.device.click.side_effect = lambda button: setattr(task.device, 'image', hub)
+        task.loop = lambda **kwargs: iter((None, None))
+
+        with self.assertRaisesRegex(TaskFailed, '未能继续已暂离的识海深潜'):
+            task.play_dive()
+
+        self.assertEqual([args[0].name for args, _ in task.device.click.call_args_list], ['DIVE_LEAVE_TEMPORARILY'])
+        task.config.task_delay.assert_called_once_with(minute=30)
+
     def test_card_popup_blocks_cube_actions_until_dismiss_animation_finishes(self):
         from module.resonance import deep_dive
 
@@ -216,6 +302,7 @@ class TestResonanceDeepDive(unittest.TestCase):
         task = deep_dive.ResonanceDeepDive.__new__(deep_dive.ResonanceDeepDive)
         task.device = Mock()
         task._press = Mock(return_value=False)
+        task.handle_dive_leave_dialog = Mock(return_value=False)
         task.image_color_count = Mock(return_value=True)
         task.play_turn = Mock(return_value=True)
         board = {a.DIVE_PLANE, a.DIVE_PLAYER}

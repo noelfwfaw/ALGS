@@ -370,6 +370,10 @@
       "name": "Resonance: Daily Activity Rewards",
       "help": "Collect activity points from completed tasks, then claim unlocked milestone rewards. Runs daily at 05:00 and 18:00 game time."
     },
+    "ResonanceDailyLike": {
+      "name": "Resonance Daily Likes",
+      "help": "Open Today, then Rankings and All Players. Like the top three players and close the reward pop-ups. Scheduled daily at 05:00."
+    },
     "ResonanceMaterialPlanner": {
       "name": "Resonance Material Planner",
       "help": "Plan Siege rewards in list order. Takes over Siege in Operations while targets are pending. Runs once per game day, which resets at 05:00 China time."
@@ -2513,23 +2517,19 @@
   "ResonanceTrade": {
     "_info": {
       "name": "Trading settings",
-      "help": "Use cargo, city reputation, crew resonance and live prices to plan routes (repositioning with 0 restock books). Auto arrival, express bullets, and escort interception stay on. Enabling Passenger runs the two farthest daily passenger legs first, restores freight cars, then resumes normal trading; restarts recover active passenger checkpoints first."
+      "help": "Use cargo, city reputation, crew resonance and live prices to plan routes (repositioning with 0 restock books). Auto arrival, express bullets, and escort interception stay on. Enabling Passenger runs both fixed daily passenger routes first, restores freight cars, then resumes normal trading; restarts recover active passenger checkpoints first."
     },
     "Passenger": {
       "name": "Enable 3-car passenger service",
-      "help": "Prep: (1) Keep only the built-in base passenger car aboard (0/64 with 0 passengers) when idle — do NOT manually swap in passenger cars beforehand; (2) Keep exactly two \"标准客厢*\" passenger cars in the garage with at most 6 total garage cars and at least 1 free slot (single-screen view holds up to 7 cards and needs 1 visible slot to unload); (3) Total formation must be >= 6 cars (supports scrolling to 10+ tail cars); give the last two tail freight cars distinct names containing both \"货\" and \"厢\" (e.g. 重型货厢1, 重型货厢2) that do not collide with any garage car name, and avoid placing permanent furniture such as pet villas in those two tail cars. Flow: Resets daily at 05:00; runs the two farthest reachable passenger legs first (leg 1 channel ad, leg 2 magazine ad + leaflets up to 192 seats), restores the original tail freight cars, then resumes normal trading. Remaining cargo space carries profitable goods along the way (0 restock books and no negotiation by default; automatically upgrades to restock books + bargain/raise only when this leg meets your market threshold and has enough fatigue and reserve-safe books). Notes: (1) Safe to stop or restart mid-run without swapping cars manually — checkpoints reuse mounted cars, skip already-consumed ads, and auto-restore freight cars when finished/exiting (note: resumed trips in progress depart without extra cargo shopping); (2) Do not manually edit train cars or drive to another city while a passenger checkpoint is active; (3) If remaining fatigue cannot reach the farthest city, it waits/recovers (using bento/fatigue items if enabled) rather than downgrading to short hops; (4) Island Promotion defers until both daily passenger legs finish, and Reforming Center yields to active passenger checkpoints."
+      "help": "Prep: (1) Keep only the built-in base passenger car aboard (0/64 with 0 passengers) when idle — do NOT manually swap in passenger cars beforehand; (2) Keep exactly two \"标准客厢*\" passenger cars in the garage with at most 6 total garage cars and at least 1 free slot (single-screen view holds up to 7 cards and needs 1 visible slot to unload); (3) Total formation must be >= 6 cars (supports scrolling to 10+ tail cars); give the last two tail freight cars distinct names containing both \"货\" and \"厢\" (e.g. 重型货厢1, 重型货厢2) that do not collide with any garage car name, and avoid placing permanent furniture such as pet villas in those two tail cars. Flow: Resets daily at 05:00; runs Lanxin City → Confluence Tower and Cape City → Lanxin City once each, starting with the lowest repositioning fatigue (leg 1 channel ad, leg 2 magazine ad + leaflets), restores the original tail freight cars, then resumes normal trading. Remaining cargo space carries profitable goods along the way (0 restock books and no negotiation by default; automatically upgrades to restock books + bargain/raise only when this leg meets your market threshold and has enough fatigue and reserve-safe books). Notes: (1) Safe to stop or restart mid-run without swapping cars manually — checkpoints reuse mounted cars, skip already-consumed ads, and auto-restore freight cars when finished/exiting (note: resumed trips in progress depart without extra cargo shopping); (2) Do not manually edit train cars or drive to another city while a passenger checkpoint is active; (3) If fatigue is insufficient, it waits for recovery or uses the enabled bento or fatigue items; (4) Island Promotion defers until both daily passenger legs finish, and Reforming Center yields to active passenger checkpoints."
     },
     "PassengerReprint": {
       "name": "Pay to reprint passenger leaflets when low",
       "help": "On leg 2, if empty seats remain and flyer stock drops below 10, pays 300 coins per flyer within the 250/week print quota; disable to only spend existing stock."
     },
-    "PassengerPreferCape": {
-      "name": "Prefer Cape City when Island has space",
-      "help": "In single-leg auto trading with Island Story enabled, switches passenger destination to Cape City when tourist space remains and profit/metric stays >=95% without extra fatigue."
-    },
     "PassengerAllowEmpty": {
       "name": "Dispatch empty passenger legs below market gate",
-      "help": "When on (default), always runs today's two daily passenger legs to the farthest reachable city (or the other endpoint in manual mode) regardless of market gate or unavailable prices; when off, runs passenger legs only when the market passes the threshold."
+      "help": "When on (default), runs both daily passenger routes regardless of market gate or unavailable prices; when off, runs passenger legs only when the market passes the threshold."
     },
     "RouteMode": {
       "name": "Route mode",
@@ -2992,6 +2992,9 @@
       "SlumberWood": "Deep Slumber Wood",
       "TwilightThorn": "Twilight Hard Thorn",
       "WanderingEye": "Wandering Star Eye",
+      "Recheck": "Recheck stock once",
+      "RecheckQueued": "Stock recheck queued for the material planner.",
+      "RecheckError": "Could not confirm the stock recheck was scheduled. Try again.",
       "Defeat": "Battle lost. Waiting for reset."
     }
   }

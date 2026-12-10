@@ -10,7 +10,9 @@ from module.base.timer import Timer
 from module.exception import GameStuckError
 from module.logger import logger
 from module.resonance.assets import (
-    AQUARIUM_REWARD, ARREST_RESULT, BENTO_CONFIRM_MODAL, BENTO_RESULT_MODAL, DAILY_HOME, DISPATCH_REPORT, DIVE_BACK,
+    AQUARIUM_REWARD, ARREST_RESULT, BENTO_CONFIRM_MODAL, BENTO_RESULT_MODAL, BOOK_MAZE_GATE_DISMISS,
+    DAILY_HOME, DISPATCH_REPORT, DIVE_BACK,
+    DIVE_LEAVE_TEMPORARILY,
     EXCHANGE_MODAL_ARROW,
     FATIGUE_CONFIRM_CANCEL, FATIGUE_CONFIRM_MODAL, LOGIN_DAILY_CHECK_IN, LOGIN_ENTER, LOGIN_REWARD, LOGIN_START,
     LOGIN_UPDATE_CONFIRM, LOGIN_UPDATE_MODAL,
@@ -43,7 +45,8 @@ from module.resonance.page import (
     page_resonance_prison_editor, page_resonance_prison_raw, page_resonance_prison_team,
     page_resonance_prison_procure, page_resonance_prison_release_list, page_resonance_prison_transfer,
     page_resonance_prison_weekly, page_resonance_prison_weekly_amount,
-    page_resonance_local_shop, page_resonance_mail,
+    page_resonance_local_shop, page_resonance_mail, page_resonance_profile_drawer,
+    page_resonance_ranking, page_resonance_revenue_report,
     page_resonance_map_station, page_resonance_operation_detail, page_resonance_operation_team,
     page_resonance_operations, page_resonance_pass, page_resonance_prep, page_resonance_rest_area,
     page_resonance_rest_drink, page_resonance_shop, page_resonance_survey, page_resonance_terminal,
@@ -313,8 +316,9 @@ class ResonanceUI(UI):
     page_main = page_main
     pages = (
         page_daily, page_resonance_terminal, page_resonance_dispatch,
+        page_resonance_revenue_report, page_resonance_ranking,
         page_resonance_prep, page_resonance_survey, page_resonance_operations, page_resonance_operation_detail,
-        page_resonance_operation_team, page_resonance_pass, page_resonance_local_shop, page_resonance_shop,
+        page_resonance_operation_team, page_resonance_pass, page_resonance_shop, page_resonance_local_shop,
         page_resonance_aquarium_shop, page_resonance_aquarium_hub,
         page_resonance_exchange,
         page_resonance_crew, page_resonance_mail, page_resonance_world_map, page_resonance_map_station,
@@ -339,9 +343,14 @@ class ResonanceUI(UI):
         page_resonance_prison_editor, page_resonance_prison_raw, page_resonance_prison_team,
         page_resonance_prison_procure, page_resonance_prison_release_list, page_resonance_prison_transfer,
         page_resonance_prison_weekly, page_resonance_prison_weekly_amount,
-        # City shares MAIN_CHECK's top-right icon, so page_resonance_city must precede page_main.
-        page_resonance_city, page_main,
+        page_resonance_profile_drawer, page_resonance_city, page_main,
     )
+
+    def ui_page_appear(self, page, offset=(30, 30), interval=0):
+        # The city also shows MAIN_CHECK's top-right icon, including during a direct ui_goto(main).
+        if page is self.page_main and super().ui_page_appear(page_resonance_city, offset=offset):
+            return False
+        return super().ui_page_appear(page, offset=offset, interval=interval)
 
     def app_start(self):
         super().app_start()
@@ -384,8 +393,13 @@ class ResonanceUI(UI):
                         super().app_start()
                         restarted_dive = True
                         boot_timer.reset()
+                elif page is page_resonance_profile_drawer:
+                    if self.appear(page.check_button, offset=(5, 5), interval=2):
+                        self.device.click(page.links[self.page_main])
                 else:
                     button = DIVE_BACK if page is page_resonance_dive_hub else DAILY_HOME
+                    if page is page_resonance_shop:
+                        button = page.links[self.page_main]
                     self.appear_then_click(button, offset=(5, 5), interval=2)
                 if boot_timer.reached() or total_timer.reached():
                     break
@@ -552,7 +566,16 @@ class ResonanceUI(UI):
         if self.appear(PRISON_BREAKOUT_BRIEFING, offset=(10, 10)):
             if self.get_interval_timer(PRISON_BREAKOUT_BRIEFING, interval=2).reached_and_reset():
                 self.device.click(PRISON_BREAKOUT_BRIEFING)
+                self.device._prison_breakout_seen = True
                 logger.info('雷索纳斯整顿中心越狱报告已点击关闭')
+            return True
+        return False
+
+    def handle_prison_daily_report(self):
+        if self.appear(PRISON_DAILY_REPORT, offset=(10, 10)):
+            if self.get_interval_timer(PRISON_DAILY_REPORT, interval=2).reached_and_reset():
+                self.device.click(PRISON_DAILY_REPORT)
+                logger.info('已点击关闭整顿中心日报')
             return True
         return False
 
@@ -592,10 +615,8 @@ class ResonanceUI(UI):
         return True
 
     def handle_reward_popup(self):
-        if self.handle_prison_breakout_briefing() or self._handle_passenger_revenue():
-            return True
-        if self.appear_then_click(PRISON_DAILY_REPORT, offset=(10, 10), interval=2):
-            logger.info('已点击关闭整顿中心日报')
+        if (self.handle_prison_breakout_briefing() or self._handle_passenger_revenue()
+                or self.handle_prison_daily_report()):
             return True
         if self.appear_then_click(PASSENGER_LEVEL_UP, offset=(10, 10), similarity=0.78, interval=2):
             logger.info('雷索纳斯客运等级提升弹窗已关闭')
@@ -674,8 +695,18 @@ class ResonanceUI(UI):
             return True
         return self.appear_then_click(TRADE_ITEMS_MODAL, offset=offset, interval=2)
 
+    def handle_dive_leave_dialog(self):
+        return self.appear_then_click(DIVE_LEAVE_TEMPORARILY, offset=(5, 5), similarity=0.90, interval=2)
+
+    def handle_book_maze_gate_unlock(self):
+        if self.appear(BOOK_MAZE_GATE_DISMISS, offset=(5, 5), similarity=0.90):
+            self.appear_then_click(BOOK_MAZE_GATE_DISMISS, offset=(5, 5), similarity=0.90, interval=2)
+            return True
+        return False
+
     def ui_additional(self):
-        if self.handle_network_reconnect() or self.handle_operation_defeat():
+        if (self.handle_network_reconnect() or self.handle_operation_defeat()
+                or self.handle_dive_leave_dialog() or self.handle_book_maze_gate_unlock()):
             return True
         if (self.appear(OP_MATERIAL_CONTEXT, offset=(5, 5), similarity=0.94)
                 and self.appear_then_click(OP_MATERIAL_CLOSE, offset=(5, 5), similarity=0.94, interval=1)):
