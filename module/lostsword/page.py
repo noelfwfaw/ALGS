@@ -71,7 +71,6 @@ from module.lostsword.assets import (ACTIVITY_TITLE,
                                      MENU_BTN_TASK,
                                      PASS_BTN,
                                      PASS_TITLE,
-                                     ROULETTE_TAB,
                                      ROULETTE_TITLE,
                                      ROUND_BTN,
                                      ROUND_BTN_UPGRADE,
@@ -224,7 +223,7 @@ page_lostsword_activity = Page(ACTIVITY_TITLE)
 # The daily bunny-girl roulette tab. Checked before the activity center because
 # both titles stay visible at the same time. Unique names avoid collisions with
 # other games' page_activity/page_roulette registrations.
-page_lostsword_roulette = Page([ROULETTE_TAB, ROULETTE_TITLE])
+page_lostsword_roulette = Page(ROULETTE_TITLE)
 # The battle pass panel, opened from the lobby's left column. Full screen; the
 # season it shows is picked by the game, not by the graph.
 page_pass = Page(PASS_TITLE)
@@ -355,7 +354,6 @@ page_menu.link(button=MAIN_BTN_SHOP, destination=page_shop)
 page_menu.link(button=MENU_BTN_CLOSE, destination=page_main)
 page_menu.link(button=ROUND_BTN, destination=page_round)
 page_friend.link(button=FRIEND_BTN_CLOSE, destination=page_main)
-page_lostsword_activity.link(button=ROULETTE_TAB, destination=page_lostsword_roulette)
 page_lostsword_activity.link(button=ARENA_BTN_CLOSE, destination=page_menu)
 page_lostsword_roulette.link(button=ARENA_BTN_CLOSE, destination=page_menu)
 page_round.link(button=ARENA_BTN_CLOSE, destination=page_menu)

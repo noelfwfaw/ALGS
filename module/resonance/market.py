@@ -74,6 +74,7 @@ MARKET_HISTORY_PATH = os.path.join('config', 'state', 'resonance_market_history.
 MARKET_HISTORY_BUCKET_SECONDS = 1800
 MARKET_HISTORY_RETENTION_DAYS = 14
 MARKET_HISTORY_MIN_SAMPLES = 48
+MARKET_SHADOW_WINDOW_SECONDS = 48 * 3600
 PROFILE_CACHE_PATH = os.path.join('config', 'state', 'resonance_profile.json')
 
 # Keep identical to MAP_COORDS_05X keys in map_nav.py without importing cv2/assets into WebUI.
@@ -283,7 +284,7 @@ def load_market_history(config_name, route_mode='smart_cycle', path=MARKET_HISTO
     return _history_samples(buckets, mode_key)
 
 
-def record_market_history(config_name, route_mode, mq, path=MARKET_HISTORY_PATH, now=None):
+def record_market_history(config_name, route_mode, mq, path=MARKET_HISTORY_PATH, now=None, market_filter=None):
     """Update the current half-hour observation and return this mode's recent scores."""
     if not mq or mq.get('excess_pct') is None:
         return []
@@ -308,10 +309,37 @@ def record_market_history(config_name, route_mode, mq, path=MARKET_HISTORY_PATH,
         'index': float(mq.get('index', 0.0)),
         'route': str(mq.get('route', '')),
     }
+    samples = _history_samples(buckets, mode_key)
+    shadow = None
+    if mode_key == 'smart_cycle' and market_filter is not None:
+        rated = attach_market_history_percentile(dict(mq), samples)
+        shadow = _observe_short_market_window(rated, buckets, ts, market_filter)
+        buckets[bucket_id]['shadow'] = shadow
     inst[mode_key] = buckets
     payload[key] = inst
     _write_market_status_payload(payload, path=path)
-    return _history_samples(buckets, mode_key)
+    if shadow is not None:
+        mq['shadow'] = shadow
+        logger.info('智能环路短窗观察: %s', json.dumps(shadow, ensure_ascii=False))
+    return samples
+
+
+def _observe_short_market_window(mq, buckets, ts, market_filter):
+    cutoff = ts - MARKET_SHADOW_WINDOW_SECONDS
+    scores = sorted(
+        item['live'] for item in buckets.values()
+        if cutoff <= item['ts'] <= ts and type(item.get('live')) in (int, float) and math.isfinite(item['live'])
+    )
+    current_pass, current_threshold = evaluate_market_gate(mq, market_filter)
+    fallback = len(scores) < MARKET_HISTORY_MIN_SAMPLES
+    p70 = None if fallback else max(1, scores[math.ceil(len(scores) * 0.70) - 1])
+    would_pass = current_pass if fallback else mq['live'] >= p70
+    return {
+        'sample_count': len(scores), 'fallback': fallback, 'p70': p70,
+        'threshold': current_threshold if fallback else p70, 'would_pass': would_pass,
+        'current_threshold': current_threshold, 'current_would_pass': current_pass,
+        'comparison': 'same' if would_pass == current_pass else ('short_only' if would_pass else 'current_only'),
+    }
 
 
 def attach_market_history_percentile(mq, history_samples):
@@ -559,7 +587,7 @@ def update_market_planned_leg(config_name, planned_leg, cycle_detail=None, route
 def build_market_status_record(mq, status, market_filter, fatigue=None, next_check='', source='task'):
     """Build normalized WebUI-friendly market status snapshot dictionary."""
     eval_mode = mq.get('eval_mode', 'index')
-    return {
+    record = {
         'updated_at': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
         'status': status,
         'market_filter': market_filter,
@@ -582,6 +610,9 @@ def build_market_status_record(mq, status, market_filter, fatigue=None, next_che
         'next_check': next_check or '',
         'source': source,
     }
+    if 'shadow' in mq:
+        record['shadow'] = mq['shadow']
+    return record
 
 
 def _build_webui_player_config(profile, trade_cfg, data):
@@ -650,7 +681,7 @@ def refresh_market_status_for_webui(
     if mq is None:
         return None
     h_path = resolve_market_history_path(status_path=status_path, history_path=history_path)
-    samples = record_market_history(config_name, route_mode, mq, path=h_path)
+    samples = record_market_history(config_name, route_mode, mq, path=h_path, market_filter=market_filter)
     attach_market_history_percentile(mq, samples)
     passed, threshold = evaluate_market_gate(mq, market_filter)
     if threshold is None:
@@ -836,7 +867,8 @@ def precheck_resonance_market(config, profile_path=PROFILE_CACHE_PATH, status_pa
     use_rest_area = bool(getattr(config, 'ResonanceTrade_UseRestArea', True))
     use_bento = bool(getattr(config, 'ResonanceTrade_UseBento', False))
     h_path = resolve_market_history_path(status_path=status_path, history_path=history_path)
-    samples = record_market_history(config.config_name, route_mode, mq, path=h_path)
+    samples = record_market_history(config.config_name, route_mode, mq, path=h_path,
+                                    market_filter=trade_cfg['MarketFilter'])
     attach_market_history_percentile(mq, samples)
     passed, threshold = evaluate_market_gate(mq, trade_cfg['MarketFilter'])
     logger.info('离线行情预检[%s]：%s', route_mode, format_market_gate(mq, threshold))

@@ -108,13 +108,20 @@ def _find_warehouse_occupied_slot(image):
 class ResonanceTrade(ResonanceMapNav):
     """Exchange trade controller for buying, selling, restocking, and negotiating."""
 
-    def read_fatigue(self):
+    def read_fatigue(self, image=None):
         """Read (current, capacity) fatigue from the top bar."""
         known_max = getattr(self, '_last_max_fatigue', None)
-        fatigue = parse_fatigue_text(FATIGUE_OCR.ocr(self.device.image), known_max=known_max)
-        if fatigue is not None:
+        fatigue = parse_fatigue_text(FATIGUE_OCR.ocr(self.device.image if image is None else image), known_max=known_max)
+        if fatigue is not None and image is None:
             self._last_max_fatigue = fatigue[1]
         return fatigue
+
+    def observe_trade_fatigue(self, image):
+        try:
+            return self.read_fatigue(image=image)
+        except Exception as exc:
+            logger.warning('跑商疲劳观测失败: %s', exc)
+            return None
 
     def read_cargo(self):
         """Read (loaded, delta, capacity) from the cargo indicator using smooth max-channel."""
@@ -539,7 +546,7 @@ class ResonanceTrade(ResonanceMapNav):
                 return
 
     def buy_plan(self, plan_or_items, restock_books=None, bargain_target=0, max_fatigue_ratio=0.95,
-                 reserve_fatigue=0, reserve_books=0, route_restock_books=None):
+                 reserve_fatigue=0, reserve_books=0, route_restock_books=None, measure_fatigue=False):
         """Enter exchange buy tab, restock if needed, stage plan items, bargain, and buy."""
         full_names, tail_name = split_buy_targets(plan_or_items)
         if restock_books is None and isinstance(plan_or_items, dict):
@@ -551,6 +558,8 @@ class ResonanceTrade(ResonanceMapNav):
 
         self.enter_exchange(page_resonance_trade_buy)
         self.ensure_max_mode(page_resonance_trade_buy)
+        if measure_fatigue:
+            self._last_buy_fatigue = self.observe_trade_fatigue(self.device.image)
         if self.cargo_remaining() == 0:
             self._last_buy_cargo_full = True
             logger.warning('货舱已满，跳过使用进货书与买货')

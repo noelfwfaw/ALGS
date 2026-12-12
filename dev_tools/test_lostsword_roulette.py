@@ -26,11 +26,11 @@ finally:
     server.set_server(_IMPORT_SERVER)
 
 ROOT = Path(__file__).resolve().parents[1]
-ASSETS = ROOT / 'assets/lostsword/lostsword'
-SHOTS = ROOT / 'screenshots/lostsword'
-MENU_SHOT = SHOTS / 'MuMu-20261129-001820-828.png'
-ROULETTE_SHOT = SHOTS / 'MuMu-20261129-001825-954.png'
-PAID_ROULETTE_SHOT = SHOTS / 'MuMu-20261129-010549-087.png'
+SHOTS = ROOT / 'dev_tools/fixtures/lostsword'
+MENU_SHOT = SHOTS / 'roulette_menu.png'
+ROULETTE_SHOT = SHOTS / 'roulette_free.png'
+PAID_ROULETTE_SHOT = SHOTS / 'roulette_paid.png'
+BINGO_SHOT = SHOTS / 'roulette_bingo.png'
 BUTTONS = (ACTIVITY_TITLE, ARENA_BTN_CLOSE, MENU_BTN_ACTIVITY,
            REWARD_POPUP_TITLE, ROULETTE_PUSH, ROULETTE_TAB, ROULETTE_TITLE)
 
@@ -45,16 +45,31 @@ class LostswordRouletteTest(unittest.TestCase):
 
     def _task(self, image=None):
         task = LostswordRoulette.__new__(LostswordRoulette)
-        task.device = SimpleNamespace(image=image, stuck_record_clear=Mock())
+        task.device = SimpleNamespace(image=image, stuck_record_clear=Mock(),
+                                      stuck_record_add=Mock(), adb_shell=Mock())
         task.config = Mock()
+        return task
+
+    def _run_task(self, *frames):
+        task = self._task()
+        task.ui_goto = Mock()
+        task.ui_goto_main = Mock()
+
+        def loop(timeout):
+            for image in frames:
+                task.device.image = image
+                yield image
+
+        task.loop = Mock(side_effect=loop)
+        task.roulette_read_count = Mock(return_value=0)
+        task.roulette_spin_once = Mock(return_value=True)
         return task
 
     def test_real_roulette_assets_match_the_measured_pages(self):
         menu = load_image(MENU_SHOT)
         roulette = load_image(ROULETTE_SHOT)
         self.assertTrue(MENU_BTN_ACTIVITY.match(menu, offset=20))
-        for button in (ACTIVITY_TITLE, ROULETTE_TAB, ROULETTE_TITLE,
-                       ROULETTE_PUSH, ARENA_BTN_CLOSE):
+        for button in (ACTIVITY_TITLE, ROULETTE_TITLE, ROULETTE_PUSH, ARENA_BTN_CLOSE):
             with self.subTest(button=button.name):
                 self.assertTrue(button.match(roulette, offset=20))
         paid = load_image(PAID_ROULETTE_SHOT)
@@ -112,40 +127,85 @@ class LostswordRouletteTest(unittest.TestCase):
         task.handle_reward_popup.assert_not_called()
 
     def test_free_spin_then_every_ticket_is_spent(self):
-        task = self._task()
-        task.ui_goto = Mock()
-        task.ui_goto_main = Mock()
-        task.roulette_read_count = Mock(side_effect=[1, 2, 1, 0])
-        task.roulette_spin_once = Mock(return_value=True)
+        task = self._run_task(load_image(ROULETTE_SHOT))
+        task.roulette_read_count.side_effect = [1, 2, 1, 0]
 
         task.run()
 
-        task.ui_goto.assert_called_once_with(page_lostsword_roulette)
+        task.ui_goto.assert_called_once_with(page_lostsword_activity)
         self.assertEqual(task.roulette_spin_once.call_count, 3)
         task.ui_goto_main.assert_called_once_with()
         task.config.task_delay.assert_called_once_with(server_update=True)
 
-    def test_no_free_spin_or_tickets_finishes_without_tapping(self):
-        task = self._task()
-        task.ui_goto = Mock()
-        task.ui_goto_main = Mock()
-        task.roulette_read_count = Mock(side_effect=[0, 0])
-        task.roulette_spin_once = Mock()
+    def test_already_on_old_roulette_page_finishes_without_tapping(self):
+        task = self._run_task(load_image(ROULETTE_SHOT))
 
         task.run()
 
+        task.device.adb_shell.assert_not_called()
         task.roulette_spin_once.assert_not_called()
         task.ui_goto_main.assert_called_once_with()
         task.config.task_delay.assert_called_once_with(server_update=True)
 
+    def test_bingo_taps_roulette_at_466_then_reads_on_the_roulette_page(self):
+        bingo = load_image(BINGO_SHOT)
+        roulette = load_image(ROULETTE_SHOT)
+        task = self._run_task(bingo, bingo, roulette)
+
+        def read_count(*args):
+            self.assertIs(task.device.image, roulette)
+            return 0
+
+        task.roulette_read_count.side_effect = read_count
+        self.assertTrue(ACTIVITY_TITLE.match(bingo, offset=(30, 30)))
+        task.run()
+
+        task.device.adb_shell.assert_called_once_with(['input', 'tap', '121', '466'])
+        self.assertEqual(task.roulette_read_count.call_count, 2)
+        task.config.task_delay.assert_called_once_with(server_update=True)
+
+    def test_roulette_entry_search_also_covers_the_old_height(self):
+        bingo = load_image(BINGO_SHOT)
+        x1, y1, x2, y2 = ROULETTE_TAB.area
+        bingo[287:311, x1:x2] = bingo[y1:y2, x1:x2]
+        bingo[y1:y2, x1:x2] = 0
+        task = self._run_task(bingo, load_image(ROULETTE_SHOT))
+
+        task.run()
+
+        task.device.adb_shell.assert_called_once_with(['input', 'tap', '121', '299'])
+
+    def test_entry_clicked_but_page_stays_on_bingo_schedules_retry(self):
+        bingo = load_image(BINGO_SHOT)
+        task = self._run_task(bingo, bingo, bingo)
+
+        with self.assertRaisesRegex(TaskFailed, 'Roulette page did not open'):
+            task.run()
+
+        task.device.adb_shell.assert_called_once_with(['input', 'tap', '121', '466'])
+        task.roulette_read_count.assert_not_called()
+        task.roulette_spin_once.assert_not_called()
+        task.config.task_delay.assert_called_once_with(success=False)
+
+    def test_missing_entry_schedules_retry_without_clicks_or_ocr(self):
+        bingo = load_image(BINGO_SHOT)
+        x1, y1, x2, y2 = ROULETTE_TAB.area
+        bingo[y1:y2, x1:x2] = 0
+        task = self._run_task(bingo, bingo)
+
+        with self.assertRaisesRegex(TaskFailed, 'Roulette tab not found'):
+            task.run()
+
+        task.device.adb_shell.assert_not_called()
+        task.roulette_read_count.assert_not_called()
+        task.roulette_spin_once.assert_not_called()
+        task.config.task_delay.assert_called_once_with(success=False)
+
     def test_unreadable_or_undecreased_ticket_count_fails_the_task(self):
         for readings in ([None], [0, 1, 1]):
             with self.subTest(readings=readings):
-                task = self._task()
-                task.ui_goto = Mock()
-                task.ui_goto_main = Mock()
-                task.roulette_read_count = Mock(side_effect=readings)
-                task.roulette_spin_once = Mock(return_value=True)
+                task = self._run_task(load_image(ROULETTE_SHOT))
+                task.roulette_read_count.side_effect = readings
 
                 with self.assertRaises(TaskFailed):
                     task.run()
@@ -154,7 +214,8 @@ class LostswordRouletteTest(unittest.TestCase):
 
     def test_page_graph_and_specificity_cover_the_activity_centre(self):
         self.assertIs(page_menu.links[page_lostsword_activity], MENU_BTN_ACTIVITY)
-        self.assertIs(page_lostsword_activity.links[page_lostsword_roulette], ROULETTE_TAB)
+        self.assertNotIn(page_lostsword_roulette, page_lostsword_activity.links)
+        self.assertIs(page_lostsword_roulette.check_button, ROULETTE_TITLE)
         self.assertIs(page_lostsword_activity.links[page_menu], ARENA_BTN_CLOSE)
         self.assertIs(page_lostsword_roulette.links[page_menu], ARENA_BTN_CLOSE)
         pages = LostswordUI.pages

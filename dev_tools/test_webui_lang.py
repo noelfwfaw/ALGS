@@ -140,7 +140,7 @@ class WebuiLangReloadTest(unittest.TestCase):
                 label.assert_called_once_with(strings[prefix + 'Empty'])
                 AlasGUI._render_resonance_raw_balance_body(None, state)
                 rows = table.call_args[0][0]
-                self.assertEqual(len(rows), 12)
+                self.assertEqual(len(rows), 14)
                 self.assertEqual(rows[0][0:2], [strings[prefix + '棉花'], '0'])
                 self.assertEqual(rows[0][5:], ['4.00', '+2.00', strings[prefix + 'Surplus']])
                 self.assertEqual(table.call_args[1]['header'][0], strings[prefix + 'Material'])

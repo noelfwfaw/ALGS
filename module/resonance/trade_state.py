@@ -31,7 +31,7 @@ def load_trade_state(path=TRADE_STATE_PATH):
 
 def save_trade_state(bought_city, target_city, negotiate_sell=False, expected_profit=0,
                      sell_raise_target=None, path=TRADE_STATE_PATH, restock_used=None,
-                     via_wilderness=False, wilderness_done=False):
+                     via_wilderness=False, wilderness_done=False, leg=None):
     """Persist pending transit state after buying cargo in `bought_city`."""
     folder = os.path.dirname(path)
     if folder:
@@ -46,6 +46,8 @@ def save_trade_state(bought_city, target_city, negotiate_sell=False, expected_pr
         payload['sell_raise_target'] = int(sell_raise_target)
     if restock_used is not None:
         payload['restock_used'] = int(restock_used)
+    if leg:
+        payload['leg'] = leg
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(payload, f, ensure_ascii=False)
     os.replace(tmp, path)

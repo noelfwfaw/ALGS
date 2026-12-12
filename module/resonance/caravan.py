@@ -248,8 +248,19 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
             negotiate_sell=state.get('negotiate_sell', False), expected_profit=state.get('expected_profit', 0),
             sell_raise_target=state.get('sell_raise_target'), restock_used=state.get('restock_used'),
             via_wilderness=state.get('via_wilderness', False), wilderness_done=state.get('wilderness_done', False),
-            path=self._trade_state_file(),
+            path=self._trade_state_file(), leg=state.get('leg'),
         )
+
+    @staticmethod
+    def _mark_trade_leg(state, reason, error=None):
+        if not state.get('bought_city') or not state.get('target_city'):
+            return
+        leg = state.setdefault('leg', {})
+        reasons = leg.setdefault('reasons', [])
+        if reason not in reasons:
+            reasons.append(reason)
+        if error:
+            leg['error'] = error
 
     def _pending_sell_raise(self, state):
         sell_raise = state.get('sell_raise_target')
@@ -257,18 +268,18 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
             sell_raise = int(getattr(self.config, 'ResonanceTrade_RaisePercent', 20) or 0)
         return int(sell_raise or 0)
 
-    def _checkpoint_empty_leg(self, current_city, plan, state, via_wilderness, restock_used=None,
-                              negotiate_sell=False, sell_raise_target=None):
+    def _checkpoint_empty_leg(self, current_city, plan, state, via_wilderness,
+                              negotiate_sell=False, sell_raise_target=None, reason=None):
         """Persist an active transit even when this leg buys no cargo."""
         state.clear()
         state.update({'bought_city': current_city, 'target_city': plan['to_city'], 'expected_profit': 0,
                       'via_wilderness': bool(via_wilderness), 'wilderness_done': False})
         if negotiate_sell:
             state['negotiate_sell'] = True
-        if restock_used is not None:
-            state['restock_used'] = restock_used
         if sell_raise_target is not None:
             state['sell_raise_target'] = sell_raise_target
+        if reason:
+            self._mark_trade_leg(state, reason)
         self._persist_transit_state(state)
         return state
 
@@ -388,14 +399,39 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         if profit is None and state.get('expected_profit'):
             profit = int(state['expected_profit'])
             estimated = True
+        from_city = state.get('bought_city') or ''
+        config_name = getattr(self.config, 'config_name', '') or 'default'
         if profit is not None:
-            from_city = state.get('bought_city') or ''
-            config_name = getattr(self.config, 'config_name', '') or 'default'
+            metadata = {}
+            if from_city and state.get('target_city'):
+                metadata['leg'] = self._settled_trade_leg(current_city, state)
             record_trade_profit(config_name, profit, from_city=from_city, to_city=current_city, estimated=estimated,
-                                restock_used=state.get('restock_used'))
+                                restock_used=state.get('restock_used'), **metadata)
+            if metadata:
+                logger.info('跑商航段结算 %s -> %s 进货书=%s: %s',
+                            from_city, current_city, state.get('restock_used'), metadata['leg'])
             tag = ' (预估)' if estimated else ''
             logger.info('跑商卖出利润: %+d (%s -> %s%s)', profit, from_city or '未知', current_city, tag)
+        elif state.get('restock_used'):
+            record_restock_usage(config_name, state['restock_used'], from_city=from_city, to_city=current_city)
         return True
+
+    def _settled_trade_leg(self, current_city, state):
+        leg = dict(state.get('leg') or {})
+        before = leg.pop('fatigue_before', None)
+        target = state['target_city']
+        reasons = list(leg.get('reasons', ()))
+        if target != current_city and 'diverted_unload' not in reasons:
+            reasons.append('diverted_unload')
+        leg.update(status='abnormal' if reasons else 'normal', reasons=reasons, planned_to_city=target)
+        leg.setdefault('expected_profit', state.get('expected_profit', 0))
+        image = getattr(self, '_last_sell_image', None)
+        if before and image is not None and not reasons and not state.get('via_wilderness'):
+            after = self.observe_trade_fatigue(image)
+            # The counter can recover naturally in transit, so this is the observed net increase.
+            if after and before[1] == after[1] and after[0] >= before[0]:
+                leg.update(fatigue_used=after[0] - before[0], fatigue_source='counter_delta')
+        return leg
 
     def _sell_formation_cargo(self, state):
         """Sell available cargo and check whether the train is still overloaded."""
@@ -404,21 +440,33 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         raise_target = self._pending_sell_raise(state) if at_destination else 0
         sale_state = state if at_destination else dict(state, expected_profit=0)
         sold = self._sell_and_record_profit(city, sale_state, raise_target=raise_target)
+        checkpoint_changed = False
+        if sold and state.get('target_city'):
+            if state.get('restock_used'):
+                state['restock_used'] = 0
+                checkpoint_changed = True
+            if not at_destination:
+                self._mark_trade_leg(state, 'diverted_unload')
+                checkpoint_changed = True
         if (sold and raise_target > 0 and getattr(self.config, 'ResonanceTrade_RouteMode', 'auto') == 'smart_cycle'
                 and getattr(self, '_last_negotiate_fatigue', None)):
             config_name = getattr(self.config, 'config_name', '') or 'default'
             record_negotiation_fatigue(config_name, False, raise_target, self._last_negotiate_fatigue)
             self._last_negotiate_fatigue = None
         totals = self.formation_overview()
-        if totals is None:
-            return False
-        current, capacity = totals[2]
-        if current > capacity:
-            return False
-        if state and (current == 0 or (sold and at_destination)):
+        if totals is not None:
+            current, capacity = totals[2]
+        done = totals is not None and current <= capacity
+        if done and state and (current == 0 or (sold and at_destination)):
+            if not sold and state.get('restock_used'):
+                config_name = getattr(getattr(self, 'config', None), 'config_name', '') or 'default'
+                record_restock_usage(config_name, state['restock_used'],
+                                     from_city=state.get('bought_city', ''), to_city=city)
             clear_trade_state(self._trade_state_file())
             state.clear()
-        return True
+        elif checkpoint_changed and state.get('bought_city') and state.get('target_city'):
+            self._persist_transit_state(state)
+        return done
 
     def _sell_private_warehouse_at(self, current_city, raise_pct=0, max_batches=3):
         """Withdraw private warehouse goods into empty cargo and sell them at `current_city`."""
@@ -561,7 +609,11 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
                     or self._passenger_enabled_today()):
                 return current_city, assist_done
             logger.info('当前疲劳 %d >= %d，前往最近休息区 %s 喝汽水', cur_f, REST_AREA_MIN_FATIGUE, rest_city)
-            self._sell_and_record_profit(current_city, state, raise_target=0)
+            sold = self._sell_and_record_profit(current_city, state, raise_target=0)
+            if not sold and state.get('restock_used'):
+                config_name = getattr(getattr(self, 'config', None), 'config_name', '') or 'default'
+                record_restock_usage(config_name, state['restock_used'],
+                                     from_city=state.get('bought_city', ''), to_city=current_city)
             clear_trade_state(self._trade_state_file())
             state.clear()
             self._wilderness_dock_cleaned = False
@@ -624,7 +676,7 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         if mq is None:
             return True
         try:
-            samples = record_market_history(config_name, route_mode, mq)
+            samples = record_market_history(config_name, route_mode, mq, market_filter=market_filter)
         except OSError as e:
             logger.warning('记录行情历史失败: %s', e)
             samples = []
@@ -1030,6 +1082,9 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
             if sell_raise is None:
                 sell_raise = raise_pct if state.get('negotiate_sell', False) else 0
             sold = self._sell_and_record_profit(current_city, state, raise_target=int(sell_raise))
+            if not sold and state.get('restock_used'):
+                record_restock_usage(config_name, state['restock_used'],
+                                     from_city=state.get('bought_city', ''), to_city=current_city)
             if route_mode == 'smart_cycle' and sold and int(sell_raise) > 0 and getattr(self, '_last_negotiate_fatigue', None):
                 record_negotiation_fatigue(config_name, False, int(sell_raise), self._last_negotiate_fatigue)
                 self._last_negotiate_fatigue = None
@@ -1172,10 +1227,11 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         drive = self._leg_drive_fatigue(plan, player_cfg, data, via_wilderness)
         if plan['leg'].get('combinations'):
             buy_reserve = drive + safe_negotiation_budget(sell_r) + DRIVE_FATIGUE_BUFFER
+            self._last_buy_fatigue = None
             bought = self.buy_plan(
                 plan['leg'], restock_books=plan['leg']['restock'], bargain_target=buy_bargain,
                 reserve_fatigue=buy_reserve, reserve_books=self._restock_reserve_books(),
-                route_restock_books=_route_restock_books(plan),
+                route_restock_books=_route_restock_books(plan), measure_fatigue=True,
             )
             cargo_full = bool(getattr(self, '_last_buy_cargo_full', False))
             self._last_buy_cargo_full = False
@@ -1191,12 +1247,10 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
                                          from_city=current_city, to_city=plan['to_city'])
                 if cargo_full:
                     self._checkpoint_empty_leg(current_city, plan, state, via_wilderness,
-                                               restock_used=restock_used,
                                                negotiate_sell=next_negotiate_sell,
-                                               sell_raise_target=sell_r)
+                                               sell_raise_target=sell_r, reason='carried_over_cargo')
                 elif via_wilderness or passenger or passenger_transfer:
-                    self._checkpoint_empty_leg(current_city, plan, state, via_wilderness,
-                                               restock_used=restock_used)
+                    self._checkpoint_empty_leg(current_city, plan, state, via_wilderness)
         elif via_wilderness or passenger or passenger_transfer:
             self._checkpoint_empty_leg(current_city, plan, state, via_wilderness)
         destinations = [WILDERNESS_CITY, plan['to_city']] if via_wilderness else [plan['to_city']]
@@ -1216,6 +1270,8 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         restock_used = getattr(self, '_last_restock_used', None)
         state.update({'bought_city': current_city, 'target_city': plan['to_city'], 'negotiate_sell': next_negotiate_sell,
                       'expected_profit': exp_profit, 'via_wilderness': bool(via_wilderness), 'wilderness_done': False})
+        state['leg'] = {'route_mode': 'passenger' if plan.get('is_passenger') else route_mode,
+                        'fatigue_before': getattr(self, '_last_buy_fatigue', None), 'expected_profit': exp_profit}
         if restock_used is None:
             state.pop('restock_used', None)
         else:
@@ -1315,6 +1371,7 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         self._passenger_unavailable = False
         journal = passenger_state(getattr(self.config, 'config_name', '') or 'default')
         state = load_trade_state(self._trade_state_file())
+        self._mark_trade_leg(state, 'resumed')
         active = journal.get('formation') or journal.get('target')
         self._passenger = journal if active or getattr(self.config, 'ResonanceTrade_Passenger', False) else None
         if active:
@@ -1331,8 +1388,24 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         cleanup = True
         try:
             self._run_trading(state)
-        except FormationCargoBlocked:
-            cleanup = False
+        except Exception as exc:
+            cleanup = not isinstance(exc, FormationCargoBlocked)
+            if state.get('bought_city') and state.get('target_city'):
+                message = str(exc)
+                if 'exchange' in message.lower() and 'did not open' in message.lower():
+                    reason = 'exchange_open_failed'
+                elif isinstance(exc, TimeoutError) or any(
+                    word in message.lower() for word in ('timeout', 'timed out', 'did not arrive', 'did not transition')
+                ):
+                    reason = 'timeout'
+                else:
+                    reason = 'interrupted'
+                self._mark_trade_leg(state, reason, error=f'{type(exc).__name__}: {message}')
+                try:
+                    self._persist_transit_state(state)
+                except OSError as write_error:
+                    logger.warning('跑商航段异常标记写入失败: %s', write_error)
+                logger.warning('跑商航段中断 [%s]: %s', reason, message)
             raise
         finally:
             if cleanup and journal.get('formation') and not journal.get('target'):

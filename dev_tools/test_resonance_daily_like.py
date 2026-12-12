@@ -125,6 +125,59 @@ class TestResonanceDailyLike(unittest.TestCase):
         self.task.device.click.assert_not_called()
         self.task.config.task_delay.assert_not_called()
 
+    def test_supports_four_daily_likes_and_dynamic_quota(self):
+        from module.resonance.assets import DAILY_LIKE_THUMB_4
+        from module.resonance.daily_like import LIKE_QUOTA, _parse_like_quota
+
+        self.assertEqual(_parse_like_quota('0/4'), (0, 4))
+        self.assertEqual(_parse_like_quota('4/4'), (4, 4))
+        self.assertIsNone(_parse_like_quota('0/'))
+        self.assertIsNone(_parse_like_quota('5/4'))
+        self.assertIsNone(_parse_like_quota(''))
+
+        live_shot = Path('log/error/1796936846112/2026-12-11_05-07-26-051400.png')
+        if live_shot.exists():
+            shot = load_image(live_shot)
+            self.assertEqual(LIKE_QUOTA.ocr(shot), '0/4')
+            self.assertTrue(DAILY_LIKE_THUMB_4.match(shot, offset=(5, 5), similarity=0.90))
+
+        base = self.frames['all_players']
+        self.assertTrue(DAILY_LIKE_THUMB_4.match(base, offset=(5, 5), similarity=0.90))
+        quotas = {
+            'quota_0_4': '0/4',
+            'quota_1_4': '1/4',
+            'quota_2_4': '2/4',
+            'quota_3_4': '3/4',
+            'quota_4_4': '4/4',
+        }
+        frame_quota = {}
+        for key, value in quotas.items():
+            copied = base.copy()
+            self.frames[key] = copied
+            frame_quota[id(copied)] = value
+        self.frames['reward_4'] = self.frames['reward_3'].copy()
+
+        with patch.object(LIKE_QUOTA, 'ocr', side_effect=lambda image: frame_quota.get(id(image), '')):
+            self.play('quota_0_4', [
+                ('DAILY_LIKE_THUMB_1', 'reward_1'),
+                ('LOGIN_REWARD', 'quota_1_4'),
+                ('DAILY_LIKE_THUMB_2', 'reward_2'),
+                ('LOGIN_REWARD', 'quota_2_4'),
+                ('DAILY_LIKE_THUMB_3', 'reward_3'),
+                ('LOGIN_REWARD', 'quota_3_4'),
+                ('DAILY_LIKE_THUMB_4', 'reward_4'),
+                ('LOGIN_REWARD', 'quota_4_4'),
+                ('DAILY_HOME', 'main'),
+            ])
+        self.task.config.task_delay.assert_called_once_with(server_update=True)
+
+        self.task.device.click.reset_mock()
+        self.task.config.task_delay.reset_mock()
+        self.task.interval_timer = {}
+        with patch.object(LIKE_QUOTA, 'ocr', side_effect=lambda image: frame_quota.get(id(image), '')):
+            self.play('quota_4_4', [('DAILY_HOME', 'main')])
+        self.task.config.task_delay.assert_called_once_with(server_update=True)
+
     def test_config_and_translations(self):
         from algs import AlGS
         from module.config.config_manual import ManualConfig

@@ -2521,11 +2521,11 @@
     },
     "Passenger": {
       "name": "Enable 3-car passenger service",
-      "help": "Prep: (1) Keep only the built-in base passenger car aboard (0/64 with 0 passengers) when idle — do NOT manually swap in passenger cars beforehand; (2) Keep exactly two \"标准客厢*\" passenger cars in the garage with at most 6 total garage cars and at least 1 free slot (single-screen view holds up to 7 cards and needs 1 visible slot to unload); (3) Total formation must be >= 6 cars (supports scrolling to 10+ tail cars); give the last two tail freight cars distinct names containing both \"货\" and \"厢\" (e.g. 重型货厢1, 重型货厢2) that do not collide with any garage car name, and avoid placing permanent furniture such as pet villas in those two tail cars. Flow: Resets daily at 05:00; runs Lanxin City → Confluence Tower and Cape City → Lanxin City once each, starting with the lowest repositioning fatigue (leg 1 channel ad, leg 2 magazine ad + leaflets), restores the original tail freight cars, then resumes normal trading. Remaining cargo space carries profitable goods along the way (0 restock books and no negotiation by default; automatically upgrades to restock books + bargain/raise only when this leg meets your market threshold and has enough fatigue and reserve-safe books). Notes: (1) Safe to stop or restart mid-run without swapping cars manually — checkpoints reuse mounted cars, skip already-consumed ads, and auto-restore freight cars when finished/exiting (note: resumed trips in progress depart without extra cargo shopping); (2) Do not manually edit train cars or drive to another city while a passenger checkpoint is active; (3) If fatigue is insufficient, it waits for recovery or uses the enabled bento or fatigue items; (4) Island Promotion defers until both daily passenger legs finish, and Reforming Center yields to active passenger checkpoints."
+      "help": "Prep: (1) Keep only the built-in base passenger car aboard (0/64 with 0 passengers) when idle — do NOT manually swap in passenger cars beforehand; (2) Keep exactly two \"标准客厢*\" passenger cars in the garage with at most 6 total garage cars and at least 1 free slot (single-screen view holds up to 7 cards and needs 1 visible slot to unload); (3) Total formation must be >= 6 cars (supports scrolling to 10+ tail cars); give the last two tail freight cars distinct names containing both \"货\" and \"厢\" (e.g. 重型货厢1, 重型货厢2) that do not collide with any garage car name, and avoid placing permanent furniture such as pet villas in those two tail cars. Flow: Resets daily at 05:00; runs Lanxin City → Confluence Tower and Cape City → Lanxin City once each, starting with the lowest repositioning fatigue (leg 1 channel ad, leg 2 magazine ad, both topped up with leaflets if seats remain), restores the original tail freight cars, then resumes normal trading. Remaining cargo space carries profitable goods along the way (0 restock books and no negotiation by default; automatically upgrades to restock books + bargain/raise only when this leg meets your market threshold and has enough fatigue and reserve-safe books). Notes: (1) Safe to stop or restart mid-run without swapping cars manually — checkpoints reuse mounted cars, skip already-consumed ads, and auto-restore freight cars when finished/exiting (note: resumed trips in progress depart without extra cargo shopping); (2) Do not manually edit train cars or drive to another city while a passenger checkpoint is active; (3) If fatigue is insufficient, it waits for recovery or uses the enabled bento or fatigue items; (4) Island Promotion defers until both daily passenger legs finish, and Reforming Center yields to active passenger checkpoints."
     },
     "PassengerReprint": {
       "name": "Pay to reprint passenger leaflets when low",
-      "help": "On leg 2, if empty seats remain and flyer stock drops below 10, pays 300 coins per flyer within the 250/week print quota; disable to only spend existing stock."
+      "help": "When topping up seats with leaflets, if empty seats remain and flyer stock drops below 10, pays 300 coins per flyer within the 250/week print quota; disable to only spend existing stock."
     },
     "PassengerAllowEmpty": {
       "name": "Dispatch empty passenger legs below market gate",
@@ -2928,7 +2928,9 @@
       "芳纶纤维": "Aramid fiber",
       "雪纺": "Chiffon",
       "尼龙": "Nylon",
-      "涤纶": "Polyester"
+      "涤纶": "Polyester",
+      "羊绒": "Cashmere",
+      "碳纤维": "Carbon fiber"
     },
     "ResonancePrisonStatus": {
       "Title": "Reforming Center status (orders and production)"

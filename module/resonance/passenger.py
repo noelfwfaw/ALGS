@@ -509,7 +509,7 @@ class ResonancePassenger(ResonanceTrainFormation):
                 if not self.passenger_ad(mode, journal['target'], journal):
                     self.ui_goto_main()
                     return False
-            elif mode == 'channel' or self.passenger_leaflets(journal['target'], journal):
+            elif self.passenger_leaflets(journal['target'], journal):
                 self.ui_goto_main()
                 return True
         logger.warning('本轮揽客操作次数达到上限，保留已上车乘客')

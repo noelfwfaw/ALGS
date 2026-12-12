@@ -556,7 +556,7 @@ GROUPS = {
                 'help': '【准备条件】① 未跑客运时车上只保留自带基础客厢（总览显示 0/64 且无乘客），切勿手动提前换上客厢；'
                         '② 车库内备好恰好两节以「标准客厢」开头的客厢，且车库当前车厢总数 ≤ 6 节并留有至少 1 格空位（单屏最多显示 7 张卡，卸下原货厢需要 1 个可见空位）；'
                         '③ 列车总编组至少 6 节（支持滑到 10+ 节车尾），车尾最后两节待替换货厢须各自改名区分、名称同时含「货」「厢」（如重型货厢1、重型货厢2），且不可与车库内任何车厢重名；宠物别墅等需常驻的家具不要放在车尾两节货厢中。'
-                        '【运行流程】每日 05:00 重置，开启后每天优先各跑一次「岚心城 → 汇流塔」和「海角城 → 岚心城」，先跑接驳疲劳较低起点的线路（第 1 趟频道广播，第 2 趟杂志广告加传单补座），完成后自动换回原货厢再回归正常跑商。'
+                        '【运行流程】每日 05:00 重置，开启后每天优先各跑一次「岚心城 → 汇流塔」和「海角城 → 岚心城」，先跑接驳疲劳较低起点的线路（第 1 趟频道广播、第 2 趟杂志广告，未满座时均用传单补满），完成后自动换回原货厢再回归正常跑商。'
                         '换厢后的剩余货舱会顺路带盈利货：默认 0 进货书不议价；仅当该客运段本身达到所设行情门槛，且剩余疲劳与保底留书后进货书充足时，自动升级为投书与砍/抬价。'
                         '【注意事项】① 中途停脚本或异常重启后无需手动换厢，直接重启即可按断点续传（已挂客厢直接复用、已扣次的广告不重复发、完成或异常退出后自动还原货厢；注意续传发车时本趟不再补买顺路货）；'
                         '② 客运进行中请勿手动拆装车厢或把车开去非目标城市，否则断点校验会报错保护；'
@@ -569,7 +569,7 @@ GROUPS = {
             },
             'PassengerReprint': {
                 'name': '客运传单不足时付费加印',
-                'help': '第二趟杂志+传单补座时，若仍有空座但传单库存不足 10 张，是否在每周 250 张额度内按 300 铁盟币/张付费加印；关闭后只用现有传单库存。',
+                'help': '传单补座时，若仍有空座但传单库存不足 10 张，是否在每周 250 张额度内按 300 铁盟币/张付费加印；关闭后只用现有传单库存。',
             },
             'PassengerAllowEmpty': {
                 'name': '行情不佳时仍空车发客运',
@@ -610,7 +610,7 @@ GROUPS = {
                 'help': '【準備條件】① 未跑客運時車上僅保留自帶基礎客廂（總覽顯示 0/64 且無乘客），切勿手動提前換上客廂；'
                         '② 車庫內備妥恰好兩節以「標準客廂」開頭的客廂，且車庫目前車廂總數 ≤ 6 節並留有至少 1 格空位（單屏最多顯示 7 張卡，卸下原貨廂需要 1 個可見空位）；'
                         '③ 列車總編組至少 6 節（支援滑到 10+ 節車尾），車尾最後兩節待替換貨廂須各自改名區分、名稱同時含「貨」「廂」（如重型貨廂1、重型貨廂2），且不可與車庫內任何車廂重名；寵物別墅等需常駐的家具不要放在車尾兩節貨廂中。'
-                        '【運行流程】每日 05:00 重置，開啟後每天優先各跑一次「嵐心城 → 匯流塔」和「海角城 → 嵐心城」，先跑接駁疲勞較低起點的路線（第 1 趟頻道廣播，第 2 趟雜誌廣告加傳單補位），完成後自動換回原貨廂再回歸正常跑商。'
+                        '【運行流程】每日 05:00 重置，開啟後每天優先各跑一次「嵐心城 → 匯流塔」和「海角城 → 嵐心城」，先跑接駁疲勞較低起點的路線（第 1 趟頻道廣播、第 2 趟雜誌廣告，未滿座時均用傳單補滿），完成後自動換回原貨廂再回歸正常跑商。'
                         '換廂後的剩餘貨艙會順路帶盈利貨：預設 0 進貨書不議價；僅當該客運段本身達到所設行情門檻，且剩餘疲勞與保底留書後進貨書充足時，自動升級為投書與砍/抬價。'
                         '【注意事項】① 中途停腳本或異常重啟後無需手動換廂，直接重啟即可按斷點續傳（已掛客廂直接複用、已扣次的廣告不重複發、完成或異常退出後自動還原貨廂；注意續傳發車時本趟不再補買順路貨）；'
                         '② 客運進行中請勿手動拆裝車廂或把車開去非目標城市，否則斷點校驗會報錯保護；'
@@ -623,7 +623,7 @@ GROUPS = {
             },
             'PassengerReprint': {
                 'name': '客運傳單不足時付費加印',
-                'help': '第二趟補座仍有空位且傳單不足 10 張時，在每週 250 張額度內按 300 鐵盟幣/張付費加印；關閉則僅用現有庫存。',
+                'help': '傳單補座仍有空位且傳單不足 10 張時，在每週 250 張額度內按 300 鐵盟幣/張付費加印；關閉則僅用現有庫存。',
             },
             'PassengerAllowEmpty': {
                 'name': '行情不佳時仍空車發客運',
@@ -664,7 +664,7 @@ GROUPS = {
                 'help': 'Prep: (1) Keep only the built-in base passenger car aboard (0/64 with 0 passengers) when idle — do NOT manually swap in passenger cars beforehand; '
                         '(2) Keep exactly two "标准客厢*" passenger cars in the garage with at most 6 total garage cars and at least 1 free slot (single-screen view holds up to 7 cards and needs 1 visible slot to unload); '
                         '(3) Total formation must be >= 6 cars (supports scrolling to 10+ tail cars); give the last two tail freight cars distinct names containing both "货" and "厢" (e.g. 重型货厢1, 重型货厢2) that do not collide with any garage car name, and avoid placing permanent furniture such as pet villas in those two tail cars. '
-                        'Flow: Resets daily at 05:00; runs Lanxin City → Confluence Tower and Cape City → Lanxin City once each, starting with the lowest repositioning fatigue (leg 1 channel ad, leg 2 magazine ad + leaflets), restores the original tail freight cars, then resumes normal trading. '
+                        'Flow: Resets daily at 05:00; runs Lanxin City → Confluence Tower and Cape City → Lanxin City once each, starting with the lowest repositioning fatigue (leg 1 channel ad, leg 2 magazine ad, both topped up with leaflets if seats remain), restores the original tail freight cars, then resumes normal trading. '
                         'Remaining cargo space carries profitable goods along the way (0 restock books and no negotiation by default; automatically upgrades to restock books + bargain/raise only when this leg meets your market threshold and has enough fatigue and reserve-safe books). '
                         'Notes: (1) Safe to stop or restart mid-run without swapping cars manually — checkpoints reuse mounted cars, skip already-consumed ads, and auto-restore freight cars when finished/exiting (note: resumed trips in progress depart without extra cargo shopping); '
                         '(2) Do not manually edit train cars or drive to another city while a passenger checkpoint is active; '
@@ -677,7 +677,7 @@ GROUPS = {
             },
             'PassengerReprint': {
                 'name': 'Pay to reprint passenger leaflets when low',
-                'help': 'On leg 2, if empty seats remain and flyer stock drops below 10, pays 300 coins per flyer within the 250/week print quota; disable to only spend existing stock.',
+                'help': 'When topping up seats with leaflets, if empty seats remain and flyer stock drops below 10, pays 300 coins per flyer within the 250/week print quota; disable to only spend existing stock.',
             },
             'PassengerAllowEmpty': {
                 'name': 'Dispatch empty passenger legs below market gate',
@@ -725,7 +725,7 @@ GROUPS = {
                 'help': '【事前準備】① 非運行時は基本客車のみ搭載（0/64・乗客0）にし、手動で先に客車を付け替えないでください；'
                         '② 車庫に「标准客厢」で始まる客車をちょうど2両用意し、車庫の総車両数を6両以下かつ空き枠1以上にしてください（1画面最大7枚表示・取外し時に空き枠が1つ必要）；'
                         '③ 編成は6両以上（10両以上の最後尾スクロール対応）とし、最後尾の貨車2両は互いに別名（「货」「厢」を含む例：重型货厢1／2）で車庫内の車両と重複させず、ペットハウス等の常設家具を乗せないでください。'
-                        '【運行フロー】毎日05:00リセットで、「嵐心城 → 合流塔」と「ケープシティ → 嵐心城」の2路線を1便ずつ、回送の疲労が少ない出発地から運行し（1便目はチャンネル広告、2便目は雑誌広告＋チラシ）、完了後に元の貨車へ戻ってから通常交易へ移行します。'
+                        '【運行フロー】毎日05:00リセットで、「嵐心城 → 合流塔」と「ケープシティ → 嵐心城」の2路線を1便ずつ、回送の疲労が少ない出発地から運行し（1便目はチャンネル広告、2便目は雑誌広告を使い、空席が残ればいずれもチラシで補充）、完了後に元の貨車へ戻ってから通常交易へ移行します。'
                         '空き貨物枠では利益商品を同載します（既定は仕入本0・交渉なし。該当区間が相場しきい値を満たし、残り疲労と温存下限後の仕入本が十分な場合のみ自動で仕入本・交渉ありに昇格）。'
                         '【注意事項】① 途中で停止・再起動しても手動で車両を戻す必要はなく、チェックポイントから自動再開します（装着済み客車を再利用、消費済み広告は再送信せず、完了・終了時に元貨車を自動復元。再開出発時は追加買い付けを行いません）；'
                         '② 旅客進行中は手動で車両編成を変更したり他都市へ移動しないでください（整合性エラーで停止します）；'
@@ -738,7 +738,7 @@ GROUPS = {
             },
             'PassengerReprint': {
                 'name': '旅客チラシ不足時に有料で追加印刷',
-                'help': '2便目のチラシ配布で空席が残り在庫が10枚未満のとき、週上限250枚の範囲で1枚300鉄盟幣払って追加印刷します。オフにすると手持ち分のみ使います。',
+                'help': 'チラシ配布で空席が残り在庫が10枚未満のとき、週上限250枚の範囲で1枚300鉄盟幣払って追加印刷します。オフにすると手持ち分のみ使います。',
             },
             'PassengerAllowEmpty': {
                 'name': '相場不振時でも空荷で旅客運行を行う',
@@ -1107,6 +1107,7 @@ RAW_BALANCE_TEXT = {
     '蚕丝': ('蚕丝', '蠶絲', 'Silk', '絹糸'),
     '羽绒': ('羽绒', '羽絨', 'Down', '羽毛'),
     '羊毛': ('羊毛', '羊毛', 'Wool', '羊毛'),
+    '羊绒': ('羊绒', '羊絨', 'Cashmere', 'カシミヤ'),
     '缝纫工具包': ('缝纫工具包', '縫紉工具包', 'Sewing kit', '裁縫セット'),
     '绣线': ('绣线', '繡線', 'Embroidery thread', '刺繍糸'),
     '太空棉': ('太空棉', '太空棉', 'Space cotton', 'スペースコットン'),
@@ -1114,6 +1115,7 @@ RAW_BALANCE_TEXT = {
     '雪纺': ('雪纺', '雪紡', 'Chiffon', 'シフォン'),
     '尼龙': ('尼龙', '尼龍', 'Nylon', 'ナイロン'),
     '涤纶': ('涤纶', '滌綸', 'Polyester', 'ポリエステル'),
+    '碳纤维': ('碳纤维', '碳纖維', 'Carbon fiber', '炭素繊維'),
 }
 PRISON_STATUS_TITLES = (
     '整顿中心状态（订单与在产）',

@@ -6,59 +6,24 @@ from typing import NamedTuple
 import unicodedata
 
 
-# Ingredient order follows the game's production preview.
-RECIPE_INPUTS = {
-    '尼龙晴雨伞': ('尼龙', '缝纫工具包'),
-    '牛仔布': ('亚麻',),
-    '牛仔裤': ('牛仔布', '绣线'),
-    '无纺布': ('涤纶',),
-    '纯棉布料': ('棉花',),
-    '纯棉T恤': ('纯棉布料', '绣线'),
-    '棉花枕头': ('纯棉布料', '棉花', '绣线'),
-    '灯芯绒': ('棉花',),
-    '羊毛布料': ('羊毛',),
-    '法兰绒': ('羊毛',),
-    '灯芯绒休闲裤': ('灯芯绒', '缝纫工具包'),
-    '法兰绒靠垫': ('纯棉布料', '法兰绒', '绣线'),
-    '轻奢女装': ('纯棉布料', '雪纺', '绣线'),
-    '法兰绒睡衣': ('法兰绒', '绣线'),
-    '花呢上衣': ('花呢', '绣线'),
-    '羽绒服': ('纯棉布料', '羽绒', '缝纫工具包'),
-    '蕾丝花边': ('亚麻', '缝纫工具包'),
-    '蕾丝连衣裙': ('蕾丝花边', '绣线'),
-    '西服面料': ('羊毛', '缝纫工具包'),
-    '西服': ('西服面料', '绣线'),
-    '丝绸布料': ('蚕丝',),
-    '真丝睡衣': ('丝绸布料', '绣线'),
-    '羊绒衫': ('羊绒', '绣线'),
-    '阿妮塔连体衣': ('太空棉', '芳纶纤维', '缝纫工具包'),
-}
+from module.resonance.prison_data import CLOTH_PRODUCTION, DAILY_ORDER_CASH, RAW_RECIPE_DATA, RAW_RECIPES, TEXTILE_RECIPES
 
-# Empirically verified per-worker 2h (input_needs_tuple, output_qty) ratios.
+
+PRODUCTION_RECIPES = {**TEXTILE_RECIPES, **CLOTH_PRODUCTION}
+RECIPE_INPUTS = {name: tuple(item for item, _ in recipe.inputs) for name, recipe in PRODUCTION_RECIPES.items()}
+# The in-game preview displays these two inputs in reverse order.
+RECIPE_INPUTS['阿妮塔连体衣'] = ('太空棉', '芳纶纤维', '缝纫工具包')
 RECIPE_IO_RATIOS = {
-    '尼龙晴雨伞': ((2, 2), 6),
-    '牛仔布': ((2,), 10),
-    '牛仔裤': ((2, 2), 6),
-    '无纺布': ((4,), 4),
-    '纯棉布料': ((2,), 4),
-    '纯棉T恤': ((2, 2), 8),
-    '棉花枕头': ((3, 3, 3), 10),
-    '灯芯绒': ((2,), 3),
-    '羊毛布料': ((2,), 3),
-    '法兰绒': ((2,), 3),
-    '灯芯绒休闲裤': ((4, 4), 9),
-    '法兰绒靠垫': ((4, 4, 4), 9),
+    name: (tuple(dict(recipe.inputs)[item] for item in RECIPE_INPUTS[name]), recipe.output)
+    for name, recipe in PRODUCTION_RECIPES.items()
 }
 
-RAW_ROOMS = {
-    'plant': ('棉花', '亚麻'),
-    'animal': ('蚕丝', '羽绒', '羊毛'),
-    'sewing': ('缝纫工具包', '绣线'),
-    'artificial': ('太空棉', '芳纶纤维', '雪纺', '尼龙', '涤纶'),
-}
+RAW_ROOMS = {category: tuple(recipes) for category, recipes in RAW_RECIPES.items()}
 PRIMARY_RAW_ROOMS = ('plant', 'animal', 'artificial')
 RAW_TO_ROOM = {material: category for category, materials in RAW_ROOMS.items() for material in materials}
 RAW_MATERIALS = {material for materials in RAW_ROOMS.values() for material in materials}
+
+EXTERNAL_INGREDIENTS = frozenset({'钛合金', '沙金', '鹅绒'})
 
 LEVELING_RECIPES = (
     '尼龙晴雨伞', '牛仔布', '牛仔裤', '无纺布', '纯棉布料', '纯棉T恤', '棉花枕头',
@@ -79,13 +44,8 @@ MILD_BAD_TRAITS = ('贪吃', '消极', '胆小')
 BAD_TRAITS = ('暴戾', '冲动', '胆小', '消极', '叛逆', '执拗', '贪婪', '贪吃')
 ADMISSION_TRAITS = GOOD_TRAITS + MILD_BAD_TRAITS + ('贪婪', '叛逆', '执拗', '冲动', '暴戾', '懒惰')
 PERSONALITY = {'细致': 4, '热情': 3, '幽默': 2, '孤僻': 1, '懒惰': -1}
-CLOTH_RECIPES = frozenset({
-    '牛仔布', '无纺布', '纯棉布料', '灯芯绒', '羊毛布料', '法兰绒',
-    '蕾丝花边', '西服面料', '丝绸布料', '花呢', '岚心锦',
-})
-ALL_KNOWN_RECIPES = tuple(dict.fromkeys(
-    list(RECIPE_INPUTS) + list(WEEKLY_LEVELING_RECIPES) + list(GRADUATE_RECIPES) + list(CLOTH_RECIPES)
-))
+CLOTH_RECIPES = frozenset(CLOTH_PRODUCTION)
+ALL_KNOWN_RECIPES = tuple(PRODUCTION_RECIPES)
 RECIPE_MARQUEE_TOKENS = {
     '尼龙晴雨伞': ('晴雨伞', '雨伞', '尼龙晴'),
     '灯芯绒休闲裤': ('休闲裤', '闲裤', '剪裁法灯芯绒'),
@@ -249,12 +209,12 @@ def recipe_primary_raw_room(recipe, ratios=None):
 
 
 def select_overloaded_daily_order_indices(orders, owned_recipes=None, allowed_recipes=None,
-                                          slot_count=5, known_stock=None, ratios=None):
+                                          slot_count=5, known_stock=None, ratios=None, raw_storage=None):
     """Return row indices to delete from overloaded primary raw rooms to balance daily orders."""
     if allowed_recipes:
         pool = set(allowed_recipes)
     elif owned_recipes:
-        pool = set(owned_recipes) & set(LEVELING_RECIPES)
+        pool = set(owned_recipes) & set(RECIPE_INPUTS)
     else:
         return []
     available_rooms = {
@@ -269,14 +229,10 @@ def select_overloaded_daily_order_indices(orders, owned_recipes=None, allowed_re
         room = recipe_primary_raw_room(name, ratios=ratios)
         if room:
             grouped.setdefault(room, []).append(entry)
-    inter_stock = {
-        k: int(v) for k, v in (known_stock or {}).items()
-        if k in RECIPE_INPUTS and v and int(v) > 0
-    }
+    known_stock = known_stock or {}
+    ranked_rooms = []
     overloaded = []
     for room, group in grouped.items():
-        if len(group) <= room_cap:
-            continue
         ranked = []
         for entry in group:
             idx = int(entry['index'] if isinstance(entry, dict) else entry.index)
@@ -284,27 +240,33 @@ def select_overloaded_daily_order_indices(orders, owned_recipes=None, allowed_re
             amount = max(1, int((entry.get('amount') if isinstance(entry, dict) else entry.amount) or 60))
             stock = max(0, int((entry.get('stock') if isinstance(entry, dict) else entry.stock) or 0))
             deficit = max(0, amount - stock)
-            raw = resolve_raw_needs({name: deficit}, ratios=ratios, known_stock=inter_stock)
+            surplus, scarce, raw = recipe_raw_pressure(name, deficit, known_stock, raw_storage, ratios)
             net_room_raw = sum(raw.get(mat, 0) for mat in RAW_ROOMS[room])
             progress_ratio = float(stock) / float(amount)
             keep_key = (
+                -surplus,
                 0 if net_room_raw == 0 else 1,
                 0 if progress_ratio >= 0.35 else 1,
                 -progress_ratio if progress_ratio >= 0.35 else 0.0,
+                scarce,
                 net_room_raw,
                 idx,
             )
-            ranked.append((keep_key, idx, net_room_raw))
-        ranked.sort(key=lambda item: item[0])
-        for _, idx, net_room_raw in ranked[room_cap:]:
-            if net_room_raw > 0:
+            ranked.append((keep_key, idx, net_room_raw, surplus, scarce, progress_ratio))
+        ranked_rooms.append(sorted(ranked))
+    has_surplus_order = any(surplus for ranked in ranked_rooms for _, _, _, surplus, _, _ in ranked)
+    for ranked in ranked_rooms:
+        for position, (_, idx, net_room_raw, surplus, scarce, progress) in enumerate(ranked):
+            over_cap = position >= room_cap
+            blocked_by_scarcity = has_surplus_order and scarce > 0 and progress < 0.35
+            if net_room_raw > 0 and not surplus and (over_cap or blocked_by_scarcity):
                 overloaded.append(idx)
     return sorted(overloaded)
 
 
 def choose_idle_raw_material(category, owned_recipes=None, known_stock=None, storage=None, planned_raw=0,
                              power_blocked=False, ratios=None, max_fill_ratio=0.55,
-                             stock_ceiling=120, batch_target=60):
+                             stock_ceiling=None, batch_target=60):
     """Pick `(material, target)` to pre-stock an idle raw room when storage & power have headroom."""
     if power_blocked or category not in RAW_ROOMS or not owned_recipes:
         return None, 0
@@ -316,27 +278,28 @@ def choose_idle_raw_material(category, owned_recipes=None, known_stock=None, sto
         target = min(int(batch_target), room_budget)
     else:
         target = int(batch_target)
-    pool = set(owned_recipes) & set(LEVELING_RECIPES)
+    pool = set(owned_recipes) & set(RECIPE_INPUTS)
     if not pool:
         return None, 0
     stock_map = dict(known_stock or {})
     recipe_raw = {r: resolve_raw_needs({r: 60}, ratios=ratios) for r in pool}
+    stock_ceiling = raw_stock_limit(storage) if stock_ceiling is None else int(stock_ceiling)
     best_mat = None
     best_key = None
     for idx, mat in enumerate(RAW_ROOMS[category]):
         cur_stock = int(stock_map.get(mat, 0) or 0)
-        if cur_stock >= int(stock_ceiling):
+        if stock_ceiling - cur_stock < 15:
             continue
         score = sum(1 for reqs in recipe_raw.values() if reqs.get(mat, 0) > 0)
         if score <= 0:
             continue
-        key = (score, -cur_stock, -idx)
+        key = (cur_stock <= stock_ceiling // 4, score, -cur_stock, -idx)
         if best_key is None or key > best_key:
             best_key = key
             best_mat = mat
     if best_mat is None:
         return None, 0
-    return best_mat, target
+    return best_mat, min(target, stock_ceiling - stock_map.get(best_mat, 0))
 
 
 def material_deficits(recipe, counters):
@@ -354,7 +317,7 @@ def recipe_ingredient_need(recipe, output_qty, ratios=None):
     inputs = RECIPE_INPUTS.get(recipe, ())
     if not inputs:
         return {}
-    io = (ratios or {}).get(recipe) or RECIPE_IO_RATIOS.get(recipe)
+    io = RECIPE_IO_RATIOS.get(recipe) or (ratios or {}).get(recipe)
     if io and len(io) == 2 and len(io[0]) == len(inputs) and io[1] > 0:
         in_tuple, out_unit = io
         return {
@@ -386,7 +349,7 @@ def resolve_raw_needs(material_needs, ratios=None, known_stock=None, in_flight=N
         name, amount, seen = pending.pop()
         if name in seen or amount <= 0:
             continue
-        if name in RAW_MATERIALS:
+        if name in RAW_MATERIALS or name in EXTERNAL_INGREDIENTS:
             raw[name] = raw.get(name, 0) + amount
             continue
         req_map = recipe_ingredient_need(name, amount, ratios=ratios)
@@ -941,7 +904,8 @@ def product_warehouse_crowded(warehouse, planned_product=0, ratio=0.65):
 
 def plan_workshop_recipe_order(base_priority, demands=None, in_flight_output=None, in_flight_counts=None,
                                material_needs=None, abundant_materials=None, order_only=False,
-                               intermediate_deficits=None, known_stock=None, allow_fallback=True):
+                               intermediate_deficits=None, known_stock=None, allow_fallback=True,
+                               raw_storage=None, ratios=None):
     """Rank workshop recipes by unmet order deficits, proven intermediate shortages, and diversity."""
     demands_map = dict(demands or {})
     flight = dict(in_flight_output or {})
@@ -967,6 +931,16 @@ def plan_workshop_recipe_order(base_priority, demands=None, in_flight_output=Non
             and int(need or 0) > int(flight.get(dep, 0) or 0)
         }
 
+    def rank(name, unverified, count, index):
+        target = remaining.get(name) or (intermediate_deficits or {}).get(name) or 60
+        surplus, scarce, _ = recipe_raw_pressure(name, target, stock_map, raw_storage, ratios, flight)
+        cash = 0
+        if surplus and name in DAILY_ORDER_CASH:
+            qty, reward = DAILY_ORDER_CASH[name]
+            recipe = PRODUCTION_RECIPES[name]
+            cash = reward * recipe.output / (qty * recipe.hours)
+        return (unverified, -surplus, scarce if surplus else 0, count, -cash, index, name)
+
     bucketed = ([], [], [], [])
     seen = set()
     for idx, name in enumerate(base_priority or ()):
@@ -990,7 +964,7 @@ def plan_workshop_recipe_order(base_priority, demands=None, in_flight_output=Non
             tier = 2
         else:
             tier = 3
-        bucketed[tier].append((unverified_inter, cnt, idx, name))
+        bucketed[tier].append(rank(name, unverified_inter, cnt, idx))
 
     extra_idx = len(base_priority or ())
     for name in sorted(needed_intermediates):
@@ -998,31 +972,37 @@ def plan_workshop_recipe_order(base_priority, demands=None, in_flight_output=Non
             unverified = (
                 1 if (name not in stock_map and int((material_needs or {}).get(name, 0) or 0) <= 0) else 0
             )
-            bucketed[1].append((unverified, int(counts.get(name, 0) or 0), extra_idx, name))
+            bucketed[1].append(rank(name, unverified, int(counts.get(name, 0) or 0), extra_idx))
             extra_idx += 1
 
     ordered = []
     for bucket in bucketed:
-        bucket.sort(key=lambda item: (item[0], item[1], item[2]))
-        ordered.extend(item[3] for item in bucket)
+        ordered.extend(item[-1] for item in sorted(bucket))
     return tuple(ordered)
 
 
-def raw_power_reserve_for_needs(material_needs, active_raw_cats=(), start_raw_enabled=True, max_reserve=1800):
-    """Reserve power for idle raw workshops whenever unresolved material deficits require them."""
+def raw_power_reserve_for_needs(material_needs, active_raw_cats=(), start_raw_enabled=True, max_reserve=None,
+                                workers=None, stock=None, storage=None, active_materials=None,
+                                unit_power=None, active_workers=None):
+    """Sum the additional power needed by the next material in each room."""
     if not start_raw_enabled or not material_needs:
         return 0
     raw_needs = resolve_raw_needs(material_needs)
-    if not raw_needs:
-        return 0
-    active = set(active_raw_cats or ())
     reserve = 0
-    for cat, outputs in RAW_ROOMS.items():
-        if cat in active:
+    for category in RAW_ROOMS:
+        if category in active_raw_cats:
             continue
-        if any(raw_needs.get(mat, 0) > 0 for mat in outputs):
-            reserve += 1800 if cat == 'animal' else 900
-    return min(int(max_reserve), reserve) if reserve > 0 else 0
+        material = choose_needed_raw_material(category, raw_needs, stock, storage)
+        if not material:
+            continue
+        current = (active_materials or {}).get(category)
+        if current != material:
+            count = (workers or {}).get(category, 9)
+            power = (unit_power or {}).get(material, RAW_RECIPE_DATA[material].power)
+            # A confirmed running room will release its current draw when it stops.
+            current_power = (unit_power or {}).get(current, 0) * (active_workers or {}).get(category, count)
+            reserve += max(0, count * power - current_power)
+    return min(max_reserve, reserve) if max_reserve is not None else reserve
 
 
 def compute_prison_delay_minutes(supplied, started, started_tiers, state=None, now=None,
@@ -1065,13 +1045,51 @@ def raw_warehouse_margin(capacity):
     return max(30, int(capacity * 0.08)) if capacity and capacity > 0 else 0
 
 
-def compute_raw_target_quantity(material, raw_needs, storage, planned_raw=0, hourly_rate=0.0):
+def raw_stock_limit(storage=None):
+    """Keep a single fiber below 20% of the warehouse and at most 120 units."""
+    return min(120, max(1, storage[1] // 5)) if storage and storage[1] > 0 else 120
+
+
+def recipe_raw_pressure(recipe, deficit, stock, storage=None, ratios=None, in_flight=None):
+    """Measure old stock this production would use and inputs with a verified shortage."""
+    intermediate_stock = {name: qty for name, qty in stock.items() if name in RECIPE_INPUTS}
+    upcoming = {name: qty for name, qty in (in_flight or {}).items() if name != recipe}
+    raw = resolve_raw_needs({recipe: deficit}, ratios, intermediate_stock, upcoming)
+    ceiling = raw_stock_limit(storage)
+    surplus = sum(min(need, max(0, stock.get(name, 0) - ceiling)) for name, need in raw.items()
+                  if name in RAW_MATERIALS)
+    scarce = sum(max(0, need - stock[name]) for name, need in raw.items() if name in stock)
+    return surplus, scarce, raw
+
+
+def choose_needed_raw_material(category, needs, stock=None, storage=None, eligible=None):
+    """Prioritize materials with a shortage and low stock in the same room."""
+    stock = stock or {}
+    ceiling = raw_stock_limit(storage)
+    candidates = (name for name in RAW_ROOMS[category]
+                  if needs.get(name, 0) > 0 and stock.get(name, 0) < ceiling
+                  and (eligible is None or name in eligible))
+    return max(candidates, key=lambda name: (stock.get(name, 0) <= ceiling // 4,
+                                              min(needs[name], ceiling - stock.get(name, 0)),
+                                              -stock.get(name, 0)), default=None)
+
+
+def raw_workshop_speed(material, workers):
+    recipe = RAW_RECIPE_DATA.get(material)
+    if recipe and workers and workers > 0:
+        return recipe.output * workers, recipe.hours
+    return None
+
+
+def compute_raw_target_quantity(material, raw_needs, storage, planned_raw=0, hourly_rate=0.0, stock=0):
     """Compute desired output for `material`, floored for setup overhead and capped by safe free storage."""
     need = int((raw_needs or {}).get(material, 0) or 0)
     if need <= 0:
         return 0
     floor_target = max(24, int(math.ceil(hourly_rate * 2))) if hourly_rate and hourly_rate > 0 else 24
-    desired = max(need, floor_target)
+    desired = min(max(need, floor_target), max(0, raw_stock_limit(storage) - stock))
+    if hourly_rate > 0:
+        desired = min(desired, max(1, int(hourly_rate * 24)))
     if storage and len(storage) >= 2 and storage[1] > 0:
         used, cap = int(storage[0]), int(storage[1])
         free = max(0, cap - used - int(planned_raw or 0))
@@ -1117,8 +1135,8 @@ def should_stop_raw_workshop(material, produced, target, storage=None, planned_r
     if target > 0 and produced >= target:
         return True, f'已达目标产量 {produced}/{target}'
     if (desired_material and desired_material != material
-            and int(desired_need or 0) > int(current_need or 0)
-            and (target <= 0 or produced >= max(1, target // 2))):
+            and (target <= 0 or (int(desired_need or 0) > int(current_need or 0)
+                                 and produced >= max(1, target // 2)))):
         return True, f'切换生产更急需原料 {desired_material}'
     if target <= 0 and (
             produced > 0 or power_blocked

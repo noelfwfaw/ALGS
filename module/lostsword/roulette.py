@@ -5,15 +5,17 @@
 """
 from module.exception import TaskFailed
 from module.logger import logger
-from module.lostsword.assets import (REWARD_POPUP_TITLE, ROULETTE_PUSH,
-                                     ROULETTE_TITLE)
+from module.lostsword.assets import REWARD_POPUP_TITLE, ROULETTE_PUSH, ROULETTE_TAB
 from module.lostsword.lostsword_ui import (LostswordUI,
+                                          page_lostsword_activity,
                                           page_lostsword_roulette)
 
 # 实测坐标来自 1280x720 真机截图。免费次数只读分子，票券只读右上角数字。
 ROULETTE_FREE_COUNT = (850, 277, 866, 298)
 ROULETTE_TICKET_COUNT = (1170, 8, 1205, 42)
 ROULETTE_OCR_THRESHOLD = 180
+# Keep the search in the left column as new activities move the entry vertically.
+ROULETTE_TAB_OFFSET = (-12, -210, 12, 125)
 
 
 class LostswordRoulette(LostswordUI):
@@ -75,7 +77,17 @@ class LostswordRoulette(LostswordUI):
 
     def run(self):
         logger.hr('Daily roulette', level=2)
-        self.ui_goto(page_lostsword_roulette)
+        self.ui_goto(page_lostsword_activity)
+        clicked = False
+        for image in self.loop(timeout=8):
+            self.device.stuck_record_clear()
+            if self.ui_page_appear(page_lostsword_roulette):
+                break
+            if not clicked and ROULETTE_TAB.match(image, offset=ROULETTE_TAB_OFFSET):
+                self.tap_asset(ROULETTE_TAB)
+                clicked = True
+        else:
+            self.roulette_fail('Roulette page did not open' if clicked else 'Roulette tab not found')
 
         free = self.roulette_read_count(ROULETTE_FREE_COUNT, (235, 235, 235),
                                         'ROULETTE_FREE_COUNT')

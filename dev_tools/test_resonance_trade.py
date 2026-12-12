@@ -1331,3 +1331,25 @@ class TestResonanceTrade(unittest.TestCase):
             full_img[305:335, 585:695] = crop_img
             text = RESTOCK_OWN_OCR.ocr(full_img)
             self.assertEqual(parse_restock_owned_text(text), 282, msg=f'{label} -> {text!r}')
+
+    def test_channel_leg_tops_up_remaining_seats_with_leaflets(self):
+        from module.resonance.passenger import ResonancePassenger
+
+        task = ResonancePassenger.__new__(ResonancePassenger)
+        task.ui_ensure = Mock()
+        task.ui_goto_main = Mock()
+        journal = {'leg': 0, 'target': '岚心城'}
+
+        def send_ad(mode, target, state):
+            self.assertEqual((mode, target), ('channel', '岚心城'))
+            state['ad_done'] = True
+            return True
+
+        task.passenger_ad = Mock(side_effect=send_ad)
+        task.passenger_leaflets = Mock(side_effect=[False, True])
+
+        self.assertTrue(task.recruit_passengers(journal))
+        task.passenger_ad.assert_called_once_with('channel', '岚心城', journal)
+        self.assertEqual(task.passenger_leaflets.call_count, 2)
+        task.passenger_leaflets.assert_called_with('岚心城', journal)
+        task.ui_goto_main.assert_called_once()

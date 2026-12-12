@@ -1,4 +1,4 @@
-"""30-day caravan, passenger and daily prison order profit ledger for Resonance."""
+"""30-day caravan, passenger and prison order profit ledger for Resonance."""
 
 from datetime import datetime, timedelta
 import html
@@ -71,7 +71,8 @@ def _prune_old_days(days_dict, keep_days=PROFIT_RETENTION_DAYS, now=None):
 
 
 def record_trade_profit(config_name, profit, from_city='', to_city='', estimated=False,
-                        path=PROFIT_LOG_PATH, now=None, restock_used=None, passenger_leg=None, prison_order=None):
+                        path=PROFIT_LOG_PATH, now=None, restock_used=None, passenger_leg=None, prison_order=None,
+                        prison_order_type=None, leg=None):
     """Append a settlement, skipping a passenger leg already recorded under this profile."""
     cur = now or datetime.now()
     key = str(config_name or 'default')
@@ -105,6 +106,10 @@ def record_trade_profit(config_name, profit, from_city='', to_city='', estimated
             trade.update(kind='passenger', passenger_leg=passenger_leg)
         elif prison_order is not None:
             trade.update(kind='prison', order=prison_order)
+            if prison_order_type:
+                trade['order_type'] = prison_order_type
+        elif leg is not None:
+            trade['leg'] = leg
         trades.append(trade)
         updated = {
             'total': int(day_entry.get('total', 0)) + val,
@@ -211,15 +216,35 @@ def _compute_daily_rows(days):
             pct = round(delta / float(abs(prev_total)) * 100.0, 1) if prev_total else None
         delta_text, delta_color = format_profit_delta(delta, pct)
         by_kind = {'passenger': 0, 'prison': 0}
-        for trade in entry.get('trades') or []:
+        trades = entry.get('trades') or []
+        actual, estimated = 0, 0
+        fatigue_used, fatigue_known, fatigue_unknown = 0, 0, 0
+        for trade in trades:
             if isinstance(trade, dict) and trade.get('kind') in ('passenger', 'prison'):
                 by_kind[trade['kind']] += int(trade.get('profit', 0))
+            elif isinstance(trade, dict):
+                if trade.get('estimated'):
+                    estimated += int(trade.get('profit', 0))
+                else:
+                    actual += int(trade.get('profit', 0))
+                leg = trade.get('leg') or {}
+                fatigue = leg.get('fatigue_used')
+                if fatigue is not None:
+                    fatigue_used += fatigue
+                    fatigue_known += 1
+                elif trade.get('from') or leg:
+                    fatigue_unknown += 1
         passenger, prison = by_kind['passenger'], by_kind['prison']
         chrono.append({
             'date': day_key,
             'count': count,
             'total': total,
             'caravan_total': total - passenger - prison,
+            'caravan_actual_profit': actual,
+            'caravan_estimated_profit': estimated,
+            'caravan_fatigue': {'total': fatigue_used if fatigue_known or not fatigue_unknown else None,
+                                'known_count': fatigue_known, 'unknown_count': fatigue_unknown},
+            'caravan_restock': summarize_restock_usage(trades, entry.get('restock_events') or []),
             'passenger_total': passenger,
             'prison_total': prison,
             'delta': delta,

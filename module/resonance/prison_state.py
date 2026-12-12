@@ -325,6 +325,27 @@ def record_raw_stock(state, quantities, now=None):
             stock[item] = {'qty': qty, 'observed_at': observed_at}
 
 
+def recent_raw_stock(state, now=None):
+    """Reuse observed inventory for planning during the following 24 hours."""
+    current = time.time() if now is None else now
+    return {
+        item: entry['qty'] for item, entry in _normalize_state(state).get('raw_stock', {}).items()
+        if item in RAW_TO_ROOM and isinstance(entry, dict)
+        and type(entry.get('qty')) is int and entry['qty'] >= 0
+        and isinstance(entry.get('observed_at'), (int, float))
+        and 0 <= current - entry['observed_at'] <= 86400
+    }
+
+
+def raw_pending_output(state, exclude=None):
+    """Reserve storage for unclaimed production already tracked in other rooms."""
+    return sum(
+        max(0, max(entry.get('output') or 0, entry.get('target') or 0, entry.get('produced') or 0)
+            - (entry.get('claimed') or 0))
+        for category, entry in _active_entries(state, 'raw_workshops') if category != exclude
+    )
+
+
 def format_raw_balance(state, now=None):
     """Compare tracked raw output with confirmed batch inputs averaged over their duration."""
     state = _normalize_state(state)

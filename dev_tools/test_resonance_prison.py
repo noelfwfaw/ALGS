@@ -1,6 +1,7 @@
 import os
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -13,6 +14,88 @@ class TestResonancePrison(unittest.TestCase):
         self.addCleanup(server.set_server, server.server)
         server.set_server('resonance')
         self.fixtures = Path(__file__).parent / 'fixtures' / 'resonance'
+        state_dir = TemporaryDirectory()
+        self.addCleanup(state_dir.cleanup)
+        state_path = patch('module.resonance.prison_state.prison_state_path',
+                           side_effect=lambda name: Path(state_dir.name) / f'{name}.json')
+        state_path.start()
+        self.addCleanup(state_path.stop)
+
+    def test_wiki_inventory_balance_and_power_reserve(self):
+        from module.resonance.prison_data import CLOTH_PRODUCTION, RAW_RECIPE_DATA, TEXTILE_RECIPES
+        from module.resonance.prison_plan import (
+            choose_needed_raw_material, compute_raw_target_quantity, plan_workshop_recipe_order,
+            raw_hourly_rate, raw_power_reserve_for_needs, raw_workshop_speed, resolve_raw_needs,
+            select_overloaded_daily_order_indices,
+        )
+
+        self.assertEqual((len(TEXTILE_RECIPES), len(CLOTH_PRODUCTION), len(RAW_RECIPE_DATA)), (27, 15, 14))
+        self.assertEqual(resolve_raw_needs({'羽绒服': 5}), {'羽绒': 3, '尼龙': 3, '缝纫工具包': 3})
+        self.assertEqual(raw_hourly_rate(raw_workshop_speed('绣线', 9)), 13.5)
+        self.assertEqual(raw_hourly_rate(raw_workshop_speed('羊毛', 9)), 9)
+        stock = {'亚麻': 298, '棉花': 0, '羊毛': 0, '缝纫工具包': 40}
+        storage = (350, 1350)
+        needs = {'亚麻': 500, '棉花': 60, '羊毛': 40}
+        self.assertEqual(choose_needed_raw_material('plant', needs, stock, storage), '棉花')
+        self.assertEqual(compute_raw_target_quantity('亚麻', needs, storage, stock=298, hourly_rate=9), 0)
+        self.assertEqual(compute_raw_target_quantity('棉花', needs, storage, hourly_rate=2), 48)
+        reserve = raw_power_reserve_for_needs(needs, workers={'plant': 9, 'animal': 9},
+                                             stock=stock, storage=storage, unit_power={'棉花': 100})
+        self.assertEqual(reserve, 2700)
+        self.assertEqual(raw_power_reserve_for_needs({'羊毛': 40}, workers={'animal': 9}), 1800)
+        self.assertEqual(raw_power_reserve_for_needs({'羊毛': 40}, workers={'animal': 9},
+                                                    active_materials={'animal': '羽绒'},
+                                                    unit_power={'羽绒': 120}), 720)
+        self.assertEqual(raw_power_reserve_for_needs({'羊毛': 40}, active_materials={'animal': '羊毛'}), 0)
+
+        names = ('法兰绒', '棉花枕头', '牛仔布', '蕾丝花边', '牛仔裤')
+        self.assertEqual(plan_workshop_recipe_order(names, known_stock=stock, raw_storage=storage)[0], '蕾丝花边')
+        orders = [dict(index=i, name=name, amount=60, stock=0) for i, name in enumerate(names)]
+        self.assertEqual(select_overloaded_daily_order_indices(orders, owned_recipes=names, slot_count=5,
+                                                               known_stock=stock, raw_storage=storage), [0, 1])
+
+    def test_weekly_receipt_credits_confirmed_delivery_once(self):
+        from module.resonance import assets, prison
+        from module.resonance.prison_plan import WeeklyOrder
+        from module.resonance.profit_log import load_profit_days, record_trade_profit
+
+        shots = self.fixtures / 'prison_shots'
+        receipt = load_image(shots / 'weekly_receipt.png')
+        after = load_image(shots / 'weekly_after.png')
+        task = prison.ResonancePrison.__new__(prison.ResonancePrison)
+        task._state_name = 'weekly_regression'
+        task.device = SimpleNamespace(image=after, stuck_record_clear=Mock())
+        task.appear_then_click = lambda button, **kw: button is assets.PRISON_WEEKLY_CONFIRM
+        task.handle_reward_popup = lambda: task.device.image is receipt
+
+        def appear(button, **kwargs):
+            if button is assets.PRISON_WEEKLY_AMOUNT:
+                return task.device.image is after
+            return button.match(task.device.image, **kwargs)
+
+        def frames(**kwargs):
+            for frame in (receipt, receipt, after):
+                task.device.image = frame
+                yield
+
+        task.appear = appear
+        task.loop = frames
+        self.assertIsNone(task._read_weekly_coins())
+        order = WeeklyOrder('牛仔布', 60, 0, 120, 60, True)
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / 'profit.json'
+            with patch.object(prison.WEEKLY_QUANTITY, 'ocr', return_value='60/60'), \
+                    patch.object(prison.WEEKLY_PROGRESS, 'ocr', side_effect=['60/120', '0/120']), \
+                    patch.object(prison, 'record_trade_profit',
+                                 side_effect=lambda *args, **kw: record_trade_profit(*args, path=path, **kw)):
+                self.assertTrue(task.deliver_weekly(order))
+                self.assertFalse(task.deliver_weekly(order))
+            entries = list(load_profit_days(task._state_name, path=path).values())
+            self.assertEqual(len(entries), 1)
+            self.assertEqual(entries[0]['total'], 162162)
+            self.assertEqual(entries[0]['count'], 1)
+            trade, = entries[0]['trades']
+            self.assertEqual((trade['kind'], trade['order'], trade['order_type']), ('prison', '牛仔布', 'weekly'))
 
     def _staffing_task(self):
         from module.resonance import assets, prison
@@ -192,6 +275,21 @@ class TestResonancePrison(unittest.TestCase):
         self.assertIsNone(find_common_prisoner_release(scrolled))
         self.assertIsNone(find_common_prisoner_release(load_image(root / 'release_confirm.png')))
 
+        # Bottom-edge right-column card (button top y=546) after a fractional scroll still matches.
+        import cv2
+        import numpy as np
+
+        bottom_right = np.zeros_like(picker)
+        bottom_right[452:575, 645:1122] = cv2.warpAffine(
+            picker[418:550, 645:1122], np.float32([[1, 0, 0], [0, 1, 0.5]]), (477, 132),
+        )[:123]
+        # Restore a clean rarity stripe right down to the viewport bottom at y=575.
+        bottom_right[566:575, 682:746] = strips[24:33, 48:112]
+        edge_target = find_common_prisoner_release(bottom_right)
+        self.assertIsNotNone(edge_target)
+        self.assertGreater(edge_target.button[0], 850)
+        self.assertEqual(edge_target.button[1], 546)
+
     def test_admission_replays_filter_list_and_transfer_screens(self):
         from module.resonance import assets
         from module.resonance.prison import (
@@ -352,13 +450,51 @@ class TestResonancePrison(unittest.TestCase):
         task.device.image = disabled
         task.loop = Mock(side_effect=AssertionError('disabled entry should never wait'))
         with patch('module.resonance.prison.logger') as logger:
-            self.assertEqual(task.release_common_prisoners(), 0)
+            self.assertIsNone(task.release_common_prisoners())
+            self.assertTrue(task._prison_release_disabled)
             self.assertFalse(task.transport_prisoners_from_city(
                 '海角城', (131, 132), True))
             logger.info.assert_called_once()
             logger.warning.assert_not_called()
         task.device.click.assert_not_called()
         task.config.task_delay.assert_not_called()
+
+    def test_disabled_station_does_not_lock_out_daily_blue_release(self):
+        from tempfile import TemporaryDirectory
+        from module.resonance.prison import ResonancePrison
+        from module.resonance.prison_state import load_prison_state
+
+        disabled = load_image(self.fixtures / 'prison_shots' / 'transfer_prisoners_disabled.png')
+        for transport_enabled in (True, False):
+            with self.subTest(transport_enabled=transport_enabled), TemporaryDirectory() as temp, \
+                    patch('module.resonance.prison_state.prison_state_path',
+                          return_value=Path(temp) / 'state.json'), \
+                    patch('module.resonance.prison.prisoner_maintenance_day', return_value='2026-12-11'):
+                task = ResonancePrison.__new__(ResonancePrison)
+                task.config = SimpleNamespace(
+                    ResonancePrison_PrisonerFilter='blue',
+                    ResonancePrison_TransportPrisoners=transport_enabled,
+                    task_delay=Mock(),
+                )
+                task.device = SimpleNamespace(image=disabled, click=Mock(), swipe=Mock(), drag=Mock())
+                task._state_name = 'prison-test'
+                task.appear = lambda btn, **kw: btn.match(task.device.image, offset=kw.get('offset', (5, 5)))
+                task.open_transfer_center = Mock(return_value=True)
+                task.read_transfer_routes = Mock(return_value=({'汇流塔': (0, 350)}, True))
+                task.transport_graduate_goods = Mock()
+
+                task._run_transfer_center('汇流塔', (124, 132), False, False, 'auto')
+                state = load_prison_state(task._state_name)
+                self.assertNotIn('release', state.get('prisoner_maintenance', {}))
+                self.assertIn('汇流塔', state.get('prisoner_transfer_empty_until', {}))
+
+                task.release_common_prisoners = Mock(return_value=3)
+                task.transport_prisoners_from_city = Mock(return_value=False)
+                residents, _ = task._run_transfer_center('海角城', (124, 132), False, False, 'auto')
+                task.release_common_prisoners.assert_called_once_with()
+                self.assertEqual(residents, (121, 132))
+                state = load_prison_state(task._state_name)
+                self.assertEqual(state['prisoner_maintenance']['release'], '2026-12-11')
 
     def test_raw_balance_tracks_confirmed_inputs_and_last_stock(self):
         from tempfile import TemporaryDirectory
@@ -385,12 +521,12 @@ class TestResonancePrison(unittest.TestCase):
         rows = {row['item']: row for row in prison_state.format_raw_balance(state, now=1100)}
         cotton = rows['棉花']
         self.assertEqual((cotton['stock'], cotton['supply'], cotton['demand'], cotton['net'], cotton['status']),
-                         (48, 8, 6, 2, 'Surplus'))
+                         (48, 8, 8 / 3 + 2, 3.33, 'Surplus'))
         self.assertTrue(cotton['stock_time'] and cotton['line_time'])
-        self.assertEqual((rows['绣线']['stock'], rows['绣线']['net'], rows['绣线']['status']), (0, -3, 'Deficit'))
+        self.assertEqual((rows['绣线']['stock'], rows['绣线']['net'], rows['绣线']['status']), (0, -2, 'Deficit'))
         self.assertEqual((rows['亚麻']['supply'], rows['亚麻']['demand']), (0, None))
         self.assertEqual((rows['羊毛']['stock'], rows['羊毛']['supply']), (0, None))
-        expired = {row['item']: row for row in prison_state.format_raw_balance(state, now=9000)}
+        expired = {row['item']: row for row in prison_state.format_raw_balance(state, now=12000)}
         self.assertEqual((expired['棉花']['supply'], expired['棉花']['demand']), (None, 0))
 
     def _replay_prisoner_filter(self, steps):
@@ -427,8 +563,37 @@ class TestResonancePrison(unittest.TestCase):
 
         task.device.click.side_effect = lambda button: transition(button.name)
         task.device.swipe.side_effect = lambda *args, **kwargs: transition('scroll')
+        task.device.drag.side_effect = lambda *args, **kwargs: transition('scroll')
         task.loop = frames
         return task, steps
+
+    def test_blue_release_uses_controlled_drag_outside_select_column(self):
+        root = self.fixtures / 'prison_shots'
+        transfer = load_image(root / 'release_transfer.png')
+        protected = load_image(root / 'release_picker.png').copy()
+        protected[411:575, 159:1122] = 0
+        for method in ('minitouch', 'ADB'):
+            with self.subTest(method=method):
+                task, steps = self._replay_prisoner_filter([
+                    ('PRISON_RELEASE_ENTRY', protected),
+                    ('scroll', protected), ('scroll', protected),
+                    ('PRISON_RELEASE_LIST', transfer),
+                ])
+                task.config.Emulator_ControlMethod = method
+                self.assertEqual(task.release_common_prisoners(), 0)
+                self.assertEqual(list(steps), [])
+                if method == 'minitouch':
+                    task.device.drag.assert_called_with(
+                        (530, 450), (530, 270), segments=4, shake=(0, 0),
+                        point_random=(0, 0, 0, 0), shake_random=(0, 0, 0, 0),
+                        hold_duration=0.25, name='PRISON_RELEASE_SCROLL',
+                    )
+                    task.device.swipe.assert_not_called()
+                else:
+                    task.device.swipe.assert_called_with(
+                        (530, 450), (530, 270), duration=0.7, name='PRISON_RELEASE_SCROLL',
+                    )
+                    task.device.drag.assert_not_called()
 
     def test_prisoner_filter_scrolls_and_rescans_after_each_release(self):
         from module.resonance import assets
@@ -523,6 +688,7 @@ class TestResonancePrison(unittest.TestCase):
             task.release_common_prisoners()
         self.assertGreater(task.device.click.call_args_list.count(call(assets.PRISON_RELEASE_CONFIRM)), 1)
         task.device.swipe.assert_not_called()
+        task.device.drag.assert_not_called()
         self.assertEqual(list(steps), [])
         task.config.task_delay.assert_not_called()
 
@@ -548,6 +714,7 @@ class TestResonancePrison(unittest.TestCase):
                 logger.warning.assert_called_once()
                 logger.info.assert_not_called()
                 task.device.swipe.assert_not_called()
+                task.device.drag.assert_not_called()
             else:
                 logger.warning.assert_not_called()
                 logger.info.assert_called_once()
@@ -833,7 +1000,7 @@ class TestResonancePrison(unittest.TestCase):
         self.assertEqual(material_deficits('纯棉T恤', [(5, 10), (2, 1)]), {'纯棉布料': 5})
         self.assertEqual(
             resolve_raw_needs({'纯棉T恤': 5, '蕾丝连衣裙': 3}),
-            {'棉花': 1, '绣线': 5, '亚麻': 3, '缝纫工具包': 3},
+            {'棉花': 1, '绣线': 2, '亚麻': 2, '缝纫工具包': 3},
         )
         chain = expand_recipe_chain(('纯棉T恤', '牛仔裤'))
         self.assertEqual(chain[:2], ('纯棉T恤', '牛仔裤'))
@@ -3433,6 +3600,35 @@ class TestResonancePrison(unittest.TestCase):
                 self.assertEqual(_transfer_scroll_delta(before, after, -1), -distance)
                 self.assertEqual(_transfer_scroll_delta(after, before, 1), distance)
 
+    def test_transfer_scroll_avoids_repeating_row_alias_and_stationary_highlight(self):
+        import cv2
+        import numpy as np
+
+        from module.resonance.prison import PRISON_RELEASE_VIEW, _transfer_scroll_delta
+
+        x1, y1, x2, y2 = PRISON_RELEASE_VIEW
+        picker = load_image(self.fixtures / 'prison_shots' / 'release_picker.png')[y1:y2, x1:x2]
+        # Repeat identical rows across the 76 px template band while keeping row 4 distinct at y=420..560.
+        row_a, row_b = picker[140:280], picker[280:420]
+        tile = np.vstack([row_a, row_a, row_a, row_b, row_a])
+        h, w = picker.shape[:2]
+        base = tile[:h]
+        for shift, exp_down, exp_up in (
+            (139.5, (-140, -139), (139, 140)),
+            (140.0, (-140,), (140,)),
+            (140.5, (-141, -140), (140, 141)),
+        ):
+            after = cv2.warpAffine(tile, np.float32([[1, 0, 0], [0, 1, -shift]]), (w, tile.shape[0]))[:h]
+            self.assertIn(_transfer_scroll_delta(base, after, -1), exp_down)
+            self.assertIn(_transfer_scroll_delta(after, base, 1), exp_up)
+
+        # Simulated accidental card highlight without scrolling must not match a 140/280 px alias.
+        highlighted = base.copy()
+        cv2.rectangle(highlighted, (32, 144), (348, 274), (245, 225, 160), 4)
+        self.assertGreater(cv2.absdiff(base[:, 30:350], highlighted[:, 30:350]).mean(), 1.0)
+        self.assertIsNone(_transfer_scroll_delta(base, highlighted, 1))
+        self.assertIsNone(_transfer_scroll_delta(base, highlighted, -1))
+
     def test_transfer_selects_an_overlapping_edge_card_once_when_scroll_rounds(self):
         import numpy as np
 
@@ -3533,6 +3729,7 @@ class TestResonancePrison(unittest.TestCase):
             ((129, 132), '128/132', 4, '是否消耗4483将4 名囚犯送至云岫桥基地', preview, True),
             ((128, 132), '129/132', 3, '是否消耗3362将3名囚犯送至云岫桥基地', preview, True),
             ((129, 132), '128/133', 3, '是否消耗3362将3奖囚犯送至云岫桥基地', preview, True),
+            ((113, 132), '113/132', 19, '是否消耗41656将19%囚犯送至云岫桥基地', preview, True),
             ((116, 132), '116/132', 16, '是否消耗35078将15奖囚犯送至云岫桥基地', preview, None),
             ((116, 132), '116/132', 16, '是否消耗35078将16奖囚犯送至岚心城', preview, None),
             ((116, 132), '116/132', 16, '是否放生并将16奖囚犯送至云岫桥基地', preview, None),
@@ -3685,7 +3882,7 @@ class TestResonancePrison(unittest.TestCase):
         modal_res = '131/132'
         with patch.object(TRANSFER_FIELD, 'ocr', side_effect=read_transfer_field):
             self.assertTrue(task.transport_prisoners_from_city('七号自由港', (131, 132), True))
-        task.device.drag.assert_any_call((630, 288), (630, 432), segments=4, shake=(0, 0),
+        task.device.drag.assert_any_call((530, 288), (530, 432), segments=4, shake=(0, 0),
                                          point_random=(0, 0, 0, 0), shake_random=(0, 0, 0, 0),
                                          hold_duration=0.25, name='PRISON_TRANSFER_SCROLL')
         task.device.swipe.assert_not_called()
@@ -3822,7 +4019,7 @@ class TestResonancePrison(unittest.TestCase):
                 patch('module.resonance.prison.PRISON_FIELD.ocr', return_value=['', '']), \
                 patch('module.resonance.prison.RAW_START.ocr', side_effect=['开始生产', '开始生产', '', '', '']):
             self.assertTrue(t_ok.start_raw_batch('棉花'))
-            self.assertEqual(t_ok._planned_raw, 467)
+            self.assertEqual(t_ok._planned_raw, 18)
 
         t_stay = _make_raw_task()
         with patch('module.resonance.prison.RAW_WORKERS.ocr', return_value='9/9'), \
@@ -4136,9 +4333,9 @@ class TestResonancePrison(unittest.TestCase):
         self.assertNotIn('0', task_rec._prison_state['workshops'])
 
         # 4. Raw power reservation & verify_batch/max_feasible_workers trimming
-        self.assertEqual(raw_power_reserve_for_needs({'绣线': 20}), 900)
+        self.assertEqual(raw_power_reserve_for_needs({'绣线': 20}), 1080)
         self.assertEqual(raw_power_reserve_for_needs({'绣线': 20}, active_raw_cats={'sewing'}), 0)
-        self.assertEqual(raw_power_reserve_for_needs({'绣线': 20, '羊毛': 10}), 1800)
+        self.assertEqual(raw_power_reserve_for_needs({'绣线': 20, '羊毛': 10}), 2880)
         self.assertEqual(max_feasible_workers(6, [(500, 12)], 18, 500, batch_power=600, free_power=550), 5)
         self.assertEqual(max_feasible_workers(12, [(500, 24)], 36, 500, batch_power=1200, free_power=1100), 11)
 
@@ -5284,7 +5481,7 @@ class TestResonancePrison(unittest.TestCase):
 
         self.assertEqual(
             compute_raw_target_quantity('棉花', {'棉花': 180}, (580, 1350), hourly_rate=9.0),
-            180,
+            120,
         )
         self.assertEqual(
             compute_raw_target_quantity('棉花', {'棉花': 5}, (580, 1350), hourly_rate=9.0),
@@ -5399,7 +5596,7 @@ class TestResonancePrison(unittest.TestCase):
         self.assertEqual(plant_entry['material'], '棉花')
         self.assertEqual(plant_entry['speed'], [9, 1])
         self.assertEqual(plant_entry['produced'], 19)
-        self.assertEqual(plant_entry['target'], 180)
+        self.assertEqual(plant_entry['target'], 120)
 
         t_halt = ResonancePrison.__new__(ResonancePrison)
         t_halt._state_name = ''
@@ -5711,7 +5908,7 @@ class TestResonancePrison(unittest.TestCase):
         self.assertEqual(match_recipe_label('雨伞缝制法'), '尼龙晴雨伞')
         self.assertEqual(match_recipe_label('林闲裤剪裁法'), '灯芯绒休闲裤')
         self.assertEqual(match_recipe_label('靠垫缝制法法'), '法兰绒靠垫')
-        self.assertIsNone(match_recipe_label('高级女装剪裁法'))
+        self.assertEqual(match_recipe_label('高级女装剪裁法'), '高级女装')
 
         bot_path = self.fixtures / 'prison_shots' / 'prison_recipe_bottom_locked_20261205.jpg'
         top_path = self.fixtures / 'prison_shots' / 'prison_recipe_top_unlocked_20261205.jpg'
@@ -5949,8 +6146,8 @@ class TestResonancePrison(unittest.TestCase):
             '法兰绒织造法': '法兰绒',
             '缝制法法兰绒': '法兰绒靠垫',
             '岚心锦织造法': '岚心锦',
-            '羽绒睡袋缝制法': None,
-            '鹅绒被缝制法': None,
+            '羽绒睡袋缝制法': '羽绒睡袋',
+            '鹅绒被缝制法': '鹅绒被',
             '剪裁法花呢': '花呢上衣',
             '西服面料剪裁法': '西服面料',
         }
@@ -6554,3 +6751,102 @@ class TestResonancePrison(unittest.TestCase):
         ui_add.appear = Mock(return_value=False)
         self.assertTrue(ui_add.ui_additional())
         ui_add.appear_then_click.assert_any_call(assets.PRISON_LEVEL_UP, offset=(10, 10), similarity=0.78, interval=2)
+
+    def test_raw_workers_two_digit_tab_and_cost_crosscheck(self):
+        import numpy as np
+        from module.resonance import assets
+        from module.resonance.prison import ResonancePrison, _read_raw_workers
+
+        blank = np.zeros((720, 1280, 3), dtype=np.uint8)
+        with patch('module.resonance.prison.RAW_WORKERS.ocr', return_value='1/11'), \
+                patch('module.resonance.prison.RAW_WORKERS_TAB.ocr', return_value='工作名单11/11'):
+            self.assertEqual(_read_raw_workers(blank), (11, 11))
+
+        with patch('module.resonance.prison.RAW_WORKERS.ocr', return_value='1/11'), \
+                patch('module.resonance.prison.RAW_WORKERS_TAB.ocr', return_value='工作名单1/11'):
+            self.assertEqual(_read_raw_workers(blank), (1, 11))
+
+        task = ResonancePrison.__new__(ResonancePrison)
+        task.config = SimpleNamespace(ResonancePrison_RawDeposit='none')
+        task.device = SimpleNamespace(image=blank, click=lambda btn: None)
+        task.appear = lambda btn, **kw: btn is assets.PRISON_RAW
+        task.loop = lambda **kw: range(4)
+        task._planned_raw = 0
+        task._planned_procure_raw = 0
+        task._raw_workers_max = 11
+        task._live_raw_unit_power = {}
+        with patch('module.resonance.prison.RAW_WORKERS.ocr', return_value='1/11'), \
+                patch('module.resonance.prison.RAW_WORKERS_TAB.ocr', return_value='工作名单1/11'), \
+                patch('module.resonance.prison.RAW_WAREHOUSE.ocr', return_value='507/1350'), \
+                patch('module.resonance.prison.POWER.ocr', return_value='29250/30600'), \
+                patch('module.resonance.prison.RAW_POWER_COST.ocr', return_value='1100'), \
+                patch('module.resonance.prison.RAW_DEPOSIT.ocr', return_value='1203950'), \
+                patch('module.resonance.prison.RAW_CYCLE_COST.ocr', return_value='4125'), \
+                patch('module.resonance.prison.RAW_YIELD.ocr', return_value='291'), \
+                patch('module.resonance.prison.RAW_START.ocr', side_effect=['开始生产', '生产中']):
+            self.assertTrue(task.start_raw_batch('棉花'))
+        self.assertEqual(task._last_raw_speed, (11, 1))
+        self.assertEqual(task._live_raw_unit_power.get('棉花'), 100)
+
+    def test_raw_worker_slash_drop_and_recipe_label_ocr_drift(self):
+        import numpy as np
+        from module.resonance import assets
+        from module.resonance.prison import (
+            ResonancePrison, _match_raw_material_label, _read_raw_workers, _read_selected_raw_material,
+        )
+        from module.resonance.prison_state import empty_prison_state
+
+        blank = np.zeros((720, 1280, 3), dtype=np.uint8)
+        with patch('module.resonance.prison.RAW_WORKERS.ocr', return_value='11'), \
+                patch('module.resonance.prison.RAW_WORKERS_2X.ocr', return_value=['111']), \
+                patch('module.resonance.prison.RAW_WORKERS_TAB.ocr', return_value='工作名单 11/11'):
+            self.assertEqual(_read_raw_workers(blank), (11, 11))
+
+        self.assertEqual(_match_raw_material_label('绣绒制造法', ('绣线',)), '绣线')
+        self.assertEqual(_match_raw_material_label('绣绒制造法', ('缝纫工具包', '绣线')), '绣线')
+        self.assertIsNone(_match_raw_material_label('羊绒取制法', ('羊毛',)))
+        self.assertIsNone(_match_raw_material_label('羊X取制法', ('羊毛', '羊绒')))
+
+        highlighted = blank.copy()
+        highlighted[120:130, 576:718] = (220, 180, 30)
+        with patch('module.resonance.prison.PRISON_FIELD.ocr', return_value=['绣绒制造法']):
+            self.assertEqual(_read_selected_raw_material(highlighted, ('绣线',)), '绣线')
+
+        running = blank.copy()
+        running[652:694, 52:255] = (200, 80, 80)
+        running[652:694, 270:482] = (220, 160, 20)
+        stopped = blank.copy()
+        task = ResonancePrison.__new__(ResonancePrison)
+        task._state_name = ''
+        task._prison_state = empty_prison_state()
+        task._material_needs = {'绣线': 40}
+        task._known_stock = {'绣线': 0, '缝纫工具包': 31}
+        task._recipe_ratios = {}
+        task._planned_raw = 0
+        task._power_blocked = False
+        task._claimed_raw_during_maintain = False
+        task.config = SimpleNamespace(ResonancePrison_RawBackupStaff=False)
+        task.device = SimpleNamespace(image=running, click=lambda *a: None)
+        task.raw_room = lambda cat: cat == 'sewing'
+        task.appear = lambda btn, **kw: btn is assets.PRISON_RAW
+        task.stop_raw_workshop = lambda *a, **kw: (setattr(task.device, 'image', stopped), True)[1]
+        task.select_raw_recipe = Mock(return_value=True)
+        started_mats = []
+        task.start_raw_batch = lambda mat: (
+            started_mats.append(mat),
+            setattr(task, '_last_raw_speed', (11, 2)),
+            setattr(task, '_last_raw_amount', 100),
+            True,
+        )[-1]
+        with patch('module.resonance.prison.RAW_WORKERS.ocr', side_effect=['11/11', '11']), \
+                patch('module.resonance.prison.RAW_WORKERS_2X.ocr', return_value=['11']), \
+                patch('module.resonance.prison.RAW_WORKERS_TAB.ocr', return_value='11'), \
+                patch('module.resonance.prison.RAW_WAREHOUSE.ocr', return_value='518/1350'), \
+                patch('module.resonance.prison._read_selected_raw_material', return_value='缝纫工具包'), \
+                patch('module.resonance.prison._read_raw_speed', return_value=(11, 2)), \
+                patch('module.resonance.prison.read_raw_amount', return_value='0'), \
+                patch('module.resonance.prison._read_raw_yield', return_value=0), \
+                patch('module.resonance.prison.RAW_START.ocr', return_value='开始生产'):
+            self.assertTrue(task.maintain_raw_workshops(staff=False))
+        task.select_raw_recipe.assert_called_once_with('绣线')
+        self.assertEqual(started_mats, ['绣线'])

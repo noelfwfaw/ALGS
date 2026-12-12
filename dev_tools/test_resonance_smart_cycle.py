@@ -430,6 +430,60 @@ class TestResonanceSmartCycle(unittest.TestCase):
         self.assertIsNotNone(at_floor)
         self.assertEqual(at_floor['cycle']['total_restock'], 0)
 
+    def test_short_market_observation_is_persisted_without_changing_the_gate(self):
+        import json
+        from datetime import datetime, timedelta
+        from module.resonance.market import (
+            attach_market_history_percentile, evaluate_market_gate, load_market_status,
+            record_market_history, refresh_market_status_for_webui,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            history = os.path.join(tmp, 'history.json')
+            status = os.path.join(tmp, 'status.json')
+            now = datetime.now().replace(minute=0, second=0, microsecond=0) + timedelta(minutes=29)
+            mq = {'index': 10, 'excess_pct': 1, 'live': 10000, 'base': 9900, 'good': 12000,
+                  'sort_by': 'smart_cycle'}
+            for slot in range(46):
+                record_market_history('TEST', 'smart_cycle', dict(mq, live=9001 + slot), path=history,
+                                      now=now - timedelta(minutes=(slot + 1) * 30))
+            for slot in range(70):
+                record_market_history('TEST', 'smart_cycle', dict(mq, live=15000), path=history,
+                                      now=now - timedelta(hours=49, minutes=slot * 30))
+            observed = dict(mq)
+            samples = record_market_history('TEST', 'smart_cycle', observed, path=history, now=now,
+                                            market_filter='good')
+            self.assertEqual(observed['shadow'], {
+                'sample_count': 47, 'fallback': True, 'p70': None, 'threshold': 15000,
+                'would_pass': False, 'current_threshold': 15000, 'current_would_pass': False,
+                'comparison': 'same',
+            })
+            self.assertEqual(len(samples), 117)
+            record_market_history('TEST', 'smart_cycle', dict(mq, live=8999), path=history,
+                                  now=now - timedelta(hours=48))
+            with patch('module.resonance.market.datetime') as clock, \
+                    patch('module.resonance.market.evaluate_market_quality', return_value=observed), \
+                    patch('module.resonance.market._build_webui_player_config', return_value={}):
+                clock.now.return_value = now
+                result = refresh_market_status_for_webui(
+                    'TEST', {'RouteMode': 'smart_cycle', 'MarketFilter': 'good'}, profile={}, prices={}, data={},
+                    status_path=status, history_path=history,
+                )
+            self.assertEqual(result['status'], 'wait')
+            shadow = result['shadow']
+            self.assertEqual(shadow, {
+                'sample_count': 48, 'fallback': False, 'p70': 9033, 'threshold': 9033,
+                'would_pass': True, 'current_threshold': 15000, 'current_would_pass': False,
+                'comparison': 'short_only',
+            })
+            attach_market_history_percentile(mq, samples + [8999])
+            self.assertEqual(evaluate_market_gate(mq, 'good'), evaluate_market_gate(observed, 'good'))
+            self.assertEqual(load_market_status('TEST', path=status)['shadow'], shadow)
+            with open(history, encoding='utf-8') as f:
+                buckets = json.load(f)['TEST']['smart_cycle']
+            self.assertEqual(len(buckets), 118)
+            self.assertEqual(buckets[str(int(now.timestamp()) // 1800)]['shadow'], shadow)
+
     def test_smart_cycle_history_dedup_pruning_and_percentile_gate(self):
         from datetime import datetime, timedelta
         from module.resonance.market import (

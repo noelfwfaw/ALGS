@@ -276,6 +276,14 @@ pyrightconfig.json
 # 真机整屏样本默认不进库；仅放行离线测试所需的可共享样本
 dev_tools/samples/
 dev_tools/fixtures/*
+!dev_tools/fixtures/lostsword/
+dev_tools/fixtures/lostsword/*
+!dev_tools/fixtures/lostsword/roulette_bingo.png
+!dev_tools/fixtures/lostsword/roulette_free.png
+!dev_tools/fixtures/lostsword/roulette_paid.png
+!dev_tools/fixtures/lostsword/roulette_menu.png
+!dev_tools/fixtures/lostsword/boot_presto_error.png
+!dev_tools/fixtures/lostsword/boot_download_confirm.png
 !dev_tools/fixtures/hazeworld/
 dev_tools/fixtures/hazeworld/*
 !dev_tools/fixtures/hazeworld/lobby_between_passes.png
@@ -295,6 +303,9 @@ dev_tools/fixtures/trickcal/event/*
 dev_tools/fixtures/resonance/*
 !dev_tools/fixtures/resonance/aquarium/
 !dev_tools/fixtures/resonance/aquarium/*.png
+!dev_tools/fixtures/resonance/battle_pass/
+dev_tools/fixtures/resonance/battle_pass/*
+!dev_tools/fixtures/resonance/battle_pass/*.png
 !dev_tools/fixtures/resonance/book_maze_gate_unlocked.png
 !dev_tools/fixtures/resonance/crash_screen.png
 !dev_tools/fixtures/resonance/daily_like/

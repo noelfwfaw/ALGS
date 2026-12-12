@@ -312,6 +312,30 @@ class TestResonanceProfit(unittest.TestCase):
                 put_text.call_args_list,
             )
 
+    def test_daily_known_metrics_include_legacy_and_exceptional_settlements(self):
+        from module.resonance.profit_log import load_profit_days, record_restock_usage, record_trade_profit
+        from module.resonance.profit_log import summarize_profit_history
+
+        now = datetime(2026, 12, 10, 12)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'profit.json')
+            record_trade_profit('TEST', 100, '甲城', '乙城', path=path, now=now)
+            record_trade_profit('TEST', 200, '甲城', '乙城', path=path, now=now, restock_used=2,
+                                leg={'status': 'normal', 'fatigue_used': 83, 'fatigue_source': 'counter_delta'})
+            record_trade_profit('TEST', 300, '甲城', '乙城', path=path, now=now, estimated=True, restock_used=0,
+                                leg={'status': 'abnormal', 'reasons': ['resumed', 'timeout']})
+            record_trade_profit('TEST', 500, path=path, now=now, prison_order='法兰绒', prison_order_type='weekly')
+            record_restock_usage('TEST', 1, path=path, now=now)
+            rows = summarize_profit_history('TEST', path=path, now=now)['daily_rows']
+            self.assertEqual(rows[0]['caravan_actual_profit'], 300)
+            self.assertEqual(rows[0]['caravan_estimated_profit'], 300)
+            self.assertEqual(rows[0]['caravan_restock']['total'], 3)
+            self.assertEqual(rows[0]['caravan_fatigue'], {'total': 83, 'known_count': 1, 'unknown_count': 2})
+            state = load_profit_days('TEST', path=path)[rows[0]['date']]['trades']
+            self.assertNotIn('leg', state[0])
+            self.assertEqual(state[2]['leg']['reasons'], ['resumed', 'timeout'])
+            self.assertEqual(state[3]['order_type'], 'weekly')
+
     def test_read_sell_profit_and_caravan_recording(self):
         from module.resonance.caravan import PROFIT_OCR, ResonanceCaravan, read_sell_profit
 

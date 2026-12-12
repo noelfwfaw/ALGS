@@ -1,15 +1,83 @@
-"""Offline regressions for reward popup click accounting in 失落之剑."""
+"""Offline regressions for Lostsword boot and reward popups."""
 
+from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 
+from module.base.utils import load_image
 from module.config.server import set_server
+from module.exception import GameStuckError
 
 set_server('lostsword')
 
-from module.lostsword.assets import REWARD_POPUP_TITLE
+from module.lostsword.assets import BOOT_PRESTO_CONFIRM, MAIN_BTN_BATTLE, REWARD_POPUP_TITLE
 from module.lostsword.page import REWARD_POPUP_CLOSE
 from module.lostsword.lostsword_ui import LostswordUI
+
+FIXTURES = Path(__file__).resolve().parent / 'fixtures/lostsword'
+
+
+class LostswordBootTest(unittest.TestCase):
+    def _boot_task(self, first, following, seconds_per_frame):
+        task = LostswordUI.__new__(LostswordUI)
+        task.device = Mock(image=first, has_cached_image=True)
+        task.interval_timer = {}
+        frames = iter(following)
+        now = 1000
+
+        def screenshot():
+            nonlocal now
+            task.device.image = next(frames)
+            now += seconds_per_frame
+
+        task.device.screenshot.side_effect = screenshot
+        clock = patch('module.base.timer.time', side_effect=lambda: now)
+        clock.start()
+        self.addCleanup(clock.stop)
+        return task
+
+    def test_presto_confirmation_is_followed_by_a_fresh_lobby_frame(self):
+        error = load_image(FIXTURES / 'boot_presto_error.png')
+        lobby = load_image(MAIN_BTN_BATTLE.file)
+        task = self._boot_task(error, [lobby], seconds_per_frame=1)
+
+        self.assertTrue(task.handle_app_boot())
+
+        task.device.adb_shell.assert_called_once_with(['input', 'tap', '640', '615'])
+        task.device.screenshot.assert_called_once_with()
+
+    def test_persistent_presto_error_confirms_once_and_raises_for_restart(self):
+        error = load_image(FIXTURES / 'boot_presto_error.png')
+        task = self._boot_task(error, [error] * 4, seconds_per_frame=2)
+
+        with self.assertRaisesRegex(GameStuckError, 'PRESTO_INITIALIZE_FAILED'):
+            task.handle_app_boot()
+
+        task.device.adb_shell.assert_called_once_with(['input', 'tap', '640', '615'])
+        self.assertEqual(task.device.screenshot.call_count, 4)
+        self.assertEqual(task.device.stuck_record_clear.call_count, 5)
+
+    def test_presto_error_text_alone_is_never_clicked(self):
+        error = load_image(FIXTURES / 'boot_presto_error.png')
+        x1, y1, x2, y2 = BOOT_PRESTO_CONFIRM.area
+        error[y1:y2, x1:x2] = 0
+        task = self._boot_task(error, [error] * 3, seconds_per_frame=110)
+
+        with self.assertRaisesRegex(GameStuckError, 'PRESTO_INITIALIZE_FAILED'):
+            task.handle_app_boot()
+
+        task.device.adb_shell.assert_not_called()
+        task.device.click.assert_not_called()
+
+    def test_resource_download_confirmation_is_never_clicked(self):
+        download = load_image(FIXTURES / 'boot_download_confirm.png')
+        task = self._boot_task(download, [download] * 3, seconds_per_frame=110)
+
+        with self.assertRaisesRegex(GameStuckError, 'Game did not reach page_main'):
+            task.handle_app_boot()
+
+        task.device.adb_shell.assert_not_called()
+        task.device.click.assert_not_called()
 
 
 class LostswordRewardPopupTest(unittest.TestCase):

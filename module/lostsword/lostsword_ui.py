@@ -1,7 +1,8 @@
 from module.base.timer import Timer
 from module.exception import GameStuckError
 from module.logger import logger
-from module.lostsword.assets import (BOSS_VICTORY, DUNGEON_BTN_BACK,
+from module.lostsword.assets import (BOOT_PRESTO_CONFIRM, BOOT_PRESTO_ERROR,
+                                     BOSS_VICTORY, DUNGEON_BTN_BACK,
                                      DUNGEON_CLEAR, LOGIN_CHECK, MAIN_DEFEAT,
                                      REWARD_POPUP_TITLE, SUMMON_SKIP)
 from module.lostsword.battle_nav import BattleNav
@@ -175,6 +176,7 @@ class LostswordUI(BattleNav, LobbyHide, EventPassPopup, OfferPopup, SignIn, UI):
         """
         logger.hr('App boot', level=2)
         timeout = Timer(BOOT_TIMEOUT, count=3).start()
+        presto_confirmed = Timer(5, count=3)
 
         while 1:
             if skip_first_screenshot:
@@ -193,6 +195,15 @@ class LostswordUI(BattleNav, LobbyHide, EventPassPopup, OfferPopup, SignIn, UI):
             # wait is legitimate, say so (hard rule 13); `BOOT_TIMEOUT` below is
             # what actually decides when the game has had enough.
             self.device.stuck_record_clear()
+
+            if self.appear(BOOT_PRESTO_ERROR, offset=(8, 8)):
+                if timeout.reached() or (presto_confirmed.started() and presto_confirmed.reached()):
+                    raise GameStuckError('PRESTO_INITIALIZE_FAILED during Lostsword boot')
+                if not presto_confirmed.started() and self.appear(BOOT_PRESTO_CONFIRM, offset=(8, 8)):
+                    logger.info('Dismiss PRESTO_INITIALIZE_FAILED during boot')
+                    self.tap_asset(BOOT_PRESTO_CONFIRM)
+                    presto_confirmed.start()
+                continue
 
             # End
             if self.ui_page_appear(page_main):
