@@ -111,7 +111,7 @@ class TestResonancePrison(unittest.TestCase):
         task._open_workshop_editor = Mock(return_value=True)
         task.read_workshop_grid = Mock(return_value=({}, ''))
         task._open_seat_picker = Mock(return_value=True)
-        task._scan_picker_candidates = Mock(return_value=([], 0))
+        task._scan_picker_candidates = Mock(return_value=([], 0, True, []))
         task.appear = lambda button, **kwargs: button is assets.PRISON_EDITOR
         task.appear_then_click = Mock(return_value=True)
         task.interval_clear = Mock()
@@ -205,7 +205,7 @@ class TestResonancePrison(unittest.TestCase):
         task.start_batch(['牛仔裤'], staff=True)
         self.assertEqual(task.staff_empty_workshop.call_count, 3)
 
-    def test_workshop_staff_snapshot_clears_after_confirmed_roster_changes(self):
+    def test_staff_snapshot_changes_on_admission_but_not_release_from_transport_queue(self):
         from module.resonance import prison
 
         task = self._staffing_task()
@@ -225,10 +225,8 @@ class TestResonancePrison(unittest.TestCase):
         task.release_common_prisoners = Mock(return_value=2)
         task.read_transfer_routes = Mock(return_value=({}, False))
         residents, _ = task._run_transfer_center('岚心城', residents, False, False, 'none')
-        self.assertEqual(residents, (119, 132))
-        self.assertNotIn('staff_arranged', task._get_prison_state())
-        task.start_batch(['牛仔裤'], staff=True)
-        self.assertEqual(task._get_prison_state()['staff_arranged']['0']['residents'], [119, 132])
+        self.assertEqual(residents, (121, 132))
+        self.assertEqual(task._get_prison_state()['staff_arranged']['0']['residents'], [121, 132])
 
     def test_workshop_staff_snapshot_requires_completed_editor(self):
         for failure in ('editor', 'picker', 'scan', 'leader', 'save', 'return'):
@@ -239,7 +237,7 @@ class TestResonancePrison(unittest.TestCase):
                 elif failure == 'picker':
                     task._open_seat_picker.return_value = False
                 elif failure == 'scan':
-                    task._scan_picker_candidates.return_value = ([], None)
+                    task._scan_picker_candidates.return_value = ([], None, False, [])
                 elif failure == 'leader':
                     task.ensure_workshop_leader = Mock(return_value=None)
                 elif failure == 'save':
@@ -454,12 +452,12 @@ class TestResonancePrison(unittest.TestCase):
             self.assertTrue(task._prison_release_disabled)
             self.assertFalse(task.transport_prisoners_from_city(
                 '海角城', (131, 132), True))
-            logger.info.assert_called_once()
+            self.assertEqual(logger.info.call_count, 2)
             logger.warning.assert_not_called()
         task.device.click.assert_not_called()
         task.config.task_delay.assert_not_called()
 
-    def test_disabled_station_does_not_lock_out_daily_blue_release(self):
+    def test_disabled_station_does_not_lock_out_blue_release_elsewhere(self):
         from tempfile import TemporaryDirectory
         from module.resonance.prison import ResonancePrison
         from module.resonance.prison_state import load_prison_state
@@ -491,10 +489,10 @@ class TestResonancePrison(unittest.TestCase):
                 task.release_common_prisoners = Mock(return_value=3)
                 task.transport_prisoners_from_city = Mock(return_value=False)
                 residents, _ = task._run_transfer_center('海角城', (124, 132), False, False, 'auto')
-                task.release_common_prisoners.assert_called_once_with()
-                self.assertEqual(residents, (121, 132))
+                task.release_common_prisoners.assert_called_once_with(retry_minutes=15)
+                self.assertEqual(residents, (124, 132))
                 state = load_prison_state(task._state_name)
-                self.assertEqual(state['prisoner_maintenance']['release'], '2026-12-11')
+                self.assertNotIn('release', state.get('prisoner_maintenance', {}))
 
     def test_raw_balance_tracks_confirmed_inputs_and_last_stock(self):
         from tempfile import TemporaryDirectory
@@ -776,13 +774,13 @@ class TestResonancePrison(unittest.TestCase):
                     task.ui_ensure.assert_not_called()
                     if wanted:
                         self.assertEqual([call[0] for call in events.method_calls],
-                                         ['schedule', 'open', 'release', 'routes', 'prisoners'])
-                        task.transport_prisoners_from_city.assert_called_once_with('岚心城', (129, 132), True)
-                        self.assertEqual(task._get_prison_state()['summary']['residents'], [129, 132])
+                                         ['schedule', 'open', 'routes', 'release', 'routes', 'prisoners'])
+                        task.transport_prisoners_from_city.assert_called_once_with('岚心城', (130, 132), True)
+                        self.assertEqual(task._get_prison_state()['summary']['residents'], [130, 132])
                     else:
                         self.assertFalse(task._get_prison_state().get('prisoner_maintenance'))
 
-    def test_prisoner_maintenance_retries_unconfirmed_checks_and_rolls_over_at_five(self):
+    def test_prisoner_screening_repeats_across_cities_and_after_empty_cooldown(self):
         from datetime import datetime, timedelta
         from tempfile import TemporaryDirectory
 
@@ -794,10 +792,10 @@ class TestResonancePrison(unittest.TestCase):
         task.device = SimpleNamespace()
         task._state_name = 'prison-test'
         task._get_prison_state()['prisoner_maintenance'] = {
-            'full': '2026-12-07', 'transport': '2026-12-07', 'transport:岚心城': '2026-12-07',
+            'release': '2026-12-07', 'transport': '2026-12-07', 'transport:岚心城': '2026-12-07',
         }
         task.open_transfer_center = Mock(return_value=True)
-        task.release_common_prisoners = Mock(side_effect=[None, None, 0, 0])
+        task.release_common_prisoners = Mock(side_effect=[None, None, 0, 0, 0, 0, 0])
         task._prison_release_on_transfer_page = Mock(side_effect=[False, True])
         task.read_transfer_routes = Mock(return_value=({'岚心城': (0, 350)}, False))
         task.transport_prisoners_from_city = Mock(side_effect=[None, True, True, False, True, True])
@@ -813,21 +811,19 @@ class TestResonancePrison(unittest.TestCase):
                 patch('module.resonance.prison.prisoner_maintenance_day',
                       side_effect=lambda: prisoner_maintenance_day(now)):
             visit()
-            task.read_transfer_routes.assert_not_called()
+            task.read_transfer_routes.assert_called_once()
             task.transport_prisoners_from_city.assert_not_called()
             task.read_transfer_routes.return_value = {'岚心城': (0, 350)}, True
             visit()
             task.transport_prisoners_from_city.assert_called_once_with('岚心城', (122, 132), True)
             visit()
-            task._prison_state = load_prison_state(task._state_name)
             self.assertNotIn('prisoner_transfer_empty_until', task._prison_state)
-            self.assertNotIn('full', task._prison_state['prisoner_maintenance'])
             visit(residents=(129, 132))
             self.assertEqual(task.open_transfer_center.call_count, 4)
             task.transport_prisoners_from_city.assert_called_with('岚心城', (129, 132), True)
             visit(residents=(132, 132))
             self.assertEqual(task.open_transfer_center.call_count, 4)
-            self.assertEqual(task.release_common_prisoners.call_count, 3)
+            self.assertEqual(task.release_common_prisoners.call_count, 4)
             self.assertEqual(task.transport_prisoners_from_city.call_count, 3)
 
             visit()
@@ -839,14 +835,16 @@ class TestResonancePrison(unittest.TestCase):
             visit(sell=True)
             task.transport_graduate_goods.assert_called_once()
             self.assertEqual(task.transport_prisoners_from_city.call_count, 4)
+            self.assertEqual(task.release_common_prisoners.call_count, 5)
             visit(city='海角城')
             self.assertEqual(task.transport_prisoners_from_city.call_count, 5)
+            self.assertEqual(task.release_common_prisoners.call_count, 6)
 
             now += timedelta(minutes=15)
             visit()
-            self.assertEqual(task.release_common_prisoners.call_count, 4)
+            self.assertEqual(task.release_common_prisoners.call_count, 7)
             self.assertEqual(task.transport_prisoners_from_city.call_count, 6)
-            self.assertEqual(task._prison_state['prisoner_maintenance']['release'], '2026-12-08')
+            self.assertEqual(task._prison_state['prisoner_maintenance']['release'], '2026-12-07')
             task.release_common_prisoners.reset_mock()
             task.transport_prisoners_from_city.reset_mock()
             task.transport_graduate_goods.reset_mock()
@@ -1602,6 +1600,101 @@ class TestResonancePrison(unittest.TestCase):
         self.assertEqual(device.swipe.call_count, 14)
         self.assertEqual(list(device.click_record), ['PRISON_SEAT_ADD', 'PRISON_PICKER_REWIND'])
 
+    def _workshop_picker(self, pages):
+        task = self._staffing_task()
+        task.device.swipe = Mock()
+        task._picker_at_top = Mock(return_value=True)
+        task._scroll_picker = Mock(return_value=False)
+        task._confirm_single_seat = Mock(return_value=True)
+        task.wait_until_appear = Mock(return_value=True)
+        task.wait_until_still = Mock(return_value=True)
+        task._workshop_picker_page = Mock(side_effect=[([
+            dict(key=key, id=key, trait=trait, area=(i, 1, i + 1, 2), button=key)
+            for i, (key, trait) in enumerate(page)
+        ], True) for page in pages])
+        del task._scan_picker_candidates
+        return task
+
+    def test_workshop_miss_replans_only_safe_remaining_seats(self):
+        good = [('100001', '细致'), ('100002', '热情'), ('100003', '幽默')]
+        severe = [('200001', '暴戾')]
+        task = self._workshop_picker([good + severe, severe, severe])
+        grid = {(1, 2): {'trait': '冲动', 'busy': True}}
+        task.read_workshop_grid.return_value = grid, ''
+        task.staff_and_arrange_workshop()
+        self.assertEqual(task._workshop_picker_page.call_count, 3)
+        self.assertEqual(task._open_seat_picker.call_count, 3)
+        task._confirm_single_seat.assert_called_once_with((0, 1, 1, 2), '200001')
+        from module.resonance.prison_plan import grid_violations
+        self.assertFalse(grid_violations(grid)['bad_pairs'])
+
+    def test_workshop_stops_when_only_unsuitable_traits_remain(self):
+        for replacement in ([], [('200001', '暴戾')]):
+            with self.subTest(replacement=replacement):
+                task = self._workshop_picker([[('100001', '消极'), ('100002', '胆小')], replacement])
+                grid = {(r, c): {'trait': '贪吃', 'busy': True}
+                        for r in range(3) for c in range(6) if (r, c) not in ((0, 0), (0, 2))}
+                task.read_workshop_grid.return_value = grid, ''
+                task.staff_and_arrange_workshop()
+                task._open_seat_picker.assert_called_once()
+                task._confirm_single_seat.assert_not_called()
+                self.assertEqual(task._workshop_picker_page.call_count, 2)
+
+    def test_workshop_uses_actual_fallback_once_and_keeps_its_traits(self):
+        backup = [('100002', '热情')]
+        task = self._workshop_picker([[('100001', '细致')] + backup, backup])
+        grid = {}
+        task.read_workshop_grid.return_value = grid, ''
+        task.staff_and_arrange_workshop()
+        task._confirm_single_seat.assert_called_once_with((0, 1, 1, 2), '100002')
+        self.assertEqual([card['trait'] for card in grid.values()], ['热情'])
+        self.assertEqual(task._workshop_picker_page.call_count, 2)
+        self.assertTrue(task._picker_exhausted_mfg)
+
+    def test_workshop_uncertain_scan_never_proves_exhaustion(self):
+        for moved, readable in ((None, True), (True, True), (False, False)):
+            with self.subTest(moved=moved, readable=readable):
+                task = self._workshop_picker([])
+                task._workshop_picker_page = Mock(return_value=([], readable))
+                task._scroll_picker.return_value = moved
+                self.assertFalse(task.staff_and_arrange_workshop())
+                self.assertFalse(getattr(task, '_picker_exhausted_mfg', False))
+                self.assertFalse(getattr(task, '_picker_no_good_traits', False))
+
+    def test_workshop_picker_recovers_mid_list_and_excludes_placed_and_lazy(self):
+        task = self._workshop_picker([])
+        del task._workshop_picker_page
+        task._picker_at_top.side_effect = [False, False, True, True]
+        task._scroll_picker.side_effect = [True, False]
+        cards = [dict(key='100001', trait='细致'), dict(key='100002', trait='懒惰'),
+                 dict(key='100003', trait='热情'), {'days': None}, {'trait': ''}, None]
+        task._read_picker_card = Mock(side_effect=cards)
+        with patch('module.resonance.prison.find_picker_rows', return_value=[85]):
+            pool, _, complete, _ = task._scan_picker_candidates('剪', {'100001'})
+        self.assertEqual([card['key'] for card in pool], ['100003'])
+        self.assertFalse(complete)
+        task._scroll_picker.assert_any_call(rewind=True)
+
+    def test_workshop_failed_swap_keeps_original_neighbor_and_other_candidates(self):
+        good = [('100001', '细致'), ('100002', '幽默')]
+        task = self._workshop_picker([good, [], good[1:]])
+        task._scroll_picker.side_effect = [False, None]
+        grid = {(0, 0): {'trait': '暴戾', 'busy': False}, (0, 1): {'trait': '冲动', 'busy': True}}
+        task.read_workshop_grid.return_value = grid, ''
+        self.assertFalse(task.staff_and_arrange_workshop())
+        self.assertEqual(grid[0, 0]['trait'], '暴戾')
+        self.assertIn('幽默', [c['trait'] for c in grid.values()])
+        task._confirm_single_seat.assert_called_once_with((0, 1, 1, 2), '100002')
+        self.assertFalse(getattr(task, '_picker_exhausted_mfg', False))
+
+    def test_workshop_does_not_seat_bad_next_to_an_unfinished_swap(self):
+        task = self._workshop_picker([[('100001', '暴戾')]])
+        grid = {(0, 1): {'trait': '冲动'}, (0, 2): {'trait': '叛逆', 'busy': True}}
+        locked = {(r, c) for r in range(3) for c in range(6)} - set(grid) - {(0, 0)}
+        task._fill_workshop_seats(grid, {(0, 2): grid[0, 2]}, locked, 3, '剪', 'none', (0, 0))
+        task._confirm_single_seat.assert_not_called()
+        self.assertNotIn((0, 0), grid)
+
     def test_single_seat_picker_scroll_ignores_animated_background(self):
         import numpy as np
 
@@ -1620,6 +1713,7 @@ class TestResonancePrison(unittest.TestCase):
         task.device = SimpleNamespace(image=frame(85, 30), swipe=Mock(),
                                       stuck_record_clear=Mock(), click_record_remove=Mock())
         task.appear = Mock(return_value=True)
+        task._picker_at_top = Mock(return_value=True)
         task._confirm_single_seat = Mock(return_value=True)
         candidate = {'key': 'next', 'trait': '细致', 'job': '质量主管', 'area': (28, 155, 214, 362)}
         final_frame = frame(155, 70, 16)
@@ -1674,6 +1768,7 @@ class TestResonancePrison(unittest.TestCase):
         task.device = SimpleNamespace(image=load_image(self.fixtures / 'prison_center.png'), swipe=Mock())
         task._read_picker_card = Mock(return_value={'key': '1', 'trait': '细致', 'area': (1, 2, 3, 4)})
         task._confirm_single_seat = Mock(return_value=True)
+        task._picker_at_top = Mock(return_value=True)
         task._scroll_picker = Mock(return_value=None)
         task.appear_then_click = Mock()
         task.wait_until_appear = Mock()
@@ -2479,7 +2574,8 @@ class TestResonancePrison(unittest.TestCase):
         open_calls = []
         rewinds = []
         task_e._open_seat_picker = lambda *a, **kw: (open_calls.append(1), True)[1]
-        task_e._scan_picker_candidates = lambda **kw: ([{'trait': '贪吃', 'job': '', 'days': 5, 'role_match': True}], 2)
+        task_e._scan_picker_candidates = lambda **kw: ([{'trait': '贪吃', 'job': '', 'days': 5, 'role_match': True}],
+                                                      2, True, [])
         task_e._rewind_picker_top = lambda **kw: rewinds.append(kw)
         task_e.staff_and_arrange_workshop(target=18)
         self.assertTrue(task_e._picker_no_good_traits)
@@ -3105,7 +3201,7 @@ class TestResonancePrison(unittest.TestCase):
         open_picker_calls = []
         task_m.read_workshop_grid = lambda: (read_grid_calls.append(1), ({(0, 0): {'trait': '细致', 'busy': False, 'job': '包工头', 'rate': 5, 'days': 5, 'is_leader': True}}, '包工头'))[1]
         task_m._open_seat_picker = lambda *a, **kw: (open_picker_calls.append(1), True)[1]
-        task_m._scan_picker_candidates = lambda **kw: ([], 0)
+        task_m._scan_picker_candidates = lambda **kw: ([], 0, True, [])
         task_m.staff_and_arrange_workshop(target=18, workshop_role='织')
         self.assertTrue(task_m._picker_exhausted_mfg)
         self.assertEqual(len(read_grid_calls), 1)
@@ -4687,7 +4783,7 @@ class TestResonancePrison(unittest.TestCase):
         t_early.collect_workshop_products = fake_collect
         t_early.open_transfer_center = lambda: (events.append(('open_tx',)), True)[1]
         t_early.read_transfer_routes = lambda: ({'岚心城': (0, 350)}, True)
-        t_early.release_common_prisoners = lambda: (events.append(('release',)), 1)[1]
+        t_early.release_common_prisoners = lambda **kw: (events.append(('release',)), 1)[1]
         t_early.transport_prisoners_from_city = lambda city, residents, idle: (
             events.append(('prisoners', residents)), True,
         )[1]
@@ -4715,7 +4811,7 @@ class TestResonancePrison(unittest.TestCase):
             t_early.run()
         self.assertEqual(
             events,
-            [('collect', 0, 0), ('open_tx',), ('release',), ('prisoners', (105, 132)),
+            [('collect', 0, 0), ('open_tx',), ('release',), ('prisoners', (106, 132)),
              ('tx_goods', True, {'纯棉布料': 50}), ('collect', 1, 0), ('weekly',), ('daily',), ('start_batch',)],
         )
 

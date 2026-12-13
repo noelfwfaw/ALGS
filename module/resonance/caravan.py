@@ -1018,22 +1018,31 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         if not callable(cross_get):
             return
         option = 'Admit' if city == PRISON_CITY else 'TransportPrisoners'
-        if cross_get('ResonancePrison.' + option, False) is not True or self.get_current_city() != city:
+        if cross_get('ResonancePrison.ResonancePrison.' + option, False) is not True or self.get_current_city() != city:
             return
         prison = ResonancePrison(self.config, device=self.device)
+        if city != PRISON_CITY:
+            prison.load_prison_ledger()
+            if prison.prisoner_transfer_on_cooldown(city):
+                return
         try:
             if not prison.goto_prison():
+                logger.info('跑商停靠 %s 未进入整顿中心，跳过囚犯处理', city)
                 return
             residents = prison_fraction(RESIDENTS.ocr(self.device.image))
             if residents is None or residents[0] >= residents[1]:
+                logger.info('跑商停靠 %s 跳过囚犯处理，入住人数 %s', city, residents or '未识别')
                 return
             if city == PRISON_CITY:
                 prison.admit_local_prisoners(residents)
             elif prison.open_transfer_center():
                 _, idle_fleet = prison.read_transfer_routes()
-                if idle_fleet and cross_get('ResonancePrison.PrisonerFilter', 'none') == 'blue':
-                    prison.release_common_prisoners(retry_minutes=None)
-                prison.transport_prisoners_from_city(city, residents, idle_fleet)
+                screen = idle_fleet and cross_get('ResonancePrison.ResonancePrison.PrisonerFilter', 'none') == 'blue'
+                prison.service_prisoner_transfer(
+                    city, residents, idle_fleet, screen=screen, transport=True, retry_minutes=None,
+                )
+            else:
+                logger.warning('跑商停靠 %s 未能打开转运中心', city)
         except TaskFailed as exc:
             logger.warning('跑商顺路处理囚犯提前结束：%s', exc)
         finally:

@@ -28,10 +28,11 @@ from module.resonance.prison_plan import (
     ADMISSION_TRAITS, ALL_KNOWN_RECIPES, BAD_TRAITS, GOOD_TRAITS, GRADUATE_RECIPES, LEADER_AUTO_ORDER,
     LEADER_ROLE_MAP, LEVELING_FALLBACK_RECIPES, LEVELING_RECIPES, RAW_MATERIALS, RAW_ROOMS, RECIPE_INPUTS,
     PRODUCTION_RECIPES, RECIPE_IO_RATIOS, WeeklyOrder,
-    batch_net_warehouse_delta, choose_batch_duration_tier, choose_idle_raw_material, choose_needed_raw_material,
+    bad_pair_is_severe, batch_net_warehouse_delta, choose_batch_duration_tier, choose_idle_raw_material,
+    choose_needed_raw_material,
     choose_transfer_city, choose_weekly_orders, choose_workshop_leader, compute_intermediate_deficits,
     compute_prison_delay_minutes, compute_raw_target_quantity, estimate_raw_eta_minutes,
-    expand_recipe_chain, grid_violations, is_bad_trait, is_good_trait, match_recipe_label,
+    expand_recipe_chain, grid_violations, is_bad_trait, is_good_trait, is_mild_bad_trait, match_recipe_label,
     material_deficits, max_feasible_workers, move_for_claim, order_prisoner_candidates,
     parse_order_filter, parse_raw_speed, parse_workshop_index, plan_workshop_grid,
     plan_workshop_recipe_order, product_warehouse_crowded, raw_deposit_slider_x, raw_hourly_rate,
@@ -491,10 +492,10 @@ def _picker_same_view(before, after, edges):
 def _card_matches_candidate(entry, target_cand):
     tid = str(target_cand.get('id') or '')
     eid = str(entry.get('id') or '')
-    if len(tid) == 6 and len(eid) == 6 and tid == eid:
-        return True
     if entry.get('trait', '') != target_cand.get('trait', ''):
         return False
+    if len(tid) == 6 and len(eid) == 6:
+        return tid == eid
     if entry.get('job', '') != target_cand.get('job', ''):
         return False
     if target_cand.get('days') and entry.get('days') != target_cand.get('days'):
@@ -834,6 +835,10 @@ def affordable_materials(counters):
 
 class ResonancePrison(ResonanceProfile):
     """Run the center independently of caravan cargo and the current docking plan."""
+
+    def load_prison_ledger(self):
+        self._state_name = getattr(self.config, 'config_name', '')
+        self._prison_state = load_prison_state(self._state_name) if self._state_name else empty_prison_state()
 
     def _get_prison_state(self):
         state = getattr(self, '_prison_state', None)
@@ -2871,6 +2876,8 @@ class ResonancePrison(ResonanceProfile):
         if any(word in stat for word in ('生产中', '生病', '已选中', '工位')):
             return None
         days = prison_number(CARD_DAYS.ocr([cv2.resize(card[4:30, 128:168], None, fx=2, fy=2)], direct_ocr=True)[0])
+        if detailed and days is None:
+            return {'days': None}
         if days is None or days <= 1:
             return None
         role_text = '' if (raw or not role_char) else CARD_ROLE.ocr([card[116:146, 30:90]], direct_ocr=True)[0]
@@ -2979,41 +2986,59 @@ class ResonancePrison(ResonanceProfile):
         except OSError as exc:
             logger.warning('保存候选列表滚动诊断失败：%s', exc)
 
-    def _scan_picker_candidates(self, raw=False, max_pages=6, detailed=True, role_char=None):
-        """Scan visible and scrolled pages of the prisoner picker, returning unique candidates."""
-        role_char = '' if raw else (role_char or '剪')
-        pool = []
-        seen = set()
-        pages_scrolled = 0
-        for page_idx in range(max_pages):
-            image = self.device.image
-            page_added = 0
-            for row_y in find_picker_rows(image):
-                for col in range(6):
-                    entry = self._read_picker_card(
-                        image, row_y, col, role_char, page_idx=page_idx, detailed=detailed, raw=raw,
-                    )
-                    if entry is None or entry['key'] in seen:
-                        continue
-                    seen.add(entry['key'])
-                    pool.append(entry)
-                    page_added += 1
-            if page_idx > 0 and page_added == 0:
-                break
-            if page_idx + 1 == max_pages:
-                break
+    def _workshop_picker_page(self, role_char, page_idx, used):
+        image = self.device.image
+        cards = []
+        readable = True
+        for row_y in find_picker_rows(image):
+            for col in range(6):
+                entry = self._read_picker_card(image, row_y, col, role_char, page_idx=page_idx, detailed=True)
+                if entry is None:
+                    continue
+                if not entry.get('trait'):
+                    readable = False
+                    continue
+                if entry['key'] not in used and entry['trait'] != '懒惰':
+                    cards.append(dict(entry, button=f'PRISON_PICK_CARD_{row_y}_{col}'))
+        return cards, readable
+
+    def _picker_at_top(self):
+        gray = self.device.image[72:87, 35:210]
+        return gray[:9].mean() < 110 and gray[11:].mean() > 140
+
+    def _scan_picker_candidates(self, role_char, used=(), target=None):
+        """Only a readable scan from the top to a stationary bottom proves absence."""
+        # Reopening a seat can preserve the previous scroll position.
+        complete = self._picker_at_top()
+        if not complete:
+            if target:
+                cards, _ = self._workshop_picker_page(role_char, 0, used)
+                for card in cards:
+                    if _card_matches_candidate(card, target):
+                        return [card], 0, False, [card]
+            if not self._rewind_picker_top(steps=6):
+                return [], None, False, []
+            complete = self._picker_at_top()
+
+        pool = {}
+        for page_idx in range(6):
+            cards, readable = self._workshop_picker_page(role_char, page_idx, used)
+            complete = complete and readable
+            for card in cards:
+                pool[card['key']] = card
+                if target and _card_matches_candidate(card, target):
+                    return list(pool.values()), page_idx, False, [card]
+            if page_idx == 5 or not hasattr(self.device, 'swipe'):
+                return list(pool.values()), page_idx, False, cards
             moved = self._scroll_picker()
             if moved is None:
-                return [], None
+                return [], None, False, []
             if not moved:
-                break
-            pages_scrolled += 1
-        return pool, pages_scrolled
+                return list(pool.values()), page_idx, complete, cards
 
     def _rewind_picker_top(self, steps=4):
         for _ in range(max(1, steps)):
-            gray = self.device.image[72:87, 35:210]
-            if gray[:9].mean() < 110 and gray[11:].mean() > 140:
+            if self._picker_at_top():
                 return True
             moved = self._scroll_picker(rewind=True)
             if not moved:
@@ -3223,51 +3248,35 @@ class ResonancePrison(ResonanceProfile):
                 continue
         return False
 
-    def _pick_single_seat_candidate(self, target_cand, role_char='剪'):
-        """Find `target_cand` in single-seat picker across pages and confirm placement."""
-        seen = set()
-        page_fallback = None
-        pages_scrolled = 0
-        moved = True
-        for page_idx in range(6):
-            image = self.device.image
-            page_fallback = None
-            page_added = 0
-            for row_y in find_picker_rows(image):
-                for col in range(6):
-                    entry = self._read_picker_card(image, row_y, col, role_char, page_idx=page_idx, detailed=True)
-                    if entry is None or entry['key'] in seen:
-                        continue
-                    seen.add(entry['key'])
-                    page_added += 1
-                    if entry['trait'] == '懒惰':
-                        continue
-                    if _card_matches_candidate(entry, target_cand):
-                        if self._confirm_single_seat(entry['area'], f'PRISON_PICK_CARD_{row_y}_{col}'):
-                            return True
-                    if page_fallback is None and entry['trait'] == target_cand.get('trait', ''):
-                        page_fallback = entry['area']
-            if page_idx > 0 and page_added == 0:
+    def _pick_single_seat_candidate(self, target_cand, role_char='剪', remaining=None, used=()):
+        """Return the card actually confirmed. Never click coordinates from an earlier page."""
+        pool, scrolled, complete, cards = self._scan_picker_candidates(role_char, used, target_cand)
+        if complete and remaining is not None:
+            remaining[:] = pool
+        trait = target_cand['trait']
+
+        def compatible(card):
+            other = card['trait']
+            return (is_good_trait(other) == is_good_trait(trait)
+                    and is_mild_bad_trait(other) == is_mild_bad_trait(trait))
+
+        for step in range((scrolled or 0) + 1):
+            candidates = [card for card in cards if compatible(card)]
+            if candidates:
+                card = max(candidates, key=lambda c: (_card_matches_candidate(c, target_cand),
+                                                       c['trait'] == trait, c.get('role_match', False),
+                                                       c.get('rate', 0), c.get('days', 0)))
+                if self._confirm_single_seat(card['area'], card['button']):
+                    return card
                 break
-            if page_idx == 5 or not hasattr(self.device, 'swipe'):
+            if step == scrolled or not any(map(compatible, pool)):
                 break
-            moved = self._scroll_picker()
-            if not moved:
+            if not self._scroll_picker(rewind=True):
                 break
-            pages_scrolled += 1
-        if moved is not None and page_fallback and self._confirm_single_seat(page_fallback, 'PRISON_PICK_FALLBACK'):
-            return True
-        if moved is not None and pages_scrolled and self._rewind_picker_top(steps=pages_scrolled + 1):
-            image = self.device.image
-            for row_y in find_picker_rows(image):
-                for col in range(6):
-                    entry = self._read_picker_card(image, row_y, col, role_char, page_idx=0, detailed=True)
-                    if entry and entry['trait'] != '懒惰' and entry['trait'] == target_cand.get('trait', ''):
-                        if self._confirm_single_seat(entry['area'], f'PRISON_PICK_FALLBACK_{row_y}_{col}'):
-                            return True
+            cards, _ = self._workshop_picker_page(role_char, scrolled - step - 1, used)
         self.appear_then_click(assets.OP_BACK, offset=(20, 20), interval=1)
         self.wait_until_appear(assets.PRISON_EDITOR, offset=OFFSET, timeout=4, skip_first_screenshot=False)
-        return False
+        return None
 
     def ensure_workshop_leader(self, grid, top_leader, preference='auto'):
         """Return True if changed, False if no change was needed, or None on failure."""
@@ -3318,6 +3327,71 @@ class ResonancePrison(ResonanceProfile):
             bool(getattr(config, 'ResonancePrison_RearrangeWorkshop', True)),
         )
 
+    def _fill_workshop_seats(self, grid, kept, locked, target, role, leader_pref, opened):
+        remaining, _, complete, _ = self._scan_picker_candidates(role_char=role)
+        used = set()
+        placed = 0
+        blocked = set(locked)
+        for _ in range(18):
+            assignments = plan_workshop_grid(remaining, kept, target, role, leader_pref, blocked)
+            # A planned swap may fail, so its old occupant still constrains adjacent seats.
+            pending = grid.keys() - kept.keys()
+            if pending:
+                assignments = [
+                    (r, c, cand) for r, c, cand in assignments
+                    if not any(abs(r - y) + abs(c - x) == 1
+                               and bad_pair_is_severe(cand['trait'], grid[y, x].get('trait', ''))
+                               for y, x in pending)
+                ]
+            if not assignments:
+                break
+            row, col, candidate = next((a for a in assignments if a[:2] == opened), assignments[0])
+            pos = (row, col)
+            if opened is not None and opened != pos:
+                self.appear_then_click(assets.OP_BACK, offset=(20, 20), interval=1)
+                if not self.wait_until_appear(assets.PRISON_EDITOR, offset=OFFSET, timeout=4,
+                                              skip_first_screenshot=False):
+                    return False, False
+            if opened != pos and not self._open_seat_picker(row, col, occupied=pos in grid):
+                complete = False
+                break
+            opened = None
+            picked = self._pick_single_seat_candidate(candidate, role, remaining, used)
+            if not picked:
+                complete = False
+                # A partial pass cannot rule out a whole trait. Defer only this target.
+                if candidate in remaining:
+                    remaining.remove(candidate)
+                if pos in grid:
+                    kept[pos] = grid[pos]
+                else:
+                    blocked.add(pos)
+                continue
+            placed += 1
+            grid[pos] = kept[pos] = dict(picked, busy=False, is_leader=False)
+            if hasattr(self.device, 'click_record_clear'):
+                self.device.click_record_clear()
+            if len(picked.get('id', '')) == 6:
+                used.add(picked['id'])
+            match = next((c for c in remaining if c['key'] == picked['key'] and c['trait'] == picked['trait']), None)
+            if match is None:
+                match = next((c for c in remaining if _card_matches_candidate(c, picked)), None)
+            if match is not None:
+                remaining.remove(match)
+            else:
+                complete = False
+
+        if opened is not None and self.appear(assets.PRISON_TEAM_CONFIRM, offset=OFFSET):
+            self.appear_then_click(assets.OP_BACK, offset=(20, 20), interval=1)
+            if not self.wait_until_appear(assets.PRISON_EDITOR, offset=OFFSET, timeout=4, skip_first_screenshot=False):
+                complete = False
+        if complete and not any(is_good_trait(c['trait']) for c in remaining):
+            self._picker_no_good_traits = True
+            if not remaining:
+                self._picker_exhausted_mfg = True
+                logger.info('未分配可用囚犯已耗尽（已派 %d），本轮后续车间跳过选人', placed)
+        return bool(placed), complete
+
     def staff_and_arrange_workshop(self, target=18, workshop_role='剪'):
         if not self._open_workshop_editor():
             return False
@@ -3356,59 +3430,9 @@ class ResonancePrison(ResonanceProfile):
             if slots_to_fill and (len(kept_cells) < effective_target or removable) and not skip_for_no_good:
                 first_r, first_c, first_occ = slots_to_fill[0]
                 if self._open_seat_picker(first_r, first_c, occupied=first_occ):
-                    pool, scrolled = self._scan_picker_candidates(
-                        raw=False, max_pages=6, detailed=True, role_char=workshop_role,
+                    changed, complete = self._fill_workshop_seats(
+                        grid, kept_cells, locked_cells, effective_target, workshop_role, leader_pref, (first_r, first_c),
                     )
-                    complete = scrolled is not None
-                    if scrolled is not None and not any(is_good_trait(c.get('trait', '')) for c in pool):
-                        self._picker_no_good_traits = True
-                    assignments = plan_workshop_grid(
-                        pool,
-                        existing_cells=kept_cells,
-                        target=effective_target,
-                        workshop_role=workshop_role,
-                        leader_pref=leader_pref,
-                        locked_cells=locked_cells,
-                    )
-                    if assignments and scrolled and not self._rewind_picker_top(steps=scrolled + 1):
-                        assignments = []
-                        complete = False
-                    placed_first = False
-                    placed_count = 0
-                    for idx, (ar, ac, cand) in enumerate(assignments):
-                        if (ar, ac) == (first_r, first_c):
-                            if self._pick_single_seat_candidate(cand, role_char=workshop_role):
-                                placed_first = True
-                                placed_count += 1
-                                changed = True
-                                grid[(ar, ac)] = dict(cand, busy=False, is_leader=False)
-                                if hasattr(self.device, 'click_record_clear'):
-                                    self.device.click_record_clear()
-                            else:
-                                complete = False
-                            assignments.pop(idx)
-                            break
-                    if not placed_first and self.appear(assets.PRISON_TEAM_CONFIRM, offset=OFFSET):
-                        self.appear_then_click(assets.OP_BACK, offset=(20, 20), interval=1)
-                        if not self.wait_until_appear(assets.PRISON_EDITOR, offset=OFFSET, timeout=4,
-                                                      skip_first_screenshot=False):
-                            complete = False
-                    for ar, ac, cand in assignments:
-                        occ = (ar, ac) in grid
-                        if (self._open_seat_picker(ar, ac, occupied=occ)
-                                and self._pick_single_seat_candidate(cand, role_char=workshop_role)):
-                            placed_count += 1
-                            changed = True
-                            grid[(ar, ac)] = dict(cand, busy=False, is_leader=False)
-                            if hasattr(self.device, 'click_record_clear'):
-                                self.device.click_record_clear()
-                        else:
-                            complete = False
-                    usable_count = sum(1 for c in pool if c.get('trait') != '懒惰')
-                    if scrolled is not None and (usable_count == 0 or placed_count >= usable_count):
-                        self._picker_exhausted_mfg = True
-                        logger.info('未分配可用囚犯已耗尽（可用 %d，已派 %d），本轮后续车间跳过选人',
-                                    usable_count, placed_count)
                 else:
                     complete = False
 
@@ -4415,7 +4439,11 @@ class ResonancePrison(ResonanceProfile):
             self.device.click(prison_button('PRISON_TRANSFER_PRISONERS', assets.PRISON_RELEASE_ENTRY.button))
             self.wait_until_still((320, 300, 960, 420), timeout=1.2, skip_first_screenshot=False)
         else:
-            return False if status == 'disabled' and self._prison_release_on_transfer_page() else None
+            if status == 'disabled' and self._prison_release_on_transfer_page():
+                logger.info('%s 囚犯运输按钮为灰色，跳过派车', city)
+                return False
+            logger.warning('%s 未确认囚犯运输入口，暂缓派车', city)
+            return None
         toast = _ocr_first(TRANSFER_FIELD.ocr([self.device.image[325:385, 320:960]], direct_ocr=True)).replace(' ', '')
         if any(msg in toast for msg in ('无法', '不在', '暂无')):
             self._last_transfer_toast = toast
@@ -4742,58 +4770,60 @@ class ResonancePrison(ResonanceProfile):
                     return current
         return residents
 
+    def prisoner_transfer_on_cooldown(self, city):
+        deadline = self._get_prison_state().get('prisoner_transfer_empty_until', {}).get(city, 0)
+        now = time.time()
+        if isinstance(deadline, (int, float)) and now < deadline <= now + PRISON_TRANSFER_EMPTY_SECONDS:
+            logger.info('%s 囚犯运输冷却中，%d 秒后再检查', city, math.ceil(deadline - now))
+            return True
+        return False
+
+    def service_prisoner_transfer(self, city, residents, idle_fleet, *, screen, transport, retry_minutes=15):
+        # Releasing a waiting prisoner does not free a bed at the base.
+        disabled = False
+        if screen:
+            released = self.release_common_prisoners(retry_minutes=retry_minutes)
+            if released is None:
+                disabled = getattr(self, '_prison_release_disabled', False)
+                if not disabled and not self._prison_release_on_transfer_page():
+                    return False
+            elif released and transport:
+                _, idle_fleet = self.read_transfer_routes()
+        if not disabled:
+            if not transport:
+                return False
+            if not idle_fleet:
+                logger.info('%s 无空闲转运车队，暂缓运回囚犯', city)
+                return False
+            result = self.transport_prisoners_from_city(city, residents, idle_fleet)
+            if result is not False:
+                return result is True
+        self._get_prison_state().setdefault('prisoner_transfer_empty_until', {})[city] = (
+            time.time() + PRISON_TRANSFER_EMPTY_SECONDS
+        )
+        self._prison_state_dirty = True
+        self._save_prison_state()
+        logger.info('%s 本轮未派车，%d 分钟后再检查该站', city, PRISON_TRANSFER_EMPTY_SECONDS // 60)
+        return False
+
     def _run_transfer_center(self, city, residents, need_sell_tx, overflow_sell, sell_setting,
                              early=False):
-        day = prisoner_maintenance_day()
-        state = self._get_prison_state()
-        maintenance = state.get('prisoner_maintenance', {})
-        empty_until = state.get('prisoner_transfer_empty_until', {}).get(city, 0)
-        now = time.time()
-        recently_empty = (
-            isinstance(empty_until, (int, float)) and now < empty_until <= now + PRISON_TRANSFER_EMPTY_SECONDS
-        )
-        check_prisoners = city and city != PRISON_CITY and residents and residents[0] < residents[1] and not recently_empty
-        # The daily marker is for optional blue-prisoner screening.
-        need_release = (check_prisoners and maintenance.get('release') != day
-                        and getattr(self.config, 'ResonancePrison_PrisonerFilter', 'none') == 'blue')
-        need_prisoner_tx = (check_prisoners
-                            and getattr(self.config, 'ResonancePrison_TransportPrisoners', True))
-        if not ((need_release or need_prisoner_tx or need_sell_tx) and self.open_transfer_center()):
+        check_prisoners = (city and city != PRISON_CITY and residents and residents[0] < residents[1]
+                           and not self.prisoner_transfer_on_cooldown(city))
+        need_release = check_prisoners and getattr(self.config, 'ResonancePrison_PrisonerFilter', 'none') == 'blue'
+        need_prisoner_tx = check_prisoners and getattr(self.config, 'ResonancePrison_TransportPrisoners', True)
+        if not (need_release or need_prisoner_tx or need_sell_tx):
+            return residents, False
+        if not self.open_transfer_center():
+            logger.warning('%s 未能打开转运中心', city)
             return residents, False
 
-        if need_release:
-            released = self.release_common_prisoners()
-            if released is None:
-                if getattr(self, '_prison_release_disabled', False) and not need_prisoner_tx:
-                    state.setdefault('prisoner_transfer_empty_until', {})[city] = (
-                        time.time() + PRISON_TRANSFER_EMPTY_SECONDS
-                    )
-                    self._prison_state_dirty = True
-                    self._save_prison_state()
-                need_prisoner_tx = need_prisoner_tx and self._prison_release_on_transfer_page()
-            else:
-                residents = (max(0, residents[0] - released), residents[1])
-                if released > 0:
-                    self._staff_residents = residents
-                    self._invalidate_staff_arrangement()
-                state.setdefault('prisoner_maintenance', {})['release'] = day
-                self._prison_state_dirty = True
-                self._save_prison_state()
-
-        if not (need_prisoner_tx or need_sell_tx):
-            return residents, False
-
-        routes, idle_fleet = self.read_transfer_routes()
+        routes, idle_fleet = self.read_transfer_routes() if need_prisoner_tx or need_sell_tx else ({}, False)
         prisoner_sent = False
-        if need_prisoner_tx and idle_fleet:
-            result = self.transport_prisoners_from_city(city, residents, idle_fleet)
-            prisoner_sent = result is True
-            if result is False:
-                state.setdefault('prisoner_transfer_empty_until', {})[city] = (
-                    time.time() + PRISON_TRANSFER_EMPTY_SECONDS
-                )
-                self._prison_state_dirty = True
-                self._save_prison_state()
+        if need_release or need_prisoner_tx:
+            prisoner_sent = self.service_prisoner_transfer(
+                city, residents, idle_fleet, screen=need_release, transport=need_prisoner_tx,
+            )
         overflow_cleared = False
         if need_sell_tx:
             if prisoner_sent or not routes:
@@ -4963,8 +4993,7 @@ class ResonancePrison(ResonanceProfile):
         self._recipe_targets = None
         self._last_remaining_idle = 0
         self._claimed_raw_during_maintain = False
-        self._state_name = name if getattr(self.config, 'config_name', '') else ''
-        self._prison_state = load_prison_state(self._state_name) if self._state_name else empty_prison_state()
+        self.load_prison_ledger()
         self._prison_state_dirty = prune_stale_entries(self._prison_state)
         self._known_stock.update(recent_raw_stock(self._prison_state))
         self._raw_warehouse = (self._prison_state.get('summary') or {}).get('raw_warehouse')

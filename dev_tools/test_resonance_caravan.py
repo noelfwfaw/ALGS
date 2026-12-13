@@ -35,33 +35,79 @@ def _sample_prices():
 
 class TestResonanceCaravan(unittest.TestCase):
     def test_prison_stops_dispatch_from_outer_station_then_admit_at_base(self):
-        from module.resonance.caravan import PRISON_CITY, ResonanceCaravan
+        from module.config.config import AlasConfig
+        from module.resonance.caravan import PRISON_CITY, ResonanceCaravan, ResonancePrison
 
         task = ResonanceCaravan.__new__(ResonanceCaravan)
-        options = {
-            'ResonancePrison.Admit': True, 'ResonancePrison.TransportPrisoners': True,
-            'ResonancePrison.PrisonerFilter': 'blue',
-        }
-        task.config = SimpleNamespace(cross_get=lambda name, default=None: options.get(name, default), task_delay=Mock())
+        options = {'Admit': True, 'TransportPrisoners': True, 'PrisonerFilter': 'blue'}
+        task.config = AlasConfig.__new__(AlasConfig)
+        task.config.data = {'ResonancePrison': {'ResonancePrison': options}}
         task.device = SimpleNamespace(image=None)
         task.get_current_city = Mock(side_effect=['七号自由港', PRISON_CITY])
         task.travel_to = Mock()
-        prison = Mock()
-        prison.read_transfer_routes.return_value = ({}, True)
+        prison = ResonancePrison.__new__(ResonancePrison)
+        prison.config = SimpleNamespace()
+        events = Mock()
+        for name in ('goto_prison', 'open_transfer_center', 'read_transfer_routes', 'release_common_prisoners',
+                     'transport_prisoners_from_city', 'admit_local_prisoners', 'ui_goto_main'):
+            setattr(prison, name, getattr(events, name))
+        events.read_transfer_routes.return_value = ({}, True)
+        events.release_common_prisoners.return_value = 0
+        events.transport_prisoners_from_city.return_value = True
         state = {'bought_city': '修格里城', 'target_city': PRISON_CITY}
         with patch('module.resonance.caravan.ResonancePrison', return_value=prison):
             with patch('module.resonance.caravan.RESIDENTS.ocr', return_value='130/132'):
                 self.assertEqual(task._travel_transit(
                     '修格里城', state, ['七号自由港', PRISON_CITY], False, 'ut', {}, 'none', False,
                 ), PRISON_CITY)
-        self.assertEqual(prison.mock_calls, [
+        self.assertEqual(events.mock_calls, [
             call.goto_prison(), call.open_transfer_center(), call.read_transfer_routes(),
             call.release_common_prisoners(retry_minutes=None),
             call.transport_prisoners_from_city('七号自由港', (130, 132), True), call.ui_goto_main(),
             call.goto_prison(), call.admit_local_prisoners((130, 132)), call.ui_goto_main(),
         ])
         self.assertEqual(state, {'bought_city': '修格里城', 'target_city': PRISON_CITY})
-        task.config.task_delay.assert_not_called()
+        options.update(Admit=False, TransportPrisoners=False)
+        task._service_prison_stop('七号自由港')
+        task._service_prison_stop(PRISON_CITY)
+        self.assertEqual(task.get_current_city.call_count, 2)
+
+    def test_prison_stops_share_only_confirmed_empty_cities_with_standalone_task(self):
+        from module.config.config import AlasConfig
+        from module.resonance.caravan import ResonanceCaravan, ResonancePrison
+        from module.resonance.prison_state import load_prison_state
+
+        task = ResonanceCaravan.__new__(ResonanceCaravan)
+        task.config = AlasConfig.__new__(AlasConfig)
+        task.config.config_name = 'caravan'
+        task.config.data = {'ResonancePrison': {'ResonancePrison': {
+            'TransportPrisoners': True, 'PrisonerFilter': 'none',
+        }}}
+        task.device = SimpleNamespace(image=None)
+        task.get_current_city = Mock(side_effect=['岚心城', '岚心城', '海角城', '海角城'])
+        prison = ResonancePrison.__new__(ResonancePrison)
+        prison.config = task.config
+        prison.goto_prison = Mock(return_value=True)
+        prison.ui_goto_main = Mock()
+        prison.open_transfer_center = Mock(return_value=True)
+        prison.read_transfer_routes = Mock(return_value=({}, True))
+        prison.release_common_prisoners = Mock()
+        prison.transport_prisoners_from_city = Mock(side_effect=[False, None, True])
+        with tempfile.TemporaryDirectory() as root, \
+                patch('module.resonance.prison_state.prison_state_path', return_value=Path(root) / 'ledger.json'), \
+                patch('module.resonance.caravan.ResonancePrison', return_value=prison), \
+                patch('module.resonance.caravan.RESIDENTS.ocr', return_value='110/132'):
+            for city in ('岚心城', '岚心城', '海角城', '海角城'):
+                task._service_prison_stop(city)
+            self.assertEqual(prison.goto_prison.call_count, 3)
+            prison.release_common_prisoners.assert_not_called()
+            self.assertEqual(set(load_prison_state('caravan')['prisoner_transfer_empty_until']), {'岚心城'})
+            standalone = ResonancePrison.__new__(ResonancePrison)
+            standalone.config = SimpleNamespace(config_name='caravan', ResonancePrison_PrisonerFilter='blue')
+            standalone.load_prison_ledger()
+            standalone.open_transfer_center = Mock()
+            standalone._run_transfer_center('岚心城', (110, 132), False, False, 'none')
+            standalone.open_transfer_center.assert_not_called()
 
     def test_prison_stops_skip_prisoner_actions_when_live_count_is_full(self):
         from module.resonance.caravan import PRISON_CITY, ResonanceCaravan
@@ -73,10 +119,14 @@ class TestResonanceCaravan(unittest.TestCase):
             with self.subTest(city=city):
                 task.get_current_city = Mock(return_value=city)
                 prison = Mock()
+                prison.prisoner_transfer_on_cooldown.return_value = False
                 with patch('module.resonance.caravan.ResonancePrison', return_value=prison), \
                         patch('module.resonance.caravan.RESIDENTS.ocr', return_value='132/132'):
                     task._service_prison_stop(city)
-                self.assertEqual(prison.mock_calls, [call.goto_prison(), call.ui_goto_main()])
+                prison.goto_prison.assert_called_once()
+                prison.ui_goto_main.assert_called_once()
+                prison.open_transfer_center.assert_not_called()
+                prison.admit_local_prisoners.assert_not_called()
 
     def setUp(self):
         self.addCleanup(server.set_server, server.server)
