@@ -17,7 +17,7 @@ OFFSET = (5, 5)
 CAPE_CITY = '海角城'
 SHARE_MAX = 35.0
 TICKET_MAX = 2000.0
-TAX_MAX = 0.0
+TAX_REDUCTION_MIN = -5.0
 
 CARD_X_RANGES = ((612, 814), (830, 1032), (1048, 1250))
 CARD_BUTTON_BOXES = ((642, 590, 779, 626), (862, 590, 998, 626), (1082, 590, 1219, 626))
@@ -147,8 +147,8 @@ def choose_best_invest_card(cards, stats, gold):
 
     share_rem = max(0.0, SHARE_MAX - stats['share'])
     ticket_rem = max(0.0, TICKET_MAX - stats['ticket'])
-    # `纳税减少比率` moves from e.g. `-5%` toward `0%`.
-    tax_rem = max(0.0, TAX_MAX - stats['tax'])
+    # 面板显示纳税减少比率，-5% 时游戏提示「税率已经降到最低」。
+    tax_rem = max(0.0, stats['tax'] - TAX_REDUCTION_MIN)
 
     best_card = None
     best_key = None
@@ -206,6 +206,12 @@ def run_island_invest(ui):
         best['index'] + 1, best['cost'], best['share'], best['ticket'], best['tax'],
     )
     invested = False
+    answered = False
+    # 降税已无收益时，只允许本次选中的复合卡为了未满的分成或票价继续投资。
+    confirm_limit = best['tax'] > 0 and (
+        (best['share'] > 0 and stats['share'] < SHARE_MAX)
+        or (best['ticket'] > 0 and stats['ticket'] < TICKET_MAX)
+    )
     card_btn = _box_button(CARD_BUTTON_BOXES[best['index']], f"ISLAND_INVEST_CARD_{best['index']}")
     ui.device.click(card_btn)
     for _ in ui.loop(skip_first=False, timeout=15):
@@ -213,8 +219,11 @@ def run_island_invest(ui):
             invested = True
             ui.appear_then_click(assets.ISLAND_INVEST_SUCCESS, offset=OFFSET, interval=1.5)
             continue
+        if not invested and not answered and ui.handle_island_invest_tax_limit(confirm=confirm_limit):
+            answered = True
+            continue
         if ui.appear(assets.ISLAND_INVEST_TAB_CHECK, offset=OFFSET):
-            if invested:
+            if invested or (answered and not confirm_limit):
                 break
             current = read_invest_remaining(ui.device.image)
             if current is not None and current < remaining:

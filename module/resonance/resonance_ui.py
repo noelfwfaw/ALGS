@@ -11,12 +11,13 @@ from module.exception import GameStuckError
 from module.logger import logger
 from module.resonance.assets import (
     AQUARIUM_REWARD, ARREST_RESULT, BENTO_CONFIRM_MODAL, BENTO_RESULT_MODAL, BOOK_MAZE_GATE_DISMISS,
-    DAILY_HOME, DISPATCH_REPORT, DIVE_BACK,
+    CLARITY_PROMPT_CANCEL, CLARITY_PROMPT_CONFIRM, DAILY_HOME, DISPATCH_REPORT, DIVE_BACK,
     DIVE_LEAVE_TEMPORARILY, DIVE_POINTS_OVERLAY,
     EXCHANGE_MODAL_ARROW,
     FATIGUE_CONFIRM_CANCEL, FATIGUE_CONFIRM_MODAL, LOGIN_DAILY_CHECK_IN, LOGIN_ENTER, LOGIN_REWARD, LOGIN_START,
     LOGIN_UPDATE_CONFIRM, LOGIN_UPDATE_MODAL,
-    MAIN_VISIT_CITY, MAP_ASSIST_PANEL, MAP_DRIVE_ASSIST, NETWORK_RECONNECT_CONFIRM, NETWORK_RECONNECT_MODAL,
+    ISLAND_INVEST_TAX_LIMIT, MAIN_VISIT_CITY, MAP_ASSIST_PANEL, MAP_DRIVE_ASSIST,
+    NETWORK_RECONNECT_CONFIRM, NETWORK_RECONNECT_MODAL,
     NETWORK_RECONNECT_MODAL_WIDE,
     OP_DEFEAT, OP_DEFEAT_NEXT, OP_MATERIAL_CLOSE, OP_MATERIAL_CONTEXT, OP_NEXT, OP_PAUSE, OP_WIN,
     PRESTIGE_MODAL_CHECK, PRESTIGE_MODAL_CONFIRM,
@@ -704,9 +705,19 @@ class ResonanceUI(UI):
             return True
         return False
 
+    def handle_island_invest_tax_limit(self, confirm=False):
+        """Cancel a leftover warning unless the current investment still has a benefit."""
+        button = CLARITY_PROMPT_CONFIRM if confirm else CLARITY_PROMPT_CANCEL
+        if (self.appear(ISLAND_INVEST_TAX_LIMIT, offset=(5, 5), similarity=0.93)
+                and self.appear_then_click(button, offset=(5, 5), similarity=0.90, interval=2)):
+            logger.info('海岛税率已最低，%s', '复合卡仍有收益，继续投资' if confirm else '取消投资')
+            return True
+        return False
+
     def ui_additional(self):
         if (self.handle_network_reconnect() or self.handle_operation_defeat()
-                or self.handle_dive_leave_dialog() or self.handle_book_maze_gate_unlock()):
+                or self.handle_dive_leave_dialog() or self.handle_book_maze_gate_unlock()
+                or self.handle_island_invest_tax_limit()):
             return True
         if (self.appear(OP_MATERIAL_CONTEXT, offset=(5, 5), similarity=0.94)
                 and self.appear_then_click(OP_MATERIAL_CLOSE, offset=(5, 5), similarity=0.94, interval=1)):

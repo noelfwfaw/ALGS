@@ -2675,7 +2675,7 @@
     },
     "InvestIslandAtCape": {
       "name": "Invest in Island at Cape City on the way",
-      "help": "When on, arriving at Cape City (海角城) during trading visits Island Diary to make one island investment if attempts remain, picking cards by Share (max 35%) > Ticket Price (max 2000) > Tax Rate (max 0%)."
+      "help": "When on, arriving at Cape City (海角城) during trading visits Island Diary to make one island investment if attempts remain. Prioritize revenue share (up to 35%), then ticket price (up to 2000), then tax reduction. At a displayed tax reduction of -5%, confirm a mixed card only if it still increases revenue share or ticket price."
     },
     "BuyFishAtCape": {
       "name": "Buy fish at the Cape City Aquarium",

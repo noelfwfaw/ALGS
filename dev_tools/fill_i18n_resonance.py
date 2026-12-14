@@ -590,7 +590,7 @@ GROUPS = {
             'InvestIslandAtCape': {
                 'name': '到达海角城顺便投资海岛',
                 'help': '开启后，跑商停靠海角城且剩余海岛投资次数大于 0 时，顺便前往海岛投资一次；'
-                        '按 分成(上限35%) > 票价(上限2000) > 税率(上限0%) 优先级自动选择最划算的投资卡片（含复合卡）。',
+                        '优先提高分成（上限 35%），其次提高票价（上限 2000），最后降低税率。纳税减少比率达 -5% 后，仅在分成或票价仍有收益时继续投资复合卡。',
             },
             'BuyFishAtCape': {
                 'name': '到达海角城顺便去水族馆买鱼',
@@ -648,7 +648,7 @@ GROUPS = {
             'InvestIslandAtCape': {
                 'name': '到達海角城順便投資海島',
                 'help': '開啟後，跑商停靠海角城且剩餘海島投資次數大於 0 時，順便前往海島投資一次；'
-                        '按 分成(上限35%) > 票價(上限2000) > 稅率(上限0%) 優先級自動選擇最划算的投資卡片（含複合卡）。',
+                        '優先提高分成（上限 35%），其次提高票價（上限 2000），最後降低稅率。納稅減少比率達 -5% 後，僅在分成或票價仍有收益時繼續投資複合卡。',
             },
             'BuyFishAtCape': {
                 'name': '到達海角城順便去水族館買魚',
@@ -704,7 +704,8 @@ GROUPS = {
             'InvestIslandAtCape': {
                 'name': 'Invest in Island at Cape City on the way',
                 'help': 'When on, arriving at Cape City (海角城) during trading visits Island Diary to make one island investment '
-                        'if attempts remain, picking cards by Share (max 35%) > Ticket Price (max 2000) > Tax Rate (max 0%).',
+                        'if attempts remain. Prioritize revenue share (up to 35%), then ticket price (up to 2000), then tax reduction. '
+                        'At a displayed tax reduction of -5%, confirm a mixed card only if it still increases revenue share or ticket price.',
             },
             'BuyFishAtCape': {
                 'name': 'Buy fish at the Cape City Aquarium',
@@ -758,7 +759,8 @@ GROUPS = {
             'InvestIslandAtCape': {
                 'name': 'ケープシティ到着時に島投資を行う',
                 'help': 'オンにすると、交易でケープシティ（海角城）に到着した際、残り投資回数があれば島へ行って1回投資します。'
-                        '分配(上限35%) > チケット価格(上限2000) > 税率(上限0%) の優先度でカードを選択します。',
+                        '分配率（上限35%）、チケット価格（上限2000）、税率引き下げの順に優先します。'
+                        '減税率の表示が-5%に達した後は、分配率かチケット価格が上がる場合のみ複合カードへの投資を続けます。',
             },
             'BuyFishAtCape': {
                 'name': 'ケープシティ到着時に水族館で魚を購入',

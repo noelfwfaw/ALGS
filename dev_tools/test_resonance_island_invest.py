@@ -74,14 +74,15 @@ class TestResonanceIslandInvest(unittest.TestCase):
 
         # 4. Maxed 分成 (35%) + 票价 (2000): falls back to 税率
         self.assertEqual(
-            choose_best_invest_card(max_share_cards, {'share': 35.0, 'tax': -5.0, 'ticket': 2000.0}, 1000000)['index'],
+            choose_best_invest_card(max_share_cards, {'share': 35.0, 'tax': -4.5, 'ticket': 2000.0}, 1000000)['index'],
             2,
         )
 
-        # 5. All 3 stats maxed (35%, 2000, 0%) -> None
+        # 5. The displayed reduction is -5% at the tax floor.
         self.assertIsNone(
-            choose_best_invest_card(max_share_cards, {'share': 35.0, 'tax': 0.0, 'ticket': 2000.0}, 1000000),
+            choose_best_invest_card(max_share_cards, {'share': 35.0, 'tax': -5.0, 'ticket': 2000.0}, 1000000),
         )
+        self.assertIsNone(choose_best_invest_card(cards[:1], stats, 1000000))
 
         # 6. Unaffordable card skipped
         self.assertEqual(choose_best_invest_card(cards, stats, gold=200000)['index'], 1)
@@ -195,6 +196,52 @@ class TestResonanceIslandInvest(unittest.TestCase):
                            return_value=[{'index': 0, 'cost': 300000, 'share': 1.0, 'ticket': 0.0, 'tax': 0.0}]):
                     self.assertEqual(run_island_invest(task), expected)
                 self.assertEqual(task.device.click.call_count, int(remaining is not None))
+                task.ui_goto_main.assert_called_once_with()
+
+    def test_tax_limit_popup_requires_current_compound_gain_and_receipt(self):
+        from module.resonance import assets
+        from module.resonance.island_invest import run_island_invest
+
+        def frame(*buttons):
+            image = np.zeros((720, 1280, 3), dtype=np.uint8)
+            for button in buttons:
+                button.ensure_template()
+                x, y, right, bottom = button.area
+                image[y:bottom, x:right] = button.image
+            return image
+
+        cancel, confirm = assets.CLARITY_PROMPT_CANCEL, assets.CLARITY_PROMPT_CONFIRM
+        tab = frame(assets.ISLAND_INVEST_TAB_CHECK)
+        popup = frame(assets.ISLAND_INVEST_TAX_LIMIT, cancel, confirm)
+        task = _new_island_task()
+        task.device.image = frame(cancel, confirm)
+        self.assertFalse(task.handle_island_invest_tax_limit(confirm=True))
+        task.device.image = popup
+        self.assertTrue(task.ui_additional())
+        task.device.click.assert_called_once_with(cancel)
+
+        for tax, share, ticket, left, action, success in (
+                (-5, 1.2, 50, 0, confirm, True),
+                (-5, 1.2, 50, 1, confirm, False),
+                (-4, 0, 0, 1, cancel, False)):
+            with self.subTest(tax=tax, left=left):
+                task = _new_island_task()
+                task.device.image = tab
+                def replay(skip_first=True, timeout=None):
+                    for image in ([tab] if skip_first else [popup, popup, tab]):
+                        task.device.image = image
+                        yield image
+
+                task.loop = replay
+                card = dict(index=0, cost=500000, share=share, ticket=ticket, tax=0.5)
+                stats = dict(share=25.3, tax=tax, ticket=840)
+                with patch('module.resonance.island_invest.read_invest_remaining', side_effect=[1, left]), \
+                     patch('module.resonance.island_invest.read_invest_stats', return_value=stats), \
+                     patch('module.resonance.island_invest.read_invest_gold', return_value=500000), \
+                     patch('module.resonance.island_invest.read_invest_cards', return_value=[card]):
+                    self.assertEqual(run_island_invest(task), success)
+                self.assertEqual([c[0][0].name for c in task.device.click.call_args_list],
+                                 ['ISLAND_INVEST_CARD_0', action.name])
                 task.ui_goto_main.assert_called_once_with()
 
     def test_caravan_cape_city_invest_hook(self):
