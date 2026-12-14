@@ -23,10 +23,15 @@ from module.resonance.trade_parse import (
 )
 
 OFFSET = (5, 5)
+WULIN_CITY = '武林源'
+WULIN_EXCHANGE_RATE = 20
 NEG_CLICK_MAX_FATIGUE = 12
 GOODS_LIST = (480, 135, 860, 695)
 LEFT_BAR_X = (482, 498)
 LEFT_BAR_Y = (135, 695)
+BUY_CARD_STRIDE = 119.33
+BUY_CARD_HEIGHT = 113
+LOCKED_CARD_TOKENS = ('解锁', '投资方案', '声望达到')
 BARGAIN_PIP_Y = (485, 487)
 BARGAIN_PIP_XS = (
     (1109, 1124), (1126, 1141), (1143, 1158), (1160, 1175),
@@ -88,6 +93,88 @@ def _make_card_button(name, y0, y1):
     """Build a clickable Button for a stocked buy-list card."""
     return Button(area=(500, y0, 852, y1), color=(0, 0, 0), button=(660, y0 + 25, 830, y1 - 25),
                   name='TRADE_CARD_%s_%d' % (name, y0))
+
+
+def is_trade_hub_row_locked(image, button):
+    """Return True when a trade-hub row (`TRADE_HUB_INVEST` / `TRADE_HUB_WAREHOUSE`) is locked."""
+    if image is None:
+        return False
+    x1, y1, x2, y2 = button.area
+    full_med = float(np.median(image[y1:y2, x1:x2]))
+    badge_mean = float(image[y1 + 10:y2 - 10, 925:1125].mean())
+    return badge_mean < 170.0 and full_med < 195.0
+
+
+def find_buy_card_slots(image):
+    """Detect visible complete buy-card `(y0, y1)` intervals via 119.33px lattice phase."""
+    bar = image[135:705, 482:492].astype(np.int16)
+    br = (bar[:, :, 2] - bar[:, :, 0]).mean(axis=1)
+    if float(br.max()) < 10.0:
+        return []
+    best_p, best_score = 0, 1e9
+    for p in range(119):
+        ys = [int(round(p + k * BUY_CARD_STRIDE)) for k in range(6)
+              if 0 <= int(round(p + k * BUY_CARD_STRIDE)) < len(br) - 4]
+        if not ys:
+            continue
+        score = float(np.mean([br[y:y + 4].mean() for y in ys]))
+        if score < best_score:
+            best_score, best_p = score, p
+    slots = []
+    k = -1
+    while True:
+        y0 = 135 + int(round(best_p + 5 + k * BUY_CARD_STRIDE))
+        y1 = y0 + BUY_CARD_HEIGHT
+        k += 1
+        if y0 >= 695:
+            break
+        if y0 >= 135 and y1 <= 715:
+            slots.append((y0, y1))
+    return slots
+
+
+def scan_visible_buy_lock_status(image, city_products=None):
+    """Inspect visible buy-list cards and return `{product_name: unlocked_bool}`."""
+    if image is None:
+        return {}
+    slots = find_buy_card_slots(image)
+    if not slots:
+        return {}
+    cyan = find_cyan_card_runs(image)
+    is_cyan_list = [any(abs(y0 - cy0) <= 6 for cy0, _ in cyan) for y0, _ in slots]
+    name_crops = [image[y0 + 6:y0 + 40, 624:848] for y0, _ in slots]
+    names = GOODS_NAME_OCR.ocr(name_crops, direct_ocr=True)
+    if isinstance(names, str):
+        names = [names]
+
+    non_cyan_indices = [i for i, is_c in enumerate(is_cyan_list) if not is_c]
+    mids = {}
+    if non_cyan_indices:
+        mid_crops = [image[slots[i][0] + 42:slots[i][0] + 74, 520:848] for i in non_cyan_indices]
+        mid_raw = GOODS_NAME_OCR.ocr(mid_crops, direct_ocr=True)
+        if isinstance(mid_raw, str):
+            mid_raw = [mid_raw]
+        mids = dict(zip(non_cyan_indices, mid_raw))
+
+    known = set(city_products) if city_products else None
+    status = {}
+    for idx, ((_, _), is_cyan, raw_name) in enumerate(zip(slots, is_cyan_list, names)):
+        name = normalize_name(raw_name)
+        if not name:
+            continue
+        if known is not None:
+            name = match_buy_target(name, known)
+            if not name:
+                continue
+        if is_cyan:
+            status[name] = True
+            continue
+        mid_text = str(mids.get(idx, '') or '')
+        if any(tok in mid_text for tok in LOCKED_CARD_TOKENS):
+            status[name] = False
+        elif '%' in mid_text:
+            status[name] = True
+    return status
 
 
 def _find_warehouse_occupied_slot(image):
@@ -531,7 +618,29 @@ class ResonanceTrade(ResonanceMapNav):
             else:
                 return
 
-    def _select_buy_targets(self, target_names):
+    def _observe_buy_unlock_status(self, city_products):
+        """Record unlock state for visible buy cards into `_last_buy_unlock_updates`."""
+        if not city_products or self.device.image is None:
+            return
+        updates = getattr(self, '_last_buy_unlock_updates', None)
+        if updates is None:
+            updates = {}
+            self._last_buy_unlock_updates = updates
+        updates.update(scan_visible_buy_lock_status(self.device.image, city_products=city_products))
+
+    def _scan_all_buy_unlock_status(self, city_products):
+        """Scroll buy list top-to-bottom to collect lock states before spending restock books."""
+        if not city_products:
+            return
+        for _ in range(16):
+            if not self.scroll_buy_list(1):
+                break
+        for _ in range(16):
+            self._observe_buy_unlock_status(city_products)
+            if not self.scroll_buy_list(-1):
+                break
+
+    def _select_buy_targets(self, target_names, city_products=None):
         """Scroll buy list top-to-bottom and stage all matching target_names."""
         if not target_names:
             return
@@ -539,6 +648,7 @@ class ResonanceTrade(ResonanceMapNav):
             if not self.scroll_buy_list(1):
                 break
         for _ in range(16):
+            self._observe_buy_unlock_status(city_products)
             self._stage_visible_targets(target_names)
             if not target_names or self.cargo_remaining() == 0:
                 return
@@ -546,7 +656,8 @@ class ResonanceTrade(ResonanceMapNav):
                 return
 
     def buy_plan(self, plan_or_items, restock_books=None, bargain_target=0, max_fatigue_ratio=0.95,
-                 reserve_fatigue=0, reserve_books=0, route_restock_books=None, measure_fatigue=False):
+                 reserve_fatigue=0, reserve_books=0, route_restock_books=None, measure_fatigue=False,
+                 city_products=None, check_locked_targets=False):
         """Enter exchange buy tab, restock if needed, stage plan items, bargain, and buy."""
         full_names, tail_name = split_buy_targets(plan_or_items)
         if restock_books is None and isinstance(plan_or_items, dict):
@@ -555,6 +666,7 @@ class ResonanceTrade(ResonanceMapNav):
         self._last_restock_used = 0
         self._last_restock_owned = None
         self._last_buy_cargo_full = False
+        self._last_buy_unlock_updates = {}
 
         self.enter_exchange(page_resonance_trade_buy)
         self.ensure_max_mode(page_resonance_trade_buy)
@@ -564,6 +676,16 @@ class ResonanceTrade(ResonanceMapNav):
             self._last_buy_cargo_full = True
             logger.warning('货舱已满，跳过使用进货书与买货')
             return False
+        if city_products:
+            self._observe_buy_unlock_status(city_products)
+            updates = self._last_buy_unlock_updates
+            if restock_books > 0 and (check_locked_targets or any(v is False for v in updates.values())):
+                self._scan_all_buy_unlock_status(city_products)
+            planned_names = set(full_names) | ({tail_name} if tail_name else set())
+            locked_hits = sorted(n for n in planned_names if updates.get(n) is False)
+            if locked_hits:
+                logger.info('检测到计划商品 %s 尚未解锁，取消本轮投书与买货以重新规划', ', '.join(locked_hits))
+                return False
         if restock_books > 0:
             restock_kwargs = {}
             if reserve_books:
@@ -571,9 +693,14 @@ class ResonanceTrade(ResonanceMapNav):
             if route_restock_books is not None:
                 restock_kwargs['min_required'] = int(route_restock_books)
             self._last_restock_used = self.use_restock_books(restock_books, **restock_kwargs)
-        self._select_buy_targets(set(full_names))
-        if tail_name and self.cargo_remaining() != 0:
-            self._select_buy_targets({tail_name})
+        if city_products:
+            self._select_buy_targets(set(full_names), city_products=city_products)
+            if tail_name and self.cargo_remaining() != 0:
+                self._select_buy_targets({tail_name}, city_products=city_products)
+        else:
+            self._select_buy_targets(set(full_names))
+            if tail_name and self.cargo_remaining() != 0:
+                self._select_buy_targets({tail_name})
         if self.appear(assets.TRADE_CANCEL_ALL, offset=OFFSET):
             if bargain_target > 0:
                 neg_kwargs = {'is_buy': True, 'target_pct': bargain_target, 'max_fatigue_ratio': max_fatigue_ratio}
@@ -610,7 +737,15 @@ class ResonanceTrade(ResonanceMapNav):
 
     def withdraw_private_warehouse(self, city_name=None, max_clicks=20):
         """Move stocked goods from city private warehouse into train cargo; return move count."""
-        self.enter_exchange(page_resonance_trade_warehouse, city_name=city_name)
+        if self.appear(assets.TRADE_WAREHOUSE_CHECK, offset=OFFSET):
+            self.enter_exchange(page_resonance_trade_warehouse, city_name=city_name)
+        else:
+            self.enter_exchange(page_resonance_trade_hub, city_name=city_name)
+            if self.ui_page_appear(page_resonance_trade_hub, offset=OFFSET):
+                if is_trade_hub_row_locked(self.device.image, assets.TRADE_HUB_WAREHOUSE):
+                    logger.info('当前车站私人仓库尚未解锁，跳过取货')
+                    return 0
+                self.ui_ensure(page_resonance_trade_warehouse, skip_first_screenshot=True)
         cap = self.read_warehouse_capacity()
         if cap is not None and cap[0] <= 0:
             return 0

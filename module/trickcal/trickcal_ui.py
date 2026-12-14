@@ -48,6 +48,7 @@ never recognise (151).
 """
 
 from module.base.timer import Timer
+from module.base.utils import color_similar, get_color
 from module.config.server import to_package
 from module.exception import GameStuckError
 from module.logger import logger
@@ -526,6 +527,12 @@ class TrickcalUI(RewardPopup, UI):
         return self.appear(SHOP_BUY_CANCEL, offset=BUY_POPUP_OFFSET) \
             and self.appear(SHOP_BUY_CONFIRM, offset=BUY_POPUP_OFFSET)
 
+    def buy_popup_disabled(self):
+        """金币不足时购买键变灰，彩色模板只有 0.82，亮度模板仍有 0.92。"""
+        return (self.appear(SHOP_BUY_CANCEL, offset=BUY_POPUP_OFFSET)
+                and self._appear_luma(SHOP_BUY_CONFIRM, offset=BUY_POPUP_OFFSET)
+                and color_similar(get_color(self.device.image, SHOP_BUY_CONFIRM.button), (163, 163, 163)))
+
     def handle_buy_popup(self, confirm=False):
         """
         Press 购买 (or 取消) of the item detail, throttled to one tap per 2s.
@@ -540,7 +547,7 @@ class TrickcalUI(RewardPopup, UI):
         other = SHOP_BUY_CANCEL if confirm else SHOP_BUY_CONFIRM
         # `other` 不带 interval：它只是"弹窗还在"的证明。节流只加在要按的那颗上，
         # 否则冷却期里会被读成"弹窗不在"（mail.py 踩过同一个坑）。
-        if self.appear(other, offset=BUY_POPUP_OFFSET) \
+        if (self.appear(other, offset=BUY_POPUP_OFFSET) or (not confirm and self.buy_popup_disabled())) \
                 and self.appear(button, offset=BUY_POPUP_OFFSET, interval=BUY_POPUP_INTERVAL):
             logger.info(f'Item detail, press 「{button.name}」')
             self.device.click(button)  # alas-lint: allow - 上一条 appear() 就是这一帧的判据

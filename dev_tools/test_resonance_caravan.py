@@ -378,6 +378,7 @@ class TestResonanceCaravan(unittest.TestCase):
                 task = self._wilderness_caravan()
                 task.config.ResonanceTrade_Passenger = True
                 task.config.ResonanceTrade_RouteMode = 'smart_cycle'
+                task.config.ResonanceTrade_ExcludedCities = '武林源'
                 task.config.cross_get = lambda key, default=None: False
                 task.device = Mock()
                 task.appear = Mock(return_value=False)
@@ -767,7 +768,7 @@ class TestResonanceCaravan(unittest.TestCase):
         )
         for via, steps in cases:
             with self.subTest(via=via):
-                cfg = {'roles': {'波克士': {'resonance': 1}}, 'excludedCities': ['岚心城', '海角城']}
+                cfg = {'roles': {'波克士': {'resonance': 1}}, 'excludedCities': ['岚心城', '海角城', '武林源']}
                 task = ResonanceCaravan.__new__(ResonanceCaravan)
                 task.config = SimpleNamespace(config_name='TEST', ResonanceTrade_Passenger=True,
                                               ResonanceTrade_RecycleAtWilderness=via)
@@ -887,7 +888,7 @@ class TestResonanceCaravan(unittest.TestCase):
         task = ResonanceCaravan.__new__(ResonanceCaravan)
         task.config = SimpleNamespace(ResonanceTrade_RecycleAtWilderness=True)
         task._passenger = {'leg': 1}
-        cfg = {'roles': {'波克士': {'resonance': 1}}}
+        cfg = {'roles': {'波克士': {'resonance': 1}}, 'excludedCities': ['武林源']}
 
         legacy = task._passenger_empty_plan('汇流塔', cfg, data, 912)
         self.assertTrue(legacy['is_reposition'])
@@ -2760,3 +2761,100 @@ class TestResonanceCaravan(unittest.TestCase):
             t_cargo._execute_one_leg('岚心城', {}, {'roles': {}}, {'bought_city': '岚心城', 'target_city': '海角城'}, opts)
         t_cargo.ui_goto_main.assert_not_called()
         t_cargo.config.task_delay.assert_not_called()
+
+    def test_wulinyuan_passenger_roundtrip_currency_and_locked_goods_replan(self):
+        from module.resonance.caravan import ResonanceCaravan, build_player_config, passenger_routes_for_config
+        from module.resonance.columba import PRESTIGE_CITIES, load_columba_data
+        from module.resonance.market import _build_webui_player_config
+        from module.resonance.route import recommend_routes
+        from module.resonance.smart_cycle import plan_smart_cycle_leg
+
+        data = load_columba_data()
+        # 1) Passenger routes switch to 武林源 <-> 岚心城 when 武林源 is enabled, legacy when excluded
+        self.assertEqual(passenger_routes_for_config({'excludedCities': []}), {'武林源': '岚心城', '岚心城': '武林源'})
+        self.assertEqual(passenger_routes_for_config({'excludedCities': ['武林源']}), {'岚心城': '汇流塔', '海角城': '岚心城'})
+
+        p_task = ResonanceCaravan.__new__(ResonanceCaravan)
+        p_task.config = SimpleNamespace(ResonanceTrade_RecycleAtWilderness=True)
+        p_task._passenger = {'leg': 0}
+        plan_w = p_task._passenger_empty_plan('武林源', {'roles': {}, 'excludedCities': []}, data, 912)
+        self.assertTrue(plan_w['is_passenger'])
+        self.assertEqual((plan_w['from_city'], plan_w['to_city'], plan_w['leg']['fatigue']), ('武林源', '岚心城', 95))
+        p_task._passenger = {'leg': 1, 'first_origin': '武林源'}
+        plan_l = p_task._passenger_empty_plan('岚心城', {'roles': {}, 'excludedCities': []}, data, 912)
+        self.assertTrue(plan_l['is_passenger'])
+        self.assertEqual((plan_l['from_city'], plan_l['to_city']), ('岚心城', '武林源'))
+
+        # 2) productUnlockStatus forwards cleanly through caravan and market builders and filters locked 武林源 goods
+        profile = {'maxLot': 500, 'prestige': {c: 1 for c in PRESTIGE_CITIES}, 'roles': {},
+                   'productUnlockStatus': {'龙井茶': False}}
+        cfg_obj = SimpleNamespace(ResonanceTrade_ExcludedCities='', ResonanceTrade_BargainPercent=0,
+                                  ResonanceTrade_RaisePercent=0, ResonanceTrade_ReturnBargain=False,
+                                  ResonanceTrade_RestockBooks=0, ResonanceTrade_RoundTrip=False)
+        caravan_cfg = build_player_config(profile, cfg_obj, data)
+        webui_cfg = _build_webui_player_config(profile, {'ExcludedCities': ''}, data)
+        self.assertEqual(caravan_cfg['productUnlockStatus'], {'龙井茶': False})
+        self.assertEqual(webui_cfg['productUnlockStatus'], {'龙井茶': False})
+
+        prices = {
+            '龙井茶': {'buy': {'武林源': {'price': 1000, 'variation': 80}},
+                       'sell': {'修格里城': {'price': 5000, 'variation': 120}}},
+            '明前龙井': {'buy': {'武林源': {'price': 2000, 'variation': 100}},
+                         'sell': {'修格里城': {'price': 2500, 'variation': 100}}},
+        }
+        auto_routes = recommend_routes(prices, player_config=caravan_cfg, data=data, from_city='武林源', to_city='修格里城')
+        self.assertTrue(auto_routes)
+        bought_names = [c['name'] for c in auto_routes[0]['go']['combinations']]
+        self.assertEqual(bought_names, ['明前龙井'])
+        smart = plan_smart_cycle_leg('武林源', prices, caravan_cfg, data, smart_state={'owned_books': 0})
+        self.assertNotIn('龙井茶', [c['name'] for c in smart['leg'].get('combinations', ())])
+
+        # 3) Selling at 武林源 scales min_raise_total / 20 and OCR profit * 20, without scaling expected fallback
+        seller = ResonanceCaravan.__new__(ResonanceCaravan)
+        seller.config = SimpleNamespace(config_name='WULIN_TEST')
+        seller._last_sell_image = object()
+        seller.sell_all = Mock(return_value=True)
+        with patch('module.resonance.caravan.read_sell_profit', return_value=15000), \
+                patch('module.resonance.caravan.record_trade_profit') as rec_mock:
+            self.assertTrue(seller._sell_and_record_profit(
+                '武林源', {'bought_city': '岚心城', 'target_city': '武林源', 'expected_profit': 280000}, raise_target=20))
+        seller.sell_all.assert_called_once_with(raise_target=20, min_raise_total=15000)
+        self.assertEqual(rec_mock.call_args[0][1], 300000)
+
+        with patch('module.resonance.caravan.read_sell_profit', return_value=None), \
+                patch('module.resonance.caravan.record_trade_profit') as rec_mock2:
+            self.assertTrue(seller._sell_and_record_profit(
+                '武林源', {'bought_city': '岚心城', 'target_city': '武林源', 'expected_profit': 280000}, raise_target=0))
+        self.assertEqual(rec_mock2.call_args[0][1], 280000)
+
+        # 4) _execute_one_leg aborts departure and returns current_city when buy_plan discovers a locked good
+        replan = ResonanceCaravan.__new__(ResonanceCaravan)
+        replan.config = SimpleNamespace(
+            config_name='WULIN_TEST', ResonanceTrade_RecycleAtWilderness=False,
+            ResonanceTrade_InvestIslandAtCape=False, ResonanceTrade_Passenger=False,
+            ResonanceTrade_PassengerAllowEmpty=True, ResonanceTrade_RestockReserveBooks=0,
+            cross_get=None,
+        )
+        replan._passenger = None
+        replan._sell_and_record_profit = Mock(return_value=False)
+        replan._sell_private_warehouse_at = Mock(return_value=False)
+        replan._read_current_fatigue = Mock(return_value=(100, 912))
+        replan._check_market_gate = Mock(return_value=True)
+        replan._plan_leg_for_mode = Mock(return_value={
+            'from_city': '武林源', 'to_city': '修格里城',
+            'leg': {'combinations': [{'name': '龙井茶', 'buy_lot': 40}], 'restock': 0, 'fatigue': 60, 'profit': 100000},
+            'is_reposition': False, 'is_return': False,
+        })
+        replan.buy_plan = Mock(side_effect=lambda *a, **kw: setattr(replan, '_last_buy_unlock_updates', {'龙井茶': False}) or False)
+        replan._travel_transit = Mock()
+        replan._sync_planned_leg_status = Mock()
+        opts = ('profit_per_fatigue', 0, 0, False, False, 'none', False, False, False, {'city': None},
+                'auto', None, False, ('all', True, 30), data)
+        p_cfg = {'roles': {}, 'productUnlockStatus': {}}
+        with patch('module.webui.emulator_queue.should_yield_emulator', return_value=False), \
+                patch('module.resonance.caravan.update_profile_unlock_status') as upd_mock:
+            nxt, _ = replan._execute_one_leg('武林源', prices, p_cfg, {}, opts)
+        self.assertEqual(nxt, '武林源')
+        self.assertEqual(p_cfg['productUnlockStatus'], {'龙井茶': False})
+        upd_mock.assert_called_once_with({'龙井茶': False})
+        replan._travel_transit.assert_not_called()

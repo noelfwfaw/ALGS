@@ -304,3 +304,21 @@ class TestResonanceInvest(unittest.TestCase):
                 caravan.run()
 
             self.assertEqual(caravan.invest_current_city.call_count, expected_calls)
+
+    def test_invest_current_city_skips_locked_hub_entry(self):
+        from module.resonance import assets
+        from module.resonance.invest import ResonanceInvest
+
+        hub = load_image(assets.TRADE_HUB_CHECK.file)
+        ix1, iy1, ix2, iy2 = assets.TRADE_HUB_INVEST.area
+        hub[iy1:iy2, ix1:ix2] = 152
+        hub[iy1 + 10:iy2 - 10, 925:1125] = 107
+
+        inv = ResonanceInvest.__new__(ResonanceInvest)
+        inv.device = Mock()
+        inv.device.image = hub
+        inv.enter_exchange = Mock()
+        inv.ui_ensure = Mock()
+
+        self.assertEqual(inv.invest_current_city(), 0)
+        inv.ui_ensure.assert_not_called()

@@ -179,6 +179,49 @@ def save_profile(profile, path=PROFILE_CACHE_PATH):
     os.replace(tmp, path)
 
 
+def update_profile_unlock_status(updates, path=PROFILE_CACHE_PATH):
+    """Merge `{product_name: unlocked_bool}` into cached profile; return True if changed."""
+    if not updates:
+        return False
+    profile = load_profile(path)
+    if not isinstance(profile, dict):
+        profile = {}
+    current = dict(profile.get('productUnlockStatus') or {})
+    merged = dict(current)
+    for name, unlocked in updates.items():
+        if name:
+            merged[str(name)] = bool(unlocked)
+    if merged == current:
+        return False
+    profile['productUnlockStatus'] = merged
+    save_profile(profile, path=path)
+    return True
+
+
+def _carry_unlock_status(cached, new_prestige, force_refresh=False):
+    """Carry forward known product locks unless reset or a city's prestige increased."""
+    if force_refresh or not isinstance(cached, dict):
+        return {}
+    unlock = dict(cached.get('productUnlockStatus') or {})
+    if not unlock:
+        return {}
+    old_prestige = cached.get('prestige') or {}
+    leveled_up = {
+        city for city, lv in (new_prestige or {}).items()
+        if int(lv or 1) > int(old_prestige.get(city, 1) or 1)
+    }
+    if not leveled_up:
+        return unlock
+    data = load_columba_data()
+    attach = data.get('city_attach', {})
+    for city, prods in data.get('products_by_city', {}).items():
+        if attach.get(city, city) in leveled_up:
+            for prod in prods:
+                if unlock.get(prod['name']) is False:
+                    unlock.pop(prod['name'], None)
+    return unlock
+
+
 class ResonanceProfile(ResonanceTrade):
     """Controller for docked arrival, city reading, prestige, and crew resonance scans."""
 
@@ -351,6 +394,7 @@ class ResonanceProfile(ResonanceTrade):
             'maxLot': info['maxLot'],
             'prestige': info['prestige'],
             'roles': roles,
+            'productUnlockStatus': _carry_unlock_status(cached, info['prestige'], force_refresh=force_refresh),
             'updated_at': now,
         }
         save_profile(profile, path=cache_path)

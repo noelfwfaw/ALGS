@@ -6389,7 +6389,7 @@
       },
       "ExcludedCities": {
         "type": "textarea",
-        "value": "武林源",
+        "value": "",
         "valuetype": "str"
       },
       "RefreshProfile": {

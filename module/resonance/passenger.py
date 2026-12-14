@@ -44,7 +44,7 @@ PRINT_AMOUNT = Ocr((596, 350, 686, 381), lang='cnocr', threshold=110, alphabet='
                    name='Passenger leaflet print')
 PRINT_COST = Ocr((565, 438, 645, 464), lang='cnocr', threshold=110, alphabet='0123456789',
                  name='Passenger print price')
-STATIONS = tuple(MAP_COORDS_05X) + ('7号自由港', '武林源')
+STATIONS = tuple(MAP_COORDS_05X) + ('7号自由港',)
 STATION_OCR = Ocr([], lang='cnocr', letter=(0, 0, 0), threshold=115,
                   alphabet=''.join(sorted(set(''.join(STATIONS)))), name='Passenger destinations')
 

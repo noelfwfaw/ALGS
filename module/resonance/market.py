@@ -82,7 +82,7 @@ MAPPED_CITIES = frozenset((
     '修格里城', '澄明数据中心', '七号自由港', '曼德矿场', '阿妮塔发射中心',
     '云岫桥基地', '铁盟哨站', '阿妮塔战备工厂', '黑月游乐城', '淘金乐园',
     '阿妮塔能源研究所', '荒原站', '栖羽站', '岚心城', '远星大桥',
-    '贡露城', '维蒂林场', '塔图站', '海角城', '汇流塔',
+    '贡露城', '维蒂林场', '塔图站', '海角城', '汇流塔', '武林源',
 ))
 CITY_ALIASES = {'7号自由港': '七号自由港'}
 
@@ -617,7 +617,7 @@ def build_market_status_record(mq, status, market_filter, fatigue=None, next_che
 
 def _build_webui_player_config(profile, trade_cfg, data):
     """Build normalized player_config from saved ResonanceTrade settings without cv2/assets."""
-    raw_excluded = re.split(r'[,，、\s]+', str(trade_cfg.get('ExcludedCities', '武林源') or ''))
+    raw_excluded = re.split(r'[,，、\s]+', str(trade_cfg.get('ExcludedCities', '') or ''))
     excluded = {_canonical_city(name) for name in raw_excluded if _canonical_city(name)}
     for city in data['cities']:
         if city not in MAPPED_CITIES:
@@ -642,6 +642,7 @@ def _build_webui_player_config(profile, trade_cfg, data):
         'maxLot': int((profile or {}).get('maxLot', 500) or 500),
         'prestige': dict((profile or {}).get('prestige', {})),
         'roles': dict((profile or {}).get('roles', {})),
+        'productUnlockStatus': dict((profile or {}).get('productUnlockStatus') or {}),
         'onegraph': {
             'maxRestock': int(trade_cfg.get('RestockBooks', 2) or 0),
             'goAndReturn': bool(trade_cfg.get('RoundTrip', False)),
@@ -834,7 +835,7 @@ def precheck_resonance_market(config, profile_path=PROFILE_CACHE_PATH, status_pa
     if not profile.get('prestige'):
         logger.info('Resonance profile cache is incomplete, estimating the market with the default profile')
     defaults = {
-        'ExcludedCities': '武林源', 'BargainPercent': 20, 'RaisePercent': 20,
+        'ExcludedCities': '', 'BargainPercent': 20, 'RaisePercent': 20,
         'ReturnBargain': False, 'RestockBooks': 2, 'RestockReserveBooks': 0, 'RoundTrip': False,
         'SortBy': 'profit_per_fatigue', 'MarketFilter': 'all', 'RouteMode': 'auto',
         'ManualCityA': '', 'ManualCityB': '',

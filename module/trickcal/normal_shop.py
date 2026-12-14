@@ -67,6 +67,7 @@ NORMAL_SHOP_BUY_TIMEOUT = 30
 NORMAL_SHOP_CLEAN_SETTLE = 2
 # 按一下没反应是常态（153），2 秒重试一次。
 NORMAL_SHOP_INTERVAL = 2
+NORMAL_SHOP_MAX_ATTEMPTS = 3
 
 
 class TrickcalNormalShop(TrickcalUI):
@@ -222,9 +223,10 @@ class TrickcalNormalShop(TrickcalUI):
         successful purchase into a failure. The exit condition is the stamp.
 
         Returns:
-            bool: True if the 「已購買」 stamp came up.
+            bool: True if bought or skipped after cancelling for insufficient gold.
         """
-        pressed = False
+        open_attempts = dialog_attempts = 0
+        cancelling = False
         for _ in self.loop(timeout=NORMAL_SHOP_BUY_TIMEOUT):
             if self.normal_shop_sold():
                 logger.info('「已購買」stamp appeared, purchase done')
@@ -232,16 +234,30 @@ class TrickcalNormalShop(TrickcalUI):
             if self.reward_popup_appear() is not None:
                 self.dismiss_reward_popup(settle=NORMAL_SHOP_CLEAN_SETTLE)
                 continue
-            if self.buy_popup_appear():
-                pressed = self.handle_buy_popup(confirm=True) or pressed
+            if not cancelling and self.buy_popup_disabled():
+                logger.info('日常商店金币不足，取消一键购买，跳过本次购买')
+                cancelling = True
+                dialog_attempts = 0
+            if cancelling:
+                if self.match_template_color(NORMAL_SHOP_TAB_DAILY):
+                    return True
+                if dialog_attempts < NORMAL_SHOP_MAX_ATTEMPTS and self.handle_buy_popup():
+                    dialog_attempts += 1
                 continue
-            if not pressed and self.appear(NORMAL_SHOP_BUY_ALL, offset=NORMAL_SHOP_OFFSET,
-                                           interval=NORMAL_SHOP_INTERVAL):
+            if open_attempts and self.buy_popup_appear():
+                if dialog_attempts < NORMAL_SHOP_MAX_ATTEMPTS and self.handle_buy_popup(confirm=True):
+                    dialog_attempts += 1
+                continue
+            # 遮罩下的一键购买仍有 0.99 匹配度，必须确认页签和按钮都已亮起。
+            if (not dialog_attempts and open_attempts < NORMAL_SHOP_MAX_ATTEMPTS
+                    and self.match_template_color(NORMAL_SHOP_TAB_DAILY)
+                    and self.match_template_color(NORMAL_SHOP_BUY_ALL, interval=NORMAL_SHOP_INTERVAL)):
+                open_attempts += 1
                 logger.info('Press 一键购买')
                 self.device.click(NORMAL_SHOP_BUY_ALL)  # alas-lint: allow - 上一条 appear() 就是这一帧的判据
                 continue
         if self.normal_shop_sold():
             logger.info('「已購買」stamp appeared late, purchase done')
             return True
-        logger.warning(f'一键购买 pressed={pressed}, no 「已購買」stamp')
+        logger.warning(f'一键购买超时，打开次数={open_attempts}，弹窗点击次数={dialog_attempts}，取消={cancelling}')
         return False

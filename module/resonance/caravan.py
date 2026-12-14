@@ -32,7 +32,7 @@ from module.resonance.market import (
 from module.resonance.page import page_main, page_resonance_fatigue, page_resonance_trade_buy
 from module.resonance.passenger import ResonancePassenger
 from module.resonance.passenger_state import passenger_state
-from module.resonance.profile import load_profile
+from module.resonance.profile import load_profile, update_profile_unlock_status
 from module.resonance.profit_log import parse_sell_profit_text, record_restock_usage, record_trade_profit
 from module.resonance.route import SORT_ALIASES, _calc_fatigue, recommend_routes
 from module.resonance.shop import filter_names
@@ -41,13 +41,21 @@ from module.resonance.smart_cycle import (
     leg_atomic_fatigue_budget, load_smart_state, normalize_reserve_books, plan_smart_cycle_leg, plan_smart_endgame_leg,
     record_negotiation_fatigue, record_zero_book_buy, safe_negotiation_budget, update_smart_books,
 )
+from module.resonance.trade import WULIN_CITY, WULIN_EXCHANGE_RATE
 from module.resonance.trade_state import clear_trade_state, load_trade_state, save_trade_state, trade_state_path
 from module.resonance.train_formation import FormationCargoBlocked
 from module.resonance.wilderness_recycle import ResonanceWildernessRecycle
 
 PROFIT_OCR = Ocr((1050, 534, 1255, 566), lang='cnocr', threshold=128, alphabet='0123456789,+-', name='Sell profit')
 ISLAND_FRIEND_CLEAN = 'ResonanceIsland.ResonanceIsland.FriendClean'
-PASSENGER_ROUTES = {'岚心城': '汇流塔', CAPE_CITY: '岚心城'}
+PASSENGER_ROUTES = {WULIN_CITY: '岚心城', '岚心城': WULIN_CITY}
+LEGACY_PASSENGER_ROUTES = {'岚心城': '汇流塔', CAPE_CITY: '岚心城'}
+
+
+def passenger_routes_for_config(player_cfg=None):
+    """Return active 2-leg passenger routes; fall back to legacy legs when 武林源 is excluded."""
+    excluded = set((player_cfg or {}).get('excludedCities', ()))
+    return LEGACY_PASSENGER_ROUTES if WULIN_CITY in excluded else PASSENGER_ROUTES
 
 
 def should_sell_warehouse_at(city, setting, prison_transport_sell='none'):
@@ -97,7 +105,7 @@ def _route_restock_books(plan):
 
 def build_player_config(profile, config, data):
     """Merge auto-scanned player profile with WebUI trading parameters."""
-    raw_excluded = filter_names(getattr(config, 'ResonanceTrade_ExcludedCities', '武林源'))
+    raw_excluded = filter_names(getattr(config, 'ResonanceTrade_ExcludedCities', ''))
     excluded = {canonical_city_name(name) for name in raw_excluded if canonical_city_name(name)}
     for city in data['cities']:
         if city not in MAP_COORDS_05X:
@@ -117,6 +125,7 @@ def build_player_config(profile, config, data):
     raw = {
         'maxLot': int(profile.get('maxLot', 500) or 500),
         'prestige': dict(profile.get('prestige', {})), 'roles': dict(profile.get('roles', {})),
+        'productUnlockStatus': dict(profile.get('productUnlockStatus') or {}),
         'onegraph': {
             'maxRestock': int(getattr(config, 'ResonanceTrade_RestockBooks', 2) or 0),
             'goAndReturn': bool(getattr(config, 'ResonanceTrade_RoundTrip', False)),
@@ -391,11 +400,17 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
 
     def _sell_and_record_profit(self, current_city, state, raise_target=0):
         """Sell cargo and persist actual (or expected fallback) profit into the 30-day ledger."""
-        sold = self.sell_all(raise_target=raise_target)
+        if current_city == WULIN_CITY:
+            sold = self.sell_all(raise_target=raise_target, min_raise_total=300000 // WULIN_EXCHANGE_RATE)
+        else:
+            sold = self.sell_all(raise_target=raise_target)
         if not sold:
             return False
-        profit = read_sell_profit(getattr(self, '_last_sell_image', None))
+        raw_profit = read_sell_profit(getattr(self, '_last_sell_image', None))
+        profit = raw_profit
         estimated = False
+        if raw_profit is not None and current_city == WULIN_CITY:
+            profit = int(round(raw_profit * WULIN_EXCHANGE_RATE))
         if profit is None and state.get('expected_profit'):
             profit = int(state['expected_profit'])
             estimated = True
@@ -411,7 +426,11 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
                 logger.info('跑商航段结算 %s -> %s 进货书=%s: %s',
                             from_city, current_city, state.get('restock_used'), metadata['leg'])
             tag = ' (预估)' if estimated else ''
-            logger.info('跑商卖出利润: %+d (%s -> %s%s)', profit, from_city or '未知', current_city, tag)
+            if current_city == WULIN_CITY and not estimated:
+                logger.info('跑商卖出利润: %+d 折合铁盟币 (原 %+d 交子, %s -> %s)',
+                            profit, raw_profit, from_city or '未知', current_city)
+            else:
+                logger.info('跑商卖出利润: %+d (%s -> %s%s)', profit, from_city or '未知', current_city, tag)
         elif state.get('restock_used'):
             record_restock_usage(config_name, state['restock_used'], from_city=from_city, to_city=current_city)
         return True
@@ -757,7 +776,7 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         config_name = getattr(self.config, 'config_name', '') or 'default'
         first_origin = self._passenger.get('first_origin') if self._passenger['leg'] == 1 else None
         entries = []
-        for origin, target in PASSENGER_ROUTES.items():
+        for origin, target in passenger_routes_for_config(player_cfg).items():
             if origin == first_origin:
                 continue
             plan = {'from_city': origin, 'to_city': target, 'leg': _empty_leg(origin, target, roles, data),
@@ -930,7 +949,9 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
     def _advance_passenger_leg(self, trade_state):
         journal = self._passenger
         origin = journal.get('origin')
-        if journal['leg'] == 0 and origin in PASSENGER_ROUTES and PASSENGER_ROUTES[origin] == journal.get('target'):
+        target = journal.get('target')
+        if journal['leg'] == 0 and (
+                PASSENGER_ROUTES.get(origin) == target or LEGACY_PASSENGER_ROUTES.get(origin) == target):
             journal['first_origin'] = origin
         self._clear_passenger_leg(journal)
         journal['leg'] += 1
@@ -986,7 +1007,7 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
             raise GameStuckError('Passenger train is at an unexpected station')
         if trade_state.get('target_city', target) != target or trade_state.get('bought_city', origin) != origin:
             raise GameStuckError('Passenger and freight destinations disagree')
-        if PASSENGER_ROUTES.get(origin) != target:
+        if target not in (PASSENGER_ROUTES.get(origin), LEGACY_PASSENGER_ROUTES.get(origin)):
             totals = self.formation_overview()
             if totals is None:
                 raise GameStuckError('Passenger train load could not be verified before recovery')
@@ -1237,11 +1258,20 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         if plan['leg'].get('combinations'):
             buy_reserve = drive + safe_negotiation_budget(sell_r) + DRIVE_FATIGUE_BUFFER
             self._last_buy_fatigue = None
+            city_products = [p['name'] for p in (data or {}).get('products_by_city', {}).get(current_city, ())]
             bought = self.buy_plan(
                 plan['leg'], restock_books=plan['leg']['restock'], bargain_target=buy_bargain,
                 reserve_fatigue=buy_reserve, reserve_books=self._restock_reserve_books(),
                 route_restock_books=_route_restock_books(plan), measure_fatigue=True,
+                city_products=city_products, check_locked_targets=(current_city == WULIN_CITY),
             )
+            unlock_updates = getattr(self, '_last_buy_unlock_updates', None)
+            if unlock_updates:
+                player_cfg.setdefault('productUnlockStatus', {}).update(unlock_updates)
+                try:
+                    update_profile_unlock_status(unlock_updates)
+                except OSError as exc:
+                    logger.warning('保存商品解锁状态失败: %s', exc)
             cargo_full = bool(getattr(self, '_last_buy_cargo_full', False))
             self._last_buy_cargo_full = False
             if getattr(self, '_last_restock_owned', None) is not None:
@@ -1254,6 +1284,11 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
                 if restock_used:
                     record_restock_usage(config_name, restock_used,
                                          from_city=current_city, to_city=plan['to_city'])
+                if (not passenger and not passenger_transfer and unlock_updates and not cargo_full
+                        and any(unlock_updates.get(c['name']) is False
+                                for c in plan['leg'].get('combinations', ()))):
+                    logger.info('检测到本地计划商品未解锁并已更新缓存，本轮不发车，立即按最新解锁状态重新规划')
+                    return current_city, assist_done
                 if cargo_full:
                     self._checkpoint_empty_leg(current_city, plan, state, via_wilderness,
                                                negotiate_sell=next_negotiate_sell,

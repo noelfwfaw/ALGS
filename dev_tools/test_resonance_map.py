@@ -879,3 +879,22 @@ class TestResonanceMap(unittest.TestCase):
                 self.assertEqual([c[0][0].name for c in nav.device.click.call_args_list],
                                  ['MAP_EXCHANGE', 'MAP_CENTER_STATION', 'MAP_EXCHANGE'])
                 self.assertIs(nav.ui_current, page_resonance_trade_hub)
+
+    def test_wulinyuan_map_coords_and_edge_docked_train_search(self):
+        from module.resonance.map_nav import DOCKED_TRAIN_SEARCH, MAP_COORDS_05X, _docked_train_position
+        from module.resonance.market import MAPPED_CITIES
+
+        self.assertIn('武林源', MAP_COORDS_05X)
+        self.assertEqual(MAP_COORDS_05X['武林源'][0], 'gold')
+        self.assertEqual(MAPPED_CITIES, frozenset(MAP_COORDS_05X))
+
+        # Edge-clamped docked train arrow at (448, 367) (left edge of map at 武林源)
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        cx, cy = 448, 367
+        yy, xx = np.ogrid[:720, :1280]
+        diamond = (np.abs(xx - cx) + np.abs(yy - cy)) <= 12
+        frame[diamond] = (240, 240, 240)
+        frame[cy - 17:cy - 12, cx - 10:cx + 10] = (230, 175, 40)
+        self.assertLess(cx, 499)
+        self.assertGreaterEqual(cx, DOCKED_TRAIN_SEARCH[0])
+        self.assertEqual(_docked_train_position(frame), (448, 367))

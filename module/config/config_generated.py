@@ -384,7 +384,7 @@ class GeneratedConfig:
     ResonanceTrade_UseSilverBranch = False
     ResonanceTrade_UseBento = True
     ResonanceTrade_UseFatigueItem = 'none'  # none, lollipop, lollipop_gum, all
-    ResonanceTrade_ExcludedCities = '武林源'
+    ResonanceTrade_ExcludedCities = ''
     ResonanceTrade_RefreshProfile = False
     ResonanceTrade_RecycleAtWilderness = False
     ResonanceTrade_InvestIslandAtCape = False

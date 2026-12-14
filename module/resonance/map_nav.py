@@ -20,7 +20,7 @@ from module.resonance.shop import normalize_name
 
 OFFSET = (5, 5)
 MAP_CENTER = (639, 360)
-DOCKED_TRAIN_SEARCH = (499, 250, 779, 470)
+DOCKED_TRAIN_SEARCH = (200, 120, 1080, 600)
 SAFE_VIEWPORT = (150, 110, 1110, 595)
 CLICKABLE_VIEWPORT = (80, 100, 1115, 640)
 ZOOM_SLIDER_X = (1130, 1175)
@@ -49,6 +49,7 @@ MAP_COORDS_05X = {
     '塔图站': ('cyan', 483, 369),
     '海角城': ('gold', -433, 550),
     '汇流塔': ('cyan', -550, 549),
+    '武林源': ('gold', -1141, -15),
 }
 CITY_ALIASES = {'7号自由港': '七号自由港', '甘露城': '贡露城'}
 WILDERNESS_CITY = '荒原站'

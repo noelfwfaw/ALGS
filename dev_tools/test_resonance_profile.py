@@ -679,3 +679,43 @@ class TestResonanceProfile(unittest.TestCase):
         self.assertEqual(clicks.count('REST_AREA_DRINK_BUY'), 3)
         self.assertEqual(clicks.count('REST_AREA_SILVER_CANCEL'), 0)
         mark.assert_not_called()
+
+    def test_profile_persists_and_clears_unlock_status_on_prestige_levelup(self):
+        from module.resonance.columba import PRESTIGE_CITIES
+        from module.resonance.profile import ResonanceProfile, load_profile, update_profile_unlock_status
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_path = os.path.join(tmp, 'profile.json')
+            self.assertTrue(update_profile_unlock_status({'龙井茶': False, '武林丝绸': False}, path=cache_path))
+            self.assertFalse(update_profile_unlock_status({'龙井茶': False}, path=cache_path))
+            self.assertEqual(load_profile(cache_path)['productUnlockStatus'], {'龙井茶': False, '武林丝绸': False})
+
+            prestige = {c: 1 for c in PRESTIGE_CITIES}
+            prof = ResonanceProfile.__new__(ResonanceProfile)
+            prof.scan_profile_and_prestige = Mock(return_value={
+                'maxLot': 1075,
+                'prestige': dict(prestige, 武林源=2),
+                'fatigue': (100, 912),
+            })
+            prof.scan_crew_resonance = Mock(return_value={})
+            existing = load_profile(cache_path)
+            existing.update(maxLot=1075, prestige=prestige, roles={}, updated_at=0)
+            from module.resonance.profile import save_profile
+            save_profile(existing, path=cache_path)
+
+            refreshed = prof.ensure_profile(force_refresh=False, cache_path=cache_path)
+            self.assertEqual(refreshed['productUnlockStatus'], {})
+
+            update_profile_unlock_status({'明前龙井': True, '龙井茶': False}, path=cache_path)
+            prof.scan_profile_and_prestige.return_value['prestige'] = dict(prestige, 武林源=2)
+            # Same prestige keeps locked entries across stale expiry
+            saved = load_profile(cache_path)
+            saved['prestige'] = dict(prestige, 武林源=2)
+            saved['updated_at'] = 0
+            save_profile(saved, path=cache_path)
+            refreshed2 = prof.ensure_profile(force_refresh=False, cache_path=cache_path)
+            self.assertEqual(refreshed2['productUnlockStatus'], {'明前龙井': True, '龙井茶': False})
+
+            # force_refresh wipes cached product locks
+            refreshed3 = prof.ensure_profile(force_refresh=True, cache_path=cache_path)
+            self.assertEqual(refreshed3['productUnlockStatus'], {})

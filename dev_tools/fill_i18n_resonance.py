@@ -556,7 +556,7 @@ GROUPS = {
                 'help': '【准备条件】① 未跑客运时车上只保留自带基础客厢（总览显示 0/64 且无乘客），切勿手动提前换上客厢；'
                         '② 车库内备好恰好两节以「标准客厢」开头的客厢，且车库当前车厢总数 ≤ 6 节并留有至少 1 格空位（单屏最多显示 7 张卡，卸下原货厢需要 1 个可见空位）；'
                         '③ 列车总编组至少 6 节（支持滑到 10+ 节车尾），车尾最后两节待替换货厢须各自改名区分、名称同时含「货」「厢」（如重型货厢1、重型货厢2），且不可与车库内任何车厢重名；宠物别墅等需常驻的家具不要放在车尾两节货厢中。'
-                        '【运行流程】每日 05:00 重置，开启后每天优先各跑一次「岚心城 → 汇流塔」和「海角城 → 岚心城」，先跑接驳疲劳较低起点的线路（第 1 趟频道广播、第 2 趟杂志广告，未满座时均用传单补满），完成后自动换回原货厢再回归正常跑商。'
+                        '【运行流程】每日 05:00 重置，开启后每天优先跑完当日两条固定客运线路（默认往返「武林源 ↔ 岚心城」，若在「排除城市」中填入武林源则自动回落到「岚心城 → 汇流塔」和「海角城 → 岚心城」），先跑接驳疲劳较低起点的线路（第 1 趟频道广播、第 2 趟杂志广告，未满座时均用传单补满），完成后自动换回原货厢再回归正常跑商。'
                         '换厢后的剩余货舱会顺路带盈利货：默认 0 进货书不议价；仅当该客运段本身达到所设行情门槛，且剩余疲劳与保底留书后进货书充足时，自动升级为投书与砍/抬价。'
                         '【注意事项】① 中途停脚本或异常重启后无需手动换厢，直接重启即可按断点续传（已挂客厢直接复用、已扣次的广告不重复发、完成或异常退出后自动还原货厢；注意续传发车时本趟不再补买顺路货）；'
                         '② 客运进行中请勿手动拆装车厢或把车开去非目标城市，否则断点校验会报错保护；'
@@ -603,6 +603,10 @@ GROUPS = {
                         '填「监狱」或 prison 表示跟随整顿中心「毕业期自动转运成品」目标（默认海角城+岚心城）；'
                         '也可填逗号、顿号或换行分隔的城市名（如 海角城, 岚心城）。到站售完货舱后取出并按正常抬价策略卖出。',
             },
+            'ExcludedCities': {
+                'name': '排除城市',
+                'help': '不参与跑商规划的城市，逗号、顿号或换行分隔（默认留空即启用武林源；若尚未解锁武林源或暂无启动交子，可手动填入 武林源 排除）。',
+            },
         },
         'zh-TW': {
             'Passenger': {
@@ -610,7 +614,7 @@ GROUPS = {
                 'help': '【準備條件】① 未跑客運時車上僅保留自帶基礎客廂（總覽顯示 0/64 且無乘客），切勿手動提前換上客廂；'
                         '② 車庫內備妥恰好兩節以「標準客廂」開頭的客廂，且車庫目前車廂總數 ≤ 6 節並留有至少 1 格空位（單屏最多顯示 7 張卡，卸下原貨廂需要 1 個可見空位）；'
                         '③ 列車總編組至少 6 節（支援滑到 10+ 節車尾），車尾最後兩節待替換貨廂須各自改名區分、名稱同時含「貨」「廂」（如重型貨廂1、重型貨廂2），且不可與車庫內任何車廂重名；寵物別墅等需常駐的家具不要放在車尾兩節貨廂中。'
-                        '【運行流程】每日 05:00 重置，開啟後每天優先各跑一次「嵐心城 → 匯流塔」和「海角城 → 嵐心城」，先跑接駁疲勞較低起點的路線（第 1 趟頻道廣播、第 2 趟雜誌廣告，未滿座時均用傳單補滿），完成後自動換回原貨廂再回歸正常跑商。'
+                        '【運行流程】每日 05:00 重置，開啟後每天優先跑完當日兩條固定客運路線（預設往返「武林源 ↔ 嵐心城」，若在「排除城市」中填入武林源則自動回落到「嵐心城 → 匯流塔」和「海角城 → 嵐心城」），先跑接駁疲勞較低起點的路線（第 1 趟頻道廣播、第 2 趟雜誌廣告，未滿座時均用傳單補滿），完成後自動換回原貨廂再回歸正常跑商。'
                         '換廂後的剩餘貨艙會順路帶盈利貨：預設 0 進貨書不議價；僅當該客運段本身達到所設行情門檻，且剩餘疲勞與保底留書後進貨書充足時，自動升級為投書與砍/抬價。'
                         '【注意事項】① 中途停腳本或異常重啟後無需手動換廂，直接重啟即可按斷點續傳（已掛客廂直接複用、已扣次的廣告不重複發、完成或異常退出後自動還原貨廂；注意續傳發車時本趟不再補買順路貨）；'
                         '② 客運進行中請勿手動拆裝車廂或把車開去非目標城市，否則斷點校驗會報錯保護；'
@@ -664,7 +668,7 @@ GROUPS = {
                 'help': 'Prep: (1) Keep only the built-in base passenger car aboard (0/64 with 0 passengers) when idle — do NOT manually swap in passenger cars beforehand; '
                         '(2) Keep exactly two "标准客厢*" passenger cars in the garage with at most 6 total garage cars and at least 1 free slot (single-screen view holds up to 7 cards and needs 1 visible slot to unload); '
                         '(3) Total formation must be >= 6 cars (supports scrolling to 10+ tail cars); give the last two tail freight cars distinct names containing both "货" and "厢" (e.g. 重型货厢1, 重型货厢2) that do not collide with any garage car name, and avoid placing permanent furniture such as pet villas in those two tail cars. '
-                        'Flow: Resets daily at 05:00; runs Lanxin City → Confluence Tower and Cape City → Lanxin City once each, starting with the lowest repositioning fatigue (leg 1 channel ad, leg 2 magazine ad, both topped up with leaflets if seats remain), restores the original tail freight cars, then resumes normal trading. '
+                        'Flow: Resets daily at 05:00; runs Wulinyuan ↔ Lanxin City round-trip by default, or falls back to Lanxin City → Confluence Tower and Cape City → Lanxin City if Wulinyuan is in Excluded Cities, starting with the lowest repositioning fatigue (leg 1 channel ad, leg 2 magazine ad, both topped up with leaflets if seats remain), restores the original tail freight cars, then resumes normal trading. '
                         'Remaining cargo space carries profitable goods along the way (0 restock books and no negotiation by default; automatically upgrades to restock books + bargain/raise only when this leg meets your market threshold and has enough fatigue and reserve-safe books). '
                         'Notes: (1) Safe to stop or restart mid-run without swapping cars manually — checkpoints reuse mounted cars, skip already-consumed ads, and auto-restore freight cars when finished/exiting (note: resumed trips in progress depart without extra cargo shopping); '
                         '(2) Do not manually edit train cars or drive to another city while a passenger checkpoint is active; '
@@ -725,7 +729,7 @@ GROUPS = {
                 'help': '【事前準備】① 非運行時は基本客車のみ搭載（0/64・乗客0）にし、手動で先に客車を付け替えないでください；'
                         '② 車庫に「标准客厢」で始まる客車をちょうど2両用意し、車庫の総車両数を6両以下かつ空き枠1以上にしてください（1画面最大7枚表示・取外し時に空き枠が1つ必要）；'
                         '③ 編成は6両以上（10両以上の最後尾スクロール対応）とし、最後尾の貨車2両は互いに別名（「货」「厢」を含む例：重型货厢1／2）で車庫内の車両と重複させず、ペットハウス等の常設家具を乗せないでください。'
-                        '【運行フロー】毎日05:00リセットで、「嵐心城 → 合流塔」と「ケープシティ → 嵐心城」の2路線を1便ずつ、回送の疲労が少ない出発地から運行し（1便目はチャンネル広告、2便目は雑誌広告を使い、空席が残ればいずれもチラシで補充）、完了後に元の貨車へ戻ってから通常交易へ移行します。'
+                        '【運行フロー】毎日05:00リセットで、既定では「武林源 ↔ 嵐心城」の往復2便、除外都市に武林源を入れた場合は「嵐心城 → 合流塔」と「ケープシティ → 嵐心城」の2路線を、回送の疲労が少ない出発地から運行し（1便目はチャンネル広告、2便目は雑誌広告を使い、空席が残ればいずれもチラシで補充）、完了後に元の貨車へ戻ってから通常交易へ移行します。'
                         '空き貨物枠では利益商品を同載します（既定は仕入本0・交渉なし。該当区間が相場しきい値を満たし、残り疲労と温存下限後の仕入本が十分な場合のみ自動で仕入本・交渉ありに昇格）。'
                         '【注意事項】① 途中で停止・再起動しても手動で車両を戻す必要はなく、チェックポイントから自動再開します（装着済み客車を再利用、消費済み広告は再送信せず、完了・終了時に元貨車を自動復元。再開出発時は追加買い付けを行いません）；'
                         '② 旅客進行中は手動で車両編成を変更したり他都市へ移動しないでください（整合性エラーで停止します）；'
@@ -1003,10 +1007,11 @@ CONFIG_TEXT = {'Task.ResonanceMail.name': ('瑣吶郵件領取', 'Resonance Mail
                                         'spends premium stones. If items run out, wait for one point per six minutes.',
                                         '未使用、キャンディのみ、キャンディとガム、全3種から選びます。樺石は消費しません。不足時は6分につき1点の自然回復を待ちます。'),
  'ResonanceTrade.ExcludedCities.name': ('排除城市', 'Excluded cities', '除外都市'),
- 'ResonanceTrade.ExcludedCities.help': ('不參與跑商規劃的城市，逗號、頓號或換行分隔（預設排除暫未收錄地圖坐標的武林源）。',
-                                        'Separate excluded cities with commas, list separators or newlines. Wulinyuan '
-                                        'is excluded by default while its map coordinates are unavailable.',
-                                        '経路から外す都市をカンマ、読点または改行で区切ります。地図座標が未登録の武林源は既定で除外されます。'),
+ 'ResonanceTrade.ExcludedCities.help': ('不參與跑商規劃的城市，逗號、頓號或換行分隔（預設留空即啟用武林源；若尚未解鎖武林源或暫無啟動交子，可手動填入 武林源 排除）。',
+                                        'Separate excluded cities with commas, list separators or newlines. '
+                                        'Left blank by default (Wulinyuan enabled); add 武林源 here if you have '
+                                        'not unlocked Wulinyuan or lack startup Jiaozi yet.',
+                                        '経路から外す都市をカンマ、読点または改行で区切ります。既定では空欄（武林源を有効化）です。未開放や初期交子不足の場合は手動で 武林源 を入力して除外できます。'),
  'ResonanceTrade.RefreshProfile.name': ('重新掃描聲望與乘員共振', 'Rescan reputation and crew resonance', '名声と乗員共鳴を再読み込み'),
  'ResonanceTrade.RefreshProfile.help': ('勾選後下次跑商將重新讀取貨艙上限、12城聲望及乘員共振並更新緩存，完成後自動取消勾選。',
                                         'On the next run, refresh cargo capacity, all 12 city reputation values and '

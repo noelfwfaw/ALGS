@@ -960,7 +960,7 @@ ResonanceTrade:
     option: [ none, lollipop, lollipop_gum, all ]
   ExcludedCities:
     type: textarea
-    value: '武林源'
+    value: ''
     valuetype: str
   RefreshProfile: false
   RecycleAtWilderness: false

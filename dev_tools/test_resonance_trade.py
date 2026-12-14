@@ -1353,3 +1353,81 @@ class TestResonanceTrade(unittest.TestCase):
         self.assertEqual(task.passenger_leaflets.call_count, 2)
         task.passenger_leaflets.assert_called_with('岚心城', journal)
         task.ui_goto_main.assert_called_once()
+
+    def test_wulinyuan_locked_hub_buy_scan_and_passenger_stations(self):
+        from module.resonance import assets
+        from module.resonance.passenger import STATIONS
+        from module.resonance.trade import (
+            GOODS_NAME_OCR, ResonanceTrade, find_buy_card_slots, is_trade_hub_row_locked,
+            scan_visible_buy_lock_status,
+        )
+        from module.resonance.trade_parse import match_buy_target
+
+        # 1) Passenger station list has unique 武林源 entry and unique 1-char buy target matching works
+        self.assertEqual(STATIONS.count('武林源'), 1)
+        self.assertEqual(match_buy_target('枕白菊', {'杭白菊', '笋干', '明前龙井'}), '杭白菊')
+
+        # 2) Locked vs unlocked trade hub detection & withdraw_private_warehouse skip
+        hub = load_image(assets.TRADE_HUB_CHECK.file)
+        ix1, iy1, ix2, iy2 = assets.TRADE_HUB_INVEST.area
+        wx1, wy1, wx2, wy2 = assets.TRADE_HUB_WAREHOUSE.area
+        bx1, by1, bx2, by2 = assets.TRADE_HUB_BUY.area
+        hub[by1:by2, bx1:bx2] = 233
+        hub[iy1:iy2, ix1:ix2] = 152
+        hub[iy1 + 10:iy2 - 10, 925:1125] = 107
+        hub[wy1:wy2, wx1:wx2] = 152
+        hub[wy1 + 10:wy2 - 10, 925:1125] = 107
+
+        self.assertFalse(is_trade_hub_row_locked(hub, assets.TRADE_HUB_BUY))
+        self.assertTrue(is_trade_hub_row_locked(hub, assets.TRADE_HUB_INVEST))
+        self.assertTrue(is_trade_hub_row_locked(hub, assets.TRADE_HUB_WAREHOUSE))
+
+        wh_task = ResonanceTrade.__new__(ResonanceTrade)
+        wh_task.device = Mock()
+        wh_task.device.image = hub
+        wh_task.enter_exchange = Mock()
+        wh_task.ui_ensure = Mock()
+        self.assertEqual(wh_task.withdraw_private_warehouse(city_name='武林源'), 0)
+        wh_task.ui_ensure.assert_not_called()
+
+        # 3) Buy-card slot detection + lock classification (unlocked cyan, locked dim, sold-out dim)
+        buy_shot = np.zeros((720, 1280, 3), dtype=np.uint8)
+        buy_shot[135:140, 482:498] = (20, 48, 60)
+        for idx, (y0, y1) in enumerate(((145, 258), (264, 377), (384, 497), (503, 616))):
+            color = (65, 154, 189) if idx == 0 else (20, 48, 60)
+            buy_shot[y0:y1, 482:498] = color
+        slots = find_buy_card_slots(buy_shot)
+        self.assertEqual(slots, [(145, 258), (264, 377), (384, 497), (503, 616)])
+        with patch.object(
+            GOODS_NAME_OCR, 'ocr',
+            side_effect=[
+                ['明前龙井', '龙井茶', '武林丝绸', '枕白菊'],
+                ['需要解锁对应投资方案', '本城声望达到2000解锁', '100%'],
+            ],
+        ):
+            status = scan_visible_buy_lock_status(
+                buy_shot, city_products=('明前龙井', '龙井茶', '武林丝绸', '杭白菊'),
+            )
+        self.assertEqual(status, {'明前龙井': True, '龙井茶': False, '武林丝绸': False, '杭白菊': True})
+
+        # 4) buy_plan aborts before spending restock books when a planned good is locked
+        bp_task = ResonanceTrade.__new__(ResonanceTrade)
+        bp_task.device = Mock()
+        bp_task.device.image = buy_shot
+        bp_task.enter_exchange = Mock()
+        bp_task.ensure_max_mode = Mock()
+        bp_task.observe_trade_fatigue = Mock(return_value=(100, 900))
+        bp_task.cargo_remaining = Mock(return_value=500)
+        bp_task.scroll_buy_list = Mock(return_value=False)
+        bp_task.use_restock_books = Mock()
+        bp_task._select_buy_targets = Mock()
+        with patch('module.resonance.trade.scan_visible_buy_lock_status',
+                   return_value={'明前龙井': True, '龙井茶': False}):
+            res = bp_task.buy_plan(
+                {'restock': 2, 'combinations': [{'name': '龙井茶', 'buy_lot': 40, 'available_lot': 40}]},
+                city_products=('明前龙井', '龙井茶'), check_locked_targets=True,
+            )
+        self.assertFalse(res)
+        bp_task.use_restock_books.assert_not_called()
+        bp_task._select_buy_targets.assert_not_called()
+        self.assertEqual(bp_task._last_buy_unlock_updates, {'明前龙井': True, '龙井茶': False})

@@ -1582,7 +1582,7 @@
       "UseSilverBranch": false,
       "UseBento": true,
       "UseFatigueItem": "none",
-      "ExcludedCities": "武林源",
+      "ExcludedCities": "",
       "RefreshProfile": false,
       "RecycleAtWilderness": false,
       "InvestIslandAtCape": false,

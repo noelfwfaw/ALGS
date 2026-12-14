@@ -134,7 +134,7 @@ def split_buy_targets(plan_or_items):
 
 
 def match_buy_target(ocr_name, target_names):
-    """Match an OCR commodity name to `target_names` (exact first, then fuzzy >= 0.75)."""
+    """Match an OCR commodity name to `target_names` (exact, fuzzy >= 0.75, or unique 1-char)."""
     if ocr_name in target_names:
         return ocr_name
     if len(ocr_name) < 3:
@@ -143,4 +143,10 @@ def match_buy_target(ocr_name, target_names):
         ((SequenceMatcher(None, ocr_name, t).ratio(), t) for t in target_names),
         default=(0.0, None),
     )
-    return tgt if score >= 0.75 else None
+    if score >= 0.75:
+        return tgt
+    one_diff = [
+        t for t in target_names
+        if len(t) == len(ocr_name) and sum(a != b for a, b in zip(ocr_name, t)) == 1
+    ]
+    return one_diff[0] if len(one_diff) == 1 else None
