@@ -2618,6 +2618,7 @@ class TestResonancePrison(unittest.TestCase):
         with patch('module.resonance.prison.PROCURE_CAPACITY.ocr', return_value='1278/1300'):
             task_p.procure_materials({}, spend=False)
         self.assertEqual(len(swipes), 1)
+        self.assertEqual(swipes[0], ((1170, 475), (870, 475)))
 
     def test_empty_workshop_seat_waits_for_the_add_control_and_retries_a_missed_tap(self):
         from module.resonance import assets as a
@@ -6946,3 +6947,51 @@ class TestResonancePrison(unittest.TestCase):
             self.assertTrue(task.maintain_raw_workshops(staff=False))
         task.select_raw_recipe.assert_called_once_with('绣线')
         self.assertEqual(started_mats, ['绣线'])
+
+    def test_item_detail_modal_handled_by_ui_additional_and_procure(self):
+        from module.resonance import assets
+        from module.resonance.prison import ResonancePrison
+        from module.resonance.resonance_ui import ResonanceUI
+
+        modal_only = load_image(assets.ITEM_DETAIL_MODAL.file)
+        ui_no_bar = ResonanceUI.__new__(ResonanceUI)
+        ui_no_bar.device = Mock(image=modal_only)
+        ui_no_bar.interval_timer = {}
+        self.assertFalse(ui_no_bar.handle_item_detail_modal())
+        ui_no_bar.device.click.assert_not_called()
+
+        with_bar = modal_only.copy()
+        with_bar[168:171, 100:1180] = (53, 101, 199)
+        ui = ResonanceUI.__new__(ResonanceUI)
+        ui.device = Mock(image=with_bar)
+        ui.interval_timer = {}
+        self.assertTrue(ui.handle_item_detail_modal())
+        ui.device.click.assert_called_once_with(assets.ITEM_DETAIL_MODAL)
+        self.assertEqual(assets.ITEM_DETAIL_MODAL.button, (560, 620, 720, 680))
+
+        # procure_materials dismisses ITEM_DETAIL_MODAL if triggered during swipe
+        p = ResonancePrison.__new__(ResonancePrison)
+        swipes = []
+        p.device = SimpleNamespace(
+            image=with_bar.copy(),
+            stuck_record_add=lambda _: None,
+            stuck_record_clear=lambda: None,
+            swipe=lambda *a, **kw: swipes.append(a),
+            click=Mock(),
+        )
+        p._material_needs = {}
+        p._prison_state = {'procurement_pending': []}
+        p._get_prison_state = lambda: p._prison_state
+        p._save_prison_state = lambda: None
+        p.ui_ensure = lambda *a, **kw: True
+        p.wait_until_still = lambda *a, **kw: True
+        p.interval_timer = {}
+        p.loop = lambda **kw: [0]
+        p.procurement_cards = lambda *a, **kw: []
+        procure_screen = load_image(assets.PRISON_PROCURE.file)
+        p.appear = lambda btn, **kw: btn is assets.PRISON_PROCURE or (btn is assets.ITEM_DETAIL_MODAL and swipes)
+        with patch('module.resonance.prison.PROCURE_CAPACITY.ocr', return_value='324/1600'):
+            p.procure_materials({}, spend=False)
+        self.assertEqual(swipes, [((1170, 475), (870, 475))])
+        p.device.click.assert_called_once_with(assets.ITEM_DETAIL_MODAL)
+        _ = procure_screen

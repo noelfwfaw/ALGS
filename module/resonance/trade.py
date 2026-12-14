@@ -735,17 +735,43 @@ class ResonanceTrade(ResonanceMapNav):
                     self.interval_reset(WAREHOUSE_MAX_BTN)
         return False
 
+    def open_trade_hub_page(self, entry_button, target_page, locked_label):
+        """Open a trade-hub child page cleanly, skipping without clicking when locked."""
+        if self.ui_page_appear(page_resonance_trade_hub, offset=OFFSET):
+            if is_trade_hub_row_locked(self.device.image, entry_button):
+                logger.info('当前车站%s尚未解锁，跳过', locked_label)
+                return False
+            self.wait_until_still(
+                (entry_button.area[0], entry_button.area[1], 1140, entry_button.area[3]),
+                timeout=1.5, threshold=2, skip_first_screenshot=True,
+            )
+            self.interval_clear(entry_button)
+            for _ in self.loop(skip_first=True, timeout=12):
+                if self.ui_page_appear(target_page, offset=OFFSET):
+                    self.ui_current = target_page
+                    return True
+                if self.ui_page_appear(page_resonance_trade_hub, offset=OFFSET):
+                    if is_trade_hub_row_locked(self.device.image, entry_button):
+                        logger.info('当前车站%s尚未解锁，跳过', locked_label)
+                        return False
+                    if self.appear_then_click(entry_button, offset=OFFSET, interval=2):
+                        continue
+                if self.ui_additional():
+                    continue
+            raise GameStuckError(
+                'Resonance trade hub entry %s did not open %s' % (entry_button.name, target_page.name)
+            )
+        self.ui_ensure(target_page, skip_first_screenshot=True)
+        return True
+
     def withdraw_private_warehouse(self, city_name=None, max_clicks=20):
         """Move stocked goods from city private warehouse into train cargo; return move count."""
         if self.appear(assets.TRADE_WAREHOUSE_CHECK, offset=OFFSET):
             self.enter_exchange(page_resonance_trade_warehouse, city_name=city_name)
         else:
             self.enter_exchange(page_resonance_trade_hub, city_name=city_name)
-            if self.ui_page_appear(page_resonance_trade_hub, offset=OFFSET):
-                if is_trade_hub_row_locked(self.device.image, assets.TRADE_HUB_WAREHOUSE):
-                    logger.info('当前车站私人仓库尚未解锁，跳过取货')
-                    return 0
-                self.ui_ensure(page_resonance_trade_warehouse, skip_first_screenshot=True)
+            if not self.open_trade_hub_page(assets.TRADE_HUB_WAREHOUSE, page_resonance_trade_warehouse, '私人仓库'):
+                return 0
         cap = self.read_warehouse_capacity()
         if cap is not None and cap[0] <= 0:
             return 0

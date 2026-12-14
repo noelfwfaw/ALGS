@@ -12,7 +12,6 @@ from module.resonance import assets
 from module.resonance.fatigue import ResonanceFatigue
 from module.resonance.map_nav import _make_point_button
 from module.resonance.page import page_resonance_trade_hub, page_resonance_trade_invest
-from module.resonance.trade import is_trade_hub_row_locked
 
 OFFSET = (5, 5)
 GRID_X0 = 63
@@ -197,11 +196,8 @@ class ResonanceInvest(ResonanceFatigue):
     def invest_current_city(self):
         """Invest into all unlocked <20 commodities at current station via MAX -> confirm."""
         self.enter_exchange(page_resonance_trade_hub)
-        if self.ui_page_appear(page_resonance_trade_hub, offset=OFFSET):
-            if is_trade_hub_row_locked(self.device.image, assets.TRADE_HUB_INVEST):
-                logger.info('当前车站交易品投资尚未解锁，跳过投资')
-                return 0
-        self.ui_ensure(page_resonance_trade_invest, skip_first_screenshot=True)
+        if not self.open_trade_hub_page(assets.TRADE_HUB_INVEST, page_resonance_trade_invest, '交易品投资'):
+            return 0
 
         lock_gray = cv2.cvtColor(assets.TEMPLATE_INVEST_LOCK.image, cv2.COLOR_RGB2GRAY)
         upgrades = 0

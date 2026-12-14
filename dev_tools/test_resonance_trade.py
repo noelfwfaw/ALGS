@@ -1390,6 +1390,39 @@ class TestResonanceTrade(unittest.TestCase):
         self.assertEqual(wh_task.withdraw_private_warehouse(city_name='武林源'), 0)
         wh_task.ui_ensure.assert_not_called()
 
+        # 2b) open_trade_hub_page settles fade-in before deciding unlocked vs locked
+        from module.resonance.page import page_resonance_trade_warehouse
+        fading_wh = load_image(assets.TRADE_HUB_CHECK.file)
+        fading_wh[wy1:wy2, wx1:wx2] = 230
+        fading_wh[wy1 + 10:wy2 - 10, 925:1125] = 230
+        wh_settled_lock = ResonanceTrade.__new__(ResonanceTrade)
+        wh_settled_lock.device = Mock(image=fading_wh)
+        wh_settled_lock.interval_timer = {}
+        wh_settled_lock.ui_additional = Mock(return_value=False)
+        lock_seq = iter([fading_wh, hub, hub])
+        wh_settled_lock.device.screenshot.side_effect = lambda: setattr(wh_settled_lock.device, 'image', next(lock_seq))
+        with patch('module.base.timer.time', side_effect=count(100, 0.4)):
+            self.assertFalse(wh_settled_lock.open_trade_hub_page(
+                assets.TRADE_HUB_WAREHOUSE, page_resonance_trade_warehouse, '私人仓库',
+            ))
+        wh_settled_lock.device.click.assert_not_called()
+
+        wh_open = load_image(assets.TRADE_HUB_CHECK.file) + load_image(assets.TRADE_HUB_WAREHOUSE.file)
+        wh_open[wy1:wy2, 925:1125] = 230
+        wh_page = load_image(assets.TRADE_WAREHOUSE_CHECK.file)
+        wh_unlocked = ResonanceTrade.__new__(ResonanceTrade)
+        wh_unlocked.device = Mock(image=wh_open)
+        wh_unlocked.interval_timer = {}
+        wh_unlocked.ui_additional = Mock(return_value=False)
+        wh_unlocked.wait_until_still = Mock(return_value=True)
+        unlock_seq = iter([wh_open, wh_page, wh_page])
+        wh_unlocked.device.screenshot.side_effect = lambda: setattr(wh_unlocked.device, 'image', next(unlock_seq))
+        with patch('module.base.timer.time', side_effect=count(100, 0.4)):
+            self.assertTrue(wh_unlocked.open_trade_hub_page(
+                assets.TRADE_HUB_WAREHOUSE, page_resonance_trade_warehouse, '私人仓库',
+            ))
+        self.assertEqual([c[0][0].name for c in wh_unlocked.device.click.call_args_list], ['TRADE_HUB_WAREHOUSE'])
+
         # 3) Buy-card slot detection + lock classification (unlocked cyan, locked dim, sold-out dim)
         buy_shot = np.zeros((720, 1280, 3), dtype=np.uint8)
         buy_shot[135:140, 482:498] = (20, 48, 60)

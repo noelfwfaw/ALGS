@@ -14,7 +14,8 @@ from module.resonance.assets import (
     CLARITY_PROMPT_CANCEL, CLARITY_PROMPT_CONFIRM, DAILY_HOME, DISPATCH_REPORT, DIVE_BACK,
     DIVE_LEAVE_TEMPORARILY, DIVE_POINTS_OVERLAY,
     EXCHANGE_MODAL_ARROW,
-    FATIGUE_CONFIRM_CANCEL, FATIGUE_CONFIRM_MODAL, LOGIN_DAILY_CHECK_IN, LOGIN_ENTER, LOGIN_REWARD, LOGIN_START,
+    FATIGUE_CONFIRM_CANCEL, FATIGUE_CONFIRM_MODAL, ITEM_DETAIL_MODAL,
+    LOGIN_DAILY_CHECK_IN, LOGIN_ENTER, LOGIN_REWARD, LOGIN_START,
     LOGIN_UPDATE_CONFIRM, LOGIN_UPDATE_MODAL,
     ISLAND_INVEST_TAX_LIMIT, MAIN_VISIT_CITY, MAP_ASSIST_PANEL, MAP_DRIVE_ASSIST,
     NETWORK_RECONNECT_CONFIRM, NETWORK_RECONNECT_MODAL,
@@ -714,10 +715,20 @@ class ResonanceUI(UI):
             return True
         return False
 
+    def handle_item_detail_modal(self):
+        """Dismiss accidental item-detail popups (blue top bar + 获取途径) by tapping outside."""
+        if self.appear(ITEM_DETAIL_MODAL, offset=(10, 10), similarity=0.90):
+            bar = self.device.image[168:171, 100:1180].astype(np.int16)
+            if float(((bar[:, :, 2] > 160) & (bar[:, :, 2] - bar[:, :, 0] > 100)).mean()) >= 0.8:
+                if self.appear_then_click(ITEM_DETAIL_MODAL, offset=(10, 10), similarity=0.90, interval=2):
+                    logger.info('雷索纳斯物品详情弹窗已点击关闭')
+                return True
+        return False
+
     def ui_additional(self):
         if (self.handle_network_reconnect() or self.handle_operation_defeat()
                 or self.handle_dive_leave_dialog() or self.handle_book_maze_gate_unlock()
-                or self.handle_island_invest_tax_limit()):
+                or self.handle_island_invest_tax_limit() or self.handle_item_detail_modal()):
             return True
         if (self.appear(OP_MATERIAL_CONTEXT, offset=(5, 5), similarity=0.94)
                 and self.appear_then_click(OP_MATERIAL_CLOSE, offset=(5, 5), similarity=0.94, interval=1)):

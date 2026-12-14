@@ -2014,9 +2014,13 @@ class ResonancePrison(ResonanceProfile):
             if page < 4 and self.appear(assets.PRISON_PROCURE, offset=OFFSET):
                 prev_footer = self.image_crop(page_footer)
                 prev_titles = self.image_crop(page_titles)
-                # Keep a complete card in view across swipes; ignore the backdrop above the cards while settling.
-                self.device.swipe((1170, 398), (870, 398), duration=0.45, name='PRISON_PROCURE_SCROLL')
+                # Keep a complete card in view across swipes on the non-clickable amount strip.
+                self.device.swipe((1170, 475), (870, 475), duration=0.45, name='PRISON_PROCURE_SCROLL')
                 settled = self.wait_until_still(page_footer, timeout=3, threshold=2, skip_first_screenshot=False)
+                if self.handle_item_detail_modal():
+                    for _ in self.loop(skip_first=False, timeout=2):
+                        if self.appear(assets.PRISON_PROCURE, offset=OFFSET):
+                            break
                 if settled and self.appear(assets.PRISON_PROCURE, offset=OFFSET):
                     if (cv2.absdiff(self.image_crop(page_footer, copy=False), prev_footer).mean() >= 2.0
                             or cv2.absdiff(self.image_crop(page_titles, copy=False), prev_titles).mean() >= 2.0):

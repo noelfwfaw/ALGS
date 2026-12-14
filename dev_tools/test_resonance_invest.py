@@ -322,3 +322,36 @@ class TestResonanceInvest(unittest.TestCase):
 
         self.assertEqual(inv.invest_current_city(), 0)
         inv.ui_ensure.assert_not_called()
+
+        # Fade-in race: frame 0 looks bright/fading from white warehouse, then settles into locked state -> 0 clicks
+        fading_hub = load_image(assets.TRADE_HUB_CHECK.file)
+        fading_hub[iy1:iy2, ix1:ix2] = 225
+        fading_hub[iy1 + 10:iy2 - 10, 925:1125] = 225
+        inv2 = ResonanceInvest.__new__(ResonanceInvest)
+        inv2.device = Mock()
+        inv2.device.image = fading_hub
+        inv2.interval_timer = {}
+        inv2.enter_exchange = Mock()
+        inv2.ui_ensure = Mock()
+        inv2.ui_additional = Mock(return_value=False)
+        fade_frames = iter([fading_hub, hub, hub])
+        inv2.device.screenshot.side_effect = lambda: setattr(inv2.device, 'image', next(fade_frames))
+
+        with patch('module.base.timer.time', side_effect=count(100, 0.4)):
+            self.assertEqual(inv2.invest_current_city(), 0)
+        inv2.device.click.assert_not_called()
+        inv2.ui_ensure.assert_not_called()
+
+        # Mid-loop lock transition also aborts cleanly instead of hitting GameTooManyClickError
+        inv3 = ResonanceInvest.__new__(ResonanceInvest)
+        inv3.device = Mock()
+        inv3.device.image = fading_hub
+        inv3.interval_timer = {}
+        inv3.enter_exchange = Mock()
+        inv3.ui_additional = Mock(return_value=False)
+        inv3.wait_until_still = Mock(return_value=True)
+        mid_frames = iter([hub, hub])
+        inv3.device.screenshot.side_effect = lambda: setattr(inv3.device, 'image', next(mid_frames))
+        with patch('module.base.timer.time', side_effect=count(100, 0.4)):
+            self.assertEqual(inv3.invest_current_city(), 0)
+        inv3.device.click.assert_not_called()
