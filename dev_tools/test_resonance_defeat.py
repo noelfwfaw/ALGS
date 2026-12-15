@@ -94,6 +94,38 @@ class TestResonanceDefeat(unittest.TestCase):
         self.assertIs(profile.ui_current, page_main)
         self.assert_clicks(profile, 'OP_DEFEAT_NEXT')
 
+    def test_terminal_navigation_waits_for_the_entry_button(self):
+        from module.resonance import assets
+        from module.resonance.page import page_resonance_terminal
+        from module.resonance.resonance_ui import ResonanceUI
+
+        partial_main = frame_with(assets.MAIN_CHECK)
+        main = frame_with(assets.MAIN_CHECK, assets.MAIN_TERMINAL)
+        terminal = frame_with(assets.TERMINAL_CHECK)
+        ui = self.task(ResonanceUI, partial_main, main, terminal, terminal)
+        clicked_frames = []
+        ui.device.click.side_effect = lambda button: clicked_frames.append(ui.device.image)
+
+        ui.ui_ensure(page_resonance_terminal)
+
+        self.assert_clicks(ui, 'MAIN_TERMINAL')
+        self.assertIs(clicked_frames[0], main)
+
+    def test_terminal_navigation_recovers_from_regional_operations(self):
+        from module.resonance import assets
+        from module.resonance.page import page_resonance_terminal
+        from module.resonance.resonance_ui import ResonanceUI
+
+        regional = load_image(str(FIXTURES / 'regional_operations.png'))
+        main = frame_with(assets.MAIN_TERMINAL)
+        terminal = frame_with(assets.TERMINAL_CHECK)
+        ui = self.task(ResonanceUI, regional, main, main, terminal, terminal)
+
+        ui.ui_ensure(page_resonance_terminal)
+
+        self.assert_clicks(ui, 'DAILY_HOME', 'MAIN_TERMINAL')
+        self.assertIs(ui.ui_current, page_resonance_terminal)
+
     def test_operations_stops_category_without_arrest_or_counting_defeat(self):
         from module.resonance import assets
         from module.resonance.operations import ResonanceOperations

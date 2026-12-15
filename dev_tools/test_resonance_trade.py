@@ -537,6 +537,24 @@ class TestResonanceTrade(unittest.TestCase):
         task.passenger_print.assert_not_called()
         task.passenger_select_destination.assert_not_called()
 
+    def test_leaflet_restart_reconciles_three_digit_seat_count(self):
+        from module.resonance.passenger import ResonancePassenger
+
+        task = ResonancePassenger.__new__(ResonancePassenger)
+        task.config = Mock(ResonanceTrade_PassengerReprint=True)
+        task.device = Mock(image=load_image(FIXTURES / 'passenger' / 'leaflet_counters_189.png'))
+        task.passenger_mode = Mock(return_value=True)
+        task.passenger_print = Mock(return_value=True)
+        task.passenger_select_destination = Mock()
+        task.save_passenger = Mock()
+        journal = {'action': {'kind': 'leaflet', 'stock': 22, 'seats': 170}}
+
+        self.assertEqual(task.passenger_leaflet_numbers(), ((2, 500), (189, 192), 228))
+        self.assertFalse(task.passenger_leaflets('武林源', journal))
+        task.save_passenger.assert_called_once_with({})
+        task.passenger_print.assert_called_once_with(8, journal, 2, 228)
+        task.passenger_select_destination.assert_not_called()
+
     def test_confirmed_print_is_not_purchased_again_after_restart(self):
         from module.resonance.passenger import ResonancePassenger
 

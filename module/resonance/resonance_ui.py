@@ -17,7 +17,7 @@ from module.resonance.assets import (
     FATIGUE_CONFIRM_CANCEL, FATIGUE_CONFIRM_MODAL, ITEM_DETAIL_MODAL,
     LOGIN_DAILY_CHECK_IN, LOGIN_ENTER, LOGIN_REWARD, LOGIN_START,
     LOGIN_UPDATE_CONFIRM, LOGIN_UPDATE_MODAL,
-    ISLAND_INVEST_TAX_LIMIT, MAIN_VISIT_CITY, MAP_ASSIST_PANEL, MAP_DRIVE_ASSIST,
+    ISLAND_INVEST_TAX_LIMIT, MAIN_TERMINAL, MAIN_VISIT_CITY, MAP_ASSIST_PANEL, MAP_DRIVE_ASSIST,
     NETWORK_RECONNECT_CONFIRM, NETWORK_RECONNECT_MODAL,
     NETWORK_RECONNECT_MODAL_WIDE,
     OP_DEFEAT, OP_DEFEAT_NEXT, OP_MATERIAL_CLOSE, OP_MATERIAL_CONTEXT, OP_NEXT, OP_PAUSE, OP_WIN,
@@ -50,7 +50,8 @@ from module.resonance.page import (
     page_resonance_local_shop, page_resonance_mail, page_resonance_profile_drawer,
     page_resonance_ranking, page_resonance_revenue_report,
     page_resonance_map_station, page_resonance_operation_detail, page_resonance_operation_team,
-    page_resonance_operations, page_resonance_pass, page_resonance_prep, page_resonance_rest_area,
+    page_resonance_operations, page_resonance_pass, page_resonance_prep, page_resonance_regional_operations,
+    page_resonance_rest_area,
     page_resonance_rest_drink, page_resonance_shop, page_resonance_survey, page_resonance_terminal,
     page_resonance_passenger_destination, page_resonance_passenger_hub, page_resonance_passenger_manage,
     page_resonance_passenger_leaflet_quantity, page_resonance_passenger_offer, page_resonance_passenger_print_quantity,
@@ -319,7 +320,8 @@ class ResonanceUI(UI):
     pages = (
         page_daily, page_resonance_terminal, page_resonance_dispatch,
         page_resonance_revenue_report, page_resonance_ranking,
-        page_resonance_prep, page_resonance_survey, page_resonance_operations, page_resonance_operation_detail,
+        page_resonance_prep, page_resonance_survey, page_resonance_regional_operations,
+        page_resonance_operations, page_resonance_operation_detail,
         page_resonance_operation_team, page_resonance_pass, page_resonance_shop, page_resonance_local_shop,
         page_resonance_aquarium_shop, page_resonance_aquarium_hub,
         page_resonance_exchange,
@@ -349,9 +351,13 @@ class ResonanceUI(UI):
     )
 
     def ui_page_appear(self, page, offset=(30, 30), interval=0):
-        # The city also shows MAIN_CHECK's top-right icon, including during a direct ui_goto(main).
-        if page is self.page_main and super().ui_page_appear(page_resonance_city, offset=offset):
-            return False
+        if page is self.page_main:
+            # The city also shows MAIN_CHECK's top-right icon, including during a direct ui_goto(main).
+            if super().ui_page_appear(page_resonance_city, offset=offset):
+                return False
+            # MAIN_TERMINAL overlaps the regional operations card after the terminal opens.
+            if page.parent is page_resonance_terminal:
+                return self.appear(MAIN_TERMINAL, offset=(10, 10), similarity=0.90, interval=interval)
         return super().ui_page_appear(page, offset=offset, interval=interval)
 
     def app_start(self):

@@ -34,7 +34,7 @@ MODES = {
 }
 AD_NUMBERS = Ocr([(692, 25, 752, 51), (1004, 25, 1070, 55), (1193, 20, 1257, 47)], lang='cnocr',
                  threshold=112, alphabet='0123456789/', name='Passenger ad allowance')
-LEAFLET_NUMBERS = Ocr([(981, 19, 1064, 45), (1190, 16, 1253, 40), (218, 627, 294, 650)], lang='cnocr',
+LEAFLET_NUMBERS = Ocr([(981, 19, 1064, 45), (1168, 16, 1253, 40), (218, 627, 294, 650)], lang='cnocr',
                       threshold=110, alphabet='0123456789/', name='Passenger leaflet stock')
 OFFER_COSTS = Ocr([(1068, y, 1102, y + 23) for y in (147, 344, 541)], lang='cnocr',
                   letter=(24, 24, 24), threshold=105, alphabet='0123456789xX', name='Passenger ad costs')
