@@ -591,6 +591,20 @@ class TestResonanceCaravan(unittest.TestCase):
         flow.stage.assert_not_called()
         flow.discard.assert_called_once()
 
+    def test_unreadable_garage_saves_only_editor_crop_before_discard(self):
+        from module.resonance import assets
+
+        task, flow = self._formation_caravan()
+        task._passenger = {'leg': 0}
+        flow.overview.return_value = ((44300, 45360), (0, 64), (0, 1095))
+        task.inspect_formation_tail = Mock(return_value=None)
+        task.appear = Mock(side_effect=lambda button, **kw: button is assets.TRAIN_FORMATION_APPLY)
+        task._save_passenger_diagnostic = flow.diagnostic
+        self.assertIsNone(task.mount_passenger_formation(task._passenger, {}))
+        self.assertEqual(flow.mock_calls, [call.overview(), call.diagnostic('garage', (0, 475, 1280, 710)),
+                                           call.discard()])
+        self.assertEqual(task._passenger, {'leg': 0})
+
     def test_mount_attempts_unload_after_selling_even_with_nonzero_cargo(self):
         task, flow = self._formation_caravan()
         task.inspect_formation_tail = Mock(return_value=(9, ['重型货厢1', '重型货厢2'], ['标准客厢'] * 2))

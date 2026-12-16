@@ -4,6 +4,7 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import time
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
@@ -30,6 +31,7 @@ DEFAULT_CONFIG = {
 DEFAULT_RUNTIME = {
     'holders': {},
     'waiters': {},
+    'failures': {},
     'last_yield_until': {},
     'halted': False,
     'halt_kind': '',
@@ -113,6 +115,7 @@ def _normalize_runtime(raw: Optional[Dict]) -> Dict:
     data = raw if isinstance(raw, dict) else {}
     holders = data.get('holders')
     waiters = data.get('waiters')
+    failures = data.get('failures')
     cooldowns = data.get('last_yield_until')
     try:
         halt_at = float(data.get('halt_at', 0.0) or 0.0)
@@ -121,6 +124,7 @@ def _normalize_runtime(raw: Optional[Dict]) -> Dict:
     return {
         'holders': dict(holders) if isinstance(holders, dict) else {},
         'waiters': dict(waiters) if isinstance(waiters, dict) else {},
+        'failures': dict(failures) if isinstance(failures, dict) else {},
         'last_yield_until': dict(cooldowns) if isinstance(cooldowns, dict) else {},
         'halted': bool(data.get('halted', False)),
         'halt_kind': str(data.get('halt_kind', '') or ''),
@@ -155,6 +159,12 @@ def _serial_aliases(serial: str) -> Set[str]:
         except ValueError:
             pass
     return aliases
+
+
+def _same_emulator(target: Dict, other: Dict) -> bool:
+    if _serial_aliases(target.get('serial')) & _serial_aliases(other.get('serial')):
+        return True
+    return all(target.get(k) and target[k] == other.get(k) for k in ('emulator', 'name', 'path'))
 
 
 def _read_instance_emulator_target(config_name: str, config_dir: str = 'config') -> Dict:
@@ -369,32 +379,82 @@ class EmulatorQueue:
     def is_long_task_name(task: str) -> bool:
         return str(task or '') in LONG_TASKS
 
+    def _fail_locked(self, runtime: Dict, instance: str, reason: str) -> bool:
+        """Record the first failure and return whether this caller owns shutdown."""
+        waiter = runtime['waiters'].pop(instance, None)
+        holder = runtime['holders'].get(instance)
+        runtime['last_yield_until'].pop(instance, None)
+        runtime['failures'][instance] = {
+            'reason': reason,
+            'task': (holder or waiter or {}).get('task', ''),
+            'at': self._now(),
+        }
+        if not holder or holder.get('closing'):
+            return False
+        # Keep the slot reserved while the shutdown subprocess runs outside the file lock.
+        holder.update(closing=True, pid=os.getpid())
+        return True
+
+    def fail(self, instance: str, reason: str) -> None:
+        if not self.is_managed(instance):
+            return
+        with self._lock():
+            runtime = self._load_runtime_locked()
+            if instance in runtime['failures']:
+                return
+            close = self._fail_locked(runtime, instance, reason)
+            self._save_runtime_locked(runtime)
+        if close:
+            self._close_failed(instance)
+
+    def _close_failed(self, instance: str) -> None:
+        with self._lock():
+            runtime = self._load_runtime_locked()
+            if instance not in runtime['failures'] or instance not in runtime['holders']:
+                return
+            others = set(runtime['holders']) - {instance}
+        warning = ''
+        try:
+            target = self._target_reader(instance)
+            if any(_same_emulator(target, self._target_reader(name)) for name in others):
+                warning = '与其他运行实例共用模拟器，已跳过关闭'
+            elif not self._stop_emulator(instance):
+                warning = '未能确认模拟器已关闭'
+        except Exception as e:
+            warning = f'关闭模拟器失败：{e}'
+        with self._lock():
+            runtime = self._load_runtime_locked()
+            failure = runtime['failures'].get(instance)
+            if failure is None:
+                return
+            if warning:
+                logger.warning(f'[{instance}] {warning}')
+                failure['reason'] += f'（{warning}）'
+            runtime['holders'].pop(instance, None)
+            self._save_runtime_locked(runtime)
+
+    def clear_failure(self, instance: str) -> None:
+        """Only the manual batch start may retry a failed member."""
+        with self._lock():
+            runtime = self._load_runtime_locked()
+            if instance in runtime['holders']:
+                return
+            if runtime['failures'].pop(instance, None) is not None:
+                self._save_runtime_locked(runtime)
+
     def _prune_dead_locked(self, runtime: Dict, enabled: bool) -> bool:
-        """Drop dead waiters/holders; halt queue if an active holder died unexpectedly."""
+        """A process killed outside the scheduler cannot report its own failure."""
         changed = False
-        now = float(self._now())
-
-        for name in list(runtime['waiters'].keys()):
-            entry = runtime['waiters'].get(name) or {}
-            pid = int(entry.get('pid', 0) or 0)
-            if not self._pid_alive(pid):
-                runtime['waiters'].pop(name, None)
+        for bucket in ('holders', 'waiters'):
+            for name, entry in list(runtime[bucket].items()):
+                if self._pid_alive(int(entry.get('pid', 0) or 0)):
+                    continue
                 changed = True
-
-        for name in list(runtime['holders'].keys()):
-            entry = runtime['holders'].get(name) or {}
-            pid = int(entry.get('pid', 0) or 0)
-            if not self._pid_alive(pid):
-                closing = bool(entry.get('closing', False))
-                runtime['holders'].pop(name, None)
-                changed = True
-                if enabled and not closing and not runtime['halted']:
-                    runtime['halted'] = True
-                    runtime['halt_kind'] = 'error'
-                    runtime['halt_instance'] = name
-                    runtime['halt_reason'] = '实例异常退出，已暂停串行调度并保留现场'
-                    runtime['halt_at'] = now
-
+                if not enabled or entry.get('closing') or name in runtime['failures']:
+                    runtime[bucket].pop(name, None)
+                elif self._fail_locked(runtime, name, '实例进程异常退出'):
+                    # The caller saves under this lock before the worker can inspect the reservation.
+                    threading.Thread(target=self._close_failed, args=(name,), daemon=False).start()
         return changed
 
     @staticmethod
@@ -421,20 +481,11 @@ class EmulatorQueue:
     ) -> Tuple[bool, str]:
         """Request an emulator slot for `instance`, queueing if slots are full."""
         cfg = self.load_config()
-        if not cfg['enabled']:
-            with self._lock():
-                runtime = self._load_runtime_locked()
-                changed = False
-                if runtime['waiters'].pop(instance, None) is not None:
-                    changed = True
-                if runtime['holders'].pop(instance, None) is not None:
-                    changed = True
-                if changed:
-                    self._save_runtime_locked(runtime)
-            return True, 'disabled'
         if not self._is_member(cfg, instance):
             with self._lock():
                 runtime = self._load_runtime_locked()
+                if instance in runtime['failures']:
+                    return False, 'failed'
                 changed = False
                 if runtime['waiters'].pop(instance, None) is not None:
                     changed = True
@@ -442,7 +493,7 @@ class EmulatorQueue:
                     changed = True
                 if changed:
                     self._save_runtime_locked(runtime)
-            return True, 'unmanaged'
+            return True, 'unmanaged' if cfg['enabled'] else 'disabled'
 
         is_long = self.is_long_task_name(task) if is_long_task is None else bool(is_long_task)
         cur_pid = os.getpid() if pid is None else int(pid)
@@ -451,6 +502,9 @@ class EmulatorQueue:
         with self._lock():
             runtime = self._load_runtime_locked()
             self._prune_dead_locked(runtime, enabled=True)
+            if instance in runtime['failures']:
+                self._save_runtime_locked(runtime)
+                return False, 'failed'
 
             holder = runtime['holders'].get(instance)
             if holder is not None and not holder.get('closing', False):
@@ -481,7 +535,7 @@ class EmulatorQueue:
                 return False, 'halted'
 
             free = cfg['max_emulators'] - len(runtime['holders'])
-            if free <= 0:
+            if free <= 0 or holder is not None:
                 self._save_runtime_locked(runtime)
                 return False, 'queued'
 
@@ -661,10 +715,11 @@ class EmulatorQueue:
             return bool(runtime['halted'] and runtime['halt_instance'] == instance)
 
     def instance_state(self, instance: str) -> str:
-        cfg = self.load_config()
-        if not self._is_member(cfg, instance):
-            return 'idle'
         runtime = _normalize_runtime(self._read_json(self.runtime_path))
+        if instance in runtime['failures']:
+            return 'failed'
+        if not self.is_managed(instance):
+            return 'idle'
         holder = runtime['holders'].get(instance)
         if holder is not None and not holder.get('closing', False):
             return 'holding'
@@ -682,6 +737,7 @@ class EmulatorQueue:
             'config': cfg,
             'holders': dict(runtime['holders']),
             'waiters': dict(runtime['waiters']),
+            'failures': runtime['failures'],
             'halted': bool(runtime['halted']),
             'halt_kind': runtime['halt_kind'],
             'halt_instance': runtime['halt_instance'],
@@ -733,31 +789,15 @@ class EmulatorQueue:
         for name in set(member_names) | active_instances:
             targets[name] = self._target_reader(name) or {}
 
-        active_serials = set()
-        active_emu_keys = set()
-        for name in active_instances:
-            t = targets.get(name) or {}
-            active_serials.update(_serial_aliases(t.get('serial', '')))
-            emu = str(t.get('emulator') or '').strip()
-            emu_name = str(t.get('name') or '').strip()
-            emu_path = str(t.get('path') or '').strip()
-            if emu and emu_name and emu_path:
-                active_emu_keys.add((emu, emu_name, emu_path))
-
         candidates = []
         for member in member_names:
-            if member in active_instances:
+            if member in active_instances or member in runtime['failures']:
                 continue
             t = targets.get(member) or {}
             serial = str(t.get('serial') or '').strip()
             if not serial or serial == 'auto':
                 continue
-            if _serial_aliases(serial) & active_serials:
-                continue
-            emu = str(t.get('emulator') or '').strip()
-            emu_name = str(t.get('name') or '').strip()
-            emu_path = str(t.get('path') or '').strip()
-            if emu and emu_name and emu_path and (emu, emu_name, emu_path) in active_emu_keys:
+            if any(_same_emulator(t, targets[name]) for name in active_instances):
                 continue
             candidates.append(member)
 
@@ -779,6 +819,7 @@ class EmulatorQueue:
                     or runtime['halted']
                     or not self._is_member(cur_cfg, member)
                     or member in runtime['holders']
+                    or member in runtime['failures']
                 ):
                     continue
                 runtime['holders'][member] = {
@@ -857,6 +898,8 @@ def stop_emulator_for_config(config_name: str) -> bool:
                     return False
             return True
         except Exception:
+            return False
+        if not device.emulator_instance_matches_config():
             return False
         try:
             device.app_stop()

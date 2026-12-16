@@ -64,6 +64,7 @@ class GameScheduler:
 
     # Optional queue override for tests; defaults to `module.webui.emulator_queue.emulator_queue`.
     _emulator_queue = None
+    _in_loop = False
 
     def __init__(self, config_name='alas'):
         logger.hr('Start', level=0)
@@ -94,6 +95,9 @@ class GameScheduler:
         last_status = None
         while 1:
             acquired, status = queue.try_acquire(self.config_name, task=task)
+            if status == 'failed':
+                logger.warning('Serial queue: instance blocked until manual batch start')
+                exit(1)
             if acquired:
                 if last_status is not None:
                     logger.info(f'Serial queue: acquired emulator slot for `{task}`')
@@ -124,13 +128,14 @@ class GameScheduler:
         except Exception as e:
             logger.warning(f'Serial queue release failed: {e}')
 
-    def _halt_serial_queue(self, reason):
+    def _fail_serial_instance(self, reason):
         try:
             queue = self._serial_queue()
-            if queue.is_managed(self.config_name) and queue.is_holding(self.config_name):
-                queue.halt(self.config_name, kind='error', reason=reason)
+            # Standalone tools also call run(), but are not scheduled instances.
+            if self._in_loop or queue.is_holding(self.config_name):
+                queue.fail(self.config_name, reason)
         except Exception as e:
-            logger.warning(f'Serial queue halt failed: {e}')
+            logger.warning(f'Serial queue failure handling failed: {e}')
 
     @cached_property
     def config(self):
@@ -140,12 +145,12 @@ class GameScheduler:
         except RequestHumanTakeover as e:
             logger.critical('Request human takeover')
             self.notify(f'配置加载失败：{e or "RequestHumanTakeover"}')
-            self._halt_serial_queue(f'配置加载失败：{e or "RequestHumanTakeover"}')
+            self._fail_serial_instance(f'配置加载失败：{e or "RequestHumanTakeover"}')
             exit(1)
         except Exception as e:
             logger.exception(e)
             self.notify(f'配置加载失败：{e}')
-            self._halt_serial_queue(f'配置加载失败：{e}')
+            self._fail_serial_instance(f'配置加载失败：{e}')
             exit(1)
 
     @cached_property
@@ -157,12 +162,12 @@ class GameScheduler:
         except RequestHumanTakeover as e:
             logger.critical('Request human takeover')
             self.notify(f'设备连接失败：{e or "RequestHumanTakeover"}')
-            self._halt_serial_queue(f'设备连接失败：{e or "RequestHumanTakeover"}')
+            self._fail_serial_instance(f'设备连接失败：{e or "RequestHumanTakeover"}')
             exit(1)
         except Exception as e:
             logger.exception(e)
             self.notify(f'设备连接失败：{e}')
-            self._halt_serial_queue(f'设备连接失败：{e}')
+            self._fail_serial_instance(f'设备连接失败：{e}')
             exit(1)
 
     def run(self, command, skip_first_screenshot=False):
@@ -222,24 +227,24 @@ class GameScheduler:
             logger.exception(e)
             logger.critical('This is likely to be a mistake of developers, but sometimes just random issues')
             self.notify(f'ScriptError: {e}', task=self.task_label(command))
-            self._halt_serial_queue(f'ScriptError: {e}')
+            self._fail_serial_instance(f'ScriptError: {e}')
             exit(1)
         except RequestHumanTakeover as e:
             logger.critical('Request human takeover')
             self.notify(f'RequestHumanTakeover: {e or "需要人工处理"}', task=self.task_label(command))
-            self._halt_serial_queue(f'RequestHumanTakeover: {e or "需要人工处理"}')
+            self._fail_serial_instance(f'RequestHumanTakeover: {e or "需要人工处理"}')
             exit(1)
         except GamePageUnknownError as e:
             logger.critical('Game page unknown')
             self.save_error_log()
             self.notify(f'GamePageUnknownError: {e or "认不出当前游戏页面"}', task=self.task_label(command))
-            self._halt_serial_queue(f'GamePageUnknownError: {e or "认不出当前游戏页面"}')
+            self._fail_serial_instance(f'GamePageUnknownError: {e or "认不出当前游戏页面"}')
             exit(1)
         except Exception as e:
             logger.exception(e)
             self.save_error_log()
             self.notify(f'{type(e).__name__}: {e}', task=self.task_label(command))
-            self._halt_serial_queue(f'{type(e).__name__}: {e}')
+            self._fail_serial_instance(f'{type(e).__name__}: {e}')
             exit(1)
 
     def current_task(self):
@@ -893,7 +898,8 @@ class GameScheduler:
                                 self._release_emulator_slot(yielded=self._yielded_last_task)
                                 self._yielded_last_task = False
                             elif close_failed or probe_failed:
-                                self._halt_serial_queue('空闲时关闭模拟器失败，已暂停串行调度以避免多开')
+                                queue.halt(self.config_name, kind='shutdown',
+                                           reason='空闲时关闭模拟器失败，已暂停串行调度以避免多开')
                         if not self.wait_until(task.next_run, baseline_ready=True):
                             del_cached_property(self, 'config')
                             continue
@@ -990,13 +996,19 @@ class GameScheduler:
                 `Error.HandleError` is off. The WebUI reads this to show the
                 instance as failed instead of "exited. Reason: Finish".
         """
+        if self._serial_queue().instance_state(self.config_name) == 'failed':
+            logger.warning('Serial queue: instance blocked until manual batch start')
+            return False
+        self._in_loop = True
         try:
             return self._loop()
         except Exception as e:
             logger.exception(e)
             self.notify(f'调度器异常退出：{type(e).__name__}: {e}', task=self.current_task())
-            self._halt_serial_queue(f'调度器异常退出：{type(e).__name__}: {e}')
+            self._fail_serial_instance(f'调度器异常退出：{type(e).__name__}: {e}')
             raise
+        finally:
+            self._in_loop = False
 
     def _loop(self):
         logger.set_file_logger(self.config_name)
@@ -1040,7 +1052,7 @@ class GameScheduler:
                             f'已暂停串行调度以避免多开'
                         )
                         logger.warning(reason)
-                        self._halt_serial_queue(reason)
+                        self._serial_queue().halt(self.config_name, kind='shutdown', reason=reason)
                         del_cached_property(self, 'config')
                         continue
             # Init device and change server
@@ -1093,7 +1105,7 @@ class GameScheduler:
                                 "Please contact developers or try to fix it yourself.")
                 logger.critical('Request human takeover')
                 self.notify(f'任务 `{task}` 连续失败 {failed} 次，调度器已停止，请人工处理。', task=task)
-                self._halt_serial_queue(f'任务 `{task}` 连续失败 {failed} 次')
+                self._fail_serial_instance(f'任务 `{task}` 连续失败 {failed} 次')
                 exit(1)
 
             if success:
@@ -1107,7 +1119,7 @@ class GameScheduler:
                 # about to stop on its own, which is exactly what the user asked
                 # to be told about.
                 self.notify(f'任务 `{task}` 失败，且 Error.HandleError 已关闭，调度器停止。', task=task)
-                self._halt_serial_queue(f'任务 `{task}` 失败，且 Error.HandleError 已关闭')
+                self._fail_serial_instance(f'任务 `{task}` 失败，且 Error.HandleError 已关闭')
                 return False
 
         # Reached only through the `stop_event` break: a normal, asked for stop.

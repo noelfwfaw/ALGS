@@ -55,14 +55,25 @@ class ProcessManager:
         self._process_locks: Dict[str, threading.Lock] = {}
         self.thd_log_queue_handler: threading.Thread = None
         self._manual_stopping = False
+        self._scheduler = False
 
-    def start(self, func, ev: threading.Event = None) -> None:
+    def start(self, func, ev: threading.Event = None, retry_failed: bool = False) -> bool:
         if not self.alive:
+            if self.thd_log_queue_handler is not None and self.thd_log_queue_handler.is_alive():
+                self.thd_log_queue_handler.join(timeout=1.5)
+                if self.thd_log_queue_handler.is_alive():
+                    return False
+            if retry_failed:
+                emulator_queue.clear_failure(self.config_name)
+            if emulator_queue.instance_state(self.config_name) == 'failed':
+                logger.warning(f'[{self.config_name}] Skipping failed instance until manual batch start')
+                return False
             self._manual_stopping = False
             if emulator_queue.is_managed(self.config_name) and emulator_queue.is_halted_by(self.config_name):
                 emulator_queue.resume()
             if func is None:
                 func = get_config_mod(self.config_name)
+            self._scheduler = func == 'alas'
             self._process = Process(
                 target=ProcessManager.run_process,
                 args=(
@@ -74,6 +85,8 @@ class ProcessManager:
             )
             self._process.start()
             self.start_log_queue_handler()
+            return True
+        return False
 
     def start_log_queue_handler(self):
         if (
@@ -101,7 +114,9 @@ class ProcessManager:
             if was_holding
             else False
         )
-        if was_holding and close_on_stop:
+        if serial_managed:
+            emulator_queue.cancel_wait(self.config_name)
+        if was_holding:
             emulator_queue.mark_holder_closing(self.config_name)
 
         with lock:
@@ -116,8 +131,6 @@ class ProcessManager:
                     logger.warning(
                         "Log queue handler thread does not stop within 1 seconds"
                     )
-        if serial_managed:
-            emulator_queue.cancel_wait(self.config_name)
         if was_holding:
             if close_on_stop:
                 def _close_and_release():
@@ -164,16 +177,8 @@ class ProcessManager:
                 self.renderables = self.renderables[self.renderables_reduce_length :]
         if not self._manual_stopping and emulator_queue.is_managed(self.config_name):
             s = self.state
-            if s == 3 and (
-                emulator_queue.is_holding(self.config_name)
-                or emulator_queue.is_halted_by(self.config_name)
-            ):
-                if not emulator_queue.is_halted_by(self.config_name):
-                    emulator_queue.halt(
-                        self.config_name,
-                        kind='error',
-                        reason='实例异常退出，已暂停串行调度并保留现场',
-                    )
+            if self._scheduler and (s == 3 or self._process.exitcode):
+                emulator_queue.fail(self.config_name, f'实例进程异常退出（退出码 {self._process.exitcode}）')
             elif s == 4:
                 emulator_queue.release(self.config_name)
             elif s == 2:
@@ -189,8 +194,10 @@ class ProcessManager:
 
     @property
     def state(self) -> int:
+        qstate = emulator_queue.instance_state(self.config_name)
+        if qstate == 'failed':
+            return 3
         if self.alive:
-            qstate = emulator_queue.instance_state(self.config_name)
             if qstate == 'halted_waiting':
                 return 6
             if qstate == 'waiting':

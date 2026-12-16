@@ -158,6 +158,8 @@ class ResonancePassenger(ResonanceTrainFormation):
         self.ui_goto_main()
         snapshot = self.inspect_formation_tail()
         if snapshot is None:
+            if self.appear(assets.TRAIN_FORMATION_APPLY, offset=OFFSET):
+                self._save_passenger_diagnostic('garage', (0, 475, 1280, 710))
             if not self.discard_formation_edit():
                 raise GameStuckError('Could not close train formation inspection')
             return None

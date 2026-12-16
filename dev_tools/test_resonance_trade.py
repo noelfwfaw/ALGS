@@ -33,7 +33,7 @@ class TestResonanceTrade(unittest.TestCase):
 
     def test_formation_tail_and_garage_are_read_from_the_edit_frame(self):
         from module.resonance.train_formation import (
-            GARAGE_OCR, NAME_OCR, SLOT_OCR, read_formation_cars, read_formation_garage,
+            GARAGE_OCR, NAME_OCR, SLOT_OCR, read_formation_cars, read_formation_garage, read_garage_capacity,
         )
 
         image = load_image(FIXTURES / 'formation_tail.png')
@@ -47,15 +47,15 @@ class TestResonanceTrade(unittest.TestCase):
 
         with patch.object(GARAGE_OCR, 'ocr', return_value='06/10'), \
                 patch.object(NAME_OCR, 'ocr', return_value=['重型货厢'] * 4 + ['标准货厢'] * 2):
-            garage = read_formation_garage(image)
+            self.assertEqual(read_garage_capacity(image), (6, 10))
+            garage = read_formation_garage(image, 6)
         self.assertEqual([name for name, _ in garage].count('标准货厢'), 2)
 
     def test_incomplete_garage_and_invalid_train_totals_are_rejected(self):
         from module.resonance import assets
-        from module.resonance.train_formation import GARAGE_OCR, OVERVIEW_OCR, read_formation_garage, read_formation_overview
+        from module.resonance.train_formation import OVERVIEW_OCR, read_formation_garage, read_formation_overview
 
-        with patch.object(GARAGE_OCR, 'ocr', return_value='08/10'):
-            self.assertIsNone(read_formation_garage(load_image(FIXTURES / 'formation_tail.png')))
+        self.assertIsNone(read_formation_garage(load_image(FIXTURES / 'formation_tail.png'), 8))
         image = load_image(assets.TRAIN_FORMATION_STATS.file)
         with patch.object(OVERVIEW_OCR, 'ocr', return_value=['34500/39060', '0/192', '31/839']):
             self.assertEqual(read_formation_overview(image), ((34500, 39060), (0, 192), (31, 839)))
@@ -64,19 +64,101 @@ class TestResonanceTrade(unittest.TestCase):
             with self.subTest(raw=raw), patch.object(OVERVIEW_OCR, 'ocr', return_value=raw):
                 self.assertIsNone(read_formation_overview(image))
 
-    def test_swap_can_read_visible_garage_cards_when_the_eighth_is_clipped(self):
-        from module.resonance import assets
-        from module.resonance.train_formation import GARAGE_OCR, NAME_OCR, read_formation_garage
+    def test_garage_scroll_matches_real_card_icons_and_uses_current_frame_buttons(self):
+        from module.resonance import train_formation as formation
 
-        image = load_image(FIXTURES / 'formation_tail.png')
-        names = ['重型货厢1', '重型货厢2', '标准客厢'] + ['标准货厢'] * 4
-        with patch.object(GARAGE_OCR, 'ocr', return_value='08/12'), \
-                patch.object(assets.TRAIN_FORMATION_GARAGE_INFO, 'match', return_value=True) as match, \
-                patch.object(NAME_OCR, 'ocr', return_value=names):
-            self.assertIsNone(read_formation_garage(image, expected_count=7))
-            garage = read_formation_garage(image, expected_count=8)
-        self.assertEqual([name for name, _ in garage], names)
-        self.assertEqual(match.call_count, 7)
+        original = load_image(FIXTURES / 'formation_tail.png')
+        left = original.copy()
+        left[534:700, 1016:1183] = original[534:700, 14:181]
+        right = left.copy()
+        right[534:700, 90:] = left[534:700, :-90]
+        names = ['标准货厢'] * 6 + ['标准客厢', '标准客厢']
+        with patch.object(formation.NAME_OCR, 'ocr', return_value=names[1:]):
+            self.assertIsNone(formation.read_formation_garage(left, 8, right=True))
+            self.assertIsNone(formation.read_formation_garage(right, 8))
+            page = formation.read_formation_garage(right, 8, right=True)
+        self.assertEqual(page[-1][1].button, (1128, 581, 1207, 644))
+        # At the right stop of an 08/12 garage, slots 9..12 are empty.
+        right[534:700, 605:] = 0
+        with patch.object(formation.NAME_OCR, 'ocr', return_value=names[5:]) as ocr:
+            page = formation.read_formation_garage(right, 8, right=True)
+        self.assertEqual(len(ocr.call_args[0][0]), 3)
+        self.assertEqual(page[-1][1].button, (459, 581, 538, 644))
+
+    def test_eighth_label_can_complete_inventory_but_never_supplies_a_click(self):
+        from module.resonance import train_formation as formation
+
+        image = load_image(FIXTURES / 'formation_tail.png').copy()
+        image[534:700, 1014:1181] = image[534:700, 14:181]
+        image[534:700, 1181:] = image[534:700, 14:113]
+        visible = ['标准客厢'] * 2 + ['标准货厢'] * 5
+        with patch.object(formation.NAME_OCR, 'ocr', side_effect=[visible, ['重型货厢1'], visible, ['']]):
+            garage = formation.read_formation_garage(image, 8)
+            self.assertEqual(garage[-1], ('重型货厢1', None))
+            self.assertEqual(len(garage), 8)
+            self.assertEqual(len(formation.read_formation_garage(image, 8)), 7)
+
+    def test_garage_inventory_and_offscreen_swap(self):
+        from module.resonance import assets, train_formation as formation
+
+        task = formation.ResonanceTrainFormation.__new__(formation.ResonanceTrainFormation)
+        task.device = Mock()
+        task.ui_additional = Mock(return_value=False)
+        task.appear = Mock(side_effect=lambda btn, **kw: btn is assets.TRAIN_FORMATION_APPLY)
+        task.loop = Mock(side_effect=lambda **kw: iter(range(8)))
+        cars = {10: ('重型货厢1', Mock()), 11: ('重型货厢2', Mock())}
+        inventory = [('标准货厢', Mock()) for _ in range(6)] + [('标准客厢', Mock()), ('标准客厢', Mock())]
+        scrolled = False
+
+        def swipe(start, end, **kwargs):
+            nonlocal scrolled
+            scrolled = start[0] > end[0]
+
+        def page(image, size, right):
+            if scrolled != right:
+                return None
+            return inventory[5:] if right else inventory[:7]
+
+        def click(button):
+            for slot, car in list(cars.items()):
+                if car[1] is button:
+                    inventory.append(cars.pop(slot))
+                    if slot + 1 in cars:
+                        cars[slot] = cars.pop(slot + 1)
+                    return
+            for car in inventory[5:] if scrolled else inventory[:7]:
+                if car[1] is button:
+                    inventory.remove(car)
+                    cars[max(cars, default=9) + 1] = car
+                    return
+            self.fail('Clicked an off-screen garage card')
+
+        task.open_formation_tail = Mock(return_value=True)
+        task.device.click.side_effect = click
+        task.device.swipe.side_effect = swipe
+        with patch.object(formation, 'Timer'), patch.object(formation, 'read_formation_cars', return_value=cars), \
+                patch.object(formation, 'read_garage_capacity', side_effect=lambda image: (len(inventory), 12)), \
+                patch.object(formation, 'read_formation_garage', side_effect=page):
+            _, garage = task._wait_formation_tail()
+            self.assertEqual([name for name, _ in garage], [name for name, _ in inventory])
+            self.assertIsNone(garage[0][1])
+            self.assertTrue(scrolled)
+            freight = ['重型货厢1', '重型货厢2']
+            passenger = ['标准客厢'] * 2
+            original = cars.copy()
+            for before, after in ((freight, passenger), (passenger, freight)):
+                self.assertTrue(task.stage_tail_carriages(10, before, after))
+                self.assertEqual([cars[i][0] for i in (10, 11)], after)
+                self.assertEqual(len(inventory), 8)
+            self.assertEqual(cars, original)
+            self.assertEqual(task.device.click.call_count, 8)
+            self.assertIsNone(task._wait_formation_tail(10, freight, 9))
+            with patch.object(formation, 'read_formation_garage', side_effect=lambda image, size, right:
+                              [('误识别', Mock())] + inventory[6:] if right else inventory[:7]):
+                self.assertIsNone(task._wait_formation_tail())
+            inventory.extend([('标准货厢', Mock()) for _ in range(4)])
+            self.assertIsNone(task._wait_formation_tail())
+            self.assertEqual(task.device.click.call_count, 8)
 
     def test_stage_swap_can_start_with_seven_garage_cars(self):
         from module.resonance.train_formation import ResonanceTrainFormation
@@ -98,8 +180,9 @@ class TestResonanceTrade(unittest.TestCase):
 
         self.assertTrue(task.stage_tail_carriages(9, before, after))
         self.assertEqual(task._wait_formation_tail.call_args_list, [
-            call(9, before), call(9, before, 7), call(9, (before[0],), 8),
-            call(9, (before[0], after[0]), 7), call(9, (after[0],), 8), call(9, after, 7),
+            call(9, before), call(9, before, 7, target=None), call(9, (before[0],), 8, target=after[0]),
+            call(9, (before[0], after[0]), 7, target=None), call(9, (after[0],), 8, target=after[1]),
+            call(9, after, 7),
         ])
         self.assertEqual(task.device.click.call_args_list, [
             call(remove[10][1]), call(freight[0][1]), call(remove[9][1]), call(freight[1][1]),
@@ -199,6 +282,7 @@ class TestResonanceTrade(unittest.TestCase):
         with patch.object(train_formation, 'Timer', InstantTimer), \
                 patch.object(train_formation, 'read_formation_cars',
                              side_effect=lambda image: windows[state['idx']]), \
+                patch.object(train_formation, 'read_garage_capacity', return_value=(4, 12)), \
                 patch.object(train_formation, 'read_formation_garage', return_value=garage) as read_garage:
             result = task.inspect_formation_tail()
             read_garage.assert_called_once()

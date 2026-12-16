@@ -2,7 +2,7 @@ import os
 import tempfile
 import unittest
 from itertools import count
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import numpy as np
 
@@ -453,6 +453,63 @@ class TestResonanceProfile(unittest.TestCase):
         self.assertEqual(
             [c[0][0].name for c in fat.device.click.call_args_list],
             ['FATIGUE_CONFIRM_MAX', 'FATIGUE_CONFIRM_OK'],
+        )
+
+    def test_fatigue_recovery_counts_overcap_and_reopens_modal_after_item_use(self):
+        """Fatigue recovery must account for over-cap values and reopen the modal after the game returns to city."""
+        from module.resonance import assets
+        from module.resonance.fatigue import ResonanceFatigue
+        from module.resonance.page import page_resonance_fatigue
+
+        def run(cur, max_f, needed, items_seq, expected_calls, expected_ensures):
+            fat = ResonanceFatigue.__new__(ResonanceFatigue)
+            fat.device = Mock()
+            fat.interval_timer = {}
+            on_page = {'value': False, 'ensures': 0}
+
+            def ensure(page, skip_first_screenshot=True):
+                if page is page_resonance_fatigue:
+                    on_page['value'] = True
+                    on_page['ensures'] += 1
+                    return True
+                return False
+
+            def page_appear(page, offset=(30, 30), interval=0):
+                return page is page_resonance_fatigue and on_page['value']
+
+            def use_item(btn, count, known_max=None):
+                on_page['value'] = False  # A confirmed item closes the modal back to page_resonance_main.
+                return count
+
+            fat.ui_ensure = Mock(side_effect=ensure)
+            fat.ui_page_appear = Mock(side_effect=page_appear)
+            fat._use_fatigue_item = Mock(side_effect=use_item)
+            with patch('module.resonance.fatigue.parse_fatigue_items', side_effect=list(items_seq)):
+                recovered = fat.recover_fatigue(cur, max_f, needed, item_mode='lollipop_gum', use_bento=False)
+            self.assertTrue(recovered)
+            self.assertEqual(on_page['ensures'], expected_ensures)
+            self.assertEqual(fat._use_fatigue_item.call_args_list, expected_calls)
+
+        # 951/912: 180 headroom needs 219 recovery, so three gums close it in one batch.
+        items_full = [
+            {'key': 'lollipop', 'recover': 60, 'owned': 0},
+            {'key': 'gum', 'recover': 100, 'owned': 86},
+            {'key': 'cactus', 'recover': 900, 'owned': 0},
+        ]
+        run(951, 912, 180, [items_full], [call(assets.FATIGUE_GUM, 3, known_max=86)], 1)
+
+        # Only one lollipop: first batch exhausts it; after returning to city the modal reopens and gum finishes.
+        items_lolli_left = [
+            {'key': 'lollipop', 'recover': 60, 'owned': 1},
+            {'key': 'gum', 'recover': 100, 'owned': 86},
+            {'key': 'cactus', 'recover': 900, 'owned': 0},
+        ]
+        items_lolli_empty = [
+            dict(item, owned=0) if item['key'] == 'lollipop' else item for item in items_lolli_left
+        ]
+        run(
+            951, 912, 180, [items_lolli_left, items_lolli_empty],
+            [call(assets.FATIGUE_LOLLIPOP, 1, known_max=1), call(assets.FATIGUE_GUM, 2, known_max=86)], 2,
         )
 
     def test_drink_rest_area_soda_six_cups_clears_click_record(self):

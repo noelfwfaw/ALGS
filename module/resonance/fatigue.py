@@ -605,7 +605,7 @@ class ResonanceFatigue(ResonanceProfile):
                 if cur == cap:
                     self.device.click(assets.FATIGUE_CONFIRM_OK)
                     if self.wait_until_disappear(assets.FATIGUE_CONFIRM_MODAL, offset=OFFSET, timeout=8):
-                        self.wait_until_appear(assets.FATIGUE_MODAL_CHECK, offset=OFFSET, timeout=8)
+                        # Confirming an item closes the recovery modal back to the city.
                         return cap
                     raise GameStuckError('Resonance fatigue confirm modal did not close')
                 if cur < cap and cap == max_qty:
@@ -629,7 +629,7 @@ class ResonanceFatigue(ResonanceProfile):
 
     def recover_fatigue(self, cur_fatigue, max_fatigue, needed_fatigue, item_mode='all', use_bento=True):
         """Recover fatigue via bento first (if enabled), then allowed consumable items."""
-        shortfall = needed_fatigue - max(0, max_fatigue - cur_fatigue)
+        shortfall = needed_fatigue + cur_fatigue - max_fatigue
         if shortfall <= 0:
             return True
 
@@ -638,7 +638,7 @@ class ResonanceFatigue(ResonanceProfile):
             bento_f = self.use_bento_cabinet()
             if bento_f is not None:
                 cur_fatigue, max_fatigue = bento_f
-                shortfall = needed_fatigue - max(0, max_fatigue - cur_fatigue)
+                shortfall = needed_fatigue + cur_fatigue - max_fatigue
                 if shortfall <= 0:
                     return True
 
@@ -647,8 +647,8 @@ class ResonanceFatigue(ResonanceProfile):
         if not allowed_keys:
             return False
 
-        self.ui_ensure(page_resonance_fatigue, skip_first_screenshot=False)
         for _ in range(6):
+            self.ui_ensure(page_resonance_fatigue, skip_first_screenshot=False)
             if self.ui_page_appear(page_resonance_fatigue, offset=OFFSET):
                 items = parse_fatigue_items(self.device.image)
                 plan = choose_fatigue_item_plan(cur_fatigue, shortfall, items, allowed_keys=allowed_keys)
@@ -662,7 +662,7 @@ class ResonanceFatigue(ResonanceProfile):
                 if used <= 0:
                     return False
                 cur_fatigue = max(0, cur_fatigue - used * recover_val)
-                shortfall = needed_fatigue - max(0, max_fatigue - cur_fatigue)
+                shortfall = needed_fatigue + cur_fatigue - max_fatigue
                 if shortfall <= 0:
                     return True
             else:

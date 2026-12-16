@@ -355,3 +355,63 @@ class TestResonanceInvest(unittest.TestCase):
         with patch('module.base.timer.time', side_effect=count(100, 0.4)):
             self.assertEqual(inv3.invest_current_city(), 0)
         inv3.device.click.assert_not_called()
+
+    def test_open_trade_hub_page_waits_past_mid_slide_before_lock_check(self):
+        from module.resonance import assets
+        from module.resonance.invest import ResonanceInvest
+        from module.resonance.page import page_resonance_trade_invest
+
+        hub = load_image(assets.TRADE_HUB_CHECK.file)
+        ix1, iy1, ix2, iy2 = assets.TRADE_HUB_INVEST.area
+        hub[iy1:iy2, ix1:ix2] = 152
+        hub[iy1 + 10:iy2 - 10, 925:1125] = 107
+
+        # 1. Mid-slide TRADE_HUB_CHECK (18px offset): matches at (30,30) like ui_goto, not at (5,5)
+        shifted_hub = np.roll(hub, 18, axis=1)
+        self.assertFalse(assets.TRADE_HUB_CHECK.match(shifted_hub, offset=(5, 5)))
+        assets.TRADE_HUB_CHECK.clear_offset()
+        self.assertTrue(assets.TRADE_HUB_CHECK.match(shifted_hub, offset=(30, 30)))
+        assets.TRADE_HUB_CHECK.clear_offset()
+
+        inv = ResonanceInvest.__new__(ResonanceInvest)
+        inv.device = Mock()
+        inv.device.image = shifted_hub
+        inv.interval_timer = {}
+        inv.enter_exchange = Mock()
+        inv.ui_ensure = Mock()
+        inv.ui_additional = Mock(return_value=False)
+        slide_frames = iter([hub, hub])
+        inv.device.screenshot.side_effect = lambda: setattr(inv.device, 'image', next(slide_frames))
+
+        with patch('module.base.timer.time', side_effect=count(100, 0.4)):
+            self.assertEqual(inv.invest_current_city(), 0)
+        inv.device.click.assert_not_called()
+        inv.ui_ensure.assert_not_called()
+
+        # 2. Mid-slide dark background on an unlocked hub does not false-skip as locked
+        unlocked_hub = load_image(assets.TRADE_HUB_CHECK.file) + load_image(assets.TRADE_HUB_INVEST.file)
+        unlocked_hub[iy1 + 10:iy2 - 10, 925:1125] = 225
+
+        dark_sliding_hub = np.roll(load_image(assets.TRADE_HUB_CHECK.file), 18, axis=1)
+        dark_sliding_hub[iy1:iy2, ix1:ix2] = 30
+        dark_sliding_hub[iy1 + 10:iy2 - 10, 925:1125] = 30
+
+        invest_page = load_image(assets.INVEST_CHECK.file)
+
+        inv_open = ResonanceInvest.__new__(ResonanceInvest)
+        inv_open.device = Mock()
+        inv_open.device.image = dark_sliding_hub
+        inv_open.interval_timer = {}
+        inv_open.ui_ensure = Mock()
+        inv_open.ui_additional = Mock(return_value=False)
+        open_frames = iter([unlocked_hub, unlocked_hub, invest_page])
+        inv_open.device.screenshot.side_effect = lambda: setattr(inv_open.device, 'image', next(open_frames))
+
+        with patch('module.base.timer.time', side_effect=count(200, 0.4)):
+            opened = inv_open.open_trade_hub_page(
+                assets.TRADE_HUB_INVEST, page_resonance_trade_invest, '交易品投资',
+            )
+        self.assertTrue(opened)
+        clicked = [getattr(c[0][0], 'name', str(c[0][0])) for c in inv_open.device.click.call_args_list]
+        self.assertEqual(clicked, ['TRADE_HUB_INVEST'])
+        inv_open.ui_ensure.assert_not_called()

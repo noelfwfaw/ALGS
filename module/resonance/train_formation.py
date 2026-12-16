@@ -4,6 +4,7 @@ from module.base.button import Button
 from module.base.timer import Timer
 from module.base.utils import crop
 from module.exception import TaskFailed
+from module.logger import logger
 from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
 from module.resonance.page import page_main, page_resonance_train_formation
@@ -71,25 +72,40 @@ def read_formation_cars(image):
     return cars
 
 
-def read_formation_garage(image, expected_count=None):
-    """Read garage cards, allowing the eighth card to be clipped during a verified swap."""
+GARAGE_VISIBLE = 7
+GARAGE_PITCH = 167
+
+
+def read_garage_capacity(image):
     if not assets.TRAIN_FORMATION_GARAGE_CAPACITY.match(image, offset=OFFSET):
         return None
     capacity = parse_fraction_text(GARAGE_OCR.ocr(image))
-    if capacity is None or not 0 <= capacity[0] <= capacity[1]:
+    if capacity is None or not 0 <= capacity[0] <= capacity[1] or not capacity[1]:
         return None
-    count = capacity[0]
-    if (expected_count is not None and count != expected_count) or count > (8 if expected_count == 8 else 7):
-        return None
+    return capacity
+
+
+def read_formation_garage(image, count, right=False):
+    """Read contiguous occupied slots. Empty garage slots have no info icon."""
     info = assets.TRAIN_FORMATION_GARAGE_INFO
-    cards = []
-    # shortcut: use the seven fully visible cards, add paging if a replacement is off-screen.
-    for index in range(min(count, 7)):
-        dx = index * 167
-        matched = info.match(image, offset=(dx - 6, -3, dx + 6, 3))
-        info.clear_offset()
-        if not matched:
+    start = 0
+    if right:
+        # Empty slots scroll too. Anchor on the first complete card, not the last slot.
+        if not info.match(image, offset=(35, -3, 125, 3)):
             return None
+        start = info.button[0] - info.area[0]
+        info.clear_offset()
+    cards = []
+    offsets = []
+    for index in range(min(count, GARAGE_VISIBLE)):
+        dx = start + index * GARAGE_PITCH
+        if not info.match(image, offset=(dx - 6, -3, dx + 6, 3)):
+            if right and cards:
+                break
+            return None
+        dx = info.button[0] - info.area[0]
+        info.clear_offset()
+        offsets.append(dx)
         cards.append(crop(image, (17 + dx, 669, 113 + dx, 698)))
     if not cards:
         return []
@@ -97,10 +113,16 @@ def read_formation_garage(image, expected_count=None):
     if len(names) != len(cards) or not all(names):
         return None
     targets = []
-    for index, name in enumerate(names):
-        dx = index * 167
+    for index, (name, dx) in enumerate(zip(names, offsets)):
         area = (36 + dx, 581, 115 + dx, 644)
         targets.append((name, Button(area, (), area, name='TRAIN_FORMATION_GARAGE_%d' % index)))
+    # At 1280x720 the eighth label fits even though the card is clipped. Never tap it here.
+    if not right and count == GARAGE_VISIBLE + 1:
+        x = 17 + offsets[-1] + GARAGE_PITCH
+        if x + 96 <= image.shape[1]:
+            edge = NAME_OCR.ocr([crop(image, (x, 669, x + 96, 698))], direct_ocr=True)
+            if len(edge) == 1 and '厢' in edge[0]:
+                targets.append((normalize_name(edge[0]), None))
     return targets
 
 
@@ -147,7 +169,8 @@ class ResonanceTrainFormation(ResonanceUI):
             ((after[0],), count + 1, after[1]),
         )
         for names, expected_count, action in layouts:
-            state = self._wait_formation_tail(first_slot, names, expected_count)
+            target = action if isinstance(action, str) else None
+            state = self._wait_formation_tail(first_slot, names, expected_count, target=target)
             if state is None:
                 return False
             cars, garage = state
@@ -223,32 +246,22 @@ class ResonanceTrainFormation(ResonanceUI):
         """Return the two consecutive trailing cars and, if requested, the garage names."""
         if not self.open_formation_tail():
             return None
-        settle = Timer(0.35, count=2).start()
-        for _ in self.loop(skip_first=False, timeout=6):
-            self.device.stuck_record_clear()
-            if self.ui_additional():
-                continue
-            if not settle.reached():
-                continue
-            cars = read_formation_cars(self.device.image)
-            if len(cars) < 2:
-                continue
-            highest = max(cars)
-            if highest - 1 not in cars:
-                continue
-            names = [cars[index][0] for index in (highest - 1, highest)]
-            if not include_garage:
-                return highest - 1, names, None
-            garage = read_formation_garage(self.device.image)
-            if garage is not None:
-                return highest - 1, names, [name for name, _ in garage]
-        return None
+        state = self._wait_formation_tail(include_garage=include_garage)
+        if state is None:
+            logger.warning('客运未能确认车尾和车库清单，跳过本轮换装')
+            return None
+        cars, garage = state
+        highest = max(cars)
+        names = [cars[index][0] for index in (highest - 1, highest)]
+        return highest - 1, names, [name for name, _ in garage] if include_garage else None
 
-    def _wait_formation_tail(self, first_slot, names, count=None):
-        """Wait for the expected two slots and garage count to settle after an edit."""
-        expected = dict(enumerate(names, first_slot))
+    def _wait_formation_tail(self, first_slot=None, names=None, count=None, target=None, include_garage=True):
+        """Read the entire garage before a swap, then locate each replacement on a fresh frame."""
+        expected = dict(enumerate(names, first_slot)) if names is not None else None
+        first_page = None
+        reset = False
         settle = Timer(0.35, count=2)
-        for _ in self.loop(skip_first=False, timeout=5):
+        for _ in self.loop(skip_first=False, timeout=8):
             self.device.stuck_record_clear()
             if self.ui_additional():
                 settle.clear()
@@ -256,15 +269,67 @@ class ResonanceTrainFormation(ResonanceUI):
             if self.appear(assets.TRAIN_FORMATION_CARGO_BLOCKED, offset=OFFSET):
                 raise FormationCargoBlocked('The game blocked carriage removal because of the loaded cargo')
             cars = read_formation_cars(self.device.image)
+            if names is None and first_page is None:
+                if not cars or max(cars) - 1 not in cars:
+                    settle.clear()
+                    continue
+                first_slot = max(cars) - 1
+                observed = {slot: cars[slot][0] for slot in (first_slot, first_slot + 1)}
+                if observed != expected:
+                    expected = observed
+                    settle.clear()
             if {slot: name for slot, (name, _) in cars.items() if slot >= first_slot} != expected:
                 settle.clear()
                 continue
-            garage = read_formation_garage(self.device.image, expected_count=count)
-            if garage is None:
-                settle.clear()
+            if not settle.start().reached():
                 continue
-            if settle.start().reached():
+            if not include_garage:
+                return cars, []
+            capacity = read_garage_capacity(self.device.image)
+            if capacity is None or (count is not None and capacity[0] != count):
+                continue
+            size, limit = capacity
+            if count is None and size == limit:
+                logger.warning('客运换装需要车库至少留 1 格空位，当前 %s/%s', size, limit)
+                return None
+            # Reserve space for the unloaded carriage within the two end views.
+            if size + int(count is None) > 2 * GARAGE_VISIBLE:
+                logger.warning('客运车库超出两屏可核对范围，当前 %s/%s', size, limit)
+                return None
+            if first_page is not None and capacity != first_page[0]:
+                continue
+            garage = read_formation_garage(self.device.image, size, right=first_page is not None)
+            if garage is None:
+                if size <= GARAGE_VISIBLE or first_page is not None or reset:
+                    continue
+                # Editing may have left the list scrolled away from its first card.
+                reset = True
+                start, end = (80, 613), (1200, 613)
+            elif first_page is not None:
+                # Compare positions, not sets of names: both passenger cars may have the same name.
+                # A 12-slot garage with 8 cars shows slots 6..8 and four empty slots.
+                offset = size - len(garage)
+                if offset > GARAGE_VISIBLE or len(garage) not in (GARAGE_VISIBLE, GARAGE_VISIBLE - (limit - size)):
+                    continue
+                left = first_page[1]
+                if left[offset:] != [name for name, _ in garage[:GARAGE_VISIBLE - offset]]:
+                    continue
+                if count is None:
+                    # Inventory only. Never reuse off-screen buttons.
+                    garage = [(name, None) for name in left[:offset]] + garage
                 return cars, garage
+            elif size <= GARAGE_VISIBLE or (target is None and (count is not None or len(garage) == size)):
+                return cars, garage
+            elif target and any(name == target and button is not None for name, button in garage):
+                return cars, garage
+            else:
+                first_page = capacity, [name for name, _ in garage[:GARAGE_VISIBLE]]
+                start, end = (1200, 613), (80, 613)
+            if self.appear(assets.TRAIN_FORMATION_APPLY, offset=OFFSET):
+                self.device.swipe(start, end, duration=(0.35, 0.45), name='TRAIN_FORMATION_GARAGE')
+                settle.clear()
+            else:
+                return None
         return None
 
     def apply_formation_edit(self):

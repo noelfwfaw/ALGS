@@ -543,7 +543,7 @@ class AlasGUI(RogueSettingsPanel, Frame):
             label_on=t("Gui.Button.Stop"),
             label_off=t("Gui.Button.Start"),
             onclick_on=lambda: self.alas.stop(),
-            onclick_off=lambda: self.alas.start(None, updater.event),
+            onclick_off=self._start_single,
             get_state=lambda: self.alas.alive,
             color_on="off",
             color_off="on",
@@ -1303,6 +1303,16 @@ class AlasGUI(RogueSettingsPanel, Frame):
         """
         return [group for group in self.ALAS_MENU if group.lower() in VALID_SERVER]
 
+    def _failed_instance(self) -> bool:
+        if emulator_queue.instance_state(self.alas_name) != 'failed':
+            return False
+        toast(t("Gui.Queue.RetryFailed"), color="warn")
+        return True
+
+    def _start_single(self, task=None) -> None:
+        if not self._failed_instance():
+            self.alas.start(task, updater.event if task is None else None)
+
     def alas_start_all(self, group: str) -> None:
         """
         Make every enabled task of one game due now, then start the scheduler.
@@ -1322,6 +1332,8 @@ class AlasGUI(RogueSettingsPanel, Frame):
         Args:
             group (str): Menu group of the game, such as `Hazeworld`.
         """
+        if self._failed_instance():
+            return
         tasks = deep_get(self.ALAS_MENU, [group, 'tasks'], default=[])
         config = self.alas_config.read_file(self.alas_name)
         now = datetime.now().replace(microsecond=0)
@@ -1408,7 +1420,7 @@ class AlasGUI(RogueSettingsPanel, Frame):
             label_on=t("Gui.Button.Stop"),
             label_off=t("Gui.Button.Start"),
             onclick_on=lambda: self.alas.stop(),
-            onclick_off=lambda: self.alas.start(task),
+            onclick_off=lambda: self._start_single(task),
             get_state=lambda: self.alas.alive,
             color_on="off",
             color_off="on",
@@ -1795,7 +1807,7 @@ class AlasGUI(RogueSettingsPanel, Frame):
                 if not ok:
                     emulator_queue.halt(
                         failed,
-                        kind='error',
+                        kind='shutdown',
                         reason=f'关闭未排期串行实例 [{failed}] 的模拟器失败，已暂停串行调度以避免多开',
                     )
                     logger.warning(f'Serial queue halted: failed to stop unscheduled emulator [{failed}]')
@@ -1814,8 +1826,7 @@ class AlasGUI(RogueSettingsPanel, Frame):
             started = 0
             for name in targets:
                 mgr = ProcessManager.get_manager(name)
-                if not mgr.alive:
-                    mgr.start(None, updater.event)
+                if mgr.start(None, updater.event, retry_failed=True):
                     started += 1
             toast(t("Gui.Queue.StartedAll", started), color="success")
             _refresh(force=True)
@@ -1950,6 +1961,7 @@ class AlasGUI(RogueSettingsPanel, Frame):
             members_set = set(members)
             holders = status["holders"]
             waiters = status["waiters"]
+            failures = status["failures"]
             halted = bool(status["halted"])
             rows_snap = []
             for name in ordered:
@@ -1963,7 +1975,10 @@ class AlasGUI(RogueSettingsPanel, Frame):
                         task_name = str(holders[name].get("task", "") or "")
                     elif name in waiters:
                         task_name = str(waiters[name].get("task", "") or "")
-                rows_snap.append((name, mstate, alive, is_member, task_name))
+                failure = failures.get(name)
+                if failure:
+                    task_name = failure["task"]
+                rows_snap.append((name, mstate, alive, is_member, task_name, failure))
 
             snap = (
                 bool(cfg["enabled"]),
@@ -1996,6 +2011,8 @@ class AlasGUI(RogueSettingsPanel, Frame):
             with use_scope("queue_table"):
                 put_text(t("Gui.Queue.OrderHint")).style("font-size: .85rem; color: #6c757d; margin: .5rem 0 0;")
                 put_text(t("Gui.Queue.SidebarHint")).style("font-size: .85rem; color: #6c757d; margin: .25rem 0 .5rem;")
+                if set(ordered).intersection(failures):
+                    put_warning(t("Gui.Queue.RetryFailed"), closable=False)
 
                 def _task_label(task_name: str) -> str:
                     if not task_name:
@@ -2006,8 +2023,10 @@ class AlasGUI(RogueSettingsPanel, Frame):
 
                 tdata = []
                 total = len(rows_snap)
-                for idx, (name, mstate, alive, is_member, task_name) in enumerate(rows_snap):
+                for idx, (name, mstate, alive, is_member, task_name, failure) in enumerate(rows_snap):
                     label = _state_label(name, mstate, alive, is_member, holders, waiters, halted)
+                    if failure:
+                        label = put_text(t("Gui.Queue.StateError"), failure["reason"])
                     member_btn = put_buttons(
                         buttons=[{
                             "label": t("Gui.Queue.MemberOn") if is_member else t("Gui.Queue.MemberOff"),
@@ -2023,6 +2042,7 @@ class AlasGUI(RogueSettingsPanel, Frame):
                     else:
                         run_btn = {"label": t("Gui.Queue.BtnStart"), "value": f"start_{name}", "color": "success"}
                         run_cb = partial(_start_instance, name)
+                    run_btn["disabled"] = bool(failure)
                     actions = put_buttons(
                         buttons=[
                             {"label": t("Gui.Queue.MoveUp"), "value": f"up_{name}", "disabled": idx == 0},

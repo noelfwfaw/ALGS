@@ -737,20 +737,20 @@ class ResonanceTrade(ResonanceMapNav):
 
     def open_trade_hub_page(self, entry_button, target_page, locked_label):
         """Open a trade-hub child page cleanly, skipping without clicking when locked."""
-        if self.ui_page_appear(page_resonance_trade_hub, offset=OFFSET):
-            if is_trade_hub_row_locked(self.device.image, entry_button):
-                logger.info('当前车站%s尚未解锁，跳过', locked_label)
-                return False
+        if self.ui_page_appear(page_resonance_trade_hub):
             self.wait_until_still(
                 (entry_button.area[0], entry_button.area[1], 1140, entry_button.area[3]),
                 timeout=1.5, threshold=2, skip_first_screenshot=True,
             )
+            if is_trade_hub_row_locked(self.device.image, entry_button):
+                logger.info('当前车站%s尚未解锁，跳过', locked_label)
+                return False
             self.interval_clear(entry_button)
             for _ in self.loop(skip_first=True, timeout=12):
                 if self.ui_page_appear(target_page, offset=OFFSET):
                     self.ui_current = target_page
                     return True
-                if self.ui_page_appear(page_resonance_trade_hub, offset=OFFSET):
+                if self.ui_page_appear(page_resonance_trade_hub):
                     if is_trade_hub_row_locked(self.device.image, entry_button):
                         logger.info('当前车站%s尚未解锁，跳过', locked_label)
                         return False

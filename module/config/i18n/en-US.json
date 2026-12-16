@@ -2898,7 +2898,8 @@
       "Saved": "Queue settings saved",
       "Resumed": "Serial queue resumed",
       "StartedAll": "Started {0} instance(s)",
-      "StoppedAll": "Stopped {0} running instance(s)"
+      "StoppedAll": "Stopped {0} running instance(s)",
+      "RetryFailed": "Failed instances are skipped. After fixing the error, include the instance in the queue and click “Start Queued Instances”. If the limit is off, click “Start All Instances”."
     },
     "ResonanceRawBalance": {
       "Title": "Raw material balance",

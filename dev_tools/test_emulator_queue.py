@@ -1,4 +1,5 @@
 import os
+import queue
 import tempfile
 import threading
 import unittest
@@ -35,12 +36,15 @@ class EmulatorQueueCoreTest(unittest.TestCase):
         self.tmpdir = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmpdir.cleanup)
         self.clock = _FakeClock(1000.0)
-        self.alive_pids = {101, 102, 103}
+        self.alive_pids = {101, 102, 103, os.getpid()}
+        self.stop_emu = Mock(return_value=True)
         self.queue = EmulatorQueue(
             config_path=os.path.join(self.tmpdir.name, 'queue.json'),
             runtime_path=os.path.join(self.tmpdir.name, 'runtime.json'),
             pid_alive_fn=lambda pid: pid in self.alive_pids,
             now_fn=self.clock,
+            target_reader_fn=lambda name: {},
+            stop_emulator_fn=self.stop_emu,
         )
 
     def test_disabled_mode_allows_concurrent_acquire(self):
@@ -110,20 +114,76 @@ class EmulatorQueueCoreTest(unittest.TestCase):
         self.clock.advance(600)
         self.assertTrue(self.queue.should_yield('chaoszero', slice_seconds=600))
 
-    def test_dead_holder_pid_halts_queue_until_resumed(self):
+    def test_dead_holder_closes_once_and_next_waiter_runs(self):
         self.queue.save_config({'enabled': True, 'max_emulators': 1, 'order': ['alas', 'chaoszero']})
         self.assertEqual(self.queue.try_acquire('alas', 'HazeworldMail', pid=101), (True, 'acquired'))
         self.assertEqual(self.queue.try_acquire('chaoszero', 'ChaoszeroArk', pid=102), (False, 'queued'))
 
         # Simulate fatal crash of holder PID 101
         self.alive_pids.remove(101)
-        self.assertEqual(self.queue.try_acquire('chaoszero', 'ChaoszeroArk', pid=102), (False, 'halted'))
-        self.assertTrue(self.queue.is_halted_by('alas'))
-        self.assertEqual(self.queue.instance_state('chaoszero'), 'halted_waiting')
+        finished = threading.Event()
+        close = self.queue._close_failed
 
-        self.queue.resume()
+        def close_and_signal(name):
+            close(name)
+            finished.set()
+
+        with patch.object(self.queue, '_close_failed', side_effect=close_and_signal):
+            self.assertEqual(self.queue.try_acquire('chaoszero', 'ChaoszeroArk', pid=102), (False, 'queued'))
+            self.assertTrue(finished.wait(3))
+        self.stop_emu.assert_called_once_with('alas')
         self.assertFalse(self.queue.is_halted())
         self.assertEqual(self.queue.try_acquire('chaoszero', 'ChaoszeroArk', pid=102), (True, 'acquired'))
+        self.assertEqual(self.queue.instance_state('alas'), 'failed')
+
+    def test_failure_keeps_slot_during_shutdown_then_blocks_only_that_instance(self):
+        self.queue.save_config({'enabled': True, 'max_emulators': 2})
+        self.queue.try_acquire('alas', 'HazeworldMail', pid=101)
+        self.queue.try_acquire('other', 'Other', pid=102)
+        observed = []
+
+        def stop(name):
+            observed.append(self.queue.try_acquire('next', 'Next', pid=103))
+            return True
+
+        self.stop_emu.side_effect = stop
+        self.queue.fail('alas', 'original error')
+        self.queue.fail('alas', 'duplicate exit report')
+        self.assertEqual(observed, [(False, 'queued')])
+        self.assertTrue(self.queue.is_holding('other'))
+        self.assertTrue(self.queue.try_acquire('next', 'Next', pid=103)[0])
+        self.queue.resume()
+        self.queue.reset_runtime_on_startup()
+        self.assertEqual(self.queue.try_acquire('alas', pid=101), (False, 'failed'))
+        status = self.queue.get_status()
+        self.assertEqual(status['failures']['alas']['task'], 'HazeworldMail')
+        self.assertEqual(status['failures']['alas']['reason'], 'original error')
+        self.assertNotIn('alas', status['waiters'])
+
+    def test_dead_waiter_does_not_stop_an_emulator(self):
+        self.queue.save_config({'enabled': True})
+        self.queue.try_acquire('alas', pid=101)
+        self.queue.try_acquire('waiting', pid=102)
+        self.alive_pids.remove(102)
+        self.assertFalse(self.queue.has_waiters())
+        self.assertEqual(self.queue.instance_state('waiting'), 'failed')
+        self.stop_emu.assert_not_called()
+        self.assertTrue(self.queue.is_holding('alas'))
+
+    def test_changing_membership_or_mode_does_not_retry_failed_instance(self):
+        self.queue.save_config({'enabled': True})
+        self.queue.fail('alas', 'config error')
+        self.queue.save_config({'enabled': True, 'members': []})
+        self.assertEqual(self.queue.try_acquire('alas'), (False, 'failed'))
+        self.queue.save_config({'enabled': False})
+        sched = GameScheduler(config_name='alas')
+        sched._emulator_queue = self.queue
+        with patch.object(sched, '_loop') as loop:
+            self.assertFalse(sched.loop())
+            loop.assert_not_called()
+        self.queue.clear_failure('alas')
+        self.assertEqual(self.queue.try_acquire('alas'), (True, 'disabled'))
+        self.stop_emu.assert_not_called()
 
     def test_closing_holder_does_not_halt_on_dead_pid(self):
         self.queue.save_config({'enabled': True, 'max_emulators': 1, 'order': ['alas', 'chaoszero']})
@@ -160,7 +220,25 @@ class ProcessManagerQueueTest(unittest.TestCase):
         pm._process_locks = {}
         pm.thd_log_queue_handler = None
         pm._manual_stopping = False
+        pm._scheduler = True
         return pm
+
+    def test_process_crash_block_survives_automatic_start_until_batch_start(self):
+        self.queue.save_config({'enabled': True})
+        pm = self._make_pm('alas', alive=False)
+        pm._process.exitcode = 1
+        pm._renderable_queue.get_nowait.side_effect = queue.Empty
+        with patch('module.webui.process_manager.emulator_queue', self.queue), \
+                patch('module.webui.process_manager.Process') as process, \
+                patch.object(pm, 'start_log_queue_handler'):
+            pm._thread_log_queue_handler()
+            self.assertEqual(pm.state, 3)
+            self.assertFalse(pm.start(None))
+            self.assertFalse(pm.start('alas'))
+            process.assert_not_called()
+            self.assertTrue(pm.start(None, retry_failed=True))
+            process.return_value.start.assert_called_once()
+            self.assertFalse(self.queue.get_status()['failures'])
 
     def test_manual_stop_keeps_emulator_and_halts_by_default(self):
         self.queue.save_config({
@@ -550,6 +628,51 @@ class PreScanIdleEmulatorTest(unittest.TestCase):
         self.assertEqual(self.stopped_calls, ['chaoszero'])
         self.assertIn('127.0.0.1:16640', self.running_serials)
         self.assertIn('127.0.0.1:16544', self.running_serials)
+
+    def test_fatal_scheduler_error_does_not_halt_even_if_shutdown_fails(self):
+        self.queue.save_config({'enabled': True, 'members': ['alas', 'chaoszero']})
+        self.queue.try_acquire('alas', 'HazeworldMail', pid=101)
+        self.stop_result = False
+        sched = GameScheduler(config_name='alas')
+        sched._emulator_queue = self.queue
+        with patch.object(sched, '_loop', side_effect=ValueError('broken config')), \
+                patch.object(sched, 'current_task', return_value=None), \
+                patch.object(sched, 'notify'), patch('alas.logger.exception'):
+            with self.assertRaises(ValueError):
+                sched.loop()
+        reason = self.queue.get_status()['failures']['alas']['reason']
+        self.assertIn('broken config', reason)
+        self.assertIn('未能确认', reason)
+        self.assertEqual(self.queue.try_acquire('chaoszero', pid=102), (True, 'acquired'))
+        self.assertEqual(self.queue.close_idle_member_emulators(), (True, ''))
+        self.assertEqual(self.stopped_calls, ['alas'])
+        with self.assertRaises(SystemExit):
+            sched._acquire_emulator_slot('HazeworldMail')
+
+    def test_stop_on_task_failure_closes_only_failed_emulator(self):
+        self.queue.save_config({'enabled': True, 'members': ['alas', 'chaoszero']})
+        self.queue.try_acquire('alas', 'HazeworldMail')
+        self.queue.try_acquire('chaoszero', 'ChaoszeroArk')
+        sched = GameScheduler(config_name='alas')
+        sched._emulator_queue = self.queue
+        sched.__dict__['config'] = Mock(Error_HandleError=False)
+        sched.__dict__['device'] = Mock()
+        with patch('alas.logger.set_file_logger'), patch.object(sched, 'notify'), \
+                patch.object(sched, 'get_next_task', return_value='HazeworldMail'), \
+                patch.object(sched, 'run', return_value=False):
+            self.assertFalse(sched.loop())
+        self.assertEqual(self.stopped_calls, ['alas'])
+        self.assertIn('Error.HandleError', self.queue.get_status()['failures']['alas']['reason'])
+        self.assertEqual(self.queue.try_acquire('chaoszero'), (True, 'acquired'))
+
+    def test_failed_instance_does_not_stop_shared_emulator(self):
+        self.targets['chaoszero']['serial'] = 'localhost:16640'
+        self.queue.save_config({'enabled': True, 'max_emulators': 2})
+        self.queue.try_acquire('alas', pid=101)
+        self.queue.try_acquire('chaoszero', pid=102)
+        self.queue.fail('alas', 'error')
+        self.assertTrue(self.queue.is_holding('chaoszero'))
+        self.assertEqual(self.stopped_calls, [])
 
     def test_skips_member_sharing_serial_with_active_holder(self):
         self.targets['chaoszero'] = dict(self.targets['alas'])
