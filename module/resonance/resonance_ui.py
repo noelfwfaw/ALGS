@@ -15,7 +15,7 @@ from module.resonance.assets import (
     DIVE_LEAVE_TEMPORARILY, DIVE_POINTS_OVERLAY,
     EXCHANGE_MODAL_ARROW,
     FATIGUE_CONFIRM_CANCEL, FATIGUE_CONFIRM_MODAL, ITEM_DETAIL_MODAL,
-    LOGIN_DAILY_CHECK_IN, LOGIN_ENTER, LOGIN_REWARD, LOGIN_START,
+    LOGIN_BIRTHDAY, LOGIN_DAILY_CHECK_IN, LOGIN_ENTER, LOGIN_REWARD, LOGIN_START,
     LOGIN_UPDATE_CONFIRM, LOGIN_UPDATE_MODAL,
     ISLAND_INVEST_TAX_LIMIT, MAIN_TERMINAL, MAIN_VISIT_CITY, MAP_ASSIST_PANEL, MAP_DRIVE_ASSIST,
     NETWORK_RECONNECT_CONFIRM, NETWORK_RECONNECT_MODAL,
@@ -477,7 +477,7 @@ class ResonanceUI(UI):
         self.interval_clear(LOGIN_UPDATE_CONFIRM)
         download_timer = Timer(timeout).start()
         report = Timer(30).start()
-        next_checks = (LOGIN_START, LOGIN_ENTER, LOGIN_DAILY_CHECK_IN, LOGIN_REWARD)
+        next_checks = (LOGIN_START, LOGIN_ENTER, LOGIN_BIRTHDAY, LOGIN_DAILY_CHECK_IN, LOGIN_REWARD)
         for _ in self.loop(skip_first=True):
             self.device.stuck_record_clear()
             if self.appear(LOGIN_UPDATE_MODAL, offset=LOGIN_UPDATE_MODAL_OFFSET):
@@ -507,7 +507,7 @@ class ResonanceUI(UI):
 
     def handle_transit_recovery(self, brake):
         """Handle transit overlays, encounter choices and a persistently braked cab."""
-        if (self.handle_reward_popup() or self.handle_operation_victory()
+        if (self.handle_network_reconnect() or self.handle_reward_popup() or self.handle_operation_victory()
                 or self.handle_operation_defeat()):  # alas-lint: allow - caller waits for transit or arrival.
             brake.clear()
             return True
@@ -635,6 +635,8 @@ class ResonanceUI(UI):
         if self.appear_then_click(PASSENGER_REPORT_LEAFLET, offset=(5, 5), interval=2):
             return True
         if self.appear_then_click(AQUARIUM_REWARD, offset=(5, 5), interval=2):
+            return True
+        if self.appear_then_click(LOGIN_BIRTHDAY, offset=(5, 5), interval=2):
             return True
         if self.appear_then_click(LOGIN_REWARD, offset=(5, 5), interval=2):
             return True

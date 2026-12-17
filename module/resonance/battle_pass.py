@@ -4,7 +4,7 @@ from module.base.button import Button
 from module.base.timer import Timer
 from module.exception import TaskFailed
 from module.resonance.assets import (
-    DAILY_HOME, LOGIN_DAILY_CHECK_IN, LOGIN_ENTER, LOGIN_REWARD, LOGIN_START, PASS_CLAIM_ALL,
+    DAILY_HOME, LOGIN_BIRTHDAY, LOGIN_DAILY_CHECK_IN, LOGIN_ENTER, LOGIN_REWARD, LOGIN_START, PASS_CLAIM_ALL,
     PASS_DAILY_SELECTED, PASS_DAILY_TAB, PASS_REWARDS_SELECTED, PASS_REWARDS_TAB, PASS_STANDARD_TRACK,
     PASS_TASKS_SELECTED, PASS_TASKS_TAB, PASS_WEEKLY_SELECTED, PASS_WEEKLY_TAB,
 )
@@ -60,7 +60,7 @@ class ResonancePass(ResonanceUI):
             return True
         return self.handle_network_reconnect() or any(
             self.appear_then_click(button, offset=OFFSET, interval=2)
-            for button in (LOGIN_DAILY_CHECK_IN, LOGIN_START, LOGIN_ENTER)
+            for button in (LOGIN_BIRTHDAY, LOGIN_DAILY_CHECK_IN, LOGIN_START, LOGIN_ENTER)
         )
 
     def _pass_view(self):

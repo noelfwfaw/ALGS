@@ -18,7 +18,9 @@ class TestResonanceLogin(unittest.TestCase):
     def test_login_closes_each_popup_before_accepting_main_page(self):
         self.addCleanup(server.set_server, server.server)
         server.set_server('resonance')
-        from module.resonance.assets import LOGIN_DAILY_CHECK_IN, LOGIN_ENTER, LOGIN_REWARD, LOGIN_START, MAIN_CHECK
+        from module.resonance.assets import (
+            LOGIN_BIRTHDAY, LOGIN_DAILY_CHECK_IN, LOGIN_ENTER, LOGIN_REWARD, LOGIN_START, MAIN_CHECK,
+        )
         from module.resonance.resonance_ui import ResonanceUI
 
         with self.subTest('normal first login'):
@@ -26,6 +28,9 @@ class TestResonanceLogin(unittest.TestCase):
             self.check_flow(ResonanceUI, MAIN_CHECK, flow)
         with self.subTest('reward already dismissed'):
             self.check_flow(ResonanceUI, MAIN_CHECK, (LOGIN_DAILY_CHECK_IN,))
+        with self.subTest('birthday over daily check-in'):
+            self.check_flow(ResonanceUI, MAIN_CHECK, (LOGIN_BIRTHDAY, LOGIN_DAILY_CHECK_IN))
+            self.assertEqual(LOGIN_BIRTHDAY.button, (605, 686, 675, 705))
         with self.subTest('already at main page'):
             self.check_flow(ResonanceUI, MAIN_CHECK, ())
 
@@ -168,6 +173,24 @@ class TestResonanceLogin(unittest.TestCase):
             ui.device.image = frame
             self.assertFalse(ui.appear(NETWORK_RECONNECT_MODAL, offset=NETWORK_RECONNECT_OFFSET))
             self.assertFalse(ui.appear(NETWORK_RECONNECT_CONFIRM, offset=NETWORK_RECONNECT_OFFSET))
+
+    def test_transit_reconnects_before_checking_for_a_frozen_train(self):
+        self.addCleanup(server.set_server, server.server)
+        server.set_server('resonance')
+        from module.resonance.assets import MAIN_CHECK, NETWORK_RECONNECT_CONFIRM, NETWORK_RECONNECT_MODAL_WIDE
+        from module.resonance.resonance_ui import ResonanceUI
+
+        ui = ResonanceUI.__new__(ResonanceUI)
+        ui.device = Mock()
+        ui.interval_timer = {}
+        ui.device.image = np.maximum(load_image(NETWORK_RECONNECT_MODAL_WIDE.file),
+                                     load_image(NETWORK_RECONNECT_CONFIRM.file))
+        ui.device.screenshot.side_effect = lambda: setattr(ui.device, 'image', load_image(MAIN_CHECK.file))
+        brake = Mock()
+        self.assertTrue(ui.handle_transit_recovery(brake))
+        ui.device.click.assert_called_once_with(NETWORK_RECONNECT_CONFIRM)
+        brake.clear.assert_called_once_with()
+        self.assertEqual(ui._network_reconnect_failures, 0)
 
     def test_network_reconnect_clicks_confirm_twice(self):
         self.addCleanup(server.set_server, server.server)

@@ -32,17 +32,21 @@ PRE-ORDER 广告，**没有一个是任务需要的**，而且大多数右上角
 `ui_additional()` 上（`ui_goto` / `ui_get_current_page` 每轮都会调），冷启动循环
 只是额外早查一次，免得标题页背景上的 TOUCH TO START 抢先。
 
-版本过旧和资源包下载**不自动处理**：前者要去 Play 商店，后者是 16 GB 流量，
-两件都该由人决定，所以直接 `RequestHumanTakeover` 报错停下，而不是猜。
+版本过旧时只在 Google Play 的棕色尘埃2 详情页更新，安装完成后重新启动并下载资源。
 """
+import re
+
 import numpy as np
 
 from module.base.button import Button
 from module.base.timer import Timer
 from module.base.utils import rgb2luma
+from module.config.server import to_package
 from module.exception import GameStuckError, RequestHumanTakeover
 from module.logger import logger
-from module.browndust.assets import (BOOT_DOWNLOAD_DIALOG, BOOT_PAYMENT_ERROR,
+from module.browndust.assets import (BOOT_CHECK_DOWNLOAD, BOOT_DOWNLOADING,
+                                     BOOT_DOWNLOAD_DIALOG, BOOT_GAME_LOADING, BOOT_LOADING_LOGO,
+                                     BOOT_PAYMENT_ERROR,
                                      BOOT_RESTART_DIALOG, BOOT_TOUCH_START,
                                      BOOT_UPDATE_NOTICE, EVENT_MISSION_CLAIM,
                                      HUNT_BUTTON, HUNT_REWARD, HUNT_START,
@@ -72,6 +76,12 @@ REWARD_DISMISS_TAP = Button(area=(600, 680, 640, 720), color=(0, 0, 0),  # alas-
 
 # 冷启动要等客户端加载（实机 30~90 秒，慢的模拟器更久），再乘上弹窗和重启的次数。
 BROWNDUST_BOOT_TIMEOUT = 600
+BROWNDUST_STORE_TIMEOUT = 1800
+BROWNDUST_DOWNLOAD_TIMEOUT = 7200
+BROWNDUST_LOBBY_SETTLE = 2
+PLAY_STORE = 'com.android.vending'
+PLAY_UPDATE = ('//*[@text="更新" or @text="Update"]/ancestor-or-self::*'
+               '[@package="com.android.vending" and @clickable="true"][1][@enabled="true"]')
 
 # 大厅弹窗的外框模板阈值。这个值判的是"背后是不是大厅"，不是"干不干净"：
 # 干净的主页面 0.93~1.00，被遮罩压过的 0.80~0.97，两者是重叠的，所以 0.85 也够，
@@ -381,14 +391,108 @@ class BrowndustUI(UI):
             out: page_main
         """
         if self.device.app_is_running():
-            if self.ui_any_page_appear():
-                logger.info('Game is running, walk to page_main')
-                self.ui_goto_main()
-                return
+            # The download movie briefly fades to white, hiding the progress text.
+            for _ in self.loop(skip_first=False, timeout=3):
+                self.device.stuck_record_clear()
+                if (self._is_downloading() or self.appear(BOOT_CHECK_DOWNLOAD, offset=(30, 5))
+                        or self._is_game_loading()
+                        or self.appear(BOOT_DOWNLOAD_DIALOG, offset=(20, 20))
+                        or self.appear(BOOT_UPDATE_NOTICE, offset=(20, 20))):
+                    self.handle_app_boot()
+                    return
+                if self.ui_any_page_appear():
+                    logger.info('Game is running, walk to page_main')
+                    self.ui_goto_main()
+                    return
             logger.info('Game is running on an unknown page, restart it')
             self.device.app_stop()
         self.device.app_start()
         self.handle_app_boot()
+
+    def _client_version(self):
+        package = to_package('browndust')
+        result = self.device.adb_shell(['pm', 'list', 'packages', '--show-versioncode', package])
+        match = re.search(r'^package:' + re.escape(package) + r' versionCode:(\d+)$', result, re.M)
+        return int(match[1]) if match else None
+
+    def _update_client(self, version):
+        """Wait for the Play listing, then for Android to report a newer installed package."""
+        launch = Timer(90).start()
+        install = Timer(BROWNDUST_STORE_TIMEOUT)
+        report = Timer(60).start()
+        poll = Timer(2)
+        while True:
+            poll.wait()
+            poll.reset()
+            self.device.stuck_record_clear()
+            current = self._client_version()
+            if current and current > version:
+                logger.info(f'棕色尘埃2 安装完成 {version} -> {current}，重新启动')
+                self.device.app_start()
+                launch.reset()
+                retry = Timer(10).start()
+                while not launch.reached():
+                    self.device.stuck_record_clear()
+                    foreground = self.device.app_current()
+                    if foreground == to_package('browndust'):
+                        return
+                    if foreground == PLAY_STORE and retry.started() and retry.reached():
+                        logger.info('Google Play 仍在前台，再次打开棕色尘埃2')
+                        self.device.app_start()
+                        retry.clear()
+                    self.device.sleep(1)
+                raise GameStuckError('棕色尘埃2 更新后未回到游戏')
+            if install.started():
+                if install.reached():
+                    raise GameStuckError('棕色尘埃2 Google Play 安装超时')
+                if report.reached_and_reset():
+                    logger.info(f'等待 Google Play 安装棕色尘埃2，已等待 {int(install.current_time())} 秒')
+                continue
+            if launch.reached():
+                raise RequestHumanTakeover('请检查 Google Play 是否已登录并显示棕色尘埃2 更新按钮')
+            if self.device.app_current() != PLAY_STORE:
+                continue
+            tree = self.device.dump_hierarchy()
+            if not (tree.xpath('//*[@text="NEOWIZ"]') and tree.xpath(
+                    '//*[starts-with(@text,"棕色尘埃2") or starts-with(@text,"BrownDust2")]')):
+                continue
+            update = self.device.xpath_to_button(PLAY_UPDATE)
+            if update and self.device.app_current() == PLAY_STORE:
+                logger.info('Google Play 更新棕色尘埃2')
+                self.tap_asset(update)
+            elif not tree.xpath('//*[@text="取消" or @text="Cancel"]'):
+                continue
+            install.start()
+
+    def _is_downloading(self):
+        # 正在下载 scored 0.65 on a bright frame and below 0.25 on unrelated screens.
+        return self.appear(BOOT_DOWNLOADING, offset=(5, 5), similarity=0.60)
+
+    def _is_game_loading(self):
+        return self.appear(BOOT_GAME_LOADING, offset=(5, 5)) or self.appear(BOOT_LOADING_LOGO, offset=(5, 5))
+
+    def _download_resources(self):
+        """Keep loading frames out of the lobby's blank-tap fallback."""
+        timeout = Timer(BROWNDUST_DOWNLOAD_TIMEOUT).start()
+        report = Timer(60).start()
+        for _ in self.loop():
+            self.device.stuck_record_clear()
+            if timeout.reached():
+                raise GameStuckError('棕色尘埃2 资源下载超时')
+            if self.appear(BOOT_DOWNLOAD_DIALOG, offset=(20, 20)):
+                if self.appear_then_click(BOOT_DOWNLOAD_DIALOG, offset=(20, 20), interval=5):
+                    logger.info('棕色尘埃2 开始下载游戏资源')
+            elif self.handle_payment_error():
+                continue
+            elif (self.appear(BOOT_RESTART_DIALOG, offset=(20, 20))
+                  or self._is_game_loading()
+                  or self.appear(BOOT_TOUCH_START, offset=(20, 20))
+                  or self.appear(MAP_HOME_BTN, offset=(20, 20), similarity=BROWNDUST_MAP_BTN_SIMILARITY)
+                  or self.appear(MAIN_HOME_ICON, offset=30, similarity=BROWNDUST_POPUP_SIMILARITY)):
+                return
+            if report.reached_and_reset():
+                logger.info(f'棕色尘埃2 资源下载中，已等待 {int(timeout.current_time())} 秒')
+            self.device.sleep(1)
 
     def handle_app_boot(self, skip_first_screenshot=True):
         """
@@ -398,9 +502,7 @@ class BrowndustUI(UI):
 
         1. A clean lobby ends the loop. "Clean" is the colour check, see
            `module/browndust/page.py`.
-        2. 「更新通知」 and 「下载」 never get pressed: the first one leads to the
-           Play Store, the second one downloads 16 GB. Both raise
-           `RequestHumanTakeover` so a person decides.
+        2. Update the client through Google Play, then download game resources.
         3. 「支付失败」 is a confirm-only dialog that is *not* tied to the title
            screen — it also shows up on the lobby, i.e. after boot, so it lives
            in `handle_payment_error()` and is handled from `ui_additional()` as
@@ -419,17 +521,24 @@ class BrowndustUI(UI):
             bool: True if page_main is reached.
 
         Raises:
-            RequestHumanTakeover: If the client needs an update or a resource
-                download that only a person can start.
+            RequestHumanTakeover: If the Google Play listing cannot be verified.
             GameStuckError: If the lobby is not reached in time.
         """
         logger.hr('App boot', level=2)
         timeout = Timer(BROWNDUST_BOOT_TIMEOUT, count=3).start()
+        loading = Timer(BROWNDUST_BOOT_TIMEOUT)
+        lobby = Timer(BROWNDUST_LOBBY_SETTLE, count=2)
+        updated = False
         # 盲点（下面那个"什么都不认识"的分支）的节流。故意不 `.start()`：
         # 未启动的 Timer 第一次 `reached()` 就是 True，第一次不用干等。
         tap = Timer(2)
 
         while 1:
+            self.device.stuck_record_clear()
+            if loading.started() and loading.reached():
+                raise GameStuckError('棕色尘埃2 游戏启动中超时')
+            if not loading.started() and timeout.reached():
+                raise GameStuckError('Game did not reach page_main after launch')
             if skip_first_screenshot:
                 skip_first_screenshot = False
                 if not self.device.has_cached_image:
@@ -437,22 +546,32 @@ class BrowndustUI(UI):
             else:
                 self.device.screenshot()
 
-            # End
+            # Successive login banners briefly expose a bright lobby between animations.
             if self.ui_page_appear(page_main):
+                if not lobby.start().reached():
+                    continue
                 logger.info('Game is at page_main')
                 return True
+            lobby.clear()
 
-            # 需要人来决定的两件事
             if self.appear(BOOT_UPDATE_NOTICE, offset=(20, 20)):
-                logger.critical('Client is out of date, the game wants the store')
-                raise RequestHumanTakeover(
-                    '棕色尘埃2 客户端版本过旧，游戏要求先前往商店更新。'
-                    '脚本不会替你去商店，也不会下载任何东西，请手动更新后重跑。')
-            if self.appear(BOOT_DOWNLOAD_DIALOG, offset=(20, 20)):
-                logger.critical('Game wants to download its resource package')
-                raise RequestHumanTakeover(
-                    '棕色尘埃2 要求下载游戏资源包（实机显示 16 GB）。'
-                    '这一步只该由人来点，请手动下载完成后重跑。')
+                if updated:
+                    raise RequestHumanTakeover('Google Play 更新后仍提示版本过旧，请检查商店版本')
+                version = self._client_version()
+                if not version or self.device.app_current() != to_package('browndust'):
+                    raise RequestHumanTakeover('无法核实棕色尘埃2 客户端版本或前台应用')
+                self.tap_asset(BOOT_UPDATE_NOTICE)
+                self._update_client(version)
+                updated = True
+                loading.clear()
+                timeout.reset()
+                continue
+            if self.appear(BOOT_DOWNLOAD_DIALOG, offset=(20, 20)) or self._is_downloading():
+                self._download_resources()
+                loading.clear()
+                timeout.reset()
+                skip_first_screenshot = True
+                continue
 
             # 两个确认框，顺序在 TOUCH TO START 之前：标题页那张背景上
             # TOUCH TO START 还在，先判它就会一直点标题页，永远关不掉弹窗。
@@ -461,6 +580,13 @@ class BrowndustUI(UI):
                 continue
             if self.appear_then_click(BOOT_RESTART_DIALOG, offset=(20, 20), interval=3):
                 logger.info('Client restart notice, press 确认')
+                continue
+            if self._is_game_loading():
+                if not loading.started():
+                    logger.info('棕色尘埃2 游戏启动中')
+                    loading.start()
+                continue
+            if self.appear(BOOT_CHECK_DOWNLOAD, offset=(30, 5)):
                 continue
 
             # 地图页 → 大厅
@@ -495,10 +621,6 @@ class BrowndustUI(UI):
                 self.device.click(BROWNDUST_TAP_BLANK)  # alas-lint: allow - tapping an unknown screen on purpose, there is no button to verify against
                 self.wait_until_still(MAIN_HOME_ICON.area, timeout=2)
                 continue
-
-            if timeout.reached():
-                logger.warning('Wait game boot timeout')
-                raise GameStuckError('Game did not reach page_main after launch')
 
     def handle_payment_error(self):
         """

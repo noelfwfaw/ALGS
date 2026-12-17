@@ -5,11 +5,15 @@ from module.base.template import Template
 # Don't modify it manually.
 
 BATTLE_PANEL = Button(area={'browndust': (594, 188, 706, 224)}, color={'browndust': (76, 74, 77)}, button={'browndust': (594, 188, 706, 224)}, file={'browndust': './assets/browndust/browndust/BATTLE_PANEL.png'})
+BOOT_CHECK_DOWNLOAD = Button(area={'browndust': (899, 486, 1029, 505)}, color={'browndust': (174, 178, 190)}, button={'browndust': (899, 486, 1029, 505)}, file={'browndust': './assets/browndust/browndust/BOOT_CHECK_DOWNLOAD.png'})
+BOOT_DOWNLOADING = Button(area={'browndust': (85, 629, 151, 648)}, color={'browndust': (137, 122, 119)}, button={'browndust': (85, 629, 151, 648)}, file={'browndust': './assets/browndust/browndust/BOOT_DOWNLOADING.png'})
 BOOT_DOWNLOAD_DIALOG = Button(area={'browndust': (594, 132, 689, 200)}, color={'browndust': (68, 84, 108)}, button={'browndust': (684, 531, 740, 560)}, file={'browndust': './assets/browndust/browndust/BOOT_DOWNLOAD_DIALOG.png'})
+BOOT_GAME_LOADING = Button(area={'browndust': (943, 486, 1025, 505)}, color={'browndust': (171, 176, 189)}, button={'browndust': (943, 486, 1025, 505)}, file={'browndust': './assets/browndust/browndust/BOOT_GAME_LOADING.png'})
+BOOT_LOADING_LOGO = Button(area={'browndust': (551, 332, 729, 387)}, color={'browndust': (35, 35, 35)}, button={'browndust': (551, 332, 729, 387)}, file={'browndust': './assets/browndust/browndust/BOOT_LOADING_LOGO.png'})
 BOOT_PAYMENT_ERROR = Button(area={'browndust': (582, 225, 705, 261)}, color={'browndust': (90, 101, 119)}, button={'browndust': (612, 473, 666, 502)}, file={'browndust': './assets/browndust/browndust/BOOT_PAYMENT_ERROR.png'})
 BOOT_RESTART_DIALOG = Button(area={'browndust': (603, 295, 672, 327)}, color={'browndust': (94, 103, 116)}, button={'browndust': (615, 399, 664, 430)}, file={'browndust': './assets/browndust/browndust/BOOT_RESTART_DIALOG.png'})
 BOOT_TOUCH_START = Button(area={'browndust': (825, 465, 1147, 524)}, color={'browndust': (230, 231, 233)}, button={'browndust': (825, 465, 1147, 524)}, file={'browndust': './assets/browndust/browndust/BOOT_TOUCH_START.png'})
-BOOT_UPDATE_NOTICE = Button(area={'browndust': (585, 262, 696, 297)}, color={'browndust': (106, 115, 129)}, button={'browndust': (585, 262, 696, 297)}, file={'browndust': './assets/browndust/browndust/BOOT_UPDATE_NOTICE.png'})
+BOOT_UPDATE_NOTICE = Button(area={'browndust': (585, 262, 696, 297)}, color={'browndust': (106, 115, 129)}, button={'browndust': (595, 438, 685, 458)}, file={'browndust': './assets/browndust/browndust/BOOT_UPDATE_NOTICE.png'})
 COUPON_ALERT_OK = Button(area={'browndust': (612, 440, 670, 478)}, color={'browndust': (216, 216, 216)}, button={'browndust': (612, 440, 670, 478)}, file={'browndust': './assets/browndust/browndust/COUPON_ALERT_OK.png'})
 COUPON_ENTRY = Button(area={'browndust': (660, 176, 775, 203)}, color={'browndust': (91, 92, 99)}, button={'browndust': (660, 176, 775, 203)}, file={'browndust': './assets/browndust/browndust/COUPON_ENTRY.png'})
 COUPON_MENU_GRID = Button(area={'browndust': (1144, 38, 1176, 68)}, color={'browndust': (211, 213, 216)}, button={'browndust': (1144, 38, 1176, 68)}, file={'browndust': './assets/browndust/browndust/COUPON_MENU_GRID.png'})
