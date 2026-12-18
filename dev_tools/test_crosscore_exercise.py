@@ -16,7 +16,7 @@ server.set_server('crosscore')
 
 from module.crosscore.assets import (  # noqa: E402
     E_5_1, EXERCISE_BUY, EXERCISE_MAX, EXERCISE_MIRROR, EXERCISE_SHOP_PAGE)
-from module.crosscore.exercise import CrosscoreExercise  # noqa: E402
+from module.crosscore.exercise import CrosscoreExercise, MIRROR_OFFSET  # noqa: E402
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXERCISE_STUCK_SHOT = os.path.join(
@@ -126,7 +126,19 @@ class TestCrosscoreExerciseShop(unittest.TestCase):
 
 
 class TestCrosscoreExerciseMirrorCard(unittest.TestCase):
-    """EXERCISE_MIRROR must point at the left 镜像竞技 card, not the mech art."""
+    def test_enter_clicks_mirror_at_either_position(self):
+        for x in (405, 153):
+            with self.subTest(x=x):
+                task = _new_exercise_task()
+                task.device.image = _frame_with()
+                task.device.image[397:464, x:x+221] = load_image(EXERCISE_MIRROR.file, EXERCISE_MIRROR.area)
+                task.loop = Mock(return_value=range(2))
+                task.handle_lobby_popup = Mock(return_value=False)
+                task.exercise_opponent_appear = Mock(side_effect=[False, True])
+                self.assertTrue(task.exercise_enter())
+                task.wait_until_still.assert_any_call((x, 397, x + 221, 464), timeout=3)
+                task.device.click.assert_called_once_with(EXERCISE_MIRROR)
+                self.assertEqual(EXERCISE_MIRROR.button, (x, 397, x + 221, 464))
 
     def _real_frame(self):
         if not os.path.exists(EXERCISE_STUCK_SHOT):
@@ -137,9 +149,9 @@ class TestCrosscoreExerciseMirrorCard(unittest.TestCase):
         frame = self._real_frame()
 
         self.assertEqual(EXERCISE_MIRROR.area, (153, 397, 374, 464))
-        self.assertTrue(EXERCISE_MIRROR.match(frame, offset=(20, 20), similarity=0.85))
+        self.assertTrue(EXERCISE_MIRROR.match(frame, offset=MIRROR_OFFSET, similarity=0.85))
 
-        # 右侧「军演竞技」残影只有 0.75，且在 offset 搜索窗之外（x >= 378）。
+        # 右侧「军演竞技」残影必须低于匹配阈值。
         EXERCISE_MIRROR.ensure_template()
         res = cv2.matchTemplate(frame, EXERCISE_MIRROR.image, cv2.TM_CCOEFF_NORMED)
         self.assertLess(cv2.minMaxLoc(res[:, 378:])[1], 0.85)
@@ -151,7 +163,7 @@ class TestCrosscoreExerciseMirrorCard(unittest.TestCase):
         old_frame[old_area[1]:old_area[3], old_area[0]:old_area[2]] = \
             frame[old_area[1]:old_area[3], old_area[0]:old_area[2]]
 
-        self.assertFalse(EXERCISE_MIRROR.match(old_frame, offset=(20, 20), similarity=0.85))
+        self.assertFalse(EXERCISE_MIRROR.match(old_frame, offset=MIRROR_OFFSET, similarity=0.85))
 
 
 if __name__ == '__main__':

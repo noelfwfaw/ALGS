@@ -1,7 +1,9 @@
+from datetime import datetime, timedelta
+
 from module.base.timer import Timer
 from module.exception import GameStuckError
 from module.logger import logger
-from module.lostsword.assets import (BOOT_PRESTO_CONFIRM, BOOT_PRESTO_ERROR,
+from module.lostsword.assets import (BOOT_MAINTENANCE, BOOT_PRESTO_CONFIRM, BOOT_PRESTO_ERROR,
                                      BOSS_VICTORY, DUNGEON_BTN_BACK,
                                      DUNGEON_CLEAR, LOGIN_CHECK, MAIN_DEFEAT,
                                      REWARD_POPUP_TITLE, SUMMON_SKIP)
@@ -140,6 +142,29 @@ class LostswordUI(BattleNav, LobbyHide, EventPassPopup, OfferPopup, SignIn, UI):
         self.device.app_start()
         self.handle_app_boot()
 
+    def handle_maintenance(self):
+        if self.appear(BOOT_MAINTENANCE, offset=(15, 30)):
+            self._delay_for_maintenance()
+
+    def _delay_for_maintenance(self):
+        target = datetime.now() + timedelta(minutes=30)
+        with self.config.multi_set():
+            for name, task in self.config.data.items():
+                if not name.startswith('Lostsword'):
+                    continue
+                schedule = task.get('Scheduler', {})
+                if not schedule.get('Enable'):
+                    continue
+                current = schedule.get('NextRun')
+                if isinstance(current, str):
+                    try:
+                        current = datetime.fromisoformat(current)
+                    except ValueError:
+                        current = None
+                if not current or current < target:
+                    self.config.task_delay(task=name, target=target)
+        self.config.task_stop('失落之剑维护中，30 分钟后重试，继续其他游戏')
+
     def handle_app_boot(self, skip_first_screenshot=True):
         """
         Walk through the boot screens.
@@ -196,6 +221,7 @@ class LostswordUI(BattleNav, LobbyHide, EventPassPopup, OfferPopup, SignIn, UI):
             # what actually decides when the game has had enough.
             self.device.stuck_record_clear()
 
+            self.handle_maintenance()
             if self.appear(BOOT_PRESTO_ERROR, offset=(8, 8)):
                 if timeout.reached() or (presto_confirmed.started() and presto_confirmed.reached()):
                     raise GameStuckError('PRESTO_INITIALIZE_FAILED during Lostsword boot')
@@ -335,6 +361,7 @@ class LostswordUI(BattleNav, LobbyHide, EventPassPopup, OfferPopup, SignIn, UI):
         Returns:
             bool: If handled.
         """
+        self.handle_maintenance()
         if self.handle_offer_popup():
             return True
 

@@ -155,6 +155,21 @@ class TestResonanceMap(unittest.TestCase):
         self.addCleanup(server.set_server, server.server)
         server.set_server('resonance')
 
+    def test_world_map_with_obscured_zoom_plus_needs_both_other_controls(self):
+        from module.resonance import assets
+        from module.resonance.map_nav import ResonanceMapNav, page_resonance_world_map
+
+        nav = ResonanceMapNav.__new__(ResonanceMapNav)
+        nav.device = Mock()
+        nav.interval_timer = {}
+        legend = load_image(assets.WORLD_MAP_CHECK.file)
+        minus = load_image(assets.MAP_ZOOM_MINUS.file)
+        for frame in (legend, minus):
+            nav.device.image = frame
+            self.assertFalse(nav.ui_page_appear(page_resonance_world_map))
+        nav.device.image = np.maximum(legend, minus)
+        self.assertTrue(nav.ui_page_appear(page_resonance_world_map))
+
     def test_wilderness_partition_requires_confirmed_crossing_only(self):
         from module.resonance.map_nav import (
             MAP_COORDS_05X, WILDERNESS_CITY, WILDERNESS_EAST_CITIES, route_passes_wilderness,

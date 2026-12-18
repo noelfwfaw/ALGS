@@ -40,7 +40,7 @@ from module.base.timer import Timer
 from module.chaoszero.assets import (ANNOUNCE_CLOSE, ARK_TITLE, ARK_WAR_AUTO, ARK_WAR_TARGET,
                                      BOOT_CONNECT_FAILED, BOOT_DOWNLOAD_CONFIRM, BOOT_TOUCH_START,
                                      CHECKIN_CLAIM, CHECKIN_CLOSE,
-                                     PANEL_CLOSE, POLICY_TITLE, RESULT_CONFIRM, REWARD_HINT,
+                                     PANEL_CLOSE, POLICY_APPROVED, POLICY_TITLE, RESULT_CONFIRM, REWARD_HINT,
                                      ROGUE_DREAM_ON, ROGUE_DISTORTION_LABEL, ROGUE_MODE_ENTRY,
                                      ROGUE_SEASON_HUB, ROGUE_SEASON_REROLL, ROGUE_SEASON_TITLE,
                                      ROGUE_TEAM_MODE, ROGUE_TEAM_MODE_DARK,
@@ -295,6 +295,8 @@ class ChaoszeroUI(Maintenance, UI):
                 continue
 
             if self.handle_download_confirm():
+                continue
+            if self.handle_policy_result():
                 continue
 
             # 公告弹窗：客户端一连上服务器就把它顶在大厅上面，整屏盖住。提前于
@@ -564,6 +566,13 @@ class ChaoszeroUI(Maintenance, UI):
         self.handle_app_boot()
         return True
 
+    def handle_policy_result(self):
+        if self.appear(POLICY_APPROVED, offset=(10, 10)):
+            if self.get_interval_timer(POLICY_APPROVED, 2).reached_and_reset():
+                self.device.click(POLICY_APPROVED)
+            return True
+        return False
+
     def ui_additional(self):
         """
         Handle the popups that can show up on any page.
@@ -586,7 +595,7 @@ class ChaoszeroUI(Maintenance, UI):
         if self.handle_maintenance():
             return True
 
-        if self.handle_download_confirm():
+        if self.handle_policy_result() or self.handle_download_confirm():
             return True
 
         if self.handle_connect_failed():

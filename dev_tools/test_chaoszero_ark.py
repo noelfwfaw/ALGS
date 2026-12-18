@@ -13,7 +13,7 @@ from module.config import server
 server.set_server('chaoszero')
 
 from module.chaoszero.ark import ARK_WAR_OK_AREA, CAFE_ORDER_BADGE, ChaoszeroArk  # noqa: E402
-from module.chaoszero.assets import ARK_WAR_AUTO, ARK_WAR_TARGET, POLICY_TITLE  # noqa: E402
+from module.chaoszero.assets import ARK_WAR_AUTO, ARK_WAR_TARGET, POLICY_APPROVED, POLICY_STAMP, POLICY_TITLE  # noqa: E402
 from module.exception import GameStuckError, TaskFailed  # noqa: E402
 
 
@@ -35,6 +35,52 @@ def _new_ark_task():
     task.config = Mock()
     task.interval_timer = {}
     return task
+
+
+class TestArkPolicy(unittest.TestCase):
+    def setUp(self):
+        self.task = _new_ark_task()
+        self.task.config.ChaoszeroArk_PolicySide = 'left'
+        self.task.config.Scheduler_ServerUpdate = '05:00'
+
+    def test_stamp_waits_for_result_and_next_approval(self):
+        task = self.task
+        ready = _frame_with(POLICY_STAMP)
+        ready[555:655, 900:1025] = 255
+        bright = _frame_with(POLICY_TITLE)
+        bright[555:655, 900:1025] = 255
+        frames = iter([ready, ready, np.zeros_like(ready), bright, _frame_with(POLICY_APPROVED), ready])
+        task.device.image = ready
+        task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
+        self.assertTrue(task.policy_stamp())
+        task.device.drag.assert_called_once()
+        task.device.click.assert_called_once_with(POLICY_APPROVED)
+
+    def test_partial_failure_retries_only_remaining_limit(self):
+        task = self.task
+        task.config.cross_get.return_value = {}
+        task.policy_open = Mock(return_value=True)
+        task.policy_stamp = Mock(side_effect=[True, False, True])
+        self.assertFalse(task.policy_run(2))
+        task.config.cross_get.return_value = task.config.cross_set.call_args[0][1]
+        self.assertTrue(task.policy_run(2))
+        self.assertEqual(task.policy_stamp.call_count, 3)
+        self.assertEqual(task.config.cross_set.call_args[0][1]['approved'], 2)
+
+    def test_stuck_policy_does_not_start_cafe_on_unknown_page(self):
+        task = self.task
+        task.config.ChaoszeroArk_PolicyTimes = 0
+        task.ui_page_appear = Mock(side_effect=[True, False])
+        task.ark_enter = Mock(return_value=True)
+        task.policy_run = Mock(return_value=False)
+        task.ark_back_to_city = Mock(return_value=False)
+        task.cafe_run = Mock()
+        task.device.app_is_running.return_value = True
+        with self.assertRaises(TaskFailed):
+            task.run()
+        task.cafe_run.assert_not_called()
+        task.config.task_delay.assert_called_once_with(success=False)
+        task.device.app_stop.assert_called_once_with()
 
 
 class TestChaoszeroArkWarSet(unittest.TestCase):
@@ -257,7 +303,7 @@ class TestChaoszeroArkCafe(unittest.TestCase):
         with self.assertRaises(TaskFailed):
             self.task.run()
         self.task.shop_run.assert_called_once()
-        self.task.config.task_delay.assert_called_once_with(server_update=True)
+        self.task.config.task_delay.assert_called_once_with(success=False)
 
 
 if __name__ == '__main__':

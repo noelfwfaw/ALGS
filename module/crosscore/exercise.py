@@ -43,6 +43,9 @@ from module.crosscore.utils import has_template, template_of
 from module.logger import logger
 from module.ocr.ocr import Ocr
 
+# 「镜像竞技」标题在左侧或居中，两处相距 252px，各留 20px 余量。
+MIRROR_OFFSET = (-20, -20, 272, 20)
+
 # 商店左上第一格。商品买完后会排到队尾，所以第一格永远是「下一个要买的」。
 FIRST_CARD_REGION = (0, 120, 250, 400)
 # 整块商品区，用来等列表换位动画结束。
@@ -117,11 +120,11 @@ class CrosscoreExercise(CrosscoreUI):
                 # The list fades in; a click on a half drawn row is lost.
                 self.wait_until_still(EXERCISE_OPPONENT.area, timeout=3)
                 return True
-            if self.appear(EXERCISE_MIRROR, offset=(20, 20)):
+            if self.appear(EXERCISE_MIRROR, offset=MIRROR_OFFSET):
                 # The cards slide in from the left; wait for the card to stop
                 # moving before pressing so the click lands cleanly.
-                self.wait_until_still(EXERCISE_MIRROR.area, timeout=3)
-                if self.appear(EXERCISE_MIRROR, offset=(20, 20), interval=2):
+                self.wait_until_still(EXERCISE_MIRROR.button, timeout=3)
+                if self.appear(EXERCISE_MIRROR, offset=MIRROR_OFFSET, interval=2):
                     logger.info('模拟军演 page, press 镜像竞技')
                     self.device.click(EXERCISE_MIRROR)
             elif self.appear(EXERCISE_ENTRY, offset=(20, 20)):

@@ -18,6 +18,7 @@ from module.resonance.assets import (
     LOGIN_BIRTHDAY, LOGIN_DAILY_CHECK_IN, LOGIN_ENTER, LOGIN_REWARD, LOGIN_START,
     LOGIN_UPDATE_CONFIRM, LOGIN_UPDATE_MODAL,
     ISLAND_INVEST_TAX_LIMIT, MAIN_TERMINAL, MAIN_VISIT_CITY, MAP_ASSIST_PANEL, MAP_DRIVE_ASSIST,
+    MAP_ZOOM_MINUS, WORLD_MAP_CHECK,
     NETWORK_RECONNECT_CONFIRM, NETWORK_RECONNECT_MODAL,
     NETWORK_RECONNECT_MODAL_WIDE,
     OP_DEFEAT, OP_DEFEAT_NEXT, OP_MATERIAL_CLOSE, OP_MATERIAL_CONTEXT, OP_NEXT, OP_PAUSE, OP_WIN,
@@ -351,6 +352,11 @@ class ResonanceUI(UI):
     )
 
     def ui_page_appear(self, page, offset=(30, 30), interval=0):
+        if page is page_resonance_world_map:
+            # A station marker behind the zoom-in control can obscure its template.
+            return (super().ui_page_appear(page, offset=offset, interval=interval)
+                    or (self.appear(WORLD_MAP_CHECK, offset=(5, 5))
+                        and self.appear(MAP_ZOOM_MINUS, offset=(5, 5), interval=interval)))
         if page is self.page_main:
             # The city also shows MAIN_CHECK's top-right icon, including during a direct ui_goto(main).
             if super().ui_page_appear(page_resonance_city, offset=offset):

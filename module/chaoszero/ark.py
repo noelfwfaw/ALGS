@@ -57,6 +57,7 @@ from module.chaoszero.assets import (ARK_TITLE, ARK_WAR_AUTO, ARK_WAR_TARGET, CA
 from module.chaoszero.chaoszero_ui import (CHAOSZERO_BACK, CHAOSZERO_TAP_CENTRE,
                                            ChaoszeroUI)
 from module.chaoszero.page import page_cafe, page_main
+from module.config.utils import get_server_last_update
 from module.exception import GameStuckError, TaskFailed
 from module.logger import logger
 
@@ -514,7 +515,11 @@ class ChaoszeroArk(ChaoszeroUI):
 
         for _ in self.loop(timeout=timeout):
             if self.approval_appear():
-                return True
+                if self.ui_stamp_ready():
+                    return True
+                continue
+            if self.ui_additional():
+                continue
 
             # 作戰结算页：批掉最后一份时倒數归零会直接弹出来。不接这一支，
             # 45 秒里只会对着结算画面点卡叠，最后报「批准页没打开」。
@@ -540,13 +545,9 @@ class ChaoszeroArk(ChaoszeroUI):
                 timeout.reset()
                 continue
 
-            self.device.click_record_clear()
-
-            if self.policy_appear():
-                logger.debug('政策室, open the proposal deck')
+            if self.policy_appear() and self.get_interval_timer('policy_cards', 2).reached_and_reset():
                 self.tap_point(*POLICY_CARDS)
-            else:
-                logger.debug('方舟都市, open 政策室')
+            elif self.ark_appear() and self.get_interval_timer('ark_policy', 2).reached_and_reset():
                 self.tap_point(*ARK_POLICY)
         else:
             logger.warning('The approval screen did not open')
@@ -571,7 +572,10 @@ class ChaoszeroArk(ChaoszeroUI):
             bool: If one proposal was approved.
         """
         # 批准页滑进来时模板判据会提前放行，奖励图标要在完全画好的帧上数。
-        self.wait_until_settled(POLICY_STAMP, timeout=5)
+        if not self.wait_until_appear(POLICY_STAMP, offset=(20, 20), timeout=5, settle=2):
+            return False
+        if not self.ui_stamp_ready():
+            return False
 
         side = self.config.ChaoszeroArk_PolicySide
         if side not in ('left', 'right'):
@@ -594,10 +598,11 @@ class ChaoszeroArk(ChaoszeroUI):
             return False
 
         timeout = Timer(timeout, count=3).start()
-        tap = Timer(2, count=2)
-
         for _ in self.loop(timeout=timeout):
-            if self.ui_stamp_ready():
+            self.device.stuck_record_clear()
+            if self.ui_additional():
+                continue
+            if self.approval_appear() and self.ui_stamp_ready():
                 logger.info('Proposal approved')
                 return True
             # 批掉最后一份会直接回政策室首页，右边那个空槽写着「新增政策」。
@@ -613,10 +618,6 @@ class ChaoszeroArk(ChaoszeroUI):
                     return False
                 logger.info('Proposal approved, the operation was evaluated')
                 return True
-            if tap.reached():
-                tap.reset()
-                self.device.click_record_clear()
-                self.device.click(CHAOSZERO_TAP_CENTRE)  # alas-lint: allow - the two branches above already ruled out every page this loop knows
         else:
             logger.warning('The stamp never came back to its stand')
             return False
@@ -625,7 +626,7 @@ class ChaoszeroArk(ChaoszeroUI):
         """
         Approve proposals — `times` of them, or every one the deck offers.
 
-        批到批不动为止：`policy_open()` 打不开就说明卡叠空了（或者今天已经没得批）。
+        仅在确认卡叠为空时提前结束，打不开则按失败间隔重试。
         第一份给足时间，后面几份缩到 20 秒 —— 真的还有货的时候它是立刻就开的。
 
         Pages:
@@ -636,29 +637,35 @@ class ChaoszeroArk(ChaoszeroUI):
             times (int): How many proposals to approve, 0 = all of them.
 
         Returns:
-            bool: If at least one went through.
+            bool: Whether the requested approvals finished or the deck is empty.
         """
         logger.hr('政策室 全批' if times <= 0 else f'政策室 x{times}', level=2)
 
+        # A cafe retry must not consume another batch of limited approvals.
+        day = get_server_last_update(self.config.Scheduler_ServerUpdate).date().isoformat()
+        key = 'ChaoszeroArk.Storage.Storage'
+        progress = self.config.cross_get(key, {}) or {}
         limit = times if times > 0 else POLICY_MAX_PER_RUN
         done = 0
+        if times > 0 and progress.get('day') == day:
+            done = progress.get('approved', 0)
 
-        for index in range(limit):
-            timeout = 45 if index == 0 else 20
+        timeout = 45
+        for index in range(done, limit):
             if not self.policy_open(timeout=timeout):
                 # 卡叠空着是正常状态（都批完了），不是失败。
                 if self.appear(POLICY_EMPTY, offset=(20, 20)):
                     logger.info('No proposals waiting, nothing to approve')
                     return True
-                if index == 0:
-                    logger.warning('The proposal deck did not open')
-                    return False
-                logger.info('Stop here')
-                break
+                logger.warning('The proposal deck did not open')
+                return False
             if not self.policy_stamp():
                 logger.warning(f'Proposal {index + 1}: stamping failed')
-                break
+                return False
             done += 1
+            timeout = 20
+            if times > 0:
+                self.config.cross_set(key, dict(progress, day=day, approved=done))
 
         logger.info(f'{done} proposal(s) approved')
         return done > 0
@@ -678,16 +685,23 @@ class ChaoszeroArk(ChaoszeroUI):
             bool: If 方舟都市 is back.
         """
         timeout = Timer(timeout, count=3).start()
+        back = Timer(1.5)
 
         for _ in self.loop(timeout=timeout):
+            self.device.stuck_record_clear()
             if self.ark_appear():
                 return True
+            if self.ui_additional():
+                continue
+            if self.ui_page_appear(page_main):
+                return self.ark_enter()
             if self.war_result_appear():
                 if not self.war_result_close():
                     return False
                 continue
-            self.device.click_record_clear()
-            self.device.click(CHAOSZERO_BACK)  # alas-lint: allow - the loop only gets here after ruling out 方舟都市, so we are inside it; the arrow is fixed chrome
+            if (self.policy_appear() or self.war_target_appear() or self.war_team_appear()
+                    or self.ui_page_appear(page_cafe)) and back.reached_and_reset():
+                self.device.click(CHAOSZERO_BACK)
         else:
             logger.warning('Did not get back to 方舟都市')
             return False
@@ -1302,6 +1316,15 @@ class ChaoszeroArk(ChaoszeroUI):
             logger.info('Back keys did not land, walk the boot screens')
             return self.ui_quit_to_main()
 
+    def _retry_ark(self, reason):
+        self.config.task_delay(success=False)
+        # The next task skips boot if a stuck client is still in the foreground.
+        if self.ui_page_appear(page_main):
+            raise TaskFailed(reason)
+        if self.device.app_is_running():
+            self.device.app_stop()
+        raise TaskFailed(reason)
+
     def run(self):
         """
         Task: 方舟都市的每日 —— 政策室批政策 + 咖啡廳领体力 + 諾諾商店购买。
@@ -1326,16 +1349,17 @@ class ChaoszeroArk(ChaoszeroUI):
             self.ui_quit_to_main()
 
         if not self.ark_enter():
-            logger.warning('Cannot open 方舟都市, try again later')
-            self.config.task_delay(success=False)
-            return
+            self._retry_ark('Cannot open 方舟都市')
 
+        policy_failed = False
         if self.config.ChaoszeroArk_PolicyEnable:
             times = int(self.config.ChaoszeroArk_PolicyTimes)
             # 批不批得成都要回方舟都市：下一步的咖啡廳跟政策室没关系。
-            if not self.policy_run(times):
+            policy_failed = not self.policy_run(times)
+            if policy_failed:
                 logger.warning('Policy approval did not finish')
-            self.ark_back_to_city()
+            if not self.ark_back_to_city():
+                self._retry_ark('Could not return to 方舟都市 after policy approval')
         else:
             logger.info('Policy approval is off')
 
@@ -1344,9 +1368,7 @@ class ChaoszeroArk(ChaoszeroUI):
             # 入口判角标 → 有次数才点 → 点完再判一次（退出检测）→ 回方舟都市。
             cafe_failed = not self.cafe_run()
             if cafe_failed and not self.ark_appear():
-                # 重跑整项任务会再次盖章，沿用方舟都市的每日刷新排期。
-                self.config.task_delay(server_update=True)
-                raise TaskFailed('Could not return to 方舟都市 after the cafe')
+                self._retry_ark('Could not return to 方舟都市 after the cafe')
         else:
             logger.info('Cafe order is off')
 
@@ -1358,7 +1380,10 @@ class ChaoszeroArk(ChaoszeroUI):
         else:
             logger.info('Shop purchase is off')
 
-        self.ark_quit()
-        self.config.task_delay(server_update=True)
+        if not self.ark_quit():
+            self._retry_ark('Could not return to the lobby after 方舟都市')
+        if policy_failed:
+            self._retry_ark('Policy approval did not finish')
         if cafe_failed:
-            raise TaskFailed('The daily cafe order could not be confirmed')
+            self._retry_ark('The daily cafe order could not be confirmed')
+        self.config.task_delay(server_update=True)

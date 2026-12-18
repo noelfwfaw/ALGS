@@ -1,16 +1,18 @@
 """Offline regressions for Lostsword boot and reward popups."""
 
+from datetime import datetime, timedelta
 from pathlib import Path
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from module.base.utils import load_image
 from module.config.server import set_server
+from module.config.config import TaskEnd
 from module.exception import GameStuckError
 
 set_server('lostsword')
 
-from module.lostsword.assets import BOOT_PRESTO_CONFIRM, MAIN_BTN_BATTLE, REWARD_POPUP_TITLE
+from module.lostsword.assets import BOOT_MAINTENANCE, BOOT_PRESTO_CONFIRM, MAIN_BTN_BATTLE, REWARD_POPUP_TITLE
 from module.lostsword.page import REWARD_POPUP_CLOSE
 from module.lostsword.lostsword_ui import LostswordUI
 
@@ -35,6 +37,25 @@ class LostswordBootTest(unittest.TestCase):
         clock.start()
         self.addCleanup(clock.stop)
         return task
+
+    def test_maintenance_only_delays_due_enabled_lostsword_tasks(self):
+        task = self._boot_task(load_image(BOOT_MAINTENANCE.file), [], 1)
+        task.config = MagicMock()
+        now = datetime.now()
+        task.config.data = {
+            'LostswordTreasure': {'Scheduler': {'Enable': True, 'NextRun': str(now)}},
+            'LostswordShop': {'Scheduler': {'Enable': True, 'NextRun': now + timedelta(hours=2)}},
+            'LostswordMail': {'Scheduler': {'Enable': False, 'NextRun': now}},
+            'BrowndustMail': {'Scheduler': {'Enable': True, 'NextRun': now}},
+        }
+        task.config.task_stop.side_effect = TaskEnd
+        with self.assertRaises(TaskEnd):
+            task.handle_app_boot()
+        task.config.task_delay.assert_called_once()
+        args = task.config.task_delay.call_args[1]
+        self.assertEqual(args['task'], 'LostswordTreasure')
+        self.assertAlmostEqual((args['target'] - now).total_seconds(), 1800, delta=3)
+        task.device.click.assert_not_called()
 
     def test_presto_confirmation_is_followed_by_a_fresh_lobby_frame(self):
         error = load_image(FIXTURES / 'boot_presto_error.png')
