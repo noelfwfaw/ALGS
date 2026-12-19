@@ -28,6 +28,9 @@ from module.trickcal.assets import (  # noqa: E402
     EVENT_SHOP_MAX,
     EVENT_SHOP_REWARD,
     EVENT_STAGE_ARROW_PREVIOUS,
+    EVENT_STAGE_BAG_CLEARED,
+    EVENT_STAGE_BAG_LAYOUT,
+    EVENT_STAGE_BAG_UNCLEARED,
     EVENT_STAGE_PERFECT_CLEAR,
     EVENT_STAGE_TITLE,
     EVENT_STAGE_UNCLEARED,
@@ -50,7 +53,9 @@ from module.trickcal.event import (  # noqa: E402
     BATTLE_EXIT_OFFSET,
     EVENT_AUTO_AREA,
     EVENT_DIFF_MEDIUM_AREA,
+    EVENT_DIFF_MEDIUM_BAG_AREA,
     EVENT_QUICK_AREA,
+    STAGE_BAG_UNCLEARED_OFFSET,
     STAGE_UNCLEARED_OFFSET,
     STORY_MENU_OFFSET,
     STORY_MENU_SIMILARITY,
@@ -106,6 +111,20 @@ def _composite(*asset_paths):
 
 def _stage_frame(name):
     return load_image(f'./dev_tools/fixtures/trickcal/event/{name}.png')
+
+
+def _bag_frame(name):
+    return load_image(f'./dev_tools/fixtures/trickcal/event/bag_{name}.png')
+
+
+def _replay_bag(name):
+    ev = _make_event()
+    ev.device.image = _bag_frame(name)
+    ev.appear = lambda button, offset=(20, 20), interval=0, similarity=0.85: button.match(
+        ev.device.image, offset=offset, similarity=similarity
+    )
+    ev.ui_page_appear = TrickcalEvent.ui_page_appear.__get__(ev)
+    return ev
 
 
 def _replay_stage(name):
@@ -319,6 +338,9 @@ class TestTrickcalEvent(unittest.TestCase):
         ev._diff_locked = lambda btn: next(lock_answers[btn])
         cleared = []
         ev.event_clear_current_difficulty = lambda name: cleared.append(name) or True
+        # 每个难度：先有一个未通关关卡，打完后返回 None（本难度全部打完）。
+        stages = iter([EVENT_STAGE_BAG_UNCLEARED, None, EVENT_STAGE_BAG_UNCLEARED, None])
+        ev._uncleared_stage = lambda: next(stages)
 
         ev.event_battle_clear()
         self.assertEqual(cleared, ['微微辣', '中辣'])
@@ -333,6 +355,8 @@ class TestTrickcalEvent(unittest.TestCase):
         ev._diff_locked = lambda btn: next(lock_answers_b[btn])
         cleared_b = []
         ev.event_clear_current_difficulty = lambda name: cleared_b.append(name) or True
+        stages_b = iter([EVENT_STAGE_BAG_UNCLEARED, None, EVENT_STAGE_BAG_UNCLEARED, None])
+        ev._uncleared_stage = lambda: next(stages_b)
 
         ev.event_battle_clear()
         self.assertEqual(cleared_b, ['中辣', '变态辣'])
@@ -1068,6 +1092,188 @@ class TestTrickcalEvent(unittest.TestCase):
         ev.handle_reward_popup = MagicMock(side_effect=lambda: (seq.pop(0) and True) if seq[0] == 'level_up' else False)
         self.assertTrue(ev.event_battle_wait(report_interval=0))
         self.assertGreaterEqual(ev.handle_reward_popup.call_count, 1)
+
+    def test_bag_skin_pages_are_mutually_exclusive(self):
+        pages = (
+            ('main', page_event),
+            ('stage', page_event_stage),
+            ('detail', page_event_stage),
+            ('task', page_event_task),
+            ('shop', page_event_shop),
+            ('story', page_event_story),
+        )
+        all_pages = (page_event, page_event_stage, page_event_task, page_event_shop, page_event_story)
+        for name, expected in pages:
+            ev = _replay_bag(name)
+            for page in all_pages:
+                self.assertEqual(
+                    ev.ui_page_appear(page),
+                    page is expected,
+                    f'{name} should map to {expected} only, got {page}',
+                )
+
+    def test_bag_stage_layout_locks_and_progression(self):
+        ev = _replay_bag('stage')
+        self.assertFalse(ev._stage_carousel_appear())
+        self.assertTrue(ev._stage_bag_appear())
+        self.assertTrue(ev.appear(EVENT_STAGE_BAG_LAYOUT, offset=(20, 20)))
+        self.assertTrue(ev._diff_locked(EVENT_DIFF_MEDIUM_LOCKED))
+        self.assertTrue(ev._diff_locked(EVENT_DIFF_HARD_LOCKED))
+
+        # Detail panel on the right keeps the same bag layout and 选择卡组 button.
+        detail = _replay_bag('detail')
+        self.assertTrue(detail._stage_bag_appear())
+        self.assertTrue(detail.appear(EVENT_SELECT_DECK, offset=(20, 20)))
+        self.assertTrue(detail._diff_locked(EVENT_DIFF_MEDIUM_LOCKED))
+        self.assertFalse(detail._sweep_btn_lit())  # 速战 is grey before 3-star
+
+        ev.event_clear_current_difficulty = MagicMock(return_value=True)
+        with patch('module.trickcal.event.Timer') as timer:
+            timer.return_value.reached.return_value = True
+            ev.event_battle_clear()
+        # 微微辣 is already selected, 中辣 still locked: no pill click, stop after mild.
+        ev.event_clear_current_difficulty.assert_called_once_with('微微辣')
+        ev.device.click.assert_not_called()
+
+    def test_bag_uncleared_stars_shift_and_open_detail(self):
+        EVENT_STAGE_BAG_UNCLEARED.clear_offset()
+        for idx, d in enumerate(STAGE_BAG_UNCLEARED_OFFSET):
+            base_val = EVENT_STAGE_BAG_UNCLEARED.area[idx]
+            bound = 0 if idx < 2 else (1280 if idx == 2 else 720)
+            if idx < 2:
+                self.assertGreaterEqual(base_val + d, bound)
+            else:
+                self.assertLessEqual(base_val + d, bound)
+
+        frame = _bag_frame('stage')
+        ax1, ay1, ax2, ay2 = EVENT_STAGE_BAG_UNCLEARED.area
+        bx1, by1, bx2, by2 = EVENT_STAGE_BAG_UNCLEARED.button
+        shifted = np.zeros_like(frame)
+        dx, dy = 240, 90
+        shifted[ay1 + dy:ay2 + dy, ax1 + dx:ax2 + dx] = frame[ay1:ay2, ax1:ax2]
+        self.assertTrue(EVENT_STAGE_BAG_UNCLEARED.match(shifted, offset=STAGE_BAG_UNCLEARED_OFFSET))
+        self.assertEqual(EVENT_STAGE_BAG_UNCLEARED.button, (bx1 + dx, by1 + dy, bx2 + dx, by2 + dy))
+        EVENT_STAGE_BAG_UNCLEARED.clear_offset()
+
+        ev = _replay_bag('stage')
+        stage = ev._uncleared_stage()
+        self.assertIs(stage, EVENT_STAGE_BAG_UNCLEARED)
+        # Button points at the bag above the empty stars, not the stars themselves.
+        self.assertTrue(340 <= stage.button[0] < stage.button[2] <= 440)
+        self.assertTrue(170 <= stage.button[1] < stage.button[3] <= 280)
+
+        def click(button):
+            if button.name == 'EVENT_STAGE_BAG_UNCLEARED':
+                ev.device.image = _bag_frame('detail')
+
+        ev.device.click.side_effect = click
+        with patch('module.trickcal.event.Timer') as timer:
+            timer.return_value.reached.return_value = True
+            timer.return_value.start.return_value.reached.return_value = True
+            self.assertTrue(ev._open_focused_stage_detail(uncleared=True))
+        self.assertEqual([c[0][0].name for c in ev.device.click.call_args_list], ['EVENT_STAGE_BAG_UNCLEARED'])
+        self.assertTrue(ev.appear(EVENT_SELECT_DECK, offset=(20, 20)))
+        # Sweep path: detail already open returns immediately.
+        self.assertTrue(ev._open_focused_stage_detail(uncleared=False))
+
+    def test_bag_later_page_layout_and_clears_all_stages(self):
+        # Page 2 (bags 7~10): the page-1 green bow is gone, 7 is 3-star cleared
+        # (gold stars), 8 has empty stars, 9/10 locked.
+        ev = _replay_bag('stage8')
+        self.assertFalse(ev._stage_carousel_appear())
+        self.assertTrue(ev._stage_bag_appear())
+        self.assertTrue(ev._diff_locked(EVENT_DIFF_MEDIUM_LOCKED))
+        self.assertTrue(ev._diff_locked(EVENT_DIFF_HARD_LOCKED))
+
+        stage = ev._uncleared_stage()
+        self.assertIs(stage, EVENT_STAGE_BAG_UNCLEARED)
+        # Button lands on bag 8 (above its empty stars), not on the cleared bag 7.
+        self.assertTrue(340 <= stage.button[0] < stage.button[2] <= 440)
+        self.assertTrue(280 <= stage.button[1] < stage.button[3] <= 400)
+
+        # One sortie stops after a stage: the loop must keep clearing the next
+        # frontier until no empty-star stage remains.
+        events = []
+        stage_buttons = iter([(340, 283, 440, 393), (520, 400, 620, 510), None])
+
+        def fake_uncleared():
+            btn = next(stage_buttons, None)
+            if btn is None:
+                return None
+            EVENT_STAGE_BAG_UNCLEARED.clear_offset()
+            EVENT_STAGE_BAG_UNCLEARED._button_offset = btn
+            return EVENT_STAGE_BAG_UNCLEARED
+
+        ev._uncleared_stage = fake_uncleared
+        ev.event_clear_current_difficulty = lambda name: events.append(name) or True
+        self.assertTrue(ev.event_clear_difficulty_stages('微微辣'))
+        self.assertEqual(events, ['微微辣', '微微辣'])
+        EVENT_STAGE_BAG_UNCLEARED.clear_offset()
+
+        # If the frontier does not move (defeat / stuck), stop after one try.
+        EVENT_STAGE_BAG_UNCLEARED.clear_offset()
+        EVENT_STAGE_BAG_UNCLEARED._button_offset = (340, 283, 440, 393)
+        ev._uncleared_stage = lambda: EVENT_STAGE_BAG_UNCLEARED
+        ev.event_clear_current_difficulty = MagicMock(return_value=True)
+        self.assertFalse(ev.event_clear_difficulty_stages('微微辣'))
+        ev.event_clear_current_difficulty.assert_called_once_with('微微辣')
+        EVENT_STAGE_BAG_UNCLEARED.clear_offset()
+
+    def test_bag_cleared_stage_tap_targets_bag_body(self):
+        # Page 3 (bags 9,10 both 3-star cleared): 中辣 unlocked (orange cone),
+        # 变态辣 still locked. Sweep focus must click the bag body, not a fixed
+        # top area (which landed above the bag at (390,225)).
+        ev = _replay_bag('stage10')
+        self.assertTrue(ev._stage_bag_appear())
+        self.assertFalse(ev._diff_locked(EVENT_DIFF_MEDIUM_LOCKED))
+        self.assertTrue(ev._diff_locked(EVENT_DIFF_HARD_LOCKED))
+
+        stage = ev._cleared_stage()
+        self.assertIs(stage, EVENT_STAGE_BAG_CLEARED)
+        bx1, by1, bx2, by2 = stage.button
+        cx, cy = (bx1 + bx2) // 2, (by1 + by2) // 2
+        # Bag 9 occupies roughly (81,142)-(240,280).
+        self.assertTrue(81 <= cx <= 240, (bx1, by1, bx2, by2))
+        self.assertTrue(142 <= cy <= 280, (bx1, by1, bx2, by2))
+        self.assertGreaterEqual(cy, 190)
+
+        ev.device.click.side_effect = lambda button: setattr(ev.device, 'image', _bag_frame('detail'))
+        with patch('module.trickcal.event.Timer') as timer:
+            timer.return_value.reached.return_value = True
+            timer.return_value.start.return_value.reached.return_value = True
+            self.assertTrue(ev._open_focused_stage_detail(uncleared=False))
+        clicked = [c[0][0] for c in ev.device.click.call_args_list]
+        self.assertEqual(clicked, [EVENT_STAGE_BAG_CLEARED])
+
+    def test_bag_switch_difficulty_closes_detail_then_taps_bag_pill(self):
+        ev = _replay_bag('detail')
+        clicks = []
+
+        def click(button):
+            clicks.append((button.name, button.button))
+            if button.name == 'EVENT_STAGE_DETAIL_CLOSE':
+                ev.device.image = _bag_frame('stage')
+
+        ev.device.click.side_effect = click
+        with patch('module.trickcal.event.Timer') as timer:
+            timer.return_value.reached.return_value = True
+            timer.return_value.start.return_value.reached.return_value = True
+            self.assertTrue(ev._switch_difficulty(EVENT_DIFF_MEDIUM_BAG_AREA, 'EVENT_DIFF_MEDIUM_TAP', '中辣', False))
+        self.assertEqual([name for name, _ in clicks], ['EVENT_STAGE_DETAIL_CLOSE', 'EVENT_DIFF_MEDIUM_TAP'])
+        self.assertEqual(clicks[1][1], EVENT_DIFF_MEDIUM_BAG_AREA)
+
+    def test_bag_task_tabs_and_shop_grid(self):
+        task = _bag_frame('task')
+        self.assertTrue(_task_tab_selected(task, EVENT_TASK_TABS[0][1]))
+        self.assertFalse(_task_tab_selected(task, EVENT_TASK_TABS[1][1]))
+        self.assertFalse(_task_tab_selected(task, EVENT_TASK_TABS[2][1]))
+        self.assertTrue(EVENT_TASK_CLAIM_ALL.match(task, offset=(20, 20)))
+        self.assertFalse(EVENT_TASK_CLAIM_ALL.appear_on(task, threshold=30))  # greyed: nothing to claim
+
+        cards = find_event_shop_unsold_cards(_bag_frame('shop'))
+        self.assertEqual(len(cards), 6)
+        self.assertEqual(cards[0], (568, 148, 763, 343))
+        self.assertEqual(cards[-1], (998, 363, 1193, 558))
 
 
 if __name__ == '__main__':

@@ -95,9 +95,6 @@ class GameScheduler:
         last_status = None
         while 1:
             acquired, status = queue.try_acquire(self.config_name, task=task)
-            if status == 'failed':
-                logger.warning('Serial queue: instance blocked until manual batch start')
-                exit(1)
             if acquired:
                 if last_status is not None:
                     logger.info(f'Serial queue: acquired emulator slot for `{task}`')
@@ -996,9 +993,6 @@ class GameScheduler:
                 `Error.HandleError` is off. The WebUI reads this to show the
                 instance as failed instead of "exited. Reason: Finish".
         """
-        if self._serial_queue().instance_state(self.config_name) == 'failed':
-            logger.warning('Serial queue: instance blocked until manual batch start')
-            return False
         self._in_loop = True
         try:
             return self._loop()

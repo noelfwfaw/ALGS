@@ -308,6 +308,11 @@ class AlGS(GameScheduler):
         from module.crosscore.explore import CrosscoreExplore
         CrosscoreExplore(config=self.config, device=self.device).run()
 
+    def crosscore_event(self):
+        # 限时活动（年终狂想曲）：体力换入场券后扫荡配置的关卡，直到券用完。
+        from module.crosscore.event import CrosscoreEvent
+        CrosscoreEvent(config=self.config, device=self.device).run()
+
     def crosscore_chip(self):
         # 芯片分解：进仓库切到芯片页，按配置勾选 1~N 星批量分解并回主界面。
         from module.crosscore.chip import CrosscoreChip

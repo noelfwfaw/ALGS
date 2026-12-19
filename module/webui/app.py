@@ -1303,15 +1303,8 @@ class AlasGUI(RogueSettingsPanel, Frame):
         """
         return [group for group in self.ALAS_MENU if group.lower() in VALID_SERVER]
 
-    def _failed_instance(self) -> bool:
-        if emulator_queue.instance_state(self.alas_name) != 'failed':
-            return False
-        toast(t("Gui.Queue.RetryFailed"), color="warn")
-        return True
-
     def _start_single(self, task=None) -> None:
-        if not self._failed_instance():
-            self.alas.start(task, updater.event if task is None else None)
+        self.alas.start(task, updater.event if task is None else None)
 
     def alas_start_all(self, group: str) -> None:
         """
@@ -1332,8 +1325,6 @@ class AlasGUI(RogueSettingsPanel, Frame):
         Args:
             group (str): Menu group of the game, such as `Hazeworld`.
         """
-        if self._failed_instance():
-            return
         tasks = deep_get(self.ALAS_MENU, [group, 'tasks'], default=[])
         config = self.alas_config.read_file(self.alas_name)
         now = datetime.now().replace(microsecond=0)
@@ -1826,7 +1817,7 @@ class AlasGUI(RogueSettingsPanel, Frame):
             started = 0
             for name in targets:
                 mgr = ProcessManager.get_manager(name)
-                if mgr.start(None, updater.event, retry_failed=True):
+                if mgr.start(None, updater.event):
                     started += 1
             toast(t("Gui.Queue.StartedAll", started), color="success")
             _refresh(force=True)
@@ -1975,7 +1966,7 @@ class AlasGUI(RogueSettingsPanel, Frame):
                         task_name = str(holders[name].get("task", "") or "")
                     elif name in waiters:
                         task_name = str(waiters[name].get("task", "") or "")
-                failure = failures.get(name)
+                failure = failures.get(name) if (cfg["enabled"] and is_member) else None
                 if failure:
                     task_name = failure["task"]
                 rows_snap.append((name, mstate, alive, is_member, task_name, failure))
@@ -2011,8 +2002,6 @@ class AlasGUI(RogueSettingsPanel, Frame):
             with use_scope("queue_table"):
                 put_text(t("Gui.Queue.OrderHint")).style("font-size: .85rem; color: #6c757d; margin: .5rem 0 0;")
                 put_text(t("Gui.Queue.SidebarHint")).style("font-size: .85rem; color: #6c757d; margin: .25rem 0 .5rem;")
-                if set(ordered).intersection(failures):
-                    put_warning(t("Gui.Queue.RetryFailed"), closable=False)
 
                 def _task_label(task_name: str) -> str:
                     if not task_name:
@@ -2042,7 +2031,6 @@ class AlasGUI(RogueSettingsPanel, Frame):
                     else:
                         run_btn = {"label": t("Gui.Queue.BtnStart"), "value": f"start_{name}", "color": "success"}
                         run_cb = partial(_start_instance, name)
-                    run_btn["disabled"] = bool(failure)
                     actions = put_buttons(
                         buttons=[
                             {"label": t("Gui.Queue.MoveUp"), "value": f"up_{name}", "disabled": idx == 0},

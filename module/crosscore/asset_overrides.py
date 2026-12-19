@@ -412,3 +412,201 @@ WEEKLY_ENEMY_LV = Button(area={'crosscore': (258, 86, 305, 111)}, color={'crossc
 WEEKLY_OVERFLOW_TITLE = Button(area={'crosscore': (430, 295, 850, 345)}, color={'crosscore': (110, 115, 122)}, button={'crosscore': (430, 295, 850, 345)}, file={'crosscore': './assets/crosscore/crosscore/WEEKLY_OVERFLOW_TITLE.png'}, name='WEEKLY_OVERFLOW_TITLE')
 
 WEEKLY_OVERFLOW_CONFIRM = Button(area={'crosscore': (728, 426, 876, 470)}, color={'crosscore': (233, 178, 62)}, button={'crosscore': (728, 426, 876, 470)}, file={'crosscore': './assets/crosscore/crosscore/WEEKLY_OVERFLOW_CONFIRM.png'}, name='WEEKLY_OVERFLOW_CONFIRM')
+
+# ===== 限时活动「年终狂想曲」（三载同途）2026-12-19 截图实测 =====
+
+# 大厅右下角「三载同途」活动入口
+EVENT_ENTRY = Button(area={'crosscore': (1112, 486, 1258, 532)}, color={'crosscore': (76, 68, 79)}, button={'crosscore': (1078, 458, 1264, 536)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_ENTRY.png'}, name='EVENT_ENTRY')
+
+# 三载同途活动总览页左上角 LOGO
+EVENT_HUB_TITLE = Button(area={'crosscore': (250, 58, 530, 138)}, color={'crosscore': (54, 51, 92)}, button={'crosscore': (250, 58, 530, 138)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_HUB_TITLE.png'}, name='EVENT_HUB_TITLE')
+
+# 总览页「年终狂想曲」横幅右下「前往」
+EVENT_HUB_GO = Button(area={'crosscore': (888, 490, 992, 538)}, color={'crosscore': (117, 83, 170)}, button={'crosscore': (880, 486, 996, 542)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_HUB_GO.png'}, name='EVENT_HUB_GO')
+
+# 年终狂想曲活动主页「立即出击」
+EVENT_DEPLOY = Button(area={'crosscore': (880, 575, 1050, 612)}, color={'crosscore': (137, 172, 207)}, button={'crosscore': (870, 560, 1150, 650)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_DEPLOY.png'}, name='EVENT_DEPLOY')
+
+# 活动主页右上角「入场券」图标，点进兑换站点
+EVENT_TICKET = Button(area={'crosscore': (1118, 18, 1160, 60)}, color={'crosscore': (67, 143, 181)}, button={'crosscore': (1118, 18, 1160, 60)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_TICKET.png'}, name='EVENT_TICKET')
+
+# 兑换站点页标题
+EVENT_EXCHANGE_TITLE = Button(area={'crosscore': (80, 105, 195, 150)}, color={'crosscore': (48, 51, 49)}, button={'crosscore': (80, 105, 195, 150)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_EXCHANGE_TITLE.png'}, name='EVENT_EXCHANGE_TITLE')
+
+# 兑换站点「入场券」商品卡
+EVENT_EXCHANGE_ITEM = Button(area={'crosscore': (55, 225, 180, 315)}, color={'crosscore': (112, 112, 116)}, button={'crosscore': (40, 170, 225, 380)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_EXCHANGE_ITEM.png'}, name='EVENT_EXCHANGE_ITEM')
+
+# 购买弹窗「最大」按钮
+EVENT_BUY_MAX = Button(area={'crosscore': (960, 410, 1040, 446)}, color={'crosscore': (172, 138, 62)}, button={'crosscore': (960, 410, 1040, 446)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_BUY_MAX.png'}, name='EVENT_BUY_MAX')
+
+# 购买弹窗「购买」按钮（体力不够时变灰）
+EVENT_BUY_CONFIRM = Button(area={'crosscore': (784, 516, 974, 558)}, color={'crosscore': (225, 178, 71)}, button={'crosscore': (784, 516, 974, 558)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_BUY_CONFIRM.png'}, name='EVENT_BUY_CONFIRM')
+
+# 购买弹窗右上角 ✕
+EVENT_BUY_CLOSE = Button(area={'crosscore': (1008, 127, 1045, 163)}, color={'crosscore': (181, 181, 181)}, button={'crosscore': (1008, 127, 1045, 163)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_BUY_CLOSE.png'}, name='EVENT_BUY_CLOSE')
+
+# 关卡详情页左下「扫荡」
+EVENT_SWEEP = Button(area={'crosscore': (795, 562, 892, 652)}, color={'crosscore': (165, 206, 203)}, button={'crosscore': (790, 560, 895, 655)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_SWEEP.png'}, name='EVENT_SWEEP')
+
+# 扫荡弹窗「无限制次数」
+EVENT_SWEEP_UNLIMITED = Button(area={'crosscore': (898, 480, 1086, 525)}, color={'crosscore': (64, 70, 79)}, button={'crosscore': (860, 474, 1092, 530)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_SWEEP_UNLIMITED.png'}, name='EVENT_SWEEP_UNLIMITED')
+
+# 扫荡弹窗「开始战斗」
+EVENT_SWEEP_START = Button(area={'crosscore': (808, 531, 1084, 590)}, color={'crosscore': (208, 159, 58)}, button={'crosscore': (808, 531, 1084, 590)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_SWEEP_START.png'}, name='EVENT_SWEEP_START')
+
+# 关卡选择页左侧「排行榜」横幅（页面判据）
+EVENT_STAGE_RANK = Button(area={'crosscore': (28, 334, 202, 384)}, color={'crosscore': (158, 139, 60)}, button={'crosscore': (28, 334, 202, 384)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_STAGE_RANK.png'}, name='EVENT_STAGE_RANK')
+
+# 「普通模式」未选中态（选中时底色变青，匹配分 0.79）
+EVENT_MODE_NORMAL = Button(area={'crosscore': (60, 112, 210, 162)}, color={'crosscore': (22, 32, 55)}, button={'crosscore': (30, 112, 205, 165)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_MODE_NORMAL.png'}, name='EVENT_MODE_NORMAL')
+
+# 「困难模式」未选中态（选中时底色变粉，匹配分 0.79）
+EVENT_MODE_HARD = Button(area={'crosscore': (60, 168, 210, 216)}, color={'crosscore': (23, 35, 59)}, button={'crosscore': (30, 166, 205, 219)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_MODE_HARD.png'}, name='EVENT_MODE_HARD')
+
+# 「挑战模式」入口（截图里带锁）
+EVENT_MODE_CHALLENGE = Button(area={'crosscore': (60, 220, 205, 265)}, color={'crosscore': (34, 46, 70)}, button={'crosscore': (30, 220, 205, 270)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_MODE_CHALLENGE.png'}, name='EVENT_MODE_CHALLENGE')
+
+# 关卡号 03 字形（用二值亮度匹配，扛普通青/困难白）
+EVENT_STAGE_03 = Button(area={'crosscore': (40, 592, 118, 658)}, color={'crosscore': (58, 94, 146)}, button={'crosscore': (26, 570, 274, 690)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_STAGE_03.png'}, name='EVENT_STAGE_03')
+
+# 关卡号 04 字形
+EVENT_STAGE_04 = Button(area={'crosscore': (388, 592, 466, 658)}, color={'crosscore': (59, 99, 151)}, button={'crosscore': (374, 570, 622, 690)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_STAGE_04.png'}, name='EVENT_STAGE_04')
+
+# 关卡号 05 字形
+EVENT_STAGE_05 = Button(area={'crosscore': (736, 592, 814, 658)}, color={'crosscore': (58, 95, 147)}, button={'crosscore': (722, 570, 970, 690)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_STAGE_05.png'}, name='EVENT_STAGE_05')
+
+# 关卡号 06 字形
+EVENT_STAGE_06 = Button(area={'crosscore': (1084, 592, 1162, 658)}, color={'crosscore': (58, 96, 149)}, button={'crosscore': (1070, 570, 1278, 690)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_STAGE_06.png'}, name='EVENT_STAGE_06')
+
+# 关卡号 07 的「7」字形（截图左侧被裁，只取完整的 7）
+EVENT_STAGE_07 = Button(area={'crosscore': (20, 598, 54, 652)}, color={'crosscore': (57, 94, 146)}, button={'crosscore': (-22, 570, 226, 690)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_STAGE_07.png'}, name='EVENT_STAGE_07')
+
+# 关卡号 08 字形
+EVENT_STAGE_08 = Button(area={'crosscore': (326, 592, 404, 658)}, color={'crosscore': (59, 100, 152)}, button={'crosscore': (312, 570, 560, 690)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_STAGE_08.png'}, name='EVENT_STAGE_08')
+
+# 关卡号 09 字形
+EVENT_STAGE_09 = Button(area={'crosscore': (674, 592, 752, 658)}, color={'crosscore': (58, 98, 149)}, button={'crosscore': (660, 570, 908, 690)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_STAGE_09.png'}, name='EVENT_STAGE_09')
+
+# 关卡号 10 字形
+EVENT_STAGE_10 = Button(area={'crosscore': (1022, 592, 1100, 658)}, color={'crosscore': (58, 92, 144)}, button={'crosscore': (1008, 570, 1256, 690)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_STAGE_10.png'}, name='EVENT_STAGE_10')
+
+# ===== 限时活动「年终狂想曲」（三载同途）2026-12-19 截图实测 =====
+
+# 大厅右下角「三载同途」活动入口
+EVENT_ENTRY = Button(area={'crosscore': (1112, 486, 1258, 532)}, color={'crosscore': (76, 68, 79)}, button={'crosscore': (1078, 458, 1264, 536)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_ENTRY.png'}, name='EVENT_ENTRY')
+
+# 三载同途活动总览页左上角 LOGO
+EVENT_HUB_TITLE = Button(area={'crosscore': (250, 58, 530, 138)}, color={'crosscore': (54, 51, 92)}, button={'crosscore': (250, 58, 530, 138)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_HUB_TITLE.png'}, name='EVENT_HUB_TITLE')
+
+# 总览页「年终狂想曲」横幅右下「前往」
+EVENT_HUB_GO = Button(area={'crosscore': (888, 490, 992, 538)}, color={'crosscore': (117, 83, 170)}, button={'crosscore': (880, 486, 996, 542)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_HUB_GO.png'}, name='EVENT_HUB_GO')
+
+# 年终狂想曲活动主页「立即出击」
+EVENT_DEPLOY = Button(area={'crosscore': (880, 575, 1050, 612)}, color={'crosscore': (137, 172, 207)}, button={'crosscore': (870, 560, 1150, 650)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_DEPLOY.png'}, name='EVENT_DEPLOY')
+
+# 活动主页右上角「入场券」图标，点进兑换站点
+EVENT_TICKET = Button(area={'crosscore': (1118, 18, 1160, 60)}, color={'crosscore': (67, 143, 181)}, button={'crosscore': (1118, 18, 1160, 60)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_TICKET.png'}, name='EVENT_TICKET')
+
+# 兑换站点页标题
+EVENT_EXCHANGE_TITLE = Button(area={'crosscore': (80, 105, 195, 150)}, color={'crosscore': (48, 51, 49)}, button={'crosscore': (80, 105, 195, 150)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_EXCHANGE_TITLE.png'}, name='EVENT_EXCHANGE_TITLE')
+
+# 兑换站点「入场券」商品卡
+EVENT_EXCHANGE_ITEM = Button(area={'crosscore': (55, 225, 180, 315)}, color={'crosscore': (112, 112, 116)}, button={'crosscore': (40, 170, 225, 380)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_EXCHANGE_ITEM.png'}, name='EVENT_EXCHANGE_ITEM')
+
+# 购买弹窗「最大」按钮
+EVENT_BUY_MAX = Button(area={'crosscore': (960, 410, 1040, 446)}, color={'crosscore': (172, 138, 62)}, button={'crosscore': (960, 410, 1040, 446)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_BUY_MAX.png'}, name='EVENT_BUY_MAX')
+
+# 购买弹窗「购买」按钮（体力不够时变灰）
+EVENT_BUY_CONFIRM = Button(area={'crosscore': (784, 516, 974, 558)}, color={'crosscore': (225, 178, 71)}, button={'crosscore': (784, 516, 974, 558)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_BUY_CONFIRM.png'}, name='EVENT_BUY_CONFIRM')
+
+# 购买弹窗右上角 ✕
+EVENT_BUY_CLOSE = Button(area={'crosscore': (1008, 127, 1045, 163)}, color={'crosscore': (181, 181, 181)}, button={'crosscore': (1008, 127, 1045, 163)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_BUY_CLOSE.png'}, name='EVENT_BUY_CLOSE')
+
+# 关卡详情页左下「扫荡」
+EVENT_SWEEP = Button(area={'crosscore': (795, 562, 892, 652)}, color={'crosscore': (165, 206, 203)}, button={'crosscore': (790, 560, 895, 655)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_SWEEP.png'}, name='EVENT_SWEEP')
+
+# 扫荡弹窗「无限制次数」
+EVENT_SWEEP_UNLIMITED = Button(area={'crosscore': (898, 480, 1086, 525)}, color={'crosscore': (64, 70, 79)}, button={'crosscore': (860, 474, 1092, 530)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_SWEEP_UNLIMITED.png'}, name='EVENT_SWEEP_UNLIMITED')
+
+# 扫荡弹窗「开始战斗」
+EVENT_SWEEP_START = Button(area={'crosscore': (808, 531, 1084, 590)}, color={'crosscore': (208, 159, 58)}, button={'crosscore': (808, 531, 1084, 590)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_SWEEP_START.png'}, name='EVENT_SWEEP_START')
+
+# 关卡选择页左侧「排行榜」横幅（页面判据）
+EVENT_STAGE_RANK = Button(area={'crosscore': (28, 334, 202, 384)}, color={'crosscore': (158, 139, 60)}, button={'crosscore': (28, 334, 202, 384)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_STAGE_RANK.png'}, name='EVENT_STAGE_RANK')
+
+# 「普通模式」未选中态（选中时底色变青，匹配分 0.79）
+EVENT_MODE_NORMAL = Button(area={'crosscore': (60, 112, 210, 162)}, color={'crosscore': (22, 32, 55)}, button={'crosscore': (30, 112, 205, 165)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_MODE_NORMAL.png'}, name='EVENT_MODE_NORMAL')
+
+# 「困难模式」未选中态（选中时底色变粉，匹配分 0.79）
+EVENT_MODE_HARD = Button(area={'crosscore': (60, 168, 210, 216)}, color={'crosscore': (23, 35, 59)}, button={'crosscore': (30, 166, 205, 219)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_MODE_HARD.png'}, name='EVENT_MODE_HARD')
+
+# 「挑战模式」入口（截图里带锁）
+EVENT_MODE_CHALLENGE = Button(area={'crosscore': (60, 220, 205, 265)}, color={'crosscore': (34, 46, 70)}, button={'crosscore': (30, 220, 205, 270)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_MODE_CHALLENGE.png'}, name='EVENT_MODE_CHALLENGE')
+
+# 关卡号 03 字形（用二值亮度匹配，扛普通青/困难白）
+EVENT_STAGE_03 = Button(area={'crosscore': (40, 592, 118, 658)}, color={'crosscore': (58, 94, 146)}, button={'crosscore': (26, 570, 274, 690)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_STAGE_03.png'}, name='EVENT_STAGE_03')
+
+# 关卡号 04 字形
+EVENT_STAGE_04 = Button(area={'crosscore': (388, 592, 466, 658)}, color={'crosscore': (59, 99, 151)}, button={'crosscore': (374, 570, 622, 690)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_STAGE_04.png'}, name='EVENT_STAGE_04')
+
+# 关卡号 05 字形
+EVENT_STAGE_05 = Button(area={'crosscore': (736, 592, 814, 658)}, color={'crosscore': (58, 95, 147)}, button={'crosscore': (722, 570, 970, 690)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_STAGE_05.png'}, name='EVENT_STAGE_05')
+
+# 关卡号 06 字形
+EVENT_STAGE_06 = Button(area={'crosscore': (1084, 592, 1162, 658)}, color={'crosscore': (58, 96, 149)}, button={'crosscore': (1070, 570, 1278, 690)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_STAGE_06.png'}, name='EVENT_STAGE_06')
+
+# 关卡号 07 的「7」字形（截图左侧被裁，只取完整的 7）
+EVENT_STAGE_07 = Button(area={'crosscore': (20, 598, 54, 652)}, color={'crosscore': (57, 94, 146)}, button={'crosscore': (-22, 570, 226, 690)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_STAGE_07.png'}, name='EVENT_STAGE_07')
+
+# 关卡号 08 字形
+EVENT_STAGE_08 = Button(area={'crosscore': (326, 592, 404, 658)}, color={'crosscore': (59, 100, 152)}, button={'crosscore': (312, 570, 560, 690)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_STAGE_08.png'}, name='EVENT_STAGE_08')
+
+# 关卡号 09 字形
+EVENT_STAGE_09 = Button(area={'crosscore': (674, 592, 752, 658)}, color={'crosscore': (58, 98, 149)}, button={'crosscore': (660, 570, 908, 690)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_STAGE_09.png'}, name='EVENT_STAGE_09')
+
+# 关卡号 10 字形
+EVENT_STAGE_10 = Button(area={'crosscore': (1022, 592, 1100, 658)}, color={'crosscore': (58, 92, 144)}, button={'crosscore': (1008, 570, 1256, 690)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_STAGE_10.png'}, name='EVENT_STAGE_10')
+
+# 「类型掉落加成」开关：关=浅蓝底白钮（左侧白圆钮）、开=金底黑钮（右侧黑圆钮）。
+# 2026-12-19 10:59 真机：点了整条浅蓝底右侧（x1117）落在说明文字热区，弹出「掉落加成说明」；
+# 开关要落在圆钮上，且弹窗打开时整行会下移约 (+33,+28)，所以按模板匹配 + 宽 offset 跟随位置，
+# button 指向关态的圆钮（(1074,634)-(1098,658)）。匹配偏移会同步平移点击点（硬约束 136）。
+EVENT_BONUS_TOGGLE = Button(area={'crosscore': (1068, 630, 1146, 660)}, color={'crosscore': (104, 185, 225)}, button={'crosscore': (1074, 634, 1098, 658)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_BONUS_TOGGLE.png'}, name='EVENT_BONUS_TOGGLE')
+
+EVENT_BONUS_TOGGLE_ON = Button(area={'crosscore': (1068, 630, 1146, 660)}, color={'crosscore': (184, 165, 88)}, button={'crosscore': (1068, 630, 1146, 660)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_BONUS_TOGGLE_ON.png'}, name='EVENT_BONUS_TOGGLE_ON')
+
+# 点「类型掉落加成」文字弹出的说明面板标题（模态，点框外关闭）。
+EVENT_BONUS_HELP = Button(area={'crosscore': (715, 385, 880, 418)}, color={'crosscore': (96, 99, 102)}, button={'crosscore': (715, 385, 880, 418)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_BONUS_HELP.png'}, name='EVENT_BONUS_HELP')
+
+# 关说明弹窗的框外空白点击点（左侧场景区，避开关卡卡与模式栏）。纯坐标 → 不能进 appear() 家族。
+EVENT_BONUS_HELP_CLOSE = Button(area={'crosscore': (280, 220, 340, 280)}, color={'crosscore': (0, 0, 0)}, button={'crosscore': (280, 220, 340, 280)}, name='EVENT_BONUS_HELP_CLOSE')
+
+# 体力不足时点「购买」弹的提示框「当前使用货币不足，是否前往获取」：点白色「取消」。
+# 2026-12-19 11:17 真机截图 screenshots/crosscore/event_20261219_buy_no_currency.png，
+# 取消后回到购买弹窗（event_20261219_buy_after_cancel.png），要逐层关：取消 → 购买弹窗 ✕ → 兑换站点返回。
+EVENT_NO_CURRENCY_TITLE = Button(area={'crosscore': (488, 304, 795, 334)}, color={'crosscore': (113, 118, 125)}, button={'crosscore': (488, 304, 795, 334)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_NO_CURRENCY_TITLE.png'}, name='EVENT_NO_CURRENCY_TITLE')
+
+EVENT_NO_CURRENCY_CANCEL = Button(area={'crosscore': (404, 427, 550, 471)}, color={'crosscore': (202, 202, 204)}, button={'crosscore': (404, 427, 550, 471)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_NO_CURRENCY_CANCEL.png'}, name='EVENT_NO_CURRENCY_CANCEL')
+
+# 体力不足时点「购买」弹的提示框「当前使用货币不足，是否前往获取」：点白色「取消」。
+# 2026-12-19 11:17 真机截图 screenshots/crosscore/event_20261219_buy_no_currency.png，
+# 取消后回到购买弹窗（event_20261219_buy_after_cancel.png），要逐层关：取消 → 购买弹窗 ✕ → 兑换站点返回。
+EVENT_NO_CURRENCY_TITLE = Button(area={'crosscore': (488, 304, 795, 334)}, color={'crosscore': (113, 118, 125)}, button={'crosscore': (488, 304, 795, 334)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_NO_CURRENCY_TITLE.png'}, name='EVENT_NO_CURRENCY_TITLE')
+
+EVENT_NO_CURRENCY_CANCEL = Button(area={'crosscore': (404, 427, 550, 471)}, color={'crosscore': (202, 202, 204)}, button={'crosscore': (404, 427, 550, 471)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_NO_CURRENCY_CANCEL.png'}, name='EVENT_NO_CURRENCY_CANCEL')
+
+# 扫荡弹窗次数调节：左侧白色「-」(215,543,287,577) 与金色「+」(509,543,581,577)；
+# 数量框浮在滑块圆钮上方，圆钮随次数移动（1 次时 299..368，30 次时 427..496，轨道 y≈560），
+# 拖到最左=1、拖到最右=30（单次扫荡上限 30）。2026-12-19 11:30 真机截图
+# screenshots/crosscore/event_20261219_sweep_dialog_30.png。
+EVENT_SWEEP_PLUS = Button(area={'crosscore': (509, 543, 581, 577)}, color={'crosscore': (231, 178, 65)}, button={'crosscore': (509, 543, 581, 577)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_SWEEP_PLUS.png'}, name='EVENT_SWEEP_PLUS')
+
+EVENT_SWEEP_MINUS = Button(area={'crosscore': (215, 543, 287, 577)}, color={'crosscore': (211, 211, 214)}, button={'crosscore': (215, 543, 287, 577)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_SWEEP_MINUS.png'}, name='EVENT_SWEEP_MINUS')
+
+# 扫荡弹窗次数调节：左侧白色「-」(215,543,287,577) 与金色「+」(509,543,581,577)；
+# 数量框浮在滑块圆钮上方，圆钮随次数移动（1 次时 299..368，30 次时 427..496，轨道 y≈560），
+# 拖到最左=1、拖到最右=30（单次扫荡上限 30）。2026-12-19 11:30 真机截图
+# screenshots/crosscore/event_20261219_sweep_dialog_30.png。
+EVENT_SWEEP_PLUS = Button(area={'crosscore': (509, 543, 581, 577)}, color={'crosscore': (231, 178, 65)}, button={'crosscore': (509, 543, 581, 577)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_SWEEP_PLUS.png'}, name='EVENT_SWEEP_PLUS')
+
+EVENT_SWEEP_MINUS = Button(area={'crosscore': (215, 543, 287, 577)}, color={'crosscore': (211, 211, 214)}, button={'crosscore': (215, 543, 287, 577)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_SWEEP_MINUS.png'}, name='EVENT_SWEEP_MINUS')

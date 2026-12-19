@@ -968,6 +968,23 @@
       "Storage": {}
     }
   },
+  "CrosscoreEvent": {
+    "Scheduler": {
+      "Enable": false,
+      "NextRun": "2020-01-01 00:00:00",
+      "Command": "CrosscoreEvent",
+      "SuccessInterval": 0,
+      "FailureInterval": 120,
+      "ServerUpdate": "05:00"
+    },
+    "CrosscoreEvent": {
+      "Mode": "困难模式",
+      "Stage": "第3关"
+    },
+    "Storage": {
+      "Storage": {}
+    }
+  },
   "CrosscoreExplore": {
     "Scheduler": {
       "Enable": false,

@@ -84,8 +84,9 @@ from module.trickcal.assets import (ADVENTURE_ENTRY, ADVENTURE_TITLE, BACK,
                                    E_7_1, EVENT_ACHIEVEMENT_ENTRY,
                                    EVENT_BATTLE_ENTRY, EVENT_PASS_CHECK,
                                    EVENT_SHOP_ENTRY, EVENT_SHOP_TITLE,
-                                   EVENT_STAGE_TITLE, EVENT_STORY_ENTRY,
-                                   EVENT_STORY_TITLE, EVENT_TASK_TITLE,
+                                   EVENT_STAGE_TITLE, EVENT_STAGE_TITLE_BAG,
+                                   EVENT_STORY_ENTRY, EVENT_STORY_TITLE,
+                                   EVENT_TASK_TITLE,
                                    FRIEND_ENTRY, FRIEND_TITLE, HOME,
                                    MAIL_CLOSE, MAIL_ENTRY, NORMAL_SHOP_ENTRY,
                                    NORMAL_SHOP_TITLE, ORDER_CHECK,
@@ -121,7 +122,9 @@ page_costume_pass = Page(COSTUME_PASS_TITLE)
 # 主题剧院活动主页及「战斗」关卡列表页。每期活动名/入口图标会换，大厅进活动走
 # `TrickcalEvent.event_open()` 处理固定入口与首次开场剧情弹窗，因此不从 `page_main` 单向连出。
 page_event = Page(EVENT_BATTLE_ENTRY)
-page_event_stage = Page(EVENT_STAGE_TITLE)
+# 关卡列表随活动换皮：保留旧标题模板给旧布局回退，新一期「祝福与慰藉的派对」
+# 的袋子关卡皮肤用 EVENT_STAGE_TITLE_BAG（两版任中其一即认作该页）。
+page_event_stage = Page((EVENT_STAGE_TITLE, EVENT_STAGE_TITLE_BAG))
 page_event_task = Page(EVENT_TASK_TITLE)
 page_event_story = Page(EVENT_STORY_TITLE)
 page_event_shop = Page(EVENT_SHOP_TITLE)

@@ -71,7 +71,7 @@ class ManualConfig:
     > BrowndustSummon > BrowndustHunt > BrowndustManager > BrowndustMail > BrowndustTask > BrowndustEvent > BrowndustPass
     > BrowndustRedeem
     > ChaoszeroArk > ChaoszeroSimulation > ChaoszeroDaily > ChaoszeroPass > ChaoszeroRedeem > ChaoszeroMain > ChaoszeroRogue
-    > CrosscoreMain > CrosscoreRedeem > CrosscoreMail > CrosscoreExplore > CrosscoreChip > CrosscoreExercise > CrosscoreWeekly > CrosscoreBase > CrosscoreTask > CrosscorePass
+    > CrosscoreMain > CrosscoreRedeem > CrosscoreMail > CrosscoreEvent > CrosscoreExplore > CrosscoreChip > CrosscoreExercise > CrosscoreWeekly > CrosscoreBase > CrosscoreTask > CrosscorePass
     > TrickcalLogin > TrickcalMail > TrickcalFriend > TrickcalOrder > TrickcalDoll > TrickcalEvent > TrickcalDungeon > TrickcalClass > TrickcalPvp > TrickcalTask > TrickcalShop > TrickcalNormalShop > TrickcalPass
     > ResonanceMail > ResonanceDailyLike > ResonanceDispatch > ResonanceMaterialPlanner > ResonanceOperations > ResonancePreparation > ResonanceIsland > ResonancePrison > ResonanceBookMaze > ResonanceDeepDive > ResonanceDaily > ResonancePass > ResonanceShop > ResonanceExchange > ResonanceLocalShop > ResonanceTrade
     > PromiliaActivity

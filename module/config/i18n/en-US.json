@@ -278,6 +278,10 @@
       "name": "Cross Core: Pass",
       "help": "Collect the pass (Exploration Guide) rewards: open 「任务」 and press 「领取奖励」 on every row of the daily, weekly and season tabs, then 「全部领取」 for the level rewards; the button disappears when nothing is left"
     },
+    "CrosscoreEvent": {
+      "name": "Cross Core: Winter Chaos Event",
+      "help": "Enter the 三載同途 hub from the lobby bottom right and open 年終狂想曲. On the event main screen, exchange all stamina for tickets (15 stamina each, 最大 → 購買) via the top-right ticket icon, then press 立即出擊. Pick the configured mode and stage (drag the bottom strip), turn on 類型掉落加成, press 掃蕩, drag the count slider to its 30 cap or tap + for the remainder, then 開始戰鬥; accept the bonus prompt with 使用 and close the result with 獎勵. Repeat until one sweep is unaffordable, then return to the lobby."
+    },
     "CrosscoreExplore": {
       "name": "Cross Core: Daily Explore",
       "help": "Enter via 「出擊 → 每日探索」 from the lobby and farm a single sub-stage as configured: pick that sub-stage's highest unlocked floor, press 「掃蕩 → 開始戰鬥」, accept the drop bonus with 「使用」, then press 「獎勵」 at the bottom right to close the result screen and return to the main screen. Sweeping consumes all stamina"
@@ -1475,6 +1479,33 @@
     "ShopPurchase": {
       "name": "諾諾商店",
       "help": "Buys the shelf out from the top, pressing MAX on each product. 單元幣 is never bought; products whose 購買 button is grey (holding cap reached, not enough coins) are skipped"
+    }
+  },
+  "CrosscoreEvent": {
+    "_info": {
+      "name": "Winter Chaos event settings",
+      "help": "Choose the mode and stage to sweep. Each run first converts all stamina into tickets, then sweeps until the tickets run out."
+    },
+    "Mode": {
+      "name": "Event mode",
+      "help": "Mode on the left of the stage page: 普通模式 costs 1 ticket per sweep, 困難模式 costs 2, 挑戰模式 must be unlocked.",
+      "普通模式": "普通模式",
+      "困难模式": "困难模式",
+      "挑战模式": "挑战模式"
+    },
+    "Stage": {
+      "name": "Event stage",
+      "help": "Stage number on the bottom strip (1 to 10). Names differ between modes; the script finds the card by its number while dragging the strip.",
+      "第1关": "第1关",
+      "第2关": "第2关",
+      "第3关": "第3关",
+      "第4关": "第4关",
+      "第5关": "第5关",
+      "第6关": "第6关",
+      "第7关": "第7关",
+      "第8关": "第8关",
+      "第9关": "第9关",
+      "第10关": "第10关"
     }
   },
   "CrosscoreExplore": {
@@ -2898,8 +2929,7 @@
       "Saved": "Queue settings saved",
       "Resumed": "Serial queue resumed",
       "StartedAll": "Started {0} instance(s)",
-      "StoppedAll": "Stopped {0} running instance(s)",
-      "RetryFailed": "Failed instances are skipped. After fixing the error, include the instance in the queue and click “Start Queued Instances”. If the limit is off, click “Start All Instances”."
+      "StoppedAll": "Stopped {0} running instance(s)"
     },
     "ResonanceRawBalance": {
       "Title": "Raw material balance",
@@ -2929,9 +2959,7 @@
       "芳纶纤维": "Aramid fiber",
       "雪纺": "Chiffon",
       "尼龙": "Nylon",
-      "涤纶": "Polyester",
-      "羊绒": "Cashmere",
-      "碳纤维": "Carbon fiber"
+      "涤纶": "Polyester"
     },
     "ResonancePrisonStatus": {
       "Title": "Reforming Center status (orders and production)"
@@ -2994,11 +3022,7 @@
       "SplitRib": "Split-head Bone Dragon Sternum",
       "SlumberWood": "Deep Slumber Wood",
       "TwilightThorn": "Twilight Hard Thorn",
-      "WanderingEye": "Wandering Star Eye",
-      "Recheck": "Recheck stock once",
-      "RecheckQueued": "Stock recheck queued for the material planner.",
-      "RecheckError": "Could not confirm the stock recheck was scheduled. Try again.",
-      "Defeat": "Battle lost. Waiting for reset."
+      "WanderingEye": "Wandering Star Eye"
     }
   }
 }

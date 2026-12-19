@@ -205,6 +205,74 @@ class TestResonancePrison(unittest.TestCase):
         task.start_batch(['牛仔裤'], staff=True)
         self.assertEqual(task.staff_empty_workshop.call_count, 3)
 
+    def test_handle_workshop_incident_before_medical_and_stop_when_unchanged(self):
+        import numpy as np
+
+        from module.resonance import prison
+
+        def make_frame(medical=False, incident=False):
+            img = np.zeros((720, 1280, 3), dtype=np.uint8)
+            if medical:
+                img[610:660, 320:374] = (220, 30, 30)
+            if incident:
+                img[610:660, 415:469] = (220, 30, 30)
+            return img
+
+        # (a) Incident slot cleared first, then medical slot cleared
+        task = self._staffing_task()
+        task._state_name = 'prison-incident-test'
+        task.start_batch(['牛仔裤'], staff=True)
+        self.assertIn('0', task._get_prison_state()['staff_arranged'])
+        frames = [
+            make_frame(medical=True, incident=True),
+            make_frame(medical=True, incident=False),
+            make_frame(medical=False, incident=False),
+        ]
+        idx = [0]
+        clicked = []
+
+        def fake_click(btn):
+            clicked.append(btn.name)
+            idx[0] = min(idx[0] + 1, len(frames) - 1)
+            task.device.image = frames[idx[0]]
+
+        task.device.image = frames[0]
+        task.device.click = fake_click
+        task.loop = lambda **kw: iter(range(10))
+        with patch.object(prison.Timer, 'reached', return_value=True):
+            self.assertTrue(task.handle_workshop_medical())
+        self.assertEqual(clicked, ['PRISON_INCIDENT_HANDLE', 'PRISON_MEDICAL_HANDLE'])
+        self.assertNotIn('staff_arranged', task._get_prison_state())
+
+        # (b) Unchanged medical alert stops after 2 clicks and stays skipped on next workshop
+        task_med = self._staffing_task()
+        task_med._state_name = 'prison-medical-blocked-test'
+        task_med.start_batch(['牛仔裤'], staff=True)
+        med_clicked = []
+        task_med.device.image = make_frame(medical=True, incident=False)
+        task_med.device.click = lambda btn: med_clicked.append(btn.name)
+        task_med.loop = lambda **kw: iter(range(10))
+        with patch.object(prison.Timer, 'reached', return_value=True):
+            self.assertFalse(task_med.handle_workshop_medical())
+            self.assertEqual(med_clicked, ['PRISON_MEDICAL_HANDLE', 'PRISON_MEDICAL_HANDLE'])
+            self.assertTrue(task_med._medical_handle_blocked)
+            self.assertIn('0', task_med._get_prison_state()['staff_arranged'])
+            self.assertFalse(task_med.handle_workshop_medical())
+            self.assertEqual(len(med_clicked), 2)
+
+        # (c) Unchanged incident alert stops after 2 clicks without touching medical
+        task_inc = self._staffing_task()
+        inc_clicked = []
+        task_inc.device.image = make_frame(medical=True, incident=True)
+        task_inc.device.click = lambda btn: inc_clicked.append(btn.name)
+        task_inc.loop = lambda **kw: iter(range(10))
+        with patch.object(prison.Timer, 'reached', return_value=True):
+            self.assertFalse(task_inc.handle_workshop_medical())
+            self.assertEqual(inc_clicked, ['PRISON_INCIDENT_HANDLE', 'PRISON_INCIDENT_HANDLE'])
+            self.assertTrue(task_inc._incident_handle_blocked)
+            self.assertFalse(task_inc.handle_workshop_medical())
+            self.assertEqual(len(inc_clicked), 2)
+
     def test_staff_snapshot_changes_on_admission_but_not_release_from_transport_queue(self):
         from module.resonance import prison
 

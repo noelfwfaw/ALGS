@@ -3631,6 +3631,78 @@
       }
     }
   },
+  "CrosscoreEvent": {
+    "Scheduler": {
+      "Enable": {
+        "type": "checkbox",
+        "value": false,
+        "option": [
+          true,
+          false
+        ]
+      },
+      "NextRun": {
+        "type": "datetime",
+        "value": "2020-01-01 00:00:00",
+        "validate": "datetime"
+      },
+      "Command": {
+        "type": "input",
+        "value": "CrosscoreEvent",
+        "display": "hide"
+      },
+      "SuccessInterval": {
+        "type": "input",
+        "value": 0,
+        "display": "hide"
+      },
+      "FailureInterval": {
+        "type": "input",
+        "value": 120,
+        "display": "hide"
+      },
+      "ServerUpdate": {
+        "type": "input",
+        "value": "05:00",
+        "display": "hide"
+      }
+    },
+    "CrosscoreEvent": {
+      "Mode": {
+        "type": "select",
+        "value": "困难模式",
+        "option": [
+          "普通模式",
+          "困难模式",
+          "挑战模式"
+        ]
+      },
+      "Stage": {
+        "type": "select",
+        "value": "第3关",
+        "option": [
+          "第1关",
+          "第2关",
+          "第3关",
+          "第4关",
+          "第5关",
+          "第6关",
+          "第7关",
+          "第8关",
+          "第9关",
+          "第10关"
+        ]
+      }
+    },
+    "Storage": {
+      "Storage": {
+        "type": "storage",
+        "value": {},
+        "valuetype": "ignore",
+        "display": "disabled"
+      }
+    }
+  },
   "CrosscoreExplore": {
     "Scheduler": {
       "Enable": {

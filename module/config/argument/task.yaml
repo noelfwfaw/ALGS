@@ -195,6 +195,9 @@ Crosscore:
       - Scheduler
     CrosscorePass:
       - Scheduler
+    CrosscoreEvent:
+      - Scheduler
+      - CrosscoreEvent
     CrosscoreExplore:
       - Scheduler
       - CrosscoreExplore

@@ -38,11 +38,11 @@ STORY_MAX_EPISODES = 12
 STORY_EPISODE_TIMEOUT = 60
 STORY_TOTAL_TIMEOUT = 300
 
-# Three tabs on the right half of 活动任务.
+# Three tabs on the right half of 活动任务 (2026-12-17 「祝福与慰藉的派对」 skin).
 EVENT_TASK_TABS = (
-    ('每日任务', (508, 92, 728, 134)),
-    ('成就', (756, 92, 976, 134)),
-    ('像素异世界', (1004, 92, 1224, 134)),
+    ('每日任务', (501, 89, 736, 135)),
+    ('成就', (748, 89, 986, 135)),
+    ('像素异世界', (996, 89, 1234, 135)),
 )
 TASK_CLAIM_COLOR_THRESHOLD = 30
 TASK_TAB_YELLOW_PIXELS = 3000

@@ -63,11 +63,7 @@ class ProcessManager:
                 self.thd_log_queue_handler.join(timeout=1.5)
                 if self.thd_log_queue_handler.is_alive():
                     return False
-            if retry_failed:
-                emulator_queue.clear_failure(self.config_name)
-            if emulator_queue.instance_state(self.config_name) == 'failed':
-                logger.warning(f'[{self.config_name}] Skipping failed instance until manual batch start')
-                return False
+            emulator_queue.clear_failure(self.config_name)
             self._manual_stopping = False
             if emulator_queue.is_managed(self.config_name) and emulator_queue.is_halted_by(self.config_name):
                 emulator_queue.resume()
@@ -107,6 +103,7 @@ class ProcessManager:
             self._process_locks[self.config_name] = lock
 
         self._manual_stopping = True
+        emulator_queue.clear_failure(self.config_name)
         serial_managed = emulator_queue.is_managed(self.config_name)
         was_holding = serial_managed and emulator_queue.is_holding(self.config_name)
         close_on_stop = (
@@ -195,14 +192,14 @@ class ProcessManager:
     @property
     def state(self) -> int:
         qstate = emulator_queue.instance_state(self.config_name)
-        if qstate == 'failed':
-            return 3
         if self.alive:
             if qstate == 'halted_waiting':
                 return 6
             if qstate == 'waiting':
                 return 5
             return 1
+        elif qstate == 'failed':
+            return 3
         elif len(self.renderables) == 0:
             return 2
         else:

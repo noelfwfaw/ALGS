@@ -218,6 +218,10 @@ class GeneratedConfig:
     ChaoszeroArk_CafeOrder = True
     ChaoszeroArk_ShopPurchase = True
 
+    # Group `CrosscoreEvent`
+    CrosscoreEvent_Mode = '困难模式'  # 普通模式, 困难模式, 挑战模式
+    CrosscoreEvent_Stage = '第3关'  # 第1关, 第2关, 第3关, 第4关, 第5关, 第6关, 第7关, 第8关, 第9关, 第10关
+
     # Group `CrosscoreExplore`
     CrosscoreExplore_Explore = '技能磨砺'  # 技能磨砺, 星币开采, 技术分析, 荒墟拾遗, 鼓舞嵌合, 光枢嵌合, 注刘嵌合, 链接嵌合, 体魄嵌合, 侵蚀嵌合, 迅刃嵌合, 矛盾嵌合, 自然跃升, 人造跃升, 生命跃升
 

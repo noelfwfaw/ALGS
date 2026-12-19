@@ -776,13 +776,41 @@ def _transfer_open_ready(image):
     return float(yellow) >= 0.45
 
 
-def _has_medical_event(image):
-    """Detect the bottom-left red triangle '医疗处理' alert on the workshop screen."""
-    if image is None or getattr(image, 'shape', (0, 0))[0] < 680 or image.shape[1] < 390:
+_WORKSHOP_MEDICAL_ROI = (310, 600, 384, 670)
+_WORKSHOP_INCIDENT_ROI = (405, 600, 479, 670)
+
+
+def _has_red_alert_in_box(image, box):
+    """Return True if a red triangle alert icon occupies at least 6% of ``box``."""
+    x0, y0, x1, y1 = box
+    if image is None or getattr(image, 'shape', (0, 0))[0] < y1 or image.shape[1] < x1:
         return False
-    roi = image[600:670, 310:384]
+    roi = image[y0:y1, x0:x1]
     red = ((roi[:, :, 0] > 180) & (roi[:, :, 1] < 80) & (roi[:, :, 2] < 80)).mean()
     return float(red) >= 0.06
+
+
+def _has_medical_event(image):
+    """Detect the bottom-left red triangle '医疗处理' alert on the workshop screen."""
+    return _has_red_alert_in_box(image, _WORKSHOP_MEDICAL_ROI)
+
+
+def _has_incident_event(image):
+    """Detect the bottom-left red triangle '事件处理' alert on the workshop screen."""
+    return _has_red_alert_in_box(image, _WORKSHOP_INCIDENT_ROI)
+
+
+def _alert_roi_unchanged(before, after, box):
+    """Return True when both the alert box and its top-right badge did not change."""
+    x0, y0, x1, y1 = box
+    if (before is None or after is None
+            or getattr(before, 'shape', (0, 0))[0] < y1 or before.shape[1] < x1
+            or getattr(after, 'shape', (0, 0))[0] < y1 or after.shape[1] < x1):
+        return False
+    full_diff = float(np.abs(before[y0:y1, x0:x1].astype(np.int16) - after[y0:y1, x0:x1].astype(np.int16)).mean())
+    bx0, by1 = max(x0, x1 - 30), min(y1, y0 + 32)
+    badge_diff = float(np.abs(before[y0:by1, bx0:x1].astype(np.int16) - after[y0:by1, bx0:x1].astype(np.int16)).mean())
+    return full_diff < 0.5 and badge_diff < 1.0
 
 
 def order_row_selected(image, y):
@@ -2795,24 +2823,77 @@ class ResonancePrison(ResonanceProfile):
         return None
 
     def handle_workshop_medical(self):
-        """Click the red '医疗处理' button if present to dispatch sick prisoners to the infirmary."""
-        if not _has_medical_event(self.device.image):
+        """Handle workshop '事件处理' first, then '医疗处理', stopping early if blocked."""
+        raw_incident = _has_incident_event(self.device.image)
+        if raw_incident and getattr(self, '_incident_handle_blocked', False):
             return False
-        handled = False
+        raw_medical = _has_medical_event(self.device.image)
+        if not raw_incident and (not raw_medical or getattr(self, '_medical_handle_blocked', False)):
+            return False
+
         click_timer = Timer(1.2)
-        clicks = 0
-        for _ in self.loop(skip_first=False, timeout=8):
-            if not _has_medical_event(self.device.image) or clicks >= 6:
+        incident_clicks = 0
+        medical_clicks = 0
+        last_slot = None
+        last_snapshot = None
+        unchanged_streak = 0
+        blocked_slot = None
+
+        for _ in self.loop(skip_first=False, timeout=10):
+            image = self.device.image
+            has_incident = _has_incident_event(image)
+            has_medical = _has_medical_event(image)
+            if not has_incident and not has_medical:
                 break
-            if click_timer.reached() and self.ui_page_appear(page_resonance_prison_workshop, offset=OFFSET):
-                self.device.click(prison_button('PRISON_MEDICAL_HANDLE', (320, 615, 375, 665)))
-                clicks += 1
-                handled = True
+            if not click_timer.reached():
+                continue
+            if self.ui_page_appear(page_resonance_prison_workshop, offset=OFFSET):
+                if has_incident:
+                    if incident_clicks >= 3 or getattr(self, '_incident_handle_blocked', False):
+                        break
+                    slot = 'incident'
+                    roi = _WORKSHOP_INCIDENT_ROI
+                    button = prison_button('PRISON_INCIDENT_HANDLE', (415, 615, 470, 665))
+                else:
+                    if medical_clicks >= 6 or getattr(self, '_medical_handle_blocked', False):
+                        break
+                    slot = 'medical'
+                    roi = _WORKSHOP_MEDICAL_ROI
+                    button = prison_button('PRISON_MEDICAL_HANDLE', (320, 615, 375, 665))
+
+                if last_slot == slot and _alert_roi_unchanged(last_snapshot, image, roi):
+                    unchanged_streak += 1
+                    if unchanged_streak >= 2:
+                        blocked_slot = slot
+                        break
+                else:
+                    unchanged_streak = 0
+
+                last_slot = slot
+                last_snapshot = image.copy() if hasattr(image, 'copy') else None
+                self.device.click(button)
+                if slot == 'incident':
+                    incident_clicks += 1
+                else:
+                    medical_clicks += 1
                 click_timer.reset()
-        if handled:
+
+        if blocked_slot == 'incident':
+            self._incident_handle_blocked = True
+            logger.warning('车间事件处理未生效（状态未变化），本次跳过后续车间事件与医疗处理')
+        elif blocked_slot == 'medical':
+            self._medical_handle_blocked = True
+            logger.warning('车间医疗处理未生效（可能医务室已满或存在前置事件），本次跳过后续医疗处理')
+
+        incident_cleared = incident_clicks > 0 and not _has_incident_event(self.device.image)
+        medical_cleared = medical_clicks > 0 and (
+            not _has_medical_event(self.device.image) or blocked_slot != 'medical'
+        )
+        effective = incident_cleared or medical_cleared
+        if effective:
             self._invalidate_staff_arrangement()
-            logger.info('车间医疗处理已点击（处理 %d 次），病患已送往医务室', clicks)
-        return handled
+            logger.info('车间异常已处理（事件 %d 次，医疗 %d 次）', incident_clicks, medical_clicks)
+        return effective
 
     def _workshop_action_labels(self):
         image = self.device.image
@@ -4974,6 +5055,8 @@ class ResonancePrison(ResonanceProfile):
         self._product_warehouse = None
         self._raw_warehouse = None
         self._product_overflowed = False
+        self._incident_handle_blocked = False
+        self._medical_handle_blocked = False
         self._batch_tier = 'short'
         self._graduate_mode = False
         self._last_started_recipe = None

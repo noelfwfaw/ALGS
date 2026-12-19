@@ -33,7 +33,6 @@ TEXT = {
             'ManualStopClose': '关闭模拟器并释放名额给下一个实例',
             'StartAll': '一键启动全部实例',
             'StartSelected': '一键启动串行实例',
-            'RetryFailed': '异常停止的实例已跳过。处理报错后，请在「并发调度」中勾选该实例并点击「一键启动串行实例」。未开启并发限制时，点击「一键启动全部实例」。',
             'StopAll': '全部停止',
             'StopSelected': '停止串行实例',
             'Resume': '恢复调度',
@@ -83,7 +82,6 @@ TEXT = {
             'ManualStopClose': '關閉模擬器並釋放名額給下一個實例',
             'StartAll': '一鍵啟動全部實例',
             'StartSelected': '一鍵啟動串行實例',
-            'RetryFailed': '已略過異常停止的實例。排除錯誤後，請在「並發調度」勾選該實例並點擊「一鍵啟動串行實例」。未開啟並發限制時，點擊「一鍵啟動全部實例」。',
             'StopAll': '全部停止',
             'StopSelected': '停止串行實例',
             'Resume': '恢復調度',
@@ -133,7 +131,6 @@ TEXT = {
             'ManualStopClose': 'Close emulator & release slot to next instance',
             'StartAll': 'Start All Instances',
             'StartSelected': 'Start Queued Instances',
-            'RetryFailed': 'Failed instances are skipped. After fixing the error, include the instance in the queue and click “Start Queued Instances”. If the limit is off, click “Start All Instances”.',
             'StopAll': 'Stop All',
             'StopSelected': 'Stop Queued Instances',
             'Resume': 'Resume Queue',
@@ -183,7 +180,6 @@ TEXT = {
             'ManualStopClose': 'エミュレータを終了して次のインスタンスへ引き継ぐ',
             'StartAll': '全インスタンス起動',
             'StartSelected': '直列対象を一括起動',
-            'RetryFailed': 'エラーで停止したインスタンスはスキップされます。エラーを解消してから直列対象に含めて「直列対象を一括起動」を押してください。同時起動数の制限がオフの場合は「全インスタンス起動」を押してください。',
             'StopAll': 'すべて停止',
             'StopSelected': '直列対象を停止',
             'Resume': 'キュー再開',
@@ -224,7 +220,10 @@ def main():
             data = json.load(f)
         gui = data.setdefault('Gui', {})
         for group, entries in groups.items():
-            gui.setdefault(group, {}).update(entries)
+            if group == 'Queue':
+                gui[group] = dict(entries)
+            else:
+                gui.setdefault(group, {}).update(entries)
         atomic_write(path, json.dumps(data, ensure_ascii=False, indent=2))
         print(f'{lang}: Gui.MenuDevelop.Queue, Gui.Status, Gui.Queue')
 

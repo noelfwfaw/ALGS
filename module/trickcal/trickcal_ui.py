@@ -54,8 +54,9 @@ from module.exception import GameStuckError
 from module.logger import logger
 from module.trickcal.assets import (COUNTDOWN_POPUP, DOWNLOAD_CONFIRM, DOWNLOAD_DEPART, DOWNLOAD_TITLE,
                                     E_1_1, E_2_1, E_2_2, E_3_1, E_5_1, E_5_2,
-                                    E_6_1, E_6_2, EVENT_CUTSCENE_SKIP,
-                                    EVENT_GUIDE_CLOSE, EVENT_STORY_CONTINUE,
+                                    E_6_1, E_6_2, EVENT_AUTO_END,
+                                    EVENT_CUTSCENE_SKIP, EVENT_GUIDE_CLOSE,
+                                    EVENT_NEW_STORY, EVENT_STORY_CONTINUE,
                                     EVENT_STORY_LEAVE, EVENT_STORY_MENU,
                                     EVENT_STORY_SKIP_CONFIRM, HOME,
                                     SHOP_BUY_CANCEL, SHOP_BUY_CONFIRM)
@@ -304,10 +305,10 @@ class TrickcalUI(RewardPopup, UI):
             bool: If a screen was handled this frame.
         """
         for handler in (self.handle_return_event, self.handle_reward_popup,
-                        self.handle_resource_download, self.handle_announcement,
-                        self.handle_countdown_popup, self.handle_cutscene_skip,
-                        self.handle_title_start, self.handle_sign_in,
-                        self.handle_signed_in_page):
+                        self.handle_auto_end, self.handle_resource_download,
+                        self.handle_announcement, self.handle_countdown_popup,
+                        self.handle_cutscene_skip, self.handle_title_start,
+                        self.handle_sign_in, self.handle_signed_in_page):
             if handler():
                 idle.reset()
                 return True
@@ -417,6 +418,8 @@ class TrickcalUI(RewardPopup, UI):
         """
         if self.handle_reward_popup():
             return True
+        if self.handle_auto_end():
+            return True
         if self.handle_resource_download():
             return True
         if self.handle_buy_popup():
@@ -451,6 +454,27 @@ class TrickcalUI(RewardPopup, UI):
         if appear and interval:
             self.interval_timer[button.name].reset()
         return appear
+
+    def handle_auto_end(self):
+        """
+        Dismiss the full-screen 「自动进行结束」 summary (新的故事 / 圣团长升级).
+
+        Both blocks share the same bottom 「请点击屏幕继续」 hint line, and both
+        templates point their `button` at that line (540,675)-(740,710), never
+        at the cards. One tap closes the whole overlay.
+
+        Returns:
+            bool: If the overlay was tapped away.
+        """
+        if self.appear(EVENT_AUTO_END, offset=OFFSET, interval=2):
+            logger.info('Auto progression finished popup, tap bottom continue')
+            self.device.click(EVENT_AUTO_END)
+            return True
+        if self.appear(EVENT_NEW_STORY, offset=OFFSET, interval=2):
+            logger.info('Auto progression finished popup (新的故事), tap bottom continue')
+            self.device.click(EVENT_NEW_STORY)
+            return True
+        return False
 
     def handle_cutscene_skip(self):
         """

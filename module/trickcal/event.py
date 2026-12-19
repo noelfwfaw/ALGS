@@ -27,13 +27,18 @@ from module.trickcal.assets import (
     EVENT_BONUS_CONFIRM,
     EVENT_DEPART,
     EVENT_DIFF_HARD_LOCKED,
+    EVENT_DIFF_HARD_LOCKED_BAG,
     EVENT_DIFF_MEDIUM_LOCKED,
-    EVENT_NEW_STORY,
+    EVENT_DIFF_MEDIUM_LOCKED_BAG,
     EVENT_SELECT_DECK,
     EVENT_SHOP_CANCEL,
     EVENT_SHOP_REWARD,
     EVENT_STAGE_ARROW_NEXT,
     EVENT_STAGE_ARROW_PREVIOUS,
+    EVENT_STAGE_BAG_CLEARED,
+    EVENT_STAGE_BAG_LAYOUT,
+    EVENT_STAGE_BAG_MILD_SELECTED,
+    EVENT_STAGE_BAG_UNCLEARED,
     EVENT_STAGE_DETAIL_CLOSE,
     EVENT_STAGE_EMPTY_STARS,
     EVENT_STAGE_LOCK,
@@ -79,11 +84,22 @@ EVENT_ENTRY_AREA = (325, 140, 392, 212)
 EVENT_DIFF_MILD_AREA = (804, 646, 944, 692)
 EVENT_DIFF_MEDIUM_AREA = (964, 646, 1102, 692)
 EVENT_DIFF_HARD_AREA = (1122, 646, 1260, 692)
+# 新一期「祝福与慰藉的派对」把难度胶囊挪到底部右侧，形状是三个辣椒筒。
+EVENT_DIFF_MILD_BAG_AREA = (740, 636, 902, 704)
+EVENT_DIFF_MEDIUM_BAG_AREA = (922, 638, 1062, 704)
+EVENT_DIFF_HARD_BAG_AREA = (1095, 646, 1235, 704)
+# 袋子关卡列表里聚焦关卡（速战用）由已三星袋子的金星行定位，button 跟着平移到袋身。
 EVENT_CAROUSEL_DIFF_AREAS = {
     EVENT_DIFF_MILD_AREA: (699, 655, 790, 687),
     EVENT_DIFF_MEDIUM_AREA: (928, 655, 994, 687),
     EVENT_DIFF_HARD_AREA: (1130, 655, 1226, 687),
 }
+# 袋子关卡的空星行 (330,296)-(450,336) 会跟着关卡节点分布在整屏上半部，
+# 搜索范围裁在 [30,116]-[1250,476] 内，匹配后 button 跟着平移到对应袋子。
+STAGE_BAG_UNCLEARED_OFFSET = (-300, -180, 800, 140)
+# 已三星袋子的金星行 (94,300)-(207,334) 同样会随分页/槽位平移，搜索范围
+# [54,120]-[1257,534] 覆盖整块袋子区，button 落在金星上方的袋身。
+STAGE_BAG_CLEARED_OFFSET = (-40, -180, 1050, 200)
 EVENT_QUICK_AREA = (840, 634, 902, 682)
 EVENT_AUTO_AREA = (1182, 634, 1244, 682)
 # The carousel opens from the star row between the arrows, below the stage artwork.
@@ -106,6 +122,9 @@ STAGE_OPEN_TIMEOUT = 15
 FORM_TIMEOUT = 30
 BATTLE_TIMEOUT = 1800
 EXIT_HOLD = 10
+# 一轮自动战斗可能只打完一个关卡就弹「自动进行结束」回到列表（2026-12-19 真机
+# 第 7 关打完停在第 8 关），同一难度要继续清到没有空星关卡为止，封顶防死循环。
+EVENT_STAGE_MAX_ROUNDS = 12
 
 
 def _area_button(area, name):
@@ -266,10 +285,35 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
             or self.appear(EVENT_STAGE_MILD_SELECTED, offset=(8, 8))
         )
 
+    def _stage_bag_appear(self):
+        """Return True on the bag-node stage list skin (2026-12 「祝福与慰藉的派对」).
+
+        The stage list is paginated (e.g. bags 1~4, then 7~10), and the first
+        page's green bow (`EVENT_STAGE_BAG_LAYOUT`) is gone on later pages.
+        Any one of the bag-skin anchors is enough: the green 微微辣 cone, the
+        locked chili pills, or the page-1 bow.
+        """
+        if self.ui_page_appear(page_event_stage):
+            return any(
+                self.appear(button, offset=EVENT_OFFSET)
+                for button in (
+                    EVENT_STAGE_BAG_LAYOUT,
+                    EVENT_STAGE_BAG_MILD_SELECTED,
+                    EVENT_DIFF_MEDIUM_LOCKED_BAG,
+                    EVENT_DIFF_HARD_LOCKED_BAG,
+                )
+            )
+        return False
+
     def _diff_locked(self, button):
         if self._stage_carousel_appear():
             dx = 215 if button is EVENT_DIFF_HARD_LOCKED else 0
             return self.appear(EVENT_STAGE_LOCK, offset=(dx - 8, -6, dx + 8, 6), similarity=0.90)
+        if self._stage_bag_appear():
+            if button is EVENT_DIFF_MEDIUM_LOCKED:
+                button = EVENT_DIFF_MEDIUM_LOCKED_BAG
+            elif button is EVENT_DIFF_HARD_LOCKED:
+                button = EVENT_DIFF_HARD_LOCKED_BAG
         return (
             self.appear(button, offset=EVENT_OFFSET)
             and button.appear_on(self.device.image, threshold=DIFF_LOCKED_COLOR_THRESHOLD)
@@ -283,9 +327,26 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
             if self._switch_carousel_difficulty(area, tap_name):
                 return True
         elif self.ui_page_appear(page_event_stage):
-            self.device.click(_area_button(area, tap_name))  # alas-lint: allow - caller checks the lock
-            settle = Timer(1.0).start()
-            for _ in self.loop(timeout=2):
+            bag = self._stage_bag_appear()
+            if bag and label == '微微辣' and self.appear(EVENT_STAGE_BAG_MILD_SELECTED, offset=(8, 8)):
+                return True
+            close_retry = Timer(1.0)
+            tapped = False
+            settle = Timer(1.0)
+            for _ in self.loop(timeout=4):
+                # 袋子关卡点开详情后右侧面板会挡住/吃掉难度点击，先按 X 关掉。
+                if self.appear(EVENT_STAGE_DETAIL_CLOSE, offset=(8, 8)):
+                    if close_retry.reached():
+                        close_retry.reset()
+                        self.device.click(EVENT_STAGE_DETAIL_CLOSE)
+                    continue
+                if not tapped:
+                    tapped = True
+                    self.device.click(_area_button(area, tap_name))  # alas-lint: allow - caller checks the lock
+                    settle = Timer(1.0).start()
+                    continue
+                if bag and label == '微微辣' and self.appear(EVENT_STAGE_BAG_MILD_SELECTED, offset=(8, 8)):
+                    return True
                 if settle.reached() and self.ui_page_appear(page_event_stage):
                     return True
         logger.warning(f'Could not confirm difficulty {label}')
@@ -323,11 +384,15 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
         logger.hr('Event battle', level=2)
         self.ui_ensure(page_event_stage)
         carousel = self._stage_carousel_appear()
+        bag = self._stage_bag_appear()
+        mild_area = EVENT_DIFF_MILD_BAG_AREA if bag else EVENT_DIFF_MILD_AREA
+        medium_area = EVENT_DIFF_MEDIUM_BAG_AREA if bag else EVENT_DIFF_MEDIUM_AREA
+        hard_area = EVENT_DIFF_HARD_BAG_AREA if bag else EVENT_DIFF_HARD_AREA
 
         if carousel or self._diff_locked(EVENT_DIFF_MEDIUM_LOCKED):
-            if not self._switch_difficulty(EVENT_DIFF_MILD_AREA, 'EVENT_DIFF_MILD_TAP', '微微辣', carousel):
+            if not self._switch_difficulty(mild_area, 'EVENT_DIFF_MILD_TAP', '微微辣', carousel):
                 return
-            self.event_clear_current_difficulty('微微辣')
+            self.event_clear_difficulty_stages('微微辣')
             if getattr(self, '_out_of_stamina', False):
                 return
         else:
@@ -338,9 +403,9 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
             return
 
         if carousel or self._diff_locked(EVENT_DIFF_HARD_LOCKED):
-            if not self._switch_difficulty(EVENT_DIFF_MEDIUM_AREA, 'EVENT_DIFF_MEDIUM_TAP', '中辣', carousel):
+            if not self._switch_difficulty(medium_area, 'EVENT_DIFF_MEDIUM_TAP', '中辣', carousel):
                 return
-            self.event_clear_current_difficulty('中辣')
+            self.event_clear_difficulty_stages('中辣')
             if getattr(self, '_out_of_stamina', False):
                 return
         else:
@@ -350,8 +415,8 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
             logger.info('变态辣 is still locked, stop battle progression')
             return
 
-        if self._switch_difficulty(EVENT_DIFF_HARD_AREA, 'EVENT_DIFF_HARD_TAP', '变态辣', carousel):
-            self.event_clear_current_difficulty('变态辣')
+        if self._switch_difficulty(hard_area, 'EVENT_DIFF_HARD_TAP', '变态辣', carousel):
+            self.event_clear_difficulty_stages('变态辣')
 
     def _read_event_stamina(self):
         """Read current stamina from top bar (`cur/cap`), or None if unreadable."""
@@ -393,6 +458,8 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
             if self.ui_page_appear(page_event_stage) and tap_retry.reached():
                 if uncleared:
                     stage = self._uncleared_stage()
+                elif self._stage_bag_appear():
+                    stage = self._cleared_stage()
                 elif self._stage_carousel_appear():
                     stage = _area_button(EVENT_STAGE_CAROUSEL_AREA, 'EVENT_STAGE_CAROUSEL_TAP')
                 else:
@@ -509,8 +576,9 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
             logger.info('Out of stamina, skip sweep')
             return False
         self.ui_ensure(page_event_stage)
+        mild_area = EVENT_DIFF_MILD_BAG_AREA if self._stage_bag_appear() else EVENT_DIFF_MILD_AREA
         if not self._switch_difficulty(
-            EVENT_DIFF_MILD_AREA, 'EVENT_DIFF_MILD_TAP', '微微辣', self._stage_carousel_appear()
+            mild_area, 'EVENT_DIFF_MILD_TAP', '微微辣', self._stage_carousel_appear()
         ):
             return False
 
@@ -590,8 +658,18 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
                 self.device.click(BACK)
         return False
 
+    def _cleared_stage(self):
+        """Locate a 3-star cleared bag (gold stars) on the bag stage list."""
+        if self.appear(EVENT_STAGE_BAG_CLEARED, offset=STAGE_BAG_CLEARED_OFFSET):
+            return EVENT_STAGE_BAG_CLEARED
+        return None
+
     def _uncleared_stage(self):
         """Locate the focused empty stars or the legacy uncleared ribbon."""
+        if self._stage_bag_appear():
+            if self.appear(EVENT_STAGE_BAG_UNCLEARED, offset=STAGE_BAG_UNCLEARED_OFFSET):
+                return EVENT_STAGE_BAG_UNCLEARED
+            return None
         if self._stage_carousel_appear():
             if self.match_template_color(EVENT_STAGE_EMPTY_STARS, offset=(8, 8), threshold=25):
                 return _area_button(EVENT_STAGE_CAROUSEL_AREA, 'EVENT_STAGE_CAROUSEL_TAP')
@@ -602,6 +680,52 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
         ):
             return EVENT_STAGE_UNCLEARED
         return None
+
+    def event_clear_difficulty_stages(self, name):
+        """
+        Clear every unlocked, uncleared stage on the current difficulty.
+
+        A sortie's auto-progression can stop after one stage (「自动进行结束」
+        pops up and drops back to the stage list while the next bag already
+        has empty stars), so keep opening the frontier stage until no empty-star
+        stage is left, stamina runs out, or the frontier stops moving.
+
+        Args:
+            name (str): Difficulty label for logging.
+
+        Returns:
+            bool: True if all unlocked stages of this difficulty are cleared.
+        """
+        last = None
+        for round_no in range(1, EVENT_STAGE_MAX_ROUNDS + 1):
+            if getattr(self, '_out_of_stamina', False):
+                logger.info(f'{name}: out of stamina, stop clearing')
+                return False
+            # 上一轮可能留下「自动进行结束」/奖励弹窗，先让全局处理器点掉再读关卡列表。
+            for _ in self.loop(timeout=5):
+                if self.ui_additional():
+                    continue
+                break
+            stage = self._uncleared_stage()
+            if stage is None:
+                if round_no == 1:
+                    logger.info(f'{name}: no uncleared stage found, skip')
+                    return False
+                logger.info(f'{name}: all unlocked stages cleared')
+                return True
+            key = (stage.name, stage.button)
+            if last is not None and key == last:
+                logger.warning(f'{name}: uncleared stage did not advance, stop retrying')
+                return False
+            last = key
+            logger.info(f'{name}: clear uncleared stage (round {round_no})')
+            if not self.event_clear_current_difficulty(name):
+                return False
+            if getattr(self, '_out_of_stamina', False):
+                logger.info(f'{name}: out of stamina after sortie, stop clearing')
+                return False
+        logger.warning(f'{name}: reached {EVENT_STAGE_MAX_ROUNDS} rounds, stop clearing')
+        return True
 
     def event_clear_current_difficulty(self, name):
         """
@@ -738,24 +862,14 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
                 exit_hold.reset()
                 continue
 
+            if self.handle_auto_end():
+                auto_ended = True
+                exit_hold.reset()
+                continue
+
             if self.ui_page_appear(page_event_stage):
                 logger.info('Back at 活动关卡列表, difficulty run finished')
                 return True
-
-            # Check 「自动进行结束」 / 「新的故事」 overlays BEFORE 「退出」 so we
-            # dismiss them cleanly via 「请点击屏幕继续」 (never tapping center card).
-            if self.appear(EVENT_AUTO_END, offset=EVENT_OFFSET, interval=2):
-                logger.info('Auto battle finished popup, tap bottom continue')
-                auto_ended = True
-                self.device.click(EVENT_AUTO_END)
-                exit_hold.reset()
-                continue
-
-            if self.appear(EVENT_NEW_STORY, offset=EVENT_OFFSET, interval=2):
-                logger.info('New story unlocked popup, tap bottom continue')
-                self.device.click(EVENT_NEW_STORY)
-                exit_hold.reset()
-                continue
 
             if self.handle_event_story_or_guide():
                 exit_hold.reset()

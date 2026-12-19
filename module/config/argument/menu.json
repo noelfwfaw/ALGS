@@ -91,6 +91,7 @@
       "CrosscoreMail",
       "CrosscoreTask",
       "CrosscorePass",
+      "CrosscoreEvent",
       "CrosscoreExplore",
       "CrosscoreChip",
       "CrosscoreExercise",

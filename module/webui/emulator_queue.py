@@ -333,6 +333,7 @@ class EmulatorQueue:
                 runtime = self._load_runtime_locked()
                 runtime['holders'] = {}
                 runtime['waiters'] = {}
+                runtime['failures'] = {}
                 runtime['last_yield_until'] = {}
                 runtime['halted'] = False
                 runtime['halt_kind'] = ''
@@ -344,7 +345,7 @@ class EmulatorQueue:
                 allowed = set(normalized['members'])
                 runtime = self._load_runtime_locked()
                 changed = False
-                for bucket in ('holders', 'waiters', 'last_yield_until'):
+                for bucket in ('holders', 'waiters', 'failures', 'last_yield_until'):
                     for name in list(runtime[bucket].keys()):
                         if name not in allowed:
                             runtime[bucket].pop(name, None)
@@ -410,7 +411,8 @@ class EmulatorQueue:
     def _close_failed(self, instance: str) -> None:
         with self._lock():
             runtime = self._load_runtime_locked()
-            if instance not in runtime['failures'] or instance not in runtime['holders']:
+            holder = runtime['holders'].get(instance)
+            if holder is None or not holder.get('closing'):
                 return
             others = set(runtime['holders']) - {instance}
         warning = ''
@@ -424,21 +426,23 @@ class EmulatorQueue:
             warning = f'关闭模拟器失败：{e}'
         with self._lock():
             runtime = self._load_runtime_locked()
+            changed = False
             failure = runtime['failures'].get(instance)
-            if failure is None:
-                return
-            if warning:
+            if failure is not None and warning:
                 logger.warning(f'[{instance}] {warning}')
                 failure['reason'] += f'（{warning}）'
-            runtime['holders'].pop(instance, None)
-            self._save_runtime_locked(runtime)
+                changed = True
+            holder = runtime['holders'].get(instance)
+            if holder is not None and holder.get('closing'):
+                runtime['holders'].pop(instance, None)
+                changed = True
+            if changed:
+                self._save_runtime_locked(runtime)
 
     def clear_failure(self, instance: str) -> None:
-        """Only the manual batch start may retry a failed member."""
+        """Clear any recorded failure reason for `instance`."""
         with self._lock():
             runtime = self._load_runtime_locked()
-            if instance in runtime['holders']:
-                return
             if runtime['failures'].pop(instance, None) is not None:
                 self._save_runtime_locked(runtime)
 
@@ -484,13 +488,10 @@ class EmulatorQueue:
         if not self._is_member(cfg, instance):
             with self._lock():
                 runtime = self._load_runtime_locked()
-                if instance in runtime['failures']:
-                    return False, 'failed'
                 changed = False
-                if runtime['waiters'].pop(instance, None) is not None:
-                    changed = True
-                if runtime['holders'].pop(instance, None) is not None:
-                    changed = True
+                for bucket in ('waiters', 'holders', 'failures'):
+                    if runtime[bucket].pop(instance, None) is not None:
+                        changed = True
                 if changed:
                     self._save_runtime_locked(runtime)
             return True, 'unmanaged' if cfg['enabled'] else 'disabled'
@@ -502,9 +503,7 @@ class EmulatorQueue:
         with self._lock():
             runtime = self._load_runtime_locked()
             self._prune_dead_locked(runtime, enabled=True)
-            if instance in runtime['failures']:
-                self._save_runtime_locked(runtime)
-                return False, 'failed'
+            runtime['failures'].pop(instance, None)
 
             holder = runtime['holders'].get(instance)
             if holder is not None and not holder.get('closing', False):
@@ -715,11 +714,11 @@ class EmulatorQueue:
             return bool(runtime['halted'] and runtime['halt_instance'] == instance)
 
     def instance_state(self, instance: str) -> str:
+        if not self.is_managed(instance):
+            return 'idle'
         runtime = _normalize_runtime(self._read_json(self.runtime_path))
         if instance in runtime['failures']:
             return 'failed'
-        if not self.is_managed(instance):
-            return 'idle'
         holder = runtime['holders'].get(instance)
         if holder is not None and not holder.get('closing', False):
             return 'holding'
@@ -746,10 +745,11 @@ class EmulatorQueue:
         }
 
     def reset_runtime_on_startup(self) -> None:
-        cfg = self.load_config()
         with self._lock():
             runtime = self._load_runtime_locked()
-            self._prune_dead_locked(runtime, enabled=cfg['enabled'])
+            self._prune_dead_locked(runtime, enabled=False)
+            runtime['failures'] = {}
+            runtime['last_yield_until'] = {}
             runtime['halted'] = False
             runtime['halt_kind'] = ''
             runtime['halt_instance'] = ''

@@ -10,7 +10,8 @@ from module.config.server import set_server
 # Bind trickcal assets/config before importing module.trickcal.*
 set_server('trickcal')
 
-from module.trickcal.assets import BACK, HOME  # noqa: E402
+from module.trickcal.assets import (BACK, EVENT_AUTO_END, EVENT_NEW_STORY,
+                                    HOME)  # noqa: E402
 from module.trickcal.page import (  # noqa: E402
     page_adventure,
     page_main,
@@ -169,6 +170,25 @@ class TestTrickcalUiHome(unittest.TestCase):
             ui.ui_goto(page_adventure)
         mock_super.assert_called_once_with(page_adventure, offset=(30, 30), skip_first_screenshot=True)
         ui.device.click.assert_not_called()
+
+    def test_auto_end_popup_closed_by_global_ui_additional(self):
+        frame_path = './dev_tools/fixtures/trickcal/event/auto_end.png'
+        if os.path.exists(frame_path):
+            bgr = cv2.imdecode(np.fromfile(frame_path, dtype=np.uint8), cv2.IMREAD_COLOR)
+            img = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+            # Both blocks (新的故事 / 圣团长升级) hit, and both tap the bottom hint line.
+            for button in (EVENT_AUTO_END, EVENT_NEW_STORY):
+                button.clear_offset()
+                self.assertTrue(button.match(img, offset=(20, 20)), button.name)
+                self.assertGreaterEqual(button.button[1], 670)
+                self.assertLessEqual(button.button[3], 720)
+
+        for matched in (EVENT_AUTO_END, EVENT_NEW_STORY):
+            ui = _make_ui()
+            ui.appear.side_effect = lambda btn, offset=(20, 20), interval=0, _m=matched: btn is _m
+            self.assertTrue(TrickcalUI.ui_additional(ui))
+            clicked = [c[0][0] for c in ui.device.click.call_args_list]
+            self.assertEqual(clicked, [matched])
 
 
 if __name__ == '__main__':
