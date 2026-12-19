@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from deploy.atomic import atomic_write
-from module.resonance.prison_plan import RAW_ROOMS, RAW_TO_ROOM, RECIPE_INPUTS, raw_hourly_rate
+from module.resonance.prison_plan import RAW_ROOMS, RAW_TO_ROOM, RECIPE_INPUTS, raw_hourly_rate, recipe_unlock_hint
 from module.resonance.profit_log import profit_day_key as prisoner_maintenance_day
 
 RAW_CATEGORY_NAMES = (
@@ -700,6 +700,10 @@ def format_prison_status(state, now=None):
         meta_parts.append(f'原料仓 {rw[0]}/{rw[1]}')
 
     overview_lines = []
+    hint = recipe_unlock_hint(summary.get('level'), get_owned_recipes(norm))
+    if hint:
+        meta_parts.append(hint)
+        overview_lines.append(hint)
     prod_segments = []
     if active_workshops:
         ws_text = '、'.join(

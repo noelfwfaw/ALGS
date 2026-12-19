@@ -54,6 +54,16 @@ class TestResonancePrison(unittest.TestCase):
         self.assertEqual(select_overloaded_daily_order_indices(orders, owned_recipes=names, slot_count=5,
                                                                known_stock=stock, raw_storage=storage), [0, 1])
 
+    def test_weekly_icon_matches_previous_quality_but_not_modals(self):
+        from module.resonance import assets, prison
+
+        shots = self.fixtures / 'prison_shots'
+        for name in ('weekly_open', 'weekly_after', 'weekly_accept_modal', 'weekly_accept_modal_owned'):
+            with self.subTest(name=name):
+                image = load_image(shots / f'{name}.png')
+                self.assertEqual(assets.PRISON_WEEKLY.match(image, offset=prison.OFFSET),
+                                 name in ('weekly_open', 'weekly_after'))
+
     def test_weekly_receipt_credits_confirmed_delivery_once(self):
         from module.resonance import assets, prison
         from module.resonance.prison_plan import WeeklyOrder
@@ -3296,10 +3306,60 @@ class TestResonancePrison(unittest.TestCase):
         task_r._fill_raw_tab(9, is_backup=False)
         self.assertEqual(raw_clicks, [])
 
+    def test_graduate_city_prices_and_recipe_availability(self):
+        from module.resonance.columba import load_columba_data
+        from module.resonance.prison_plan import graduate_recipe_order, plan_workshop_recipe_order
+
+        products = load_columba_data()['products']
+        order, scores = graduate_recipe_order('lanxin', set(), products, {})
+        self.assertEqual(order[:3], ('阿妮塔连体衣', '蕾丝连衣裙', '羊绒衫'))
+        self.assertEqual(scores['蕾丝连衣裙'], 1525)
+        cape, scores = graduate_recipe_order('cape', set(), products, {})
+        self.assertEqual(cape[0], '羊绒衫')
+        self.assertNotIn('蕾丝连衣裙', scores)
+        low = {'蕾丝连衣裙': {'sell': {'海角城': {'price': 1010}}}}
+        self.assertEqual(graduate_recipe_order('cape', set(), products, low)[0][-1], '蕾丝连衣裙')
+        live = {'真丝睡衣': {'sell': {'岚心城': {'price': 6000}}}}
+        self.assertEqual(graduate_recipe_order('lanxin', set(), products, live)[0][0], '真丝睡衣')
+        self.assertEqual(graduate_recipe_order('auto', {'西服', '西服面料'}, products, {})[0][0], '西服')
+        self.assertEqual(plan_workshop_recipe_order(
+            order, known_stock={name: 60 for name in order}, graduate=True), order)
+
+    def test_graduate_price_failure_and_drawer_fallback(self):
+        from module.resonance.prison import ResonancePrison
+
+        task = ResonancePrison.__new__(ResonancePrison)
+        task._graduate_mode = True
+        with patch('module.resonance.columba.fetch_prices', side_effect=OSError('offline')) as fetch:
+            order = task._graduate_priority('lanxin')
+            self.assertEqual(order, task._graduate_priority('none'))
+            fetch.assert_called_once()
+        task.select_recipe = Mock(side_effect=[None, order[1]])
+        task.appear = Mock(return_value=True)
+        self.assertEqual(task._select_batch_recipe(order), order[1])
+        self.assertEqual([call[0][0] for call in task.select_recipe.call_args_list], [order[:1], order[1:]])
+        task.select_recipe = Mock(return_value=None)
+        task.appear.return_value = False
+        self.assertIsNone(task._select_batch_recipe(order))
+        task.select_recipe.assert_called_once_with(order[:1])
+
+    def test_unlock_hint_uses_recorded_inventory_and_research_threshold(self):
+        from module.resonance.prison_plan import LEVELING_RECIPES, recipe_unlock_hint
+        from module.resonance.prison_state import format_prison_status
+
+        owned = set(LEVELING_RECIPES) - {'蕾丝连衣裙'}
+        self.assertFalse(recipe_unlock_hint(36, set()))
+        self.assertFalse(recipe_unlock_hint(35, owned))
+        status = format_prison_status({'summary': {'level': 36}, 'owned_recipes': sorted(owned)})
+        self.assertIn('蕾丝连衣裙', status['meta_line'])
+        self.assertIn('研发中心 Lv36', ''.join(status['overview_lines']))
+        self.assertFalse(recipe_unlock_hint(36, LEVELING_RECIPES))
+        self.assertIn('7号自由港', recipe_unlock_hint(60, LEVELING_RECIPES))
+
     def test_profit_recipe_priority_proactive_procure_and_raw_defaults(self):
         import numpy as np
         from module.resonance import assets
-        from module.resonance.prison import GRADUATE_RAW_SEED, ResonancePrison, recipe_priority
+        from module.resonance.prison import ResonancePrison, recipe_priority
         from module.resonance.prison_plan import (
             GRADUATE_RECIPES, LEVELING_FALLBACK_RECIPES, LEVELING_RECIPES, RAW_ROOMS,
         )
@@ -3317,8 +3377,11 @@ class TestResonancePrison(unittest.TestCase):
         self.assertEqual(max(RAW_ROOMS['animal'], key=lambda _: 1), '蚕丝')
         self.assertEqual(max(RAW_ROOMS['sewing'], key=lambda _: 1), '缝纫工具包')
         self.assertEqual(max(RAW_ROOMS['artificial'], key=lambda _: 1), '太空棉')
-        self.assertNotIn('绣线', GRADUATE_RAW_SEED)
-        self.assertEqual(set(GRADUATE_RAW_SEED), {'棉花', '蚕丝', '缝纫工具包', '太空棉', '芳纶纤维'})
+        task = ResonancePrison.__new__(ResonancePrison)
+        task._graduate_recipes = GRADUATE_RECIPES
+        task._material_needs, task._known_stock, task._recipe_ratios = {}, {}, {}
+        task._refresh_material_needs({}, [], True)
+        self.assertEqual(set(task._material_needs), {'亚麻', '蚕丝', '绣线', '缝纫工具包', '太空棉', '芳纶纤维'})
 
         # 3. Proactive high-value procurement respects warehouse headroom, reserves, and 蚕丝 exclusion
         img = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -6634,6 +6697,98 @@ class TestResonancePrison(unittest.TestCase):
         self.assertNotIn('transfer', events)
         self.assertNotIn('prisoner_maintenance', t_f._prison_state)
         self.assertEqual(delays, [{'minute': 15}])
+
+    def test_dynamic_raw_buffer_and_crowded_warehouse(self):
+        from module.resonance.prison_plan import choose_idle_raw_material, compute_raw_target_quantity
+
+        self.assertEqual(choose_idle_raw_material('plant', ['牛仔裤'], storage=(350, 1000)), ('亚麻', 24))
+        self.assertEqual(choose_idle_raw_material('plant', ['牛仔裤'], {'亚麻': 20}, (350, 1000)), (None, 0))
+        self.assertEqual(choose_idle_raw_material('plant', ['牛仔裤'], storage=(530, 1000)), ('亚麻', 20))
+        self.assertEqual(compute_raw_target_quantity('亚麻', {'亚麻': 20}, (530, 1000),
+                                                     hourly_rate=15, prestock=True), 20)
+        self.assertEqual(compute_raw_target_quantity('绣线', {'绣线': 5}, (650, 1000), planned_raw=50), 5)
+
+    def test_repeated_daily_orders_compete_only_when_overloaded(self):
+        from module.resonance.prison_plan import LEVELING_RECIPES, select_overloaded_daily_order_indices
+
+        rows = [dict(index=i, name=name, amount=60, stock=0)
+                for i, name in enumerate(('牛仔裤', '牛仔裤', '纯棉布料'))]
+        self.assertEqual(select_overloaded_daily_order_indices(rows[:2], LEVELING_RECIPES), [])
+        self.assertEqual(select_overloaded_daily_order_indices(rows, LEVELING_RECIPES), [1])
+
+    def test_parallel_workshops_prioritize_ready_orders_and_missing_cloth(self):
+        from module.resonance.prison_plan import plan_workshop_recipe_order
+
+        self.assertEqual(plan_workshop_recipe_order(
+            ('牛仔裤', '牛仔布', '法兰绒睡衣'), {'牛仔裤': 60, '法兰绒睡衣': 60},
+            known_stock={'牛仔布': 0}, intermediate_deficits={'牛仔布': 20}),
+            ('法兰绒睡衣', '牛仔布', '牛仔裤'))
+        self.assertEqual(plan_workshop_recipe_order(
+            ('牛仔裤', '牛仔布'), known_stock={'牛仔裤': 20}, in_flight_output={'牛仔裤': 40}),
+            ('牛仔布',))
+
+    def test_pending_batches_update_fallback_and_order_material_targets(self):
+        from module.resonance.prison import ResonancePrison
+        from module.resonance.prison_state import empty_prison_state, record_workshop_batch
+
+        task = ResonancePrison.__new__(ResonancePrison)
+        task._prison_state = empty_prison_state()
+        task._recipe_ratios = {}
+        task._recipe_targets = {}
+        task._known_stock = {'牛仔布': 10}
+        task._material_needs = {'亚麻': 100}
+        record_workshop_batch(task._prison_state, 0, '牛仔布', 30, 'short', 120)
+        self.assertEqual(task._target_output_for_recipe('牛仔布'), 20)
+        task._reserved = {'牛仔布': 40}
+        demands = {'牛仔布': 30, '牛仔裤': 60}
+        task._refresh_material_needs(demands, ['牛仔裤'], False)
+        self.assertEqual(task._material_needs, {'亚麻': 4, '绣线': 20})
+        record_workshop_batch(task._prison_state, 1, '牛仔裤', 60, 'short', 120)
+        task._refresh_material_needs(demands, ['牛仔裤'], False)
+        self.assertEqual(task._material_needs, {})
+
+    def test_order_workload_consumes_shared_stock_once(self):
+        from module.resonance.prison_plan import _order_workload
+
+        stock = {'法兰绒睡衣': 5, '法兰绒': 1, '羊毛': 2}
+        raw, hours = _order_workload('法兰绒睡衣', 10, stock)
+        self.assertEqual(raw, {'绣线': 2, '羊毛': 2})
+        self.assertEqual((hours['production'], hours['animal'], hours['sewing']), (4, 0, 2))
+        _, hours = _order_workload('法兰绒睡衣', 10, stock)
+        self.assertEqual((hours['production'], hours['animal'], hours['sewing']), (10, 6, 4))
+
+    def test_weekly_load_and_inflight_change_daily_selection(self):
+        from module.resonance.prison_plan import LEVELING_RECIPES, select_overloaded_daily_order_indices
+
+        rows = [dict(index=i, name=n, amount=60, stock=0)
+                for i, n in enumerate(('法兰绒睡衣', '法兰绒', '羊毛布料'))]
+        weekly = {'灯芯绒休闲裤': 300}
+        stock = {'灯芯绒休闲裤': 60}
+        self.assertEqual(select_overloaded_daily_order_indices(
+            rows, LEVELING_RECIPES, weekly_reserved=weekly, known_stock=stock), [0])
+        self.assertEqual(select_overloaded_daily_order_indices(
+            rows, LEVELING_RECIPES, weekly_reserved=weekly, known_stock=stock,
+            in_flight={'灯芯绒休闲裤': 240}), [1])
+        self.assertEqual(stock, {'灯芯绒休闲裤': 60})
+
+    def test_weekly_pajamas_keep_tweed_and_drop_duplicate_daily(self):
+        from module.resonance.prison_plan import LEVELING_RECIPES, select_overloaded_daily_order_indices
+
+        rows = [dict(index=0, name='花呢上衣', amount=60, stock=28),
+                dict(index=1, name='牛仔裤', amount=180, stock=3)]
+        rows.extend(dict(index=i, name='法兰绒睡衣', amount=120, stock=18) for i in range(2, 5))
+        self.assertEqual(select_overloaded_daily_order_indices(
+            rows, LEVELING_RECIPES, slot_count=8, weekly_reserved={'法兰绒睡衣': 300},
+            known_stock={'羊毛': 106, '绣线': 89, '缝纫工具包': 90, '亚麻': 2}), [4])
+
+    def test_weekly_xp_breaks_ties_after_delivery_readiness(self):
+        from module.resonance.prison_plan import WeeklyOrder, choose_weekly_orders
+
+        dress = WeeklyOrder('蕾丝连衣裙', 60, 0, 1200, 60, False)
+        suit = WeeklyOrder('西服', 60, 0, 1200, 60, False)
+        self.assertEqual(choose_weekly_orders([suit, dress], 1, {}), [dress])
+        full = suit._replace(stock=1200)
+        self.assertEqual(choose_weekly_orders([full, dress], 1, {}), [full])
 
     def test_daily_order_raw_room_balancing(self):
         import numpy as np

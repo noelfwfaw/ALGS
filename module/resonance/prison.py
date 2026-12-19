@@ -27,17 +27,17 @@ from module.resonance.prison_data import RAW_RECIPE_DATA
 from module.resonance.prison_plan import (
     ADMISSION_TRAITS, ALL_KNOWN_RECIPES, BAD_TRAITS, GOOD_TRAITS, GRADUATE_RECIPES, LEADER_AUTO_ORDER,
     LEADER_ROLE_MAP, LEVELING_FALLBACK_RECIPES, LEVELING_RECIPES, RAW_MATERIALS, RAW_ROOMS, RECIPE_INPUTS,
-    PRODUCTION_RECIPES, RECIPE_IO_RATIOS, WeeklyOrder,
+    LEVELING_STARS, PRODUCTION_RECIPES, RECIPE_IO_RATIOS, WeeklyOrder,
     bad_pair_is_severe, batch_net_warehouse_delta, choose_batch_duration_tier, choose_idle_raw_material,
     choose_needed_raw_material,
     choose_transfer_city, choose_weekly_orders, choose_workshop_leader, compute_intermediate_deficits,
     compute_prison_delay_minutes, compute_raw_target_quantity, estimate_raw_eta_minutes,
-    expand_recipe_chain, grid_violations, is_bad_trait, is_good_trait, is_mild_bad_trait, match_recipe_label,
+    expand_recipe_chain, graduate_recipe_order, grid_violations, is_bad_trait, is_good_trait, is_mild_bad_trait, match_recipe_label,
     material_deficits, max_feasible_workers, move_for_claim, order_prisoner_candidates,
     parse_order_filter, parse_raw_speed, parse_workshop_index, plan_workshop_grid,
     plan_workshop_recipe_order, product_warehouse_crowded, raw_deposit_slider_x, raw_hourly_rate,
     raw_power_reserve_for_needs, raw_stock_limit, raw_workshop_speed,
-    recipe_ingredient_need, recipe_primary_raw_room, recipe_raw_pressure,
+    recipe_ingredient_need, recipe_primary_raw_room, recipe_raw_pressure, recipe_unlock_hint,
     remaining_order_deficits, reserve_orders, resolve_raw_needs, select_overloaded_daily_order_indices,
     should_stop_raw_workshop, should_transfer_overflow_products, weekly_quantity,
     workers_for_target_output, workshop_nav_card_box, workshop_role_for_recipes,
@@ -231,7 +231,6 @@ TRAIT_CHAR_MAP = {
     '冲': '冲动', '动': '冲动', '胆': '胆小', '消': '消极', '极': '消极', '叛': '叛逆',
     '逆': '叛逆', '执': '执拗', '拗': '执拗', '吃': '贪吃', '婪': '贪婪', '贪': '贪婪',
 }
-GRADUATE_RAW_SEED = ('棉花', '蚕丝', '缝纫工具包', '太空棉', '芳纶纤维')
 
 
 def _ocr_first(result):
@@ -1658,6 +1657,7 @@ class ResonancePrison(ResonanceProfile):
                 target = compute_raw_target_quantity(
                     running_mat, room_needs, storage,
                     planned_raw=planned, hourly_rate=hourly, stock=stock.get(running_mat, 0),
+                    prestock=is_prestock,
                 )
                 stop, reason = should_stop_raw_workshop(
                     running_mat, unclaimed, target, storage=storage,
@@ -1741,7 +1741,7 @@ class ResonancePrison(ResonanceProfile):
                 continue
             target = compute_raw_target_quantity(
                 desired_mat, room_needs, storage,
-                planned_raw=planned, stock=stock.get(desired_mat, 0),
+                planned_raw=planned, stock=stock.get(desired_mat, 0), prestock=is_prestock,
             )
             if storage and target <= 0:
                 logger.info('原料仓空间接近上限，暂不启动 %s 原料车间', desired_mat)
@@ -1769,6 +1769,7 @@ class ResonancePrison(ResonanceProfile):
                     final_target = compute_raw_target_quantity(
                         desired_mat, room_needs, storage_after,
                         planned_raw=planned, hourly_rate=last_hourly, stock=stock.get(desired_mat, 0),
+                        prestock=is_prestock,
                     )
                     eta_min = estimate_raw_eta_minutes(
                         final_target, 0, last_hourly, storage=storage_after,
@@ -2352,6 +2353,7 @@ class ResonancePrison(ResonanceProfile):
                 slot_count=slot_count,
                 known_stock=getattr(self, '_known_stock', None),
                 ratios=getattr(self, '_recipe_ratios', None), raw_storage=raw_storage,
+                weekly_reserved=reserved, in_flight=in_flight_recipe_output(self._get_prison_state()),
             )
             by_index = {entry['index']: entry for entry in kept_daily}
             for idx in sorted(overloaded, reverse=True):
@@ -3802,14 +3804,16 @@ class ResonancePrison(ResonanceProfile):
             return None
         if recipe in targets:
             return max(0, int(targets[recipe] or 0))
-        if (recipe in getattr(self, '_abundant_materials', ())
-                or int(getattr(self, '_known_stock', {}).get(recipe, 0) or 0) >= 60):
+        if recipe in getattr(self, '_abundant_materials', ()):
             return 0
+        stock = getattr(self, '_known_stock', {}).get(recipe, 0)
+        pending = in_flight_recipe_output(self._get_prison_state()).get(recipe, 0)
+        target = max(0, 60 - stock - pending)
         if warehouse and len(warehouse) >= 2 and warehouse[1] > 0:
             cap_65 = int(warehouse[1] * 0.65)
             room = max(0, cap_65 - int(warehouse[0]) - int(getattr(self, '_planned_product', 0) or 0))
-            return min(60, room)
-        return 60
+            return min(target, room)
+        return target
 
     def _reprioritize_preferred(self, remaining, deficits, unbuildable, abundant, order_only):
         """Promote genuinely missing craftable intermediates and demote confirmed-abundant non-order ones."""
@@ -3924,7 +3928,7 @@ class ResonancePrison(ResonanceProfile):
                             if checked and checked[0] == target_count:
                                 selected_workers.append(button)
                                 break
-            selected = self.select_recipe(tuple(active_preferred))
+            selected = self._select_batch_recipe(tuple(active_preferred))
             if not selected:
                 chosen_recipe = None
                 break
@@ -4937,6 +4941,12 @@ class ResonancePrison(ResonanceProfile):
             active_workers={cat: filled for cat, (filled, _) in observed.items()},
         )
 
+    def _order_material_supply(self, demands, in_flight):
+        """Order deficits already use reserved stock. Only the excess can feed other recipes."""
+        stock = remaining_order_deficits(self._known_stock, getattr(self, '_reserved', {}))
+        stock = remaining_order_deficits(stock, getattr(self, '_daily_reserved', {}))
+        return stock, remaining_order_deficits(in_flight, demands)
+
     def _schedule_workshops(self, indices, preferred, demands, auto_staff, start_raw_cfg,
                             order_only, graduate, scheduled_recipes):
         """Schedule up to 3 concurrent batches per workshop whenever idle prisoners remain."""
@@ -4951,9 +4961,9 @@ class ResonancePrison(ResonanceProfile):
                     if rec not in in_flight_cnt:
                         in_flight_cnt[rec] = in_flight_cnt.get(rec, 0) + 1
                 rem_demands = remaining_order_deficits(demands, in_flight_out)
+                stock, spare = self._order_material_supply(demands, in_flight_out)
                 inter_deficits = compute_intermediate_deficits(
-                    rem_demands, in_flight_output=in_flight_out,
-                    known_stock=self._known_stock, ratios=self._recipe_ratios,
+                    rem_demands, in_flight_output=spare, known_stock=stock, ratios=self._recipe_ratios,
                 )
                 self._current_remaining_demands = rem_demands
                 targets = dict(rem_demands)
@@ -4979,6 +4989,7 @@ class ResonancePrison(ResonanceProfile):
                     intermediate_deficits=inter_deficits,
                     known_stock=self._known_stock,
                     allow_fallback=allow_fallback, raw_storage=storage, ratios=self._recipe_ratios,
+                    graduate=graduate,
                 )
                 if (order_only or not allow_fallback) and not order_pref:
                     if self._idle_workshops or len(in_flight_cnt) < 6:
@@ -5005,19 +5016,51 @@ class ResonancePrison(ResonanceProfile):
                 break
         return started, started_tiers
 
+    def _select_batch_recipe(self, preferred):
+        # A visible fallback on page one must not shadow the graduate target on later pages.
+        if getattr(self, '_graduate_mode', False) and len(preferred) > 1 and preferred[0] in GRADUATE_RECIPES:
+            selected = self.select_recipe(preferred[:1])
+            if not selected and self.appear(assets.PRISON_EXPAND, offset=OFFSET):
+                return self.select_recipe(preferred[1:])
+            return selected
+        return self.select_recipe(preferred)
+
+    def _graduate_priority(self, setting):
+        from module.resonance.columba import fetch_prices, load_columba_data
+
+        data = load_columba_data()
+        prices = {}
+        if setting in ('cape', 'lanxin', 'auto'):
+            try:
+                prices = fetch_prices(data=data, timeout=3)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                logger.warning('毕业行情不可用，使用本地基准价：%s', exc)
+        owned = get_owned_recipes(self._get_prison_state())
+        order, scores = graduate_recipe_order(setting, owned, data['products'], prices)
+        logger.info('毕业排产参考（%s，扣原料成本后铁盟币/人工时）：%s',
+                    {'cape': '海角城', 'auto': '两城可用均价'}.get(setting, '岚心城'),
+                    '、'.join(f'{name} {scores.get(name, "缺价")}' for name in order))
+        return order
+
     def _refresh_material_needs(self, demands, wanted, graduate):
         """Recompute raw material needs after workshop pass using ratios and known stock."""
         in_flight_after = in_flight_recipe_output(self._get_prison_state())
         rem_demands = remaining_order_deficits(demands, in_flight_after)
-        if rem_demands:
-            for raw_name, amount in resolve_raw_needs(
-                    rem_demands, ratios=self._recipe_ratios,
-                    known_stock=self._known_stock, in_flight=in_flight_after).items():
+        if demands:
+            stock, spare = self._order_material_supply(demands, in_flight_after)
+            needs = resolve_raw_needs(rem_demands, self._recipe_ratios, stock, spare)
+            if not graduate:
+                self._material_needs = needs
+                return
+            for raw_name, amount in needs.items():
                 self._material_needs[raw_name] = max(amount, self._material_needs.get(raw_name, 0))
         if not self._material_needs:
             if graduate:
-                for raw_name in GRADUATE_RAW_SEED:
-                    self._material_needs[raw_name] = 1
+                owned = get_owned_recipes(self._get_prison_state())
+                targets = {name: 60 for name in self._graduate_recipes[:3]
+                           if not owned or owned.issuperset(expand_recipe_chain((name,)))}
+                self._material_needs = resolve_raw_needs(
+                    targets, self._recipe_ratios, self._known_stock, in_flight_after)
             elif wanted:
                 for raw_name, amount in resolve_raw_needs(
                         {item: 1 for item in wanted}, ratios=self._recipe_ratios,
@@ -5166,7 +5209,13 @@ class ResonancePrison(ResonanceProfile):
             if can_produce:
                 if has_committed_freight:
                     logger.info('有待售跑商货物，本次暂缓采购、原料预存与转运，交单与车间排产照常运行')
-                preferred = expand_recipe_chain(recipe_priority(level, graduate, list(self._reserved) + wanted))
+                if not graduate and not order_filter:
+                    wanted = sorted(wanted, key=lambda name: -LEVELING_STARS.get(name, 0))
+                if graduate:
+                    self._graduate_recipes = self._graduate_priority(sell_setting)
+                    preferred = expand_recipe_chain(self._graduate_recipes)
+                else:
+                    preferred = expand_recipe_chain(recipe_priority(level, graduate, list(self._reserved) + wanted))
                 auto_staff = bool(getattr(self.config, 'ResonancePrison_AutoStaff', True))
                 start_raw_cfg = bool(getattr(self.config, 'ResonancePrison_StartRaw', True))
                 demands = dict(self._weekly_deficits)
@@ -5226,6 +5275,9 @@ class ResonancePrison(ResonanceProfile):
                     supplied = True
                     self._product_warehouse = None
                     self._product_overflowed = False
+            hint = recipe_unlock_hint(level, get_owned_recipes(self._get_prison_state()))
+            if hint:
+                logger.info(hint)
             record_prison_summary(
                 self._get_prison_state(),
                 level=level,

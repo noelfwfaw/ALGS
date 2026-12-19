@@ -28,6 +28,8 @@ AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)
 
 各游戏的任务、准备条件和运行说明见 [游戏功能说明](docs/游戏功能说明/README.md)。
 
+各游戏对游戏内画面与战斗设置的要求见 [游戏设置要求说明](docs/游戏设置要求说明.md)。
+
 ## 📖 目录
 
 - [支持的游戏](#games)

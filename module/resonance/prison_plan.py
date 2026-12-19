@@ -37,7 +37,15 @@ LEVELING_FALLBACK_RECIPES = (
     '无纺布', '牛仔裤', '牛仔布', '尼龙晴雨伞',
 )
 WEEKLY_LEVELING_RECIPES = LEVELING_RECIPES + ('冲锋衣',)
-GRADUATE_RECIPES = ('真丝睡衣', '阿妮塔连体衣', '西服', '羽绒服', '蕾丝连衣裙', '羊绒衫')
+# Relative leveling preference from bilibili opus 1170810099275399173, not measured XP.
+LEVELING_STARS = dict.fromkeys(WEEKLY_LEVELING_RECIPES, 1)
+LEVELING_STARS.update(dict.fromkeys((
+    '尼龙晴雨伞', '牛仔布', '纯棉布料', '灯芯绒', '羊毛布料', '灯芯绒休闲裤',
+    '法兰绒靠垫', '轻奢女装', '花呢上衣', '真丝睡衣',
+), 2))
+LEVELING_STARS['蕾丝连衣裙'] = 3
+GRADUATE_CORE = ('真丝睡衣', '阿妮塔连体衣', '蕾丝连衣裙')
+GRADUATE_RECIPES = GRADUATE_CORE + ('西服', '羽绒服', '羊绒衫')
 
 GOOD_TRAITS = ('细致', '热情', '幽默', '孤僻')
 MILD_BAD_TRAITS = ('贪吃', '消极', '胆小')
@@ -176,7 +184,8 @@ def choose_weekly_orders(orders, remaining_slots, daily_reserve, leveling_only=T
             batches = min(order.total, remaining) // order.step
             room = recipe_primary_raw_room(order.name)
             load_penalty = room_load.get(room, 0) if (not full and room) else 0
-            key = (full, -load_penalty, batches, -order.total, order.name)
+            stars = LEVELING_STARS.get(order.name, 0) if leveling_only and not whitelist else 0
+            key = (full, -load_penalty, batches, stars, -order.total, order.name)
             if best_key is None or key > best_key:
                 best_key = key
                 best = (idx, order, full, remaining, room)
@@ -208,8 +217,85 @@ def recipe_primary_raw_room(recipe, ratios=None):
     return best_room
 
 
+def _order_workload(name, amount, available, ratios=None):
+    """Consume a private stock snapshot and return raw inputs and worker-hours by room."""
+    raw = {}
+    hours = dict.fromkeys(RAW_ROOMS, 0)
+    hours['production'] = 0
+    pending = [(name, amount)]
+    while pending:
+        item, qty = pending.pop()
+        if item in RAW_MATERIALS:
+            raw[item] = raw.get(item, 0) + qty
+        qty = _deduct_available(qty, item, available)
+        if not qty or item in EXTERNAL_INGREDIENTS:
+            continue
+        if item in RAW_MATERIALS:
+            recipe = RAW_RECIPE_DATA[item]
+            room = RAW_TO_ROOM[item]
+        elif item in PRODUCTION_RECIPES:
+            recipe = PRODUCTION_RECIPES[item]
+            room = 'production'
+            pending.extend(recipe_ingredient_need(item, qty, ratios).items())
+        else:
+            continue
+        hours[room] += math.ceil(qty / recipe.output) * recipe.hours
+    return raw, hours
+
+
+def graduate_recipe_order(setting, owned, products, prices):
+    """Compare equal 60-piece lots, including intermediate labor and raw workshop costs."""
+    owned = set(owned or ())
+    cities = {'cape': ('海角城',), 'auto': _SELL_CITIES}.get(setting, ('岚心城',))
+    base = {p['name']: p.get('sellPrices', {}) for p in products if p['name'] in GRADUATE_RECIPES}
+    scores = {}
+    for name in GRADUATE_RECIPES:
+        quotes = []
+        for city in cities:
+            price = prices.get(name, {}).get('sell', {}).get(city, {}).get('price')
+            if not isinstance(price, (int, float)) or not 0 < price < 99999:
+                price = base.get(name, {}).get(city)
+            if price and 0 < price < 99999:
+                quotes.append(price)
+        if quotes:
+            raw, hours = _order_workload(name, 60, {})
+            cost = sum(math.ceil(qty / RAW_RECIPE_DATA[item].output) * RAW_RECIPE_DATA[item].cost
+                       for item, qty in raw.items())
+            scores[name] = round((60 * sum(quotes) / len(quotes) - cost) / sum(hours.values()))
+
+    def rank(name):
+        missing = bool(owned and not owned.issuperset(expand_recipe_chain((name,))))
+        return missing, -scores.get(name, 0)
+
+    return tuple(sorted(GRADUATE_RECIPES, key=rank)), scores
+
+
+def recipe_unlock_hint(level, owned):
+    """A scan can miss a card, and the center level is only a reminder threshold."""
+    if not owned or not isinstance(level, int) or not 1 <= level <= 60:
+        return ''
+    targets = sorted(LEVELING_RECIPES, key=lambda name: -LEVELING_STARS[name])
+    if level == 60:
+        targets = list(GRADUATE_CORE) + targets
+    for name in targets:
+        recipe = PRODUCTION_RECIPES[name]
+        if name in owned:
+            continue
+        if isinstance(recipe.unlock, int):
+            if recipe.unlock > level:
+                continue
+            source = f'研发中心 Lv{recipe.unlock}'
+        elif name == '阿妮塔连体衣':
+            source = recipe.unlock
+        else:
+            continue
+        return f'配方清单未识别到「{name}」，请核对{source}'
+    return ''
+
+
 def select_overloaded_daily_order_indices(orders, owned_recipes=None, allowed_recipes=None,
-                                          slot_count=5, known_stock=None, ratios=None, raw_storage=None):
+                                          slot_count=5, known_stock=None, ratios=None, raw_storage=None,
+                                          weekly_reserved=None, in_flight=None):
     """Return row indices to delete from overloaded primary raw rooms to balance daily orders."""
     if allowed_recipes:
         pool = set(allowed_recipes)
@@ -223,44 +309,59 @@ def select_overloaded_daily_order_indices(orders, owned_recipes=None, allowed_re
     if len(available_rooms) < 2:
         return []
     room_cap = max(2, int(math.ceil(float(max(1, int(slot_count or 5))) / float(len(available_rooms)))))
-    grouped = {}
+    available = dict(known_stock or {})
+    pending = {}
     for entry in orders or ():
         name = entry.get('name', '') if isinstance(entry, dict) else getattr(entry, 'name', '')
         room = recipe_primary_raw_room(name, ratios=ratios)
         if room:
-            grouped.setdefault(room, []).append(entry)
-    known_stock = known_stock or {}
-    ranked_rooms = []
-    overloaded = []
-    for room, group in grouped.items():
-        ranked = []
-        for entry in group:
             idx = int(entry['index'] if isinstance(entry, dict) else entry.index)
-            name = entry['name'] if isinstance(entry, dict) else entry.name
             amount = max(1, int((entry.get('amount') if isinstance(entry, dict) else entry.amount) or 60))
             stock = max(0, int((entry.get('stock') if isinstance(entry, dict) else entry.stock) or 0))
-            deficit = max(0, amount - stock)
-            surplus, scarce, raw = recipe_raw_pressure(name, deficit, known_stock, raw_storage, ratios)
-            net_room_raw = sum(raw.get(mat, 0) for mat in RAW_ROOMS[room])
-            progress_ratio = float(stock) / float(amount)
-            keep_key = (
-                -surplus,
-                0 if net_room_raw == 0 else 1,
-                0 if progress_ratio >= 0.35 else 1,
-                -progress_ratio if progress_ratio >= 0.35 else 0.0,
-                scarce,
-                net_room_raw,
-                idx,
-            )
-            ranked.append((keep_key, idx, net_room_raw, surplus, scarce, progress_ratio))
-        ranked_rooms.append(sorted(ranked))
-    has_surplus_order = any(surplus for ranked in ranked_rooms for _, _, _, surplus, _, _ in ranked)
-    for ranked in ranked_rooms:
-        for position, (_, idx, net_room_raw, surplus, scarce, progress) in enumerate(ranked):
-            over_cap = position >= room_cap
-            blocked_by_scarcity = has_surplus_order and scarce > 0 and progress < 0.35
-            if net_room_raw > 0 and not surplus and (over_cap or blocked_by_scarcity):
-                overloaded.append(idx)
+            available.setdefault(name, stock)
+            pending[idx] = (room, name, amount)
+    for name, qty in (in_flight or {}).items():
+        available[name] = available.get(name, 0) + qty
+    load = dict.fromkeys(RAW_ROOMS, 0)
+    for name, qty in (weekly_reserved or {}).items():
+        _, hours = _order_workload(name, qty, available, ratios)
+        for room in load:
+            load[room] += hours[room]
+
+    ceiling = raw_stock_limit(raw_storage)
+    overloaded = []
+    kept = dict.fromkeys(RAW_ROOMS, 0)
+    repeats = {name: 1 for name, qty in (weekly_reserved or {}).items() if qty > 0}
+    has_surplus_order = False
+    while pending:
+        ranked = []
+        for idx, (room, name, amount) in pending.items():
+            trial = available.copy()
+            raw, hours = _order_workload(name, amount, trial, ratios)
+            surplus = sum(min(q, max(0, available.get(k, 0) - ceiling)) for k, q in raw.items())
+            scarce = sum(max(0, q - available[k]) for k, q in raw.items() if k in available)
+            progress = available.get(name, 0) / amount
+            needs_room = any(k in raw for k in RAW_ROOMS[room])
+            # Each extra star discounts marginal bottleneck time modestly, without overriding stock.
+            stars = 1 if allowed_recipes else LEVELING_STARS.get(name, 1)
+            peak = max(load[r] + hours[r] for r in load) - max(load.values())
+            key = (-surplus, needs_room, -progress if progress >= 0.35 else 0,
+                   repeats.get(name, 0),
+                   peak / (1 + 0.25 * (stars - 1)), max(hours[r] for r in load),
+                   sum(hours.values()), -stars, idx)
+            ranked.append((key, idx, trial, hours, needs_room, surplus, scarce, progress))
+        _, idx, trial, hours, needs_room, surplus, scarce, progress = min(ranked)
+        room, name, _ = pending.pop(idx)
+        blocked = has_surplus_order and scarce > 0 and progress < 0.35
+        if needs_room and not surplus and (kept[room] >= room_cap or blocked):
+            overloaded.append(idx)
+            continue
+        has_surplus_order |= surplus > 0
+        kept[room] += 1
+        repeats[name] = repeats.get(name, 0) + 1
+        available = trial
+        for r in load:
+            load[r] += hours[r]
     return sorted(overloaded)
 
 
@@ -284,22 +385,22 @@ def choose_idle_raw_material(category, owned_recipes=None, known_stock=None, sto
     stock_map = dict(known_stock or {})
     recipe_raw = {r: resolve_raw_needs({r: 60}, ratios=ratios) for r in pool}
     stock_ceiling = raw_stock_limit(storage) if stock_ceiling is None else int(stock_ceiling)
-    best_mat = None
+    best_mat, best_target = None, 0
     best_key = None
     for idx, mat in enumerate(RAW_ROOMS[category]):
         cur_stock = int(stock_map.get(mat, 0) or 0)
-        if stock_ceiling - cur_stock < 15:
+        # Buffer one order per unlocked recipe, bounded by the shared warehouse budget.
+        uses = [reqs[mat] for reqs in recipe_raw.values() if mat in reqs]
+        limit = min(stock_ceiling, max(24, sum(uses)))
+        gap = limit - cur_stock
+        if not uses or gap < 15:
             continue
-        score = sum(1 for reqs in recipe_raw.values() if reqs.get(mat, 0) > 0)
-        if score <= 0:
-            continue
-        key = (cur_stock <= stock_ceiling // 4, score, -cur_stock, -idx)
+        key = (cur_stock <= limit // 4, len(uses), gap, -idx)
         if best_key is None or key > best_key:
             best_key = key
             best_mat = mat
-    if best_mat is None:
-        return None, 0
-    return best_mat, min(target, stock_ceiling - stock_map.get(best_mat, 0))
+            best_target = min(target, gap)
+    return best_mat, best_target
 
 
 def material_deficits(recipe, counters):
@@ -905,7 +1006,7 @@ def product_warehouse_crowded(warehouse, planned_product=0, ratio=0.65):
 def plan_workshop_recipe_order(base_priority, demands=None, in_flight_output=None, in_flight_counts=None,
                                material_needs=None, abundant_materials=None, order_only=False,
                                intermediate_deficits=None, known_stock=None, allow_fallback=True,
-                               raw_storage=None, ratios=None):
+                               raw_storage=None, ratios=None, graduate=False):
     """Rank workshop recipes by unmet order deficits, proven intermediate shortages, and diversity."""
     demands_map = dict(demands or {})
     flight = dict(in_flight_output or {})
@@ -931,6 +1032,11 @@ def plan_workshop_recipe_order(base_priority, demands=None, in_flight_output=Non
             and int(need or 0) > int(flight.get(dep, 0) or 0)
         }
 
+    def waiting_for_input(name):
+        # A raw counter alone cannot confirm a shared shortage across workshops.
+        return any(stock_map.get(dep) == 0 and (dep in needed_intermediates or flight.get(dep, 0) > 0)
+                   for dep in RECIPE_INPUTS.get(name, ()))
+
     def rank(name, unverified, count, index):
         target = remaining.get(name) or (intermediate_deficits or {}).get(name) or 60
         surplus, scarce, _ = recipe_raw_pressure(name, target, stock_map, raw_storage, ratios, flight)
@@ -939,7 +1045,7 @@ def plan_workshop_recipe_order(base_priority, demands=None, in_flight_output=Non
             qty, reward = DAILY_ORDER_CASH[name]
             recipe = PRODUCTION_RECIPES[name]
             cash = reward * recipe.output / (qty * recipe.hours)
-        return (unverified, -surplus, scarce if surplus else 0, count, -cash, index, name)
+        return (waiting_for_input(name), unverified, -surplus, scarce if surplus else 0, count, -cash, index, name)
 
     bucketed = ([], [], [], [])
     seen = set()
@@ -947,7 +1053,8 @@ def plan_workshop_recipe_order(base_priority, demands=None, in_flight_output=Non
         seen.add(name)
         cnt = int(counts.get(name, 0) or 0)
         unverified_inter = 0
-        if name in remaining and cnt == 0:
+        # Give another line useful work while a missing input is being made.
+        if name in remaining and cnt == 0 and not waiting_for_input(name):
             tier = 0
         elif name in remaining or name in needed_intermediates:
             tier = 1
@@ -957,8 +1064,10 @@ def plan_workshop_recipe_order(base_priority, demands=None, in_flight_output=Non
                 unverified_inter = 1
         elif order_only or not allow_fallback:
             continue
+        elif graduate and name in GRADUATE_RECIPES:
+            tier = 2 if cnt == 0 else 3
         elif known_stock is not None and (
-                name in demands_map or name in abundant or int(stock_map.get(name, 0) or 0) >= 60):
+                name in demands_map or name in abundant or stock_map.get(name, 0) + flight.get(name, 0) >= 60):
             continue
         elif name not in demands_map and name not in abundant and cnt == 0:
             tier = 2
@@ -1081,12 +1190,16 @@ def raw_workshop_speed(material, workers):
     return None
 
 
-def compute_raw_target_quantity(material, raw_needs, storage, planned_raw=0, hourly_rate=0.0, stock=0):
+def compute_raw_target_quantity(material, raw_needs, storage, planned_raw=0, hourly_rate=0.0, stock=0,
+                                prestock=False):
     """Compute desired output for `material`, floored for setup overhead and capped by safe free storage."""
     need = int((raw_needs or {}).get(material, 0) or 0)
     if need <= 0:
         return 0
     floor_target = max(24, int(math.ceil(hourly_rate * 2))) if hourly_rate and hourly_rate > 0 else 24
+    if prestock or (storage and len(storage) >= 2 and storage[1] > 0
+                    and storage[0] + (planned_raw or 0) >= storage[1] * 0.70):
+        floor_target = 0
     desired = min(max(need, floor_target), max(0, raw_stock_limit(storage) - stock))
     if hourly_rate > 0:
         desired = min(desired, max(1, int(hourly_rate * 24)))
