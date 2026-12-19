@@ -2959,7 +2959,9 @@
       "芳纶纤维": "芳纶纤维",
       "雪纺": "雪纺",
       "尼龙": "尼龙",
-      "涤纶": "涤纶"
+      "涤纶": "涤纶",
+      "羊绒": "羊绒",
+      "碳纤维": "碳纤维"
     },
     "ResonancePrisonStatus": {
       "Title": "整顿中心状态（订单与在产）"
@@ -3022,7 +3024,11 @@
       "SplitRib": "裂首骨龙胸骨",
       "SlumberWood": "深眠木",
       "TwilightThorn": "薄暮坚棘刺",
-      "WanderingEye": "游星之眼"
+      "WanderingEye": "游星之眼",
+      "Recheck": "手动重新检测一次",
+      "RecheckQueued": "已排队，等待材料规划重新读取游戏库存。",
+      "RecheckError": "无法确认重新检测已排期，请重试。",
+      "Defeat": "作战失败，等候次日日切"
     }
   }
 }

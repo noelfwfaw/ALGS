@@ -233,6 +233,8 @@ ResonanceRawBalance:
   雪纺:
   尼龙:
   涤纶:
+  羊绒:
+  碳纤维:
 
 ResonancePrisonStatus:
   Title:
@@ -296,3 +298,7 @@ ResonanceMaterialPlanner:
   SlumberWood:
   TwilightThorn:
   WanderingEye:
+  Recheck:
+  RecheckQueued:
+  RecheckError:
+  Defeat:

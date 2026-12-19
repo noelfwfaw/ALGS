@@ -2959,7 +2959,9 @@
       "芳纶纤维": "Aramid fiber",
       "雪纺": "Chiffon",
       "尼龙": "Nylon",
-      "涤纶": "Polyester"
+      "涤纶": "Polyester",
+      "羊绒": "Cashmere",
+      "碳纤维": "Carbon fiber"
     },
     "ResonancePrisonStatus": {
       "Title": "Reforming Center status (orders and production)"
@@ -3022,7 +3024,11 @@
       "SplitRib": "Split-head Bone Dragon Sternum",
       "SlumberWood": "Deep Slumber Wood",
       "TwilightThorn": "Twilight Hard Thorn",
-      "WanderingEye": "Wandering Star Eye"
+      "WanderingEye": "Wandering Star Eye",
+      "Recheck": "Recheck stock once",
+      "RecheckQueued": "Stock recheck queued for the material planner.",
+      "RecheckError": "Could not confirm the stock recheck was scheduled. Try again.",
+      "Defeat": "Battle lost. Waiting for reset."
     }
   }
 }
