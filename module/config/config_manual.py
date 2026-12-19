@@ -119,8 +119,9 @@ class ManualConfig:
 
     # `Device.save_screenshot()` 要把出错画面存下来，这两个是它的目录与去抖间隔。
     # 上游把它们写在配置项里，这里裁剪过 argument.yaml，改成常量（否则出错路径
-    # 自己会 AttributeError，把真正的错误盖掉）。目录用 `./log/error`：它一定
-    # 存在，而且 `save_screenshot()` 只 mkdir 一层（genre 子目录）。
+    # 自己会 AttributeError，把真正的错误盖掉）。目录用 `./log/error`，
+    # `save_screenshot()` 会连同父目录一起创建（2026-12-19 首次运行时父目录不存在，
+    # 只 mkdir 一层曾抛 FileNotFoundError 盖掉任务结果）。
     SCREEN_SHOT_SAVE_INTERVAL = 5
     SCREEN_SHOT_SAVE_FOLDER = './log/error'
     SCREEN_SHOT_SAVE_FOLDER_BASE = './log/error'

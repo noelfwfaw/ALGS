@@ -203,11 +203,11 @@ class BrowndustWorldBossTest(unittest.TestCase):
         self.task.auto_battle_on.assert_not_called()
         self.task.device.click.assert_called_once_with(AUTO_BATTLE)
 
-    def test_event_entry_matches_honest_clause_and_rejects_other_screens(self):
-        self.assertEqual(EVENT_ENTRY.area, (1074, 383, 1163, 428))
-        self.assertEqual(EVENT_ENTRY.button, (1074, 383, 1163, 428))
+    def test_event_entry_matches_current_banner_and_rejects_other_screens(self):
+        self.assertEqual(EVENT_ENTRY.area, (1074, 382, 1166, 430))
+        self.assertEqual(EVENT_ENTRY.button, (1074, 382, 1166, 430))
 
-        lobby_path = 'screenshots/browndust/event_entry_honest_clause.jpg'
+        lobby_path = 'screenshots/browndust/lobby_20261219_184330.png'
         if os.path.exists(lobby_path):
             lobby = np.array(
                 Image.open(lobby_path).convert('RGB').resize((1280, 720), Image.LANCZOS)
@@ -215,14 +215,17 @@ class BrowndustWorldBossTest(unittest.TestCase):
             self.assertTrue(EVENT_ENTRY.match(lobby, offset=(20, 20)))
             self.assertTrue(MAIN_HOME_ICON.match(lobby, offset=(20, 20)))
 
+        positive = os.path.abspath(lobby_path)
         for shot_path in sorted(glob.glob('screenshots/browndust/*.png')):
+            if os.path.abspath(shot_path) == positive:
+                continue
             shot = np.array(Image.open(shot_path).convert('RGB'))
             if shot.shape != (720, 1280, 3):
                 continue
             with self.subTest(screenshot=shot_path):
                 self.assertFalse(EVENT_ENTRY.match(shot, offset=(20, 20)))
 
-    def test_event_home_tabs_match_honest_clause_and_reject_non_event_screens(self):
+    def test_event_home_tabs_match_current_skin_and_reject_non_event_screens(self):
         tabs = (
             EVENT_TAB_STORY,
             EVENT_TAB_NORMAL,
@@ -231,7 +234,7 @@ class BrowndustWorldBossTest(unittest.TestCase):
             EVENT_TAB_MISSION,
             EVENT_TAB_SHOP,
         )
-        event_home_path = 'screenshots/browndust/event_home_honest_clause.jpg'
+        event_home_path = 'screenshots/browndust/event_home_20261219_185753.png'
         if os.path.exists(event_home_path):
             event_home = np.array(
                 Image.open(event_home_path).convert('RGB').resize((1280, 720), Image.LANCZOS)
@@ -241,7 +244,7 @@ class BrowndustWorldBossTest(unittest.TestCase):
                 with self.subTest(tab=tab.name):
                     self.assertTrue(tab.match(event_home, offset=(20, 20)))
 
-        skip_names = {'活动页.png', '活动行程.png'}
+        skip_names = {'活动页.png', '活动行程.png', os.path.basename(event_home_path)}
         for shot_path in sorted(glob.glob('screenshots/browndust/*.png')):
             if os.path.basename(shot_path) in skip_names:
                 continue

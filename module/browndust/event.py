@@ -20,33 +20,32 @@
 
 Measured on the real device, 2026-10-29, season 「BROKEN BONDS」:
 
-    page_main  --右侧那面活动横幅-->  page_event
-    page_event --左上「行程」-->  活动行程面板（本周有哪些内容、还剩几天）
+    page_main  --右下活动横幅-->  page_event
     page_event --底部「剧情」-->  page_event_story（亲密度剧集列表）
     page_event_story --某集的「查看」-->  剧情播放（全屏立绘 + 台词）
     page_event_story --右上角跳过 -->  「跳过对话」确认框 --确认-->  REWARD --点画面--> 回到列表
 
 关于这一页有六件事是量出来的，不是猜的：
 
-1. **入口每期都换皮**：横幅上的名字和美术都是当期活动的，只有位置固定（大厅右侧
-   竖排第二格）。检查点取的是**横幅上的活动 LOGO**（BROKEN BONDS 那一期是横幅
-   第三行，BLOOD ROYALE 是「BLOOD ROYALE」那块），它同时也在横幅的可点区域内 ——
-   直接点它就进活动页，不用再建一个 .BUTTON。
+1. **入口每期都换皮**：横幅上的名字和美术都是当期活动的，只有位置固定（大厅右下
+   主横幅，2026-12-19 起上方多了两格小卡，主横幅下带轮播圆点）。检查点取的是
+   **横幅上的活动 LOGO**（BROKEN BONDS 那一期是横幅第三行，BLOOD ROYALE 是
+   「BLOOD ROYALE」那块，2026-12-19 是「JACKPOT EXPO」），它同时也在横幅的可点
+   区域内 —— 直接点它就进活动页，不用再建一个 .BUTTON。
    **不要**改回横幅下面那行小字：它会跟着解锁进度变（BROKEN BONDS 是「魔兽追踪者
    解锁」，BLOOD ROYALE 开局是「普通战斗解锁」，之后还会换），2026-11-08 换期时
    旧模板直接掉到 0.491，整条活动的入口就断了。LOGO 一整个赛季不变。
+   上面那枚「D-11」是剩余天数倒计时，同样每天在变，不能框进模板。
    换期就重新导出 `EVENT_ENTRY`，见 skill 8.6。
 
    **抓素材必须等页面画稳**：活动页/商店页刚进去有一段整体压暗的淡入（实测 2~5
    秒），这时候截的帧做出来的模板在正常帧上只剩 0.70 / 0.63 —— 2026-11-08 第一版
    素材就是这么废掉的，任务当场卡在 `ui_goto` 60 秒。
 
-2. **活动页那张「行程」是这一期的时间表**：一张 CONTENT × WEEK 的甘特图，每行
-   一个内容（剧情 / 普通战斗 / 挑战战斗 / 魔兽追踪者），条子上写着开始日期；
-   标题右边那枚徽标「活动 还剩N天」才是"还剩多久"。徽标是白字压深色胶囊，
-   OCR 阈值 170 一次读通（150 会多读一个 `@`，见 `EVENT_DAYS_AREA`）。
-   注意底部小字：所有内容按 **KST 9:00 开始、8:59 结束**，正好是本游戏
-   08:00 的日刷新。
+2. **「行程」面板只用来打日志，已整段去掉**（2026-12-19）：以前进活动页会点左上
+   角「行程」，OCR 徽标里的「活动 还剩N天」再关掉面板；它不参与任何判断，新一期
+   活动页换皮后点下去等不到旧关闭按钮，白等 10 秒。现在进活动页直接进剧情。
+   活动页判据仍用 `EVENT_SCHEDULE`（左上角那枚按钮，换皮后仍在原位置）。
 
 3. **剧集列表一次只放出一集的「查看」**：其余行是灰的，锁着的那几行写
    「完成先前剧情后解锁」，右侧只有一颗没有文字的灰 ▶。所以"还有没有得看"
@@ -77,13 +76,10 @@ Measured on the real device, 2026-10-29, season 「BROKEN BONDS」:
 还有一条不是陷阱但很容易看错：REWARD 是半透明覆盖，`STORY_TITLE` 透过它照样
 0.962 —— 所以"回到列表了"必须在奖励层关掉之后再问，不能先问列表。
 """
-import re
-
 from module.base.button import Button
 from module.base.timer import Timer
-from module.browndust.assets import (EVENT_ENTRY, EVENT_SCHEDULE, EVENT_SCHEDULE_CLOSE,
-                                     STORY_CONFIRM, STORY_REWARD, STORY_SKIP_CONFIRM,
-                                     STORY_TITLE, STORY_VIEW)
+from module.browndust.assets import (EVENT_ENTRY, STORY_CONFIRM, STORY_REWARD,
+                                     STORY_SKIP_CONFIRM, STORY_TITLE, STORY_VIEW)
 from module.browndust.browndust_ui import BrowndustUI, page_event, page_event_story
 from module.browndust.event_battle import EventBattle
 from module.browndust.event_mission import EventMission
@@ -93,7 +89,6 @@ from module.exception import (EmulatorNotRunningError, GameBugError, GameNotRunn
                               GamePageUnknownError, GameStuckError, GameTooManyClickError,
                               RequestHumanTakeover, ScriptError)
 from module.logger import logger
-from module.ocr.ocr import Ocr
 
 # 一步走不通时，哪些异常可以吞掉、哪些必须往上抛。
 #
@@ -119,15 +114,8 @@ EVENT_STORY_SKIP = Button(area=(1030, 34, 1058, 56), color=(0, 0, 0),  # alas-li
 EVENT_STORY_REWARD_TAP = Button(area=(180, 600, 220, 640), color=(0, 0, 0),  # alas-lint: allow - the reward screen says 点击画面即可返回, there is no button to match
                                 button=(200, 620, 200, 620), name='EVENT_STORY_REWARD_TAP')
 
-# 「活动 还剩N天」。白字压在深色胶囊上：阈值 170 读回「活动还剩6天」，
-# 150 会多读一个 `@`（→「@活动还剩6天」），框再放宽一点会读成「Q勐还因」。
-EVENT_DAYS_AREA = (508, 169, 652, 194)
-EVENT_DAYS_THRESHOLD = 170
-# 读徽标的时限。字通常第二帧就有，读不到就再读一帧；3 秒足够十来次尝试。
-EVENT_DAYS_TIMEOUT = 3
-# 行程面板的板面。用来等"面板真的关完了"（X 消失时它还在淡出，淡出期间
-# 游戏会吞掉点击）。
-EVENT_PANEL_AREA = (380, 140, 900, 600)
+# 「活动 还剩N天」的读取逻辑和「行程」面板等待已随该步骤一并删除（2026-12-19），
+# 不再保留 AREA / TIMEOUT 常量。
 
 # 整个剧情阶段的上限。一期六集，每集 查看→跳过→确认→奖励→列表 约 8~10 秒，
 # 加上跳转和淡入，90 秒内一定走完；给 300 秒是留给模拟器卡顿和网络。
@@ -159,10 +147,6 @@ STORY_VIEW_OFFSET = (20, 340)
 # 这种想不出来的循环，真撞上了说明判断写错了，不该无限点下去。
 EVENT_STORY_MAX = 12
 
-# 行程面板打开的时限。面板是纯本地的，10 秒还没出来就是真没开。
-EVENT_SCHEDULE_TIMEOUT = 10
-
-
 class EventStory:
     """
     Skip every 剧情 episode the current season has to offer.
@@ -184,9 +168,6 @@ class EventStory:
             out: page_event
         """
         self.ui_goto(page_event)
-        days = self.event_days_left()
-        if days is not None:
-            logger.attr('Event', f'{days} day(s) left')
 
         watched = self.event_story()
         if watched:
@@ -195,59 +176,6 @@ class EventStory:
             # 和"跳过了 0 集"分开写：这一期早就看完了，日志应该是看得出来的一行。
             logger.info('[Event story] nothing to watch today')
         # `event_story()` 出来时停在剧集列表上，回活动页交给外层下一步的 `ui_goto`。
-
-    def event_days_left(self):
-        """
-        Open 「行程」 and read the 「活动 还剩N天」 badge.
-
-        The panel is the season's timetable: one row per content (剧情 / 普通战斗 /
-        挑战战斗 / 魔兽追踪者), one column per week, and a bar wherever that
-        content is running. Only the badge is read here — the bars would need the
-        current date to mean anything, and the task does not schedule by them yet.
-
-        Pages:
-            in: page_event
-            out: page_event
-
-        Returns:
-            int, None: Days left, or None if the panel or the text could not be
-                read. Never a reason to stop the task by itself.
-        """
-        if not self.wait_until_appear(EVENT_SCHEDULE, offset=(20, 20), timeout=5):
-            logger.warning('The 行程 button is not on the event page, skip the period check')
-            return None
-
-        logger.info('Open 行程')
-        self.device.click(EVENT_SCHEDULE)  # alas-lint: allow - guarded by the appear() above, the close button below is the proof it opened
-        if not self.wait_until_appear(EVENT_SCHEDULE_CLOSE, offset=(20, 20),
-                                      timeout=EVENT_SCHEDULE_TIMEOUT):
-            logger.warning('The 行程 panel did not open')
-            return None
-
-        # 面板是分两层画的：底板和 X 先出来，徽标里的字晚一帧才画上去。实测
-        # 只等一次"画面不动"会读到空串（2026-10-29 两次实机都是这样），所以
-        # 这里读不到就下一帧再读，读到为止 —— 有界，最多 `EVENT_DAYS_TIMEOUT` 秒。
-        ocr = Ocr(EVENT_DAYS_AREA, lang='cnocr', letter=(255, 255, 255),
-                  threshold=EVENT_DAYS_THRESHOLD, name='EVENT_DAYS')
-        days = None
-        for _ in self.loop(timeout=EVENT_DAYS_TIMEOUT):
-            text = str(ocr.ocr(self.device.image))
-            match = re.search(r'(\d+)\s*天', text)
-            if match:
-                days = int(match.group(1))
-                logger.info(f'The event has {days} day(s) left')
-                break
-        else:
-            logger.warning('Could not read the days left from the 行程 panel')
-
-        self.device.click(EVENT_SCHEDULE_CLOSE)  # alas-lint: allow - it appeared above and is verified to disappear below
-        # 「X 不见了」不等于「面板没了」：面板还在淡出，这期间游戏会吞掉点击。
-        # 实测只等 X 消失就点底部页签，这一下被吞，`ui_goto` 白等 5 秒再点第二次
-        # （2026-10-29 第二次实机）。等面板那块区域自己画完。
-        self.wait_until_disappear(EVENT_SCHEDULE_CLOSE, offset=(20, 20),
-                                  timeout=EVENT_SCHEDULE_TIMEOUT, settle=2)
-        self.wait_until_still(EVENT_PANEL_AREA, timeout=EVENT_SCHEDULE_TIMEOUT)
-        return days
 
     def event_story(self):
         """
@@ -368,7 +296,7 @@ class BrowndustEvent(BrowndustUI, EventStory, EventBattle, EventWorldBoss,
             out: page_main
         """
         self.ui_goto_main()
-        # 大厅右侧那面横幅是这一期的活动入口。它的模板分一直在抖（实测 0.85~0.94
+        # 大厅右下那面横幅是这一期的活动入口。它的模板分一直在抖（实测 0.85~0.94
         # 来回跳，横幅底下压着一层跟着大厅动画变的光），所以给 15 秒而不是 5 秒。
         if not self.wait_until_appear(EVENT_ENTRY, offset=(20, 20), timeout=15):
             # 换期、活动结束、或者横幅被大厅弹窗压着。前两种不该让调度器停摆，
