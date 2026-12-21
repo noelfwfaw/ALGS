@@ -259,6 +259,11 @@ class AlGS(GameScheduler):
         from module.chaoszero.weekly import ChaoszeroWeekly
         ChaoszeroWeekly(config=self.config, device=self.device).run()
 
+    def chaoszero_twilight(self):
+        # 次元黄昏（模擬 → 超空間的流域 → 次元黃昏）：逐关打完或战败，领完奖励后排到下次刷新。
+        from module.chaoszero.twilight import ChaoszeroTwilight
+        ChaoszeroTwilight(config=self.config, device=self.device).run()
+
     def chaoszero_ark(self):
         # 方舟都市：政策室批政策 + 咖啡廳领体力。
         from module.chaoszero.ark import ChaoszeroArk

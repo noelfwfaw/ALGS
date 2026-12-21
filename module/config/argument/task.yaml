@@ -168,6 +168,8 @@ Chaoszero:
     ChaoszeroWeekly:
       - Scheduler
       - ChaoszeroWeekly
+    ChaoszeroTwilight:
+      - Scheduler
     ChaoszeroDaily:
       - Scheduler
     ChaoszeroPass:

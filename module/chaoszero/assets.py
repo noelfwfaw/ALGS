@@ -19,6 +19,7 @@ CHECKIN_CLAIM = Button(area={'chaoszero': (690, 364, 772, 394)}, color={'chaosze
 CHECKIN_CLOSE = Button(area={'chaoszero': (1170, 66, 1214, 124)}, color={'chaoszero': (109, 106, 111)}, button={'chaoszero': (1170, 66, 1214, 124)}, file={'chaoszero': './assets/chaoszero/chaoszero/CHECKIN_CLOSE.png'})
 DAILY_MENU_ITEM = Button(area={'chaoszero': (925, 152, 1056, 184)}, color={'chaoszero': (224, 216, 209)}, button={'chaoszero': (925, 152, 1056, 184)}, file={'chaoszero': './assets/chaoszero/chaoszero/DAILY_MENU_ITEM.png'})
 DAILY_TITLE = Button(area={'chaoszero': (144, 66, 246, 98)}, color={'chaoszero': (199, 197, 201)}, button={'chaoszero': (144, 66, 246, 98)}, file={'chaoszero': './assets/chaoszero/chaoszero/DAILY_TITLE.png'})
+DIALOG_CONFIRM = Button(area={'chaoszero': (815, 464, 880, 499)}, color={'chaoszero': (242, 144, 78)}, button={'chaoszero': (815, 464, 880, 499)}, file={'chaoszero': './assets/chaoszero/chaoszero/DIALOG_CONFIRM.png'})
 LOBBY_ARK = Button(area={'chaoszero': (1085, 362, 1176, 386)}, color={'chaoszero': (107, 122, 141)}, button={'chaoszero': (1085, 362, 1176, 386)}, file={'chaoszero': './assets/chaoszero/chaoszero/LOBBY_ARK.png'})
 MAIL_CLAIM = Button(area={'chaoszero': (51, 626, 309, 678)}, color={'chaoszero': (239, 135, 66)}, button={'chaoszero': (60, 630, 300, 674)}, file={'chaoszero': './assets/chaoszero/chaoszero/MAIL_CLAIM.png'})
 MAIL_TITLE = Button(area={'chaoszero': (100, 50, 172, 86)}, color={'chaoszero': (204, 204, 204)}, button={'chaoszero': (100, 50, 172, 86)}, file={'chaoszero': './assets/chaoszero/chaoszero/MAIL_TITLE.png'})
@@ -78,6 +79,13 @@ SIM_PAGE = Button(area={'chaoszero': (1092, 653, 1254, 689)}, color={'chaoszero'
 TEAM_ENTER = Button(area={'chaoszero': (995, 640, 1090, 688)}, color={'chaoszero': (70, 60, 88)}, button={'chaoszero': (985, 640, 1250, 692)}, file={'chaoszero': './assets/chaoszero/chaoszero/TEAM_ENTER.png'})
 TEAM_TITLE = Button(area={'chaoszero': (75, 8, 235, 60)}, color={'chaoszero': (185, 186, 189)}, button={'chaoszero': (75, 8, 235, 60)}, file={'chaoszero': './assets/chaoszero/chaoszero/TEAM_TITLE.png'})
 TRAINING_TABS = Button(area={'chaoszero': (68, 421, 197, 457)}, color={'chaoszero': (136, 92, 70)}, button={'chaoszero': (68, 421, 197, 457)}, file={'chaoszero': './assets/chaoszero/chaoszero/TRAINING_TABS.png'})
+TWILIGHT_ENTER = Button(area={'chaoszero': (1140, 642, 1235, 686)}, color={'chaoszero': (112, 84, 120)}, button={'chaoszero': (1140, 642, 1235, 686)}, file={'chaoszero': './assets/chaoszero/chaoszero/TWILIGHT_ENTER.png'})
+TWILIGHT_MAP_TITLE = Button(area={'chaoszero': (28, 120, 198, 166)}, color={'chaoszero': (198, 199, 201)}, button={'chaoszero': (28, 120, 198, 166)}, file={'chaoszero': './assets/chaoszero/chaoszero/TWILIGHT_MAP_TITLE.png'})
+TWILIGHT_MODE_ENTRY = Button(area={'chaoszero': (830, 502, 990, 542)}, color={'chaoszero': (67, 76, 90)}, button={'chaoszero': (830, 502, 990, 542)}, file={'chaoszero': './assets/chaoszero/chaoszero/TWILIGHT_MODE_ENTRY.png'})
+TWILIGHT_REWARD_TITLE = Button(area={'chaoszero': (345, 92, 510, 128)}, color={'chaoszero': (202, 203, 202)}, button={'chaoszero': (345, 92, 510, 128)}, file={'chaoszero': './assets/chaoszero/chaoszero/TWILIGHT_REWARD_TITLE.png'})
+TWILIGHT_SAVE_TITLE = Button(area={'chaoszero': (100, 16, 265, 52)}, color={'chaoszero': (193, 194, 198)}, button={'chaoszero': (100, 16, 265, 52)}, file={'chaoszero': './assets/chaoszero/chaoszero/TWILIGHT_SAVE_TITLE.png'})
+TWILIGHT_STAGE_CONFIG = Button(area={'chaoszero': (1055, 642, 1245, 686)}, color={'chaoszero': (110, 92, 121)}, button={'chaoszero': (1055, 642, 1245, 686)}, file={'chaoszero': './assets/chaoszero/chaoszero/TWILIGHT_STAGE_CONFIG.png'})
+TWILIGHT_VICTORY = Button(area={'chaoszero': (555, 145, 725, 195)}, color={'chaoszero': (63, 72, 111)}, button={'chaoszero': (555, 145, 725, 195)}, file={'chaoszero': './assets/chaoszero/chaoszero/TWILIGHT_VICTORY.png'})
 
 from module.chaoszero.asset_overrides import (
     ANNOUNCE_CLOSE,

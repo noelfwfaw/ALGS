@@ -45,7 +45,9 @@ from module.chaoszero.assets import (ANNOUNCE_CLOSE, ARK_TITLE, ARK_WAR_AUTO, AR
                                      ROGUE_DREAM_ON, ROGUE_DISTORTION_LABEL, ROGUE_MODE_ENTRY,
                                      ROGUE_SEASON_HUB, ROGUE_SEASON_REROLL, ROGUE_SEASON_TITLE,
                                      ROGUE_TEAM_MODE, ROGUE_TEAM_MODE_DARK,
-                                     SIM_PAGE, TEAM_TITLE, TRAINING_TABS, TRAINING_TITLE)
+                                     SIM_PAGE, TEAM_TITLE, TRAINING_TABS, TRAINING_TITLE,
+                                     TWILIGHT_MAP_TITLE, TWILIGHT_MODE_ENTRY, TWILIGHT_REWARD_TITLE,
+                                     TWILIGHT_SAVE_TITLE, TWILIGHT_STAGE_CONFIG)
 from module.chaoszero.maintenance import Maintenance
 from module.chaoszero.page import page_cafe, page_main
 from module.exception import GameStuckError
@@ -59,6 +61,9 @@ CHAOSZERO_BACK = Button(area=(20, 12, 86, 58), color=(0, 0, 0),  # alas-lint: al
 
 # 通行證页左上角返回箭头的中心（`battle_pass.PASS_BACK` 用的同一个点）。
 PASS_BACK_POINT = (45, 33)
+
+# 超空間的產物 奖励弹窗右上角 ✕ 的中心（与 CHECKIN_CLOSE 同款式，需先挡住误判）。
+TWILIGHT_REWARD_CLOSE_POINT = (1193, 102)
 
 # 点画面中间那一下用的坐标。标题页、连接失败提示、闲置立绘这三种屏都吃
 # "点任意处"，而画面正中永远不会落在「資源修復」或右上角那排系统键上。
@@ -374,6 +379,27 @@ class ChaoszeroUI(Maintenance, UI):
             if self.handle_pass_page():
                 continue
 
+            # 超空間的流域 · 次元黃昏：奖励弹窗的 ✕ 与 CHECKIN_CLOSE 同款式，
+            # 放在这里先关弹窗；模式选择页左上标题写着「戰鬥訓練」，也必须排在
+            # `TRAINING_TITLE` 前面改点左上返回箭头。
+            if self.appear(TWILIGHT_REWARD_TITLE, offset=(20, 20)):
+                if back.reached():
+                    back.reset()
+                    logger.info('超空間的產物 popup is open, tap its X')
+                    self.device.click_record_clear()
+                    self.tap_point(*TWILIGHT_REWARD_CLOSE_POINT, name='CHAOSZERO_TWILIGHT_REWARD_CLOSE')
+                continue
+
+            if self.appear(TWILIGHT_MAP_TITLE, offset=(20, 20)) \
+                    or self.appear(TWILIGHT_STAGE_CONFIG, offset=(20, 20)) \
+                    or self.appear(TWILIGHT_SAVE_TITLE, offset=(20, 20)) \
+                    or self.appear(TWILIGHT_MODE_ENTRY, offset=(20, 20)):
+                if back.reached():
+                    back.reset()
+                    logger.info('Inside 超空間的流域, tap the back arrow')
+                    self.device.click(CHAOSZERO_BACK)
+                continue
+
             if self.appear(SIM_PAGE, offset=(20, 20)) \
                     or self.appear(TRAINING_TITLE, offset=(20, 20)) \
                     or self.appear(TRAINING_TABS, offset=(20, 20)) \
@@ -531,6 +557,9 @@ class ChaoszeroUI(Maintenance, UI):
         Returns:
             bool: If the popup was handled.
         """
+        if self.appear(TWILIGHT_REWARD_TITLE, offset=(20, 20)):
+            return False
+
         if self.appear(CHECKIN_CLOSE, offset=(20, 20)):
             if self.appear(CHECKIN_CLAIM, offset=CHECKIN_CLAIM_OFFSET):
                 logger.info('Event check-in popup, claim reward')

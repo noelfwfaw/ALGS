@@ -302,6 +302,7 @@ dev_tools/fixtures/chaoszero/*
 !dev_tools/fixtures/chaoszero/season_entry/
 !dev_tools/fixtures/chaoszero/boot/
 !dev_tools/fixtures/chaoszero/weekly/
+!dev_tools/fixtures/chaoszero/twilight/
 !dev_tools/fixtures/crosscore/
 dev_tools/fixtures/crosscore/*
 !dev_tools/fixtures/crosscore/checkin/
