@@ -5,7 +5,7 @@ from module.base.template import Template
 # Don't modify it manually.
 
 ACTIVITY_ENTRY = Button(area={'resonance': (770, 26, 822, 72)}, color={'resonance': (170, 133, 127)}, button={'resonance': (770, 26, 822, 72)}, file={'resonance': './assets/resonance/resonance/ACTIVITY_ENTRY.png'})
-ACTIVITY_LIMITED_TAB = Button(area={'resonance': (28, 86, 232, 116)}, color={'resonance': (208, 182, 186)}, button={'resonance': (28, 86, 232, 116)}, file={'resonance': './assets/resonance/resonance/ACTIVITY_LIMITED_TAB.png'})
+ACTIVITY_LIMITED_TAB = Button(area={'resonance': (60, 86, 152, 116)}, color={'resonance': (215, 190, 195)}, button={'resonance': (28, 86, 232, 116)}, file={'resonance': './assets/resonance/resonance/ACTIVITY_LIMITED_TAB.png'})
 AQUARIUM_BATCH_OFF = Button(area={'resonance': (1214, 89, 1242, 118)}, color={'resonance': (55, 62, 67)}, button={'resonance': (1170, 92, 1240, 114)}, file={'resonance': './assets/resonance/resonance/AQUARIUM_BATCH_OFF.png'})
 AQUARIUM_BATCH_ON = Button(area={'resonance': (1214, 89, 1242, 118)}, color={'resonance': (101, 107, 111)}, button={'resonance': (1170, 92, 1240, 114)}, file={'resonance': './assets/resonance/resonance/AQUARIUM_BATCH_ON.png'})
 AQUARIUM_BUY_ENTRY = Button(area={'resonance': (744, 302, 840, 349)}, color={'resonance': (193, 195, 197)}, button={'resonance': (772, 306, 1170, 351)}, file={'resonance': './assets/resonance/resonance/AQUARIUM_BUY_ENTRY.png'})

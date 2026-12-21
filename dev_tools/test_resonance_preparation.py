@@ -1,5 +1,6 @@
 import os
 import unittest
+from pathlib import Path
 from itertools import count
 from unittest.mock import Mock, call, patch
 
@@ -340,6 +341,19 @@ class TestResonancePreparation(unittest.TestCase):
         for _, box in TREE_ROWS:
             self.assertFalse(is_tree_row_selected(imgs['off'], box))
             self.assertTrue(is_tree_row_selected(imgs['on'], box))
+
+    def test_activity_tab_check_does_not_match_terminal_or_prep_pages(self):
+        from module.resonance import assets
+
+        root = Path(__file__).parent / 'fixtures' / 'resonance' / 'preparation'
+        term = load_image(root / 'term_20261221.png')
+        prep = load_image(root / 'prep_20261221.png')
+        activity = load_image(root / 'activity_20261221.png')
+        self.assertTrue(assets.PREP_TAB.match(term, offset=(5, 5)))
+        self.assertTrue(assets.PREP_CHECK.match(prep, offset=(5, 5)))
+        self.assertTrue(assets.ACTIVITY_LIMITED_TAB.match(activity, offset=(5, 5)))
+        self.assertFalse(assets.ACTIVITY_LIMITED_TAB.match(term, offset=(30, 30)))
+        self.assertFalse(assets.ACTIVITY_LIMITED_TAB.match(prep, offset=(30, 30)))
 
     def test_preparation_page_graph_links(self):
         from module.resonance.assets import DAILY_HOME, MAIN_TERMINAL, OP_BACK, PREP_SURVEY_ENTRY, PREP_TAB

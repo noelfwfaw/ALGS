@@ -15,6 +15,25 @@ class TestResonanceOperations(unittest.TestCase):
         self.addCleanup(server.set_server, server.server)
         server.set_server('resonance')
 
+    def test_clarity_prompt_template_matches_insufficient_clarity_dialog(self):
+        from module.resonance import assets
+
+        frame = load_image(Path(__file__).parent / 'fixtures/resonance/operations_clarity_prompt_20261221.png')
+        self.assertTrue(assets.CLARITY_PROMPT.match(frame, offset=(5, 5)))
+        self.assertTrue(assets.CLARITY_PROMPT_CONFIRM.match(frame, offset=(5, 5)))
+        self.assertTrue(assets.CLARITY_PROMPT_CANCEL.match(frame, offset=(5, 5)))
+
+    def test_operation_category_tabs_match_inactive_and_selected_states(self):
+        from module.resonance import assets
+        from module.resonance.operations import CATEGORY_TABS
+
+        frame = load_image(Path(__file__).parent / 'fixtures/resonance/operations_tabs_20261221.png')
+        self.assertTrue(assets.OP_SIEGE_CHECK.match(frame, offset=(5, 5)))
+        for category in ('supply', 'weekly'):
+            tab, selected = CATEGORY_TABS[category]
+            self.assertTrue(tab.match(frame, offset=(5, 5)), category)
+            self.assertFalse(selected.match(frame, offset=(5, 5)), category)
+
     def test_supply_selects_configured_open_card(self):
         from module.resonance import assets
         from module.resonance.operations import ResonanceOperations

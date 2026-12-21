@@ -18,7 +18,7 @@ BENTO_CONFIRM_MODAL = Button(area={'resonance': (435, 344, 628, 378)}, color={'r
 
 CLARITY_CONFIRM_MODAL = Button(area={'resonance': (452, 398, 836, 432)}, color={'resonance': (54, 56, 61)}, button={'resonance': (452, 398, 836, 432)}, file={'resonance': './assets/resonance/resonance/CLARITY_CONFIRM_MODAL.png'})
 
-CLARITY_PROMPT = Button(area={'resonance': (475, 344, 892, 378)}, color={'resonance': (89, 92, 96)}, button={'resonance': (475, 344, 892, 378)}, file={'resonance': './assets/resonance/resonance/CLARITY_PROMPT.png'})
+CLARITY_PROMPT = Button(area={'resonance': (475, 344, 892, 378)}, color={'resonance': (91, 94, 97)}, button={'resonance': (475, 344, 892, 378)}, file={'resonance': './assets/resonance/resonance/CLARITY_PROMPT.png'})
 
 CLARITY_PROMPT_CANCEL = Button(area={'resonance': (266, 480, 380, 532)}, color={'resonance': (110, 110, 109)}, button={'resonance': (266, 480, 380, 532)}, file={'resonance': './assets/resonance/resonance/CLARITY_PROMPT_CANCEL.png'})
 

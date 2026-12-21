@@ -1018,7 +1018,8 @@ class TestResonancePrison(unittest.TestCase):
 
         hub = load_image(str(self.fixtures / 'prison_business.png'))
         center = load_image(str(self.fixtures / 'prison_center_level_28.png'))
-        self.assertTrue(assets.ACTIVITY_LIMITED_TAB.match(hub, offset=(30, 30)))
+        self.assertTrue(assets.PRISON_HUB.match(hub, offset=(30, 30)))
+        self.assertFalse(assets.ACTIVITY_LIMITED_TAB.match(hub, offset=(30, 30)))
         self.assertTrue(assets.PRISON_CENTER.match(center, offset=(5, 5)))
 
         ui = ResonanceUI.__new__(ResonanceUI)

@@ -11,7 +11,7 @@ import re
 from module.base.button import Button
 
 
-def read_text(image, area, letter=(255, 255, 255), threshold=170):
+def read_text(image, area, letter=(255, 255, 255), threshold=170, log=True):
     """
     OCR one line of Chinese.
 
@@ -31,6 +31,8 @@ def read_text(image, area, letter=(255, 255, 255), threshold=170):
         area (tuple): (x1, y1, x2, y2).
         letter (tuple(int)): RGB of the text.
         threshold (int): How far from `letter` a pixel may be and still count.
+        log (bool): Whether the OCR layer logs every polled result. Polling
+            loops pass False and log only when the text matches something.
 
     Returns:
         str: What was read, Han characters only.
@@ -39,5 +41,6 @@ def read_text(image, area, letter=(255, 255, 255), threshold=170):
 
     button = Button(area=area, color=(0, 0, 0), button=area, name='NAME')
     ocr = Ocr(button, lang='cnocr', letter=letter, threshold=threshold, name='TEXT')
+    ocr.SHOW_LOG = log
     text = ocr.ocr(image)
     return re.sub(r'[^\u4e00-\u9fa5]', '', str(text))

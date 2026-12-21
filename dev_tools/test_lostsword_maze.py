@@ -160,6 +160,23 @@ class LostswordMazeCurrentNodeTest(unittest.TestCase):
             'screenshots/lostsword/boss_fixed_point_debug.png')
         self.assertIsNone(task.maze_current_node())
 
+    def test_floor50_map_matches_static_question_node_and_move_dialog_is_readable(self):
+        # Captured 2026-12-21: the party stands on the last 「?」 node of the
+        # 50 层 map. Tapping that node does nothing; tapping the King opens the
+        # move dialog. The template still matches the node's glow, so the loop
+        # must fall back to the King after its bounded retries.
+        task = MazeAutoRun.__new__(MazeAutoRun)
+        task.device = SimpleNamespace(image=load_image(
+            'dev_tools/fixtures/lostsword/maze_floor50_current_node.png'))
+        current = task.maze_current_node()
+        self.assertIsNotNone(current)
+        self.assertEqual(current.area, (646, 348, 706, 430))
+
+        task.device.image = load_image(
+            'dev_tools/fixtures/lostsword/maze_floor50_move_dialog.png')
+        text = read_text(task.device.image, MAZE_MOVE_ASK_AREA, log=False)
+        self.assertIn('是否移动', text)
+
 
 class LostswordMazeMoveDialogTest(unittest.TestCase):
     """The 「是否移动?」 dialog of a question node (2026-11-30 17:59 screenshot)."""
@@ -382,14 +399,45 @@ class LostswordMazeRunTest(unittest.TestCase):
     def test_repeated_still_frames_have_bounded_current_node_taps(self):
         result, mocks = self.run_wait(current=self.current)
 
-        self.assertFalse(result)
+        self.assertTrue(result)
         self.assertEqual(self.task.tap_asset.call_count, MAZE_CURRENT_NODE_TRIES)
         self.assertTrue(all(
             call_args[0][0] is self.current
             for call_args in self.task.tap_asset.call_args_list
         ))
         self.task.device.click.assert_not_called()
-        mocks['maze_fight_boss'].assert_not_called()
+        mocks['maze_fight_boss'].assert_called_once_with()
+
+    def test_small_animation_diff_does_not_reset_current_node_budget(self):
+        from module.lostsword.maze_run import MAZE_MOVE_DIFF, MAZE_STILL_DIFF
+
+        still = np.zeros((720, 1280, 3), np.uint8)
+        flicker = np.full((720, 1280, 3), 6, np.uint8)
+        # 6.0 mean diff: resets "still" but is not real camera movement.
+        self.assertTrue(MAZE_STILL_DIFF <= 6.0 < MAZE_MOVE_DIFF)
+        frames = ([still] * 4 + [flicker] + [flicker] * 3
+                  + [still] + [still] * 3 + [flicker] + [flicker] * 3
+                  + [still] * 4)
+
+        def loop():
+            for image in frames:
+                self.task.device.image = image
+                yield
+
+        self.task.loop = loop
+        mocks = {
+            'maze_finished': Mock(side_effect=[False] * 16 + [True]),
+            'maze_answer_overlay': Mock(return_value=False),
+            'maze_choice_appear': Mock(return_value=False),
+            'maze_current_node': Mock(return_value=self.current),
+            'maze_fight_boss': Mock(return_value=True),
+        }
+        with patch.multiple(self.task, **mocks):
+            result = self.task.maze_wait_finish()
+
+        self.assertTrue(result)
+        self.assertEqual(self.task.tap_asset.call_count, MAZE_CURRENT_NODE_TRIES)
+        mocks['maze_fight_boss'].assert_called_once_with()
 
     def test_map_movement_resets_current_node_budget(self):
         still = np.zeros((720, 1280, 3), np.uint8)
