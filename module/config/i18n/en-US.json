@@ -1575,6 +1575,10 @@
     "Team2Hours": {
       "name": "Team 2 Hours",
       "help": "How long team 2 works. Every run of Base switches to the other team; when a run leaves team 2 on duty, the next run is scheduled from this value"
+    },
+    "Exchange18Order": {
+      "name": "Exchange 18-blackbox orders",
+      "help": "Off by default: skip construction orders that need 18 rare black boxes (neither deliver nor craft). Turn on to fulfil them."
     }
   },
   "CrosscoreChip": {

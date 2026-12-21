@@ -232,6 +232,7 @@ class GeneratedConfig:
     # Group `CrosscoreBase`
     CrosscoreBase_Team1Hours = 15.5
     CrosscoreBase_Team2Hours = 8.5
+    CrosscoreBase_Exchange18Order = False
 
     # Group `CrosscoreChip`
     CrosscoreChip_Rarity = '3星'  # 5星, 4星, 3星, 2星

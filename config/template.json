@@ -1068,7 +1068,8 @@
   "CrosscoreBase": {
     "CrosscoreBase": {
       "Team1Hours": 15.5,
-      "Team2Hours": 8.5
+      "Team2Hours": 8.5,
+      "Exchange18Order": false
     },
     "Scheduler": {
       "Enable": false,

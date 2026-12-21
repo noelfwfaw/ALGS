@@ -542,6 +542,8 @@ CrosscoreBase:
   # 换完之后按新队伍自己的时长排下一次运行。
   Team1Hours: 15.5
   Team2Hours: 8.5
+  # 是否兑换需要 18 个稀有黑匣的构建订单。默认关闭：跳过这类订单（不交付也不合成）。
+  Exchange18Order: false
 
 CrosscoreChip:
   # 分解几星及以下的芯片：游戏内的快捷选择只勾选单个星级，脚本会从 1星 依次点选到目标星级。

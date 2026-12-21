@@ -13,8 +13,11 @@ them:
    duty decides, through its configured hours, when the task comes back.
 3. 订单库 —— scan the own library for 构建订单, then walk every friend with the
    right arrow; the right arrow on the last friend goes back to the own
-   library and ends the block. A 构建订单 costs 10 稀有黑匣; when the card says
-   「资源暂缺」, the 制作素材 page is opened first to craft what is missing.
+   library and ends the block. A regular 构建订单 costs 10 稀有黑匣; higher
+   tier orders can cost 18. `CrosscoreBase_Exchange18Order` decides whether
+   orders needing 18 black boxes are exchanged: when off they are skipped
+   (neither delivered nor crafted). When a card says 「资源暂缺」, the
+   制作素材 page is opened first to craft what is missing.
 
 Crafting numbers (game UI, 2026-11-08):
 
@@ -100,8 +103,10 @@ ORDER_MAX_CRAFTS = 16
 # One 驻员预设 icon column on the staff page, four rows visible at a time.
 STAFF_COLUMN = (970, 80, 1060, 645)
 
-# Black boxes needed by one 构建订单, and the recipe of one black box.
+# Black boxes needed by one regular 构建订单 (also the fallback when the need
+# OCR fails), and the cost of the higher tier gated by Exchange18Order.
 BLACKBOX_PER_ORDER = 10
+ORDER_BLACKBOX_18 = 18
 PIEZO_PER_BLACKBOX = 40
 FUSED_PER_BLACKBOX = 40
 def parse_craft_stock(text):
@@ -581,6 +586,23 @@ class CrosscoreBase(CrosscoreUI):
         return [(x - dx, y - dy)
                 for x, y in find_all(self.device.image, core, ORDER_GRID, similarity=0.86)]
 
+    def order_need(self, x, y):
+        """
+        OCR the black-box cost printed on one order card (「×10」/「×18」).
+
+        The card shows the cost next to its 稀有黑匣 icon on every state
+        (deliverable or 资源暂缺), so the same `CARD_NEED` area works for both
+        regular and higher-tier orders without extra assets.
+
+        Args:
+            x, y: Top-left corner of the matched `ORDER_BUILD`.
+
+        Returns:
+            int: Black boxes required, 0 when OCR failed.
+        """
+        return self.read_number(
+            self.card_area(CARD_NEED, x, y), (255, 255, 255), 170, 'ORDER_NEED')
+
     def order_scan(self, can_craft=True):
         """
         Deliver every 构建订单 card on the current library page.
@@ -589,6 +611,8 @@ class CrosscoreBase(CrosscoreUI):
         positions are remembered and skipped when the page is scanned again.
         Ready cards are delivered before lacked cards so crafting failures or
         disabled crafting never block deliverable cards on the same page.
+        When `CrosscoreBase_Exchange18Order` is off, cards whose OCR'd cost is
+        18 or more black boxes are skipped before either delivering or crafting.
 
         Args:
             can_craft (bool): Whether to stop and return `'lacked'` when only
@@ -598,7 +622,8 @@ class CrosscoreBase(CrosscoreUI):
             str: 'empty' (nothing deliverable left), 'lacked' (needs crafting),
                 or 'stuck' (the 交付 click did not raise the confirm dialog).
         """
-        delivered = []
+        exchange_18 = bool(self.config.CrosscoreBase_Exchange18Order)
+        handled = []
         for _ in range(8):
             if self.handle_item_popup():
                 # The popup sits on top of the library; wait for the library
@@ -609,7 +634,7 @@ class CrosscoreBase(CrosscoreUI):
 
             points = self.order_build_points()
             points = [p for p in points
-                      if all(abs(p[0] - x) > 30 or abs(p[1] - y) > 30 for x, y in delivered)]
+                      if all(abs(p[0] - x) > 30 or abs(p[1] - y) > 30 for x, y in handled)]
             if not points:
                 return 'empty'
 
@@ -621,14 +646,22 @@ class CrosscoreBase(CrosscoreUI):
                 sold = self.card_area(CARD_SOLD, x, y)
                 if has_template(self.device.image, template_of(ORDER_SOLD), sold, similarity=0.85):
                     logger.info('The construction order is 告罄, skip it')
-                    delivered.append((x, y))
+                    handled.append((x, y))
                     continue
+
+                need = None
+                if not exchange_18:
+                    need = self.order_need(x, y)
+                    if need >= ORDER_BLACKBOX_18:
+                        logger.info(f'Skip construction order needing {need} black boxes')
+                        handled.append((x, y))
+                        continue
 
                 lack = self.card_area(CARD_LACK, x, y)
                 # 0.80: the red 「资源暂缺」 sits on a different background on every
                 # card, and the exact-text match measured 0.84 on the live library.
                 if has_template(self.device.image, template_of(ORDER_LACK), lack, similarity=0.80):
-                    lacked.append((x, y))
+                    lacked.append((x, y, need))
                 else:
                     ready.append((x, y))
 
@@ -637,7 +670,7 @@ class CrosscoreBase(CrosscoreUI):
                 deliver = self.tap_area(self.card_area(CARD_DELIVER, x, y), 'ORDER_DELIVER')
                 logger.info('Deliver a construction order')
                 self.device.click(deliver)  # alas-lint: allow - the card is a match found by find_all() on this frame, there is no single Button to guard with
-                delivered.append((x, y))
+                handled.append((x, y))
                 if not self.order_confirm(deliver):
                     return 'stuck'
                 continue
@@ -649,9 +682,10 @@ class CrosscoreBase(CrosscoreUI):
                 logger.info('Skip lacked construction order, crafting exhausted')
                 return 'empty'
 
-            x, y = lacked[0]
-            self.pending_need = self.read_number(
-                self.card_area(CARD_NEED, x, y), (255, 255, 255), 170, 'ORDER_NEED')
+            x, y, need = lacked[0]
+            if need is None:
+                need = self.order_need(x, y)
+            self.pending_need = need
             logger.info(f'Construction order needs {self.pending_need} black boxes, craft first')
             return 'lacked'
 

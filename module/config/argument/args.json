@@ -4025,6 +4025,10 @@
       "Team2Hours": {
         "type": "input",
         "value": 8.5
+      },
+      "Exchange18Order": {
+        "type": "checkbox",
+        "value": false
       }
     },
     "Scheduler": {

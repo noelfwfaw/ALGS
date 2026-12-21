@@ -20,6 +20,7 @@ from module.crosscore.assets import (  # noqa: E402
 from module.crosscore.base import (  # noqa: E402
     CARD_DELIVER,
     CARD_LACK,
+    CARD_NEED,
     CRAFT_BACK,
     CRAFT_BLACKBOX,
     CRAFT_CONFIRM,
@@ -63,6 +64,8 @@ def _make_base():
     base.wait_until_still = MagicMock(return_value=True)
     base.handle_item_popup = MagicMock(return_value=False)
     base.order_library_wait = MagicMock(return_value=True)
+    base.config = MagicMock()
+    base.config.CrosscoreBase_Exchange18Order = False
     return base
 
 
@@ -107,6 +110,20 @@ def _paint_rare_card_border(patch):
                 continue
             out[y, x] = gold
     return out
+
+
+def _library_with_rare_lacked():
+    """ORDER_BUILD shot with a golden lacked card at (412,140) and ready at (1092,444)."""
+    img = load_image('./assets/crosscore/crosscore/ORDER_BUILD.png')
+    tpl = template_of(ORDER_BUILD)
+    th, tw, _ = tpl.shape
+    x_rare, y_rare = 412, 140
+    img[y_rare:y_rare + th, x_rare:x_rare + tw] = _paint_rare_card_border(tpl)
+    lack_tpl = template_of(ORDER_LACK)
+    lh, lw, _ = lack_tpl.shape
+    lx1, ly1, _, _ = CrosscoreBase.card_area(CARD_LACK, x_rare, y_rare)
+    img[ly1 + 10:ly1 + 10 + lh, lx1 + 10:lx1 + 10 + lw] = lack_tpl
+    return img
 
 
 class TestStaffEntry(unittest.TestCase):
@@ -276,6 +293,52 @@ class TestCrosscoreBaseOrders(unittest.TestCase):
         base.read_short_number = MagicMock(return_value=0)
         base.craft_back = MagicMock(return_value=False)
         self.assertEqual(base.craft_missing(), 'abort')
+
+    def test_order_scan_skips_18_blackbox_orders_when_disabled(self):
+        base = _make_base()
+        base.config.CrosscoreBase_Exchange18Order = False
+        base.order_confirm = MagicMock(return_value=True)
+        base.device.image = _library_with_rare_lacked()
+
+        def read_number(area, letter, threshold, name):
+            # Golden rare card at (412,140) needs 18, normal card at (1092,444) 10.
+            return 18 if area[0] == 412 + CARD_NEED[0] else 10
+
+        base.read_number = MagicMock(side_effect=read_number)
+
+        self.assertEqual(base.order_scan(can_craft=True), 'empty')
+        base.device.click.assert_called_once()
+        clicked_btn = base.device.click.call_args[0][0]
+        self.assertEqual(clicked_btn.area, base.card_area(CARD_DELIVER, 1092, 444))
+        base.order_confirm.assert_called_once()
+        self.assertFalse(hasattr(base, 'pending_need'),
+                         'the skipped 18-box order must not request crafting')
+
+    def test_order_scan_skips_ready_18_blackbox_order_when_disabled(self):
+        base = _make_base()
+        base.config.CrosscoreBase_Exchange18Order = False
+        base.order_confirm = MagicMock(return_value=True)
+        base.device.image = _library_with_rare_lacked()
+        base.read_number = MagicMock(return_value=18)
+
+        self.assertEqual(base.order_scan(can_craft=True), 'empty')
+        base.device.click.assert_not_called()
+        base.order_confirm.assert_not_called()
+
+    def test_order_scan_allows_18_blackbox_orders_when_enabled(self):
+        base = _make_base()
+        base.config.CrosscoreBase_Exchange18Order = True
+        base.order_confirm = MagicMock(return_value=True)
+        base.device.image = _library_with_rare_lacked()
+
+        def read_number(area, letter, threshold, name):
+            return 18 if area[0] == 412 + CARD_NEED[0] else 10
+
+        base.read_number = MagicMock(side_effect=read_number)
+
+        self.assertEqual(base.order_scan(can_craft=True), 'lacked')
+        self.assertEqual(base.pending_need, 18)
+        base.order_confirm.assert_called_once()
 
     def test_order_scan_delivers_ready_card_before_lacked_card(self):
         base = _make_base()

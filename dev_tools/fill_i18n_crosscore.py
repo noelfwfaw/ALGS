@@ -19,7 +19,7 @@ CONFIG_TEXT = {'Task.CrosscoreChip.name': ('交錯芯片分解', 'Crosscore Chip
                                'the other two maps have limited support.',
                                '「出撃 → イベント探索 → '
                                '碎星虚影」から敵とボスを倒し、週次報酬の上限後はリセット後に再開します。既定は第1部隊です。ノースとニクロの対応は限定的なので、戈里刻を推奨します。'),
- 'CrosscoreChip._info.name': ('交錯芯片分解設置', 'Chip dismantling settings', 'チップ分解設定'),
+ 'CrosscoreChip._info.name': ('交錯芯片分解設定', 'Chip dismantling settings', 'チップ分解設定'),
  'CrosscoreChip._info.help': ('自動進入倉庫芯片頁進行批量分解',
                               'Automatically batch dismantle chips in the warehouse.',
                               '倉庫でチップを一括分解します。'),
@@ -27,7 +27,7 @@ CONFIG_TEXT = {'Task.CrosscoreChip.name': ('交錯芯片分解', 'Crosscore Chip
  'CrosscoreChip.Rarity.help': ('分解幾星及以下的芯片（腳本會從 1星 依次勾選到所選星級）',
                                'Dismantle chips from 1 star through this rarity.',
                                '星1から指定レア度までのチップを分解します。'),
- 'CrosscoreWeekly._info.name': ('交錯週本設置', 'Weekly Phantom settings', '週次ファントム設定'),
+ 'CrosscoreWeekly._info.name': ('交錯週本設定', 'Weekly Phantom settings', '週次ファントム設定'),
  'CrosscoreWeekly._info.help': ('選擇碎星虛影週本地圖與關卡（越往後單次微晶越多；腳本假定已解鎖且使用第 1 小隊）。⚠️ 暫時對「諾斯虛影」和「尼克羅虛影」未完美適配，建議打「戈里刻虛影」',
                                 'Select an unlocked map and stage. Later stages give more crystals per clear. Uses '
                                 'squad 1 by default. Gothik is recommended.',
@@ -88,7 +88,15 @@ CONFIG_TEXT = {'Task.CrosscoreChip.name': ('交錯芯片分解', 'Crosscore Chip
                                'Stage number on the bottom strip (1 to 10). Names differ between modes; '
                                'the script finds the card by its number while dragging the strip.',
                                '下部ステージ列の番号（第1關～第10關）。モードごとに名前は異なるため、'
-                               '番号でカードを探してドラッグしながらタップします。')}
+                               '番号でカードを探してドラッグしながらタップします。'),
+ 'CrosscoreBase.Exchange18Order.name': ('兌換18黑匣訂單', 'Exchange 18-blackbox orders',
+                                         '18黒匣オーダーを交換'),
+ 'CrosscoreBase.Exchange18Order.help': ('預設關閉：跳過需要 18 個稀有黑匣的構建訂單（不交付也不合成）；'
+                                        '開啟後才兌換這類訂單',
+                                        'Off by default: skip construction orders that need 18 rare black '
+                                        'boxes (neither deliver nor craft). Turn on to fulfil them.',
+                                        '既定はオフ：18 個のレア黒匣が必要な建設オーダーをスキップします'
+                                        '（納品も合成も行いません）。オンにすると交換します。')}
 
 
 if __name__ == '__main__':
