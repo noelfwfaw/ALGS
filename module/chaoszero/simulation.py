@@ -1063,6 +1063,11 @@ class ChaoszeroSimulation(ChaoszeroUI):
                 self.device.click(DIALOG_HIGHER_ENTER)
                 continue
 
+            # 精英/Boss 登场介绍等暗底全屏「點擊畫面可關閉視窗。」弹窗会盖住血条。
+            if self.handle_click_close():
+                started.reset()
+                continue
+
             # 战斗页：确认自动战斗开着。只判一次，之后按钮会随回合重绘。
             if self.ui_battle_appear():
                 started.reset()

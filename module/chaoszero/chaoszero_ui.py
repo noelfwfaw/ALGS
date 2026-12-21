@@ -42,7 +42,7 @@ from module.chaoszero.assets import (ANNOUNCE_CLOSE, ARK_TITLE, ARK_WAR_AUTO, AR
                                      CHECKIN_CLAIM, CHECKIN_CLOSE,
                                      PANEL_CLOSE, PASS_TITLE, POLICY_APPROVED, POLICY_TITLE,
                                      RESULT_CONFIRM, REWARD_HINT,
-                                     ROGUE_DREAM_ON, ROGUE_DISTORTION_LABEL, ROGUE_MODE_ENTRY,
+                                     ROGUE_CLICK_CLOSE, ROGUE_DREAM_ON, ROGUE_DISTORTION_LABEL, ROGUE_MODE_ENTRY,
                                      ROGUE_SEASON_HUB, ROGUE_SEASON_REROLL, ROGUE_SEASON_TITLE,
                                      ROGUE_TEAM_MODE, ROGUE_TEAM_MODE_DARK,
                                      SIM_PAGE, TEAM_TITLE, TRAINING_TABS, TRAINING_TITLE,
@@ -64,6 +64,10 @@ PASS_BACK_POINT = (45, 33)
 
 # 超空間的產物 奖励弹窗右上角 ✕ 的中心（与 CHECKIN_CLOSE 同款式，需先挡住误判）。
 TWILIGHT_REWARD_CLOSE_POINT = (1193, 102)
+
+# 暗底全屏说明弹窗（「點擊畫面可關閉視窗。」，如精英/Boss 登场介绍、精神異常）的
+# 关闭点击点：避开中部横幅、顶部血条 HUD 与底部手牌区（与肉鸽 CUTSCENE_POINT 同点）。
+CLICK_CLOSE_POINT = (60, 150)
 
 # 点画面中间那一下用的坐标。标题页、连接失败提示、闲置立绘这三种屏都吃
 # "点任意处"，而画面正中永远不会落在「資源修復」或右上角那排系统键上。
@@ -316,6 +320,9 @@ class ChaoszeroUI(Maintenance, UI):
             if self.handle_checkin_popup():
                 continue
 
+            if self.handle_click_close():
+                continue
+
             # End
             if self.ui_page_appear(page_main):
                 logger.info('Game is at page_main')
@@ -440,6 +447,26 @@ class ChaoszeroUI(Maintenance, UI):
                     'Game did not reach page_main after launch. '
                     'If the connection-failure dialog kept coming back, the emulator has no network '
                     'to the game server.')
+
+    def handle_click_close(self):
+        """
+        Close dark full-screen info overlays showing 「點擊畫面可關閉視窗。」
+        (e.g. elite/boss enemy introductions during battle, 精神異常).
+
+        Uses `ROGUE_CLICK_CLOSE` at similarity=0.88: matches the enemy intro
+        overlay (0.950) and 精神異常 (1.000), while staying clear of the bright
+        「獲得道具」 popup (0.649) and all other screens (<=0.382).
+
+        Returns:
+            bool: If the overlay was on screen.
+        """
+        if self.appear(ROGUE_CLICK_CLOSE, offset=(20, 20), similarity=0.88):
+            if self.get_interval_timer(ROGUE_CLICK_CLOSE, 2).reached_and_reset():
+                logger.info('Info overlay (點擊畫面可關閉視窗), tap to close')
+                self.device.click_record_clear()
+                self.tap_point(*CLICK_CLOSE_POINT, name='CHAOSZERO_CLICK_CLOSE')
+            return True
+        return False
 
     def handle_pass_page(self):
         """
@@ -664,6 +691,9 @@ class ChaoszeroUI(Maintenance, UI):
             return True
 
         if self.handle_checkin_popup():
+            return True
+
+        if self.handle_click_close():
             return True
 
         if self.handle_pass_page():

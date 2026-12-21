@@ -107,7 +107,7 @@ class ChaoszeroTwilightReadTests(unittest.TestCase):
         from module.chaoszero import assets
         for btn in (assets.CHECKIN_CLOSE, assets.TWILIGHT_REWARD_TITLE,
                     assets.TWILIGHT_MAP_TITLE, assets.DIALOG_CONFIRM,
-                    assets.TWILIGHT_VICTORY):
+                    assets.TWILIGHT_VICTORY, assets.ROGUE_CLICK_CLOSE):
             self.addCleanup(btn.clear_offset)
 
     def test_countdown_ocr_and_reset_target(self):
@@ -188,6 +188,22 @@ class ChaoszeroTwilightReadTests(unittest.TestCase):
         victory = _frame_with('victory_header.png', (520, 135, 760, 205))
         self.assertTrue(assets.TWILIGHT_VICTORY.match(victory, offset=(20, 20)))
 
+    def test_enemy_intro_overlay_closes_via_handle_click_close(self):
+        from module.chaoszero.chaoszero_ui import CLICK_CLOSE_POINT
+
+        task = _new_task()
+        task.tap_point = Mock()
+        task.device.image = _frame_with('enemy_intro_hint.png', (500, 645, 780, 695))
+        self.assertTrue(task.handle_click_close())
+        task.tap_point.assert_called_once_with(*CLICK_CLOSE_POINT, name='CHAOSZERO_CLICK_CLOSE')
+        # Throttled within 2 seconds: still returns True without re-tapping.
+        self.assertTrue(task.handle_click_close())
+        self.assertEqual(task.tap_point.call_count, 1)
+
+        # Ignored on unrelated frames.
+        task.device.image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        self.assertFalse(task.handle_click_close())
+
 
 class ChaoszeroTwilightBootTests(unittest.TestCase):
     def setUp(self):
@@ -250,7 +266,7 @@ class ChaoszeroTwilightActionTests(unittest.TestCase):
                     assets.DIALOG_HIGHER_ENTER, assets.RESULT_CONFIRM,
                     assets.TWILIGHT_VICTORY, assets.ROGUE_DEFEAT_TIP,
                     assets.TWILIGHT_REWARD_TITLE, assets.TWILIGHT_MAP_TITLE,
-                    assets.REWARD_HINT):
+                    assets.REWARD_HINT, assets.ROGUE_CLICK_CLOSE):
             self.addCleanup(btn.clear_offset)
 
     def test_claim_rewards_claims_dismisses_scrolls_and_closes(self):
@@ -309,6 +325,31 @@ class ChaoszeroTwilightActionTests(unittest.TestCase):
         self.assertEqual(clicked, [
             assets.TWILIGHT_ENTER, assets.DIALOG_ENTER, assets.DIALOG_CONFIRM, assets.RESULT_CONFIRM,
         ])
+
+    def test_fight_once_dismisses_enemy_intro_overlay(self):
+        from module.chaoszero import assets
+        from module.chaoszero.chaoszero_ui import CLICK_CLOSE_POINT
+
+        task = _new_task()
+        task.handle_maintenance = Mock(return_value=False)
+        task.handle_download_confirm = Mock(return_value=False)
+        task.handle_policy_result = Mock(return_value=False)
+        task.handle_connect_failed = Mock(return_value=False)
+        task.handle_announce = Mock(return_value=False)
+        task.handle_checkin_popup = Mock(return_value=False)
+        task.handle_pass_page = Mock(return_value=False)
+        task.wait_until_appear = Mock(return_value=True)
+        task.wait_until_still = Mock(return_value=True)
+        task.wait_until_disappear = Mock(return_value=True)
+        task.tap_point = Mock()
+
+        intro = _frame_with('enemy_intro_hint.png', (500, 645, 780, 695))
+        vic = _blank_with_buttons(assets.TWILIGHT_VICTORY, assets.RESULT_CONFIRM)
+        task.device.image = _blank_with_buttons(assets.TWILIGHT_ENTER)
+        frames = iter([intro, vic])
+        task.device.screenshot = Mock(side_effect=lambda: setattr(task.device, 'image', next(frames)))
+        self.assertEqual(task.twilight_fight_once(), 'victory')
+        task.tap_point.assert_called_once_with(*CLICK_CLOSE_POINT, name='CHAOSZERO_CLICK_CLOSE')
 
     def test_fight_once_classifies_result_without_victory_as_defeat(self):
         from module.chaoszero import assets

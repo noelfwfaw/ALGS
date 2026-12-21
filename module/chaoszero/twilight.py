@@ -456,6 +456,8 @@ class ChaoszeroTwilight(ChaoszeroSimulation):
                 result_settle.clear()
 
             if self.ui_additional():
+                started.reset()
+                battle_absent.clear()
                 continue
 
             # Battle screen: turn on auto battle once if off.
