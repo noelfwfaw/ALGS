@@ -319,6 +319,21 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
             and button.appear_on(self.device.image, threshold=DIFF_LOCKED_COLOR_THRESHOLD)
         )
 
+    def _mild_selected(self):
+        """
+        Whether the bright-green 微微辣 pepper is selected on the bag skin.
+
+        The template alone is not enough: on the 中辣/变态辣 pages the dark-green
+        mild cone still scores 0.848~0.853, so `match()` at the default 0.85
+        threshold reports 微微辣 as selected and `_switch_difficulty` skips the
+        tap entirely (live 2026-12-21 21:48 sweep stayed on 变态辣). Selected
+        cone mean colour is (143,202,152); unselected is (117,152,135).
+        """
+        return (
+            self.appear(EVENT_STAGE_BAG_MILD_SELECTED, offset=(8, 8))
+            and EVENT_STAGE_BAG_MILD_SELECTED.appear_on(self.device.image, threshold=10)
+        )
+
     def _switch_difficulty(self, area, tap_name, label, carousel=False):
         """Select a difficulty pill on `page_event_stage` and wait for stage redraw."""
         logger.info(f'Switch difficulty to {label}')
@@ -328,7 +343,7 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
                 return True
         elif self.ui_page_appear(page_event_stage):
             bag = self._stage_bag_appear()
-            if bag and label == '微微辣' and self.appear(EVENT_STAGE_BAG_MILD_SELECTED, offset=(8, 8)):
+            if bag and label == '微微辣' and self._mild_selected():
                 return True
             close_retry = Timer(1.0)
             tapped = False
@@ -345,7 +360,7 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
                     self.device.click(_area_button(area, tap_name))  # alas-lint: allow - caller checks the lock
                     settle = Timer(1.0).start()
                     continue
-                if bag and label == '微微辣' and self.appear(EVENT_STAGE_BAG_MILD_SELECTED, offset=(8, 8)):
+                if bag and label == '微微辣' and self._mild_selected():
                     return True
                 if settle.reached() and self.ui_page_appear(page_event_stage):
                     return True

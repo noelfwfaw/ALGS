@@ -31,6 +31,7 @@ from module.trickcal.assets import (  # noqa: E402
     EVENT_STAGE_ARROW_PREVIOUS,
     EVENT_STAGE_BAG_CLEARED,
     EVENT_STAGE_BAG_LAYOUT,
+    EVENT_STAGE_BAG_MILD_SELECTED,
     EVENT_STAGE_BAG_UNCLEARED,
     EVENT_STAGE_PERFECT_CLEAR,
     EVENT_STAGE_TITLE,
@@ -55,6 +56,7 @@ from module.trickcal.event import (  # noqa: E402
     EVENT_AUTO_AREA,
     EVENT_DIFF_MEDIUM_AREA,
     EVENT_DIFF_MEDIUM_BAG_AREA,
+    EVENT_DIFF_MILD_BAG_AREA,
     EVENT_QUICK_AREA,
     STAGE_BAG_UNCLEARED_OFFSET,
     STAGE_UNCLEARED_OFFSET,
@@ -1352,6 +1354,43 @@ class TestTrickcalEvent(unittest.TestCase):
             self.assertTrue(ev._open_focused_stage_detail(uncleared=False))
         clicked = [c[0][0] for c in ev.device.click.call_args_list]
         self.assertEqual(clicked, [EVENT_STAGE_BAG_CLEARED])
+
+    def test_bag_mild_switch_not_fooled_by_dark_mild_cone(self):
+        # 2026-12-21 21:48: sweep wanted 微微辣 while on 变态辣; the dark-green
+        # mild cone still matched the template at 0.853 (> 0.85), so the old
+        # early return skipped tapping the pill and sweep ran on 变态辣.
+        ev = _replay_bag('stage_hard')
+        self.assertTrue(ev._stage_bag_appear())
+        self.assertTrue(EVENT_STAGE_BAG_MILD_SELECTED.match(ev.device.image, offset=(8, 8)))
+        self.assertFalse(ev._mild_selected())
+
+        clicks = []
+
+        def click(button):
+            clicks.append((button.name, button.button))
+            if button.name == 'EVENT_DIFF_MILD_TAP':
+                ev.device.image = _bag_frame('stage10')
+
+        ev.device.click.side_effect = click
+        with patch('module.trickcal.event.Timer') as timer:
+            timer.return_value.reached.return_value = True
+            timer.return_value.start.return_value.reached.return_value = True
+            self.assertTrue(ev._switch_difficulty(
+                EVENT_DIFF_MILD_BAG_AREA, 'EVENT_DIFF_MILD_TAP', '微微辣', False
+            ))
+        self.assertEqual([name for name, _ in clicks], ['EVENT_DIFF_MILD_TAP'])
+        self.assertEqual(clicks[0][1], EVENT_DIFF_MILD_BAG_AREA)
+        self.assertTrue(ev._mild_selected())
+
+        # Already on 微微辣: no extra tap.
+        ev.device.click.reset_mock()
+        with patch('module.trickcal.event.Timer') as timer:
+            timer.return_value.reached.return_value = True
+            timer.return_value.start.return_value.reached.return_value = True
+            self.assertTrue(ev._switch_difficulty(
+                EVENT_DIFF_MILD_BAG_AREA, 'EVENT_DIFF_MILD_TAP', '微微辣', False
+            ))
+        ev.device.click.assert_not_called()
 
     def test_bag_switch_difficulty_closes_detail_then_taps_bag_pill(self):
         ev = _replay_bag('detail')
