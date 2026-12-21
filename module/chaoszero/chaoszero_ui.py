@@ -42,7 +42,8 @@ from module.chaoszero.assets import (ANNOUNCE_CLOSE, ARK_TITLE, ARK_WAR_AUTO, AR
                                      CHECKIN_CLAIM, CHECKIN_CLOSE,
                                      PANEL_CLOSE, PASS_TITLE, POLICY_APPROVED, POLICY_TITLE,
                                      RESULT_CONFIRM, REWARD_HINT,
-                                     ROGUE_CLICK_CLOSE, ROGUE_DREAM_ON, ROGUE_DISTORTION_LABEL, ROGUE_MODE_ENTRY,
+                                     ROGUE_CLICK_CLOSE, ROGUE_DEFEAT_TIP, ROGUE_DREAM_ON,
+                                     ROGUE_DISTORTION_LABEL, ROGUE_MODE_ENTRY,
                                      ROGUE_SEASON_HUB, ROGUE_SEASON_REROLL, ROGUE_SEASON_TITLE,
                                      ROGUE_TEAM_MODE, ROGUE_TEAM_MODE_DARK,
                                      SIM_PAGE, TEAM_TITLE, TRAINING_TABS, TRAINING_TITLE,
@@ -367,6 +368,14 @@ class ChaoszeroUI(Maintenance, UI):
                     self.device.click(RESULT_CONFIRM)
                 continue
 
+            if self.appear(ROGUE_DEFEAT_TIP, offset=(18, 12), similarity=0.85):
+                if back.reached():
+                    back.reset()
+                    logger.info('Defeat TIP page, press 下一步')
+                    self.device.click_record_clear()
+                    self.device.click(ROGUE_DEFEAT_TIP)
+                continue
+
             # 方舟都市那一片：政策室、災難修復作戰、咖啡廳、批准页、方舟都市首页。
             # 它们的返回键不一定按得动（政策室首页实测按不动），统一点左上那颗白箭头。
             if self.appear(ARK_TITLE, offset=(20, 20)) \
@@ -636,6 +645,12 @@ class ChaoszeroUI(Maintenance, UI):
                 self.device.click_record_clear()
                 self.device.click(RESULT_CONFIRM)
                 self.wait_until_disappear(RESULT_CONFIRM, offset=(20, 20), timeout=15, settle=2)
+                continue
+            if self.appear(ROGUE_DEFEAT_TIP, offset=(18, 12), similarity=0.85):
+                logger.info('Defeat TIP page, press 下一步')
+                self.device.click_record_clear()
+                self.device.click(ROGUE_DEFEAT_TIP)
+                self.wait_until_disappear(ROGUE_DEFEAT_TIP, offset=(18, 12), timeout=15, settle=2)
                 continue
             # **只有认出"确实在模擬那几张页里"才按返回键**。认不出来的时候很可能是
             # 主界面的闲置态（UI 全收起来了，`page_main` 也不成立），在那里按返回键

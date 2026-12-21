@@ -107,7 +107,8 @@ class ChaoszeroTwilightReadTests(unittest.TestCase):
         from module.chaoszero import assets
         for btn in (assets.CHECKIN_CLOSE, assets.TWILIGHT_REWARD_TITLE,
                     assets.TWILIGHT_MAP_TITLE, assets.DIALOG_CONFIRM,
-                    assets.TWILIGHT_VICTORY, assets.ROGUE_CLICK_CLOSE):
+                    assets.TWILIGHT_VICTORY, assets.ROGUE_CLICK_CLOSE,
+                    assets.ROGUE_DEFEAT_TIP, assets.RESULT_CONFIRM):
             self.addCleanup(btn.clear_offset)
 
     def test_countdown_ocr_and_reset_target(self):
@@ -188,6 +189,11 @@ class ChaoszeroTwilightReadTests(unittest.TestCase):
         victory = _frame_with('victory_header.png', (520, 135, 760, 205))
         self.assertTrue(assets.TWILIGHT_VICTORY.match(victory, offset=(20, 20)))
 
+        defeat = _frame_with('defeat_tip_stage6.png', (580, 80, 700, 210))
+        self.assertTrue(assets.ROGUE_DEFEAT_TIP.match(defeat, offset=(18, 12), similarity=0.85))
+        self.assertFalse(assets.TWILIGHT_VICTORY.match(defeat, offset=(20, 20)))
+        self.assertFalse(assets.RESULT_CONFIRM.match(defeat, offset=(20, 20)))
+
     def test_enemy_intro_overlay_closes_via_handle_click_close(self):
         from module.chaoszero.chaoszero_ui import CLICK_CLOSE_POINT
 
@@ -212,7 +218,7 @@ class ChaoszeroTwilightBootTests(unittest.TestCase):
         from module.chaoszero import assets
         for btn in (assets.TWILIGHT_REWARD_TITLE, assets.TWILIGHT_MAP_TITLE,
                     assets.TWILIGHT_MODE_ENTRY, assets.TRAINING_TITLE,
-                    assets.MAIN_MENU_STORY):
+                    assets.MAIN_MENU_STORY, assets.ROGUE_DEFEAT_TIP):
             self.addCleanup(btn.clear_offset)
 
     def test_boot_closes_reward_modal_before_checkin_or_unknown(self):
@@ -255,6 +261,24 @@ class ChaoszeroTwilightBootTests(unittest.TestCase):
         self.assertTrue(task.handle_app_boot())
         task.device.click.assert_called_once_with(CHAOSZERO_BACK)
         task.device.adb_shell.assert_not_called()
+
+    def test_boot_exits_defeat_tip_via_next_button(self):
+        from module.chaoszero import assets
+
+        task = _new_task()
+        task.handle_maintenance = Mock(return_value=False)
+        task.handle_download_confirm = Mock(return_value=False)
+        task.handle_policy_result = Mock(return_value=False)
+        task.handle_announce = Mock(return_value=False)
+        task.handle_connect_failed = Mock(return_value=False)
+
+        defeat = _frame_with('defeat_tip_stage6.png', (580, 80, 700, 210))
+        lobby = _blank_with_buttons(assets.MAIN_MENU_STORY)
+        task.device.image = defeat
+        frames = iter([lobby])
+        task.device.screenshot = Mock(side_effect=lambda: setattr(task.device, 'image', next(frames)))
+        self.assertTrue(task.handle_app_boot())
+        task.device.click.assert_called_once_with(assets.ROGUE_DEFEAT_TIP)
 
 
 class ChaoszeroTwilightActionTests(unittest.TestCase):
@@ -380,9 +404,27 @@ class ChaoszeroTwilightActionTests(unittest.TestCase):
         task.wait_until_appear = Mock(return_value=True)
         task.wait_until_still = Mock(return_value=True)
         task.wait_until_disappear = Mock(return_value=True)
-        task.device.image = _blank_with_buttons(assets.ROGUE_DEFEAT_TIP)
+        defeat = _frame_with('defeat_tip_stage6.png', (580, 80, 700, 210))
+        map_frame = _blank_with_buttons(assets.TWILIGHT_MAP_TITLE)
+        task.device.image = defeat
+        frames = iter([defeat, map_frame])
+        task.device.screenshot = Mock(side_effect=lambda: setattr(task.device, 'image', next(frames)))
         self.assertEqual(task.twilight_fight_once(), 'defeat')
         task.device.click.assert_any_call(assets.ROGUE_DEFEAT_TIP)
+
+    def test_return_to_map_presses_defeat_tip_next_to_reach_map(self):
+        from module.chaoszero import assets
+
+        task = _new_task()
+        task.ui_additional = Mock(return_value=False)
+        task.wait_until_still = Mock(return_value=True)
+        defeat = _frame_with('defeat_tip_stage6.png', (580, 80, 700, 210))
+        map_frame = _blank_with_buttons(assets.TWILIGHT_MAP_TITLE)
+        task.device.image = defeat
+        frames = iter([map_frame])
+        task.device.screenshot = Mock(side_effect=lambda: setattr(task.device, 'image', next(frames)))
+        self.assertTrue(task.twilight_return_to_map())
+        task.device.click.assert_called_once_with(assets.ROGUE_DEFEAT_TIP)
 
     def test_fight_once_ocr_defeat_fallback_after_battle(self):
         from module.chaoszero import assets
@@ -571,6 +613,7 @@ class ChaoszeroTwilightScreenshotTests(unittest.TestCase):
             'partner': self._shot('twilight_06_dialog_partner_20261222.png'),
             'memory': self._shot('twilight_07_dialog_memory_20261222.png'),
             'victory': self._shot('twilight_08_result_victory_20261222.png'),
+            'defeat': self._shot('twilight_defeat_20261222.png'),
             'map3': self._shot('twilight_09_map_03_20261222.png'),
             'reward': self._shot('twilight_10_reward_modal_20261222.png'),
         }
@@ -596,6 +639,8 @@ class ChaoszeroTwilightScreenshotTests(unittest.TestCase):
         self.assertTrue(assets.SIM_PAGE.match(shots['sim'], offset=(20, 20)))
         self.assertTrue(assets.DIALOG_ENTER.match(shots['partner'], offset=(20, 20)))
         self.assertTrue(assets.RESULT_CONFIRM.match(shots['victory'], offset=(20, 20)))
+        self.assertTrue(assets.ROGUE_DEFEAT_TIP.match(shots['defeat'], offset=(18, 12), similarity=0.85))
+        self.assertFalse(assets.RESULT_CONFIRM.match(shots['defeat'], offset=(20, 20)))
 
 
 if __name__ == '__main__':

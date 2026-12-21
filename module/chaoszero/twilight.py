@@ -315,6 +315,12 @@ class ChaoszeroTwilight(ChaoszeroSimulation):
                     self.device.click_record_clear()
                     self.device.click(RESULT_CONFIRM)
                 continue
+            if self.appear(ROGUE_DEFEAT_TIP, offset=(18, 12), similarity=0.85):
+                if press.reached():
+                    press.reset()
+                    self.device.click_record_clear()
+                    self.device.click(ROGUE_DEFEAT_TIP)
+                continue
             if self.ui_additional():
                 continue
             if (self.appear(TWILIGHT_SAVE_TITLE, offset=(20, 20))
@@ -350,6 +356,12 @@ class ChaoszeroTwilight(ChaoszeroSimulation):
                     press.reset()
                     self.device.click_record_clear()
                     self.device.click(RESULT_CONFIRM)
+                continue
+            if self.appear(ROGUE_DEFEAT_TIP, offset=(18, 12), similarity=0.85):
+                if press.reached():
+                    press.reset()
+                    self.device.click_record_clear()
+                    self.device.click(ROGUE_DEFEAT_TIP)
                 continue
             if (self.appear(TWILIGHT_MAP_TITLE, offset=(20, 20))
                     or self.appear(TWILIGHT_STAGE_CONFIG, offset=(20, 20))
@@ -426,12 +438,23 @@ class ChaoszeroTwilight(ChaoszeroSimulation):
                     logger.warning('The victory result page did not close')
                 return 'victory'
 
-            # Defeat TIP screen (shared layout with rogue).
+            # Defeat TIP screen (shared layout with rogue: ! TIP + 下一步 -> 选关页).
             if self.appear(ROGUE_DEFEAT_TIP, offset=(18, 12), similarity=0.85):
-                logger.info('Twilight battle defeat (TIP screen)')
-                self.device.click_record_clear()
-                self.device.click(ROGUE_DEFEAT_TIP)
-                self.wait_until_disappear(ROGUE_DEFEAT_TIP, offset=(18, 12), timeout=15, settle=2)
+                logger.info('Twilight battle defeat (TIP screen), press 下一步')
+                press = Timer(2)
+                for _ in self.loop(timeout=15):
+                    self.device.stuck_record_clear()
+                    if self.appear(ROGUE_DEFEAT_TIP, offset=(18, 12), similarity=0.85):
+                        if press.reached():
+                            press.reset()
+                            self.device.click_record_clear()
+                            self.device.click(ROGUE_DEFEAT_TIP)
+                        continue
+                    if self.wait_until_disappear(ROGUE_DEFEAT_TIP, offset=(18, 12),
+                                                 timeout=2, settle=2):
+                        break
+                else:
+                    logger.warning('The defeat TIP screen did not close')
                 return 'defeat'
 
             # Result button without 挑戰成功: wait briefly for fade-in, then classify by OCR.
