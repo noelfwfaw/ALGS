@@ -776,13 +776,25 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
         Ensure 快速战斗 and 开启自动 are enabled on the formation page, press
         出发, and confirm 「加成提示 -> 直接出发」 if shown.
 
+        The game swallows 出发 when it is tapped right after a toggle (or while
+        the previous tap is still being handled): the formation page flashes and
+        comes back without opening the bonus prompt or the battle. So pressing
+        出发 waits for `depart_retry` after any toggle tap, a brief absence of
+        the 出发 button is never treated as "battle started", and a returning
+        formation page simply retries 出发. Only a positive battle marker, or
+        the formation/bonus prompt staying closed after a real depart click,
+        ends the loop.
+
         Returns:
             bool: True once battle loading/combat has started.
         """
         quick_retry = Timer(1.5)
         auto_retry = Timer(1.5)
-        depart_retry = Timer(3.0)
-        departed = False
+        depart_retry = Timer(2.0)
+        bonus_retry = Timer(2.0)
+        transition = Timer(2.5)
+        bonus_confirmed = False
+        depart_pressed = False
         absent = 0
 
         for _ in self.loop(timeout=FORM_TIMEOUT):
@@ -791,11 +803,15 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
                 return False
 
             # Foreground bonus prompt sits above the still-visible 出发 button.
-            if self.appear(EVENT_BONUS_CONFIRM, offset=EVENT_OFFSET, interval=2):
-                logger.info('Bonus prompt, press 直接出发')
-                self.device.click(EVENT_BONUS_CONFIRM)
-                departed = True
+            if self.appear(EVENT_BONUS_CONFIRM, offset=EVENT_OFFSET):
                 absent = 0
+                if bonus_retry.reached():
+                    bonus_retry.reset()
+                    logger.info('Bonus prompt, press 直接出发')
+                    self.device.click(EVENT_BONUS_CONFIRM)
+                    bonus_confirmed = True
+                    depart_pressed = True
+                    transition.reset()
                 continue
 
             if (
@@ -808,31 +824,51 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
 
             if self.appear(EVENT_DEPART, offset=EVENT_OFFSET):
                 absent = 0
-                if not departed:
-                    if not _toggle_is_on(self.device.image, EVENT_QUICK_AREA):
-                        if quick_retry.reached():
-                            quick_retry.reset()
-                            logger.info('Enable 快速战斗')
-                            self.device.click(_area_button(EVENT_QUICK_AREA, 'EVENT_QUICK_TAP'))  # alas-lint: allow - guarded by appear(EVENT_DEPART) and toggle color check
-                        continue
-                    if not _toggle_is_on(self.device.image, EVENT_AUTO_AREA):
-                        if auto_retry.reached():
-                            auto_retry.reset()
-                            logger.info('Enable 开启自动')
-                            self.device.click(_area_button(EVENT_AUTO_AREA, 'EVENT_AUTO_TAP'))  # alas-lint: allow - guarded by appear(EVENT_DEPART) and toggle color check
-                        continue
+                if bonus_confirmed:
+                    # 直接出发 was pressed but the formation page is still up
+                    # after a full transition window: that tap did not leave.
+                    if transition.reached():
+                        bonus_confirmed = False
+                        depart_pressed = False
+                        depart_retry.reset()
+                        transition.clear()
+                    continue
+                if not _toggle_is_on(self.device.image, EVENT_QUICK_AREA):
+                    if quick_retry.reached():
+                        quick_retry.reset()
+                        depart_retry.reset()
+                        logger.info('Enable 快速战斗')
+                        self.device.click(_area_button(EVENT_QUICK_AREA, 'EVENT_QUICK_TAP'))  # alas-lint: allow - guarded by appear(EVENT_DEPART) and toggle color check
+                    continue
+                if not _toggle_is_on(self.device.image, EVENT_AUTO_AREA):
+                    if auto_retry.reached():
+                        auto_retry.reset()
+                        depart_retry.reset()
+                        logger.info('Enable 开启自动')
+                        self.device.click(_area_button(EVENT_AUTO_AREA, 'EVENT_AUTO_TAP'))  # alas-lint: allow - guarded by appear(EVENT_DEPART) and toggle color check
+                    continue
                 if depart_retry.reached():
                     depart_retry.reset()
-                    departed = True
+                    depart_pressed = True
+                    transition.reset()
                     logger.info('Press 出发')
                     self.device.click(EVENT_DEPART)  # alas-lint: allow - guarded by appear(EVENT_DEPART) above
                 continue
 
-            if departed:
-                absent += 1
-                if absent >= 3:
+            if not depart_pressed:
+                continue
+            absent += 1
+            if bonus_confirmed:
+                # The bonus prompt was confirmed and both it and the formation
+                # page are gone: battle loading has started.
+                if absent >= 2:
                     logger.info('Formation closed after depart, battle underway')
                     return True
+            elif transition.reached():
+                # No bonus prompt appeared and the formation page stayed closed
+                # for the full grace window: treat it as battle loading.
+                logger.info('Formation closed after depart, battle underway')
+                return True
 
         logger.warning('Event formation depart timed out')
         return False

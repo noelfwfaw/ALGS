@@ -82,6 +82,32 @@ from module.trickcal.page import (  # noqa: E402
 )
 
 
+class _FakeClockTimer:
+    """Controllable Timer replacement driven by `now` (seconds)."""
+
+    now = [0.0]
+
+    def __init__(self, limit, count=0):
+        self.limit = limit
+        self._start = None
+
+    def start(self):
+        if self._start is None:
+            self._start = self.now[0]
+        return self
+
+    def reset(self):
+        self._start = self.now[0]
+        return self
+
+    def clear(self):
+        self._start = None
+        return self
+
+    def reached(self):
+        return self._start is None or self.now[0] - self._start > self.limit
+
+
 def _make_event():
     ev = TrickcalEvent.__new__(TrickcalEvent)
     ev.device = MagicMock()
@@ -219,62 +245,134 @@ class TestTrickcalEvent(unittest.TestCase):
         self.assertTrue(_toggle_is_on(img, EVENT_AUTO_AREA))
 
         # Walk formation: quick OFF -> tap quick -> auto OFF -> tap auto ->
-        # tap 出发 -> 加成提示 (EVENT_BONUS_CONFIRM over EVENT_DEPART) -> 直接出发 ->
-        # dimmed fade frame with EVENT_DEPART still matching (must NOT toggle quick/auto) -> battle.
+        # wait >2s (depart tap right after a toggle is swallowed by the game) ->
+        # tap 出发 -> fade frames without 出发 (must not count as departed) ->
+        # 加成提示 (EVENT_BONUS_CONFIRM over EVENT_DEPART) -> 直接出发 -> battle loading.
         ev = _make_event()
-        step = {'n': 0}
-        frames = ['quick_off', 'auto_off', 'ready', 'bonus', 'dimmed_fade', 'battle']
+        state = {'frame': 'quick_off', 'fade': 0, 'auto_t': None}
+        clicks = []
 
-        def refresh_frame():
-            frame = frames[min(step['n'], len(frames) - 1)]
+        def canvas_for(frame):
             canvas = np.zeros((720, 1280, 3), dtype=np.uint8)
             qx1, qy1, qx2, qy2 = EVENT_QUICK_AREA
             ax1, ay1, ax2, ay2 = EVENT_AUTO_AREA
-            if frame == 'dimmed_fade':
-                canvas[qy1:qy2, qx1:qx2] = (80, 105, 65)
-                canvas[ay1:ay2, ax1:ax2] = (80, 105, 65)
-            else:
-                canvas[qy1:qy2, qx1:qx2] = (150, 150, 150) if frame == 'quick_off' else (140, 188, 110)
-                canvas[ay1:ay2, ax1:ax2] = (150, 150, 150) if frame in ('quick_off', 'auto_off') else (140, 188, 110)
-            ev.device.image = canvas
-            return frame
+            canvas[qy1:qy2, qx1:qx2] = (150, 150, 150) if frame == 'quick_off' else (140, 188, 110)
+            canvas[ay1:ay2, ax1:ax2] = (
+                (140, 188, 110) if frame in ('ready', 'fade', 'bonus', 'closed') else (150, 150, 150)
+            )
+            return canvas
 
         def fake_loop(timeout=10):
-            for _ in range(10):
-                refresh_frame()
+            for _ in range(80):
+                _FakeClockTimer.now[0] += 0.25
+                if state['frame'] == 'fade':
+                    state['fade'] += 1
+                    if state['fade'] >= 3:
+                        state['frame'] = 'bonus'
+                ev.device.image = canvas_for(state['frame'])
                 yield
 
         def fake_appear(btn, offset=(0, 0), interval=0, similarity=0.85):
-            frame = frames[min(step['n'], len(frames) - 1)]
+            frame = state['frame']
             if frame in ('quick_off', 'auto_off', 'ready'):
                 return btn is EVENT_DEPART
+            if frame == 'fade':
+                return False
             if frame == 'bonus':
-                # Note: EVENT_DEPART still matches behind the dimmed bonus dialog!
                 return btn in (EVENT_BONUS_CONFIRM, EVENT_DEPART)
-            if frame == 'dimmed_fade':
-                # Advance to battle after inspecting one dimmed frame where EVENT_DEPART
-                # is still matched while green pixels have dropped.
-                step['n'] += 1
-                return btn is EVENT_DEPART
-            if frame == 'battle':
-                return btn is EVENT_BATTLE_AUTO
+            if frame == 'closed':
+                return False
             return False
 
-        clicks = []
-
         def fake_click(btn):
-            clicks.append(btn.name)
-            step['n'] += 1
+            now = round(_FakeClockTimer.now[0], 2)
+            clicks.append((btn.name, now))
+            if btn.name == 'EVENT_QUICK_TAP':
+                state['frame'] = 'auto_off'
+            elif btn.name == 'EVENT_AUTO_TAP':
+                state['frame'] = 'ready'
+                state['auto_t'] = now
+            elif btn.name == 'EVENT_DEPART':
+                state['frame'] = 'fade'
+                state['fade'] = 0
+            elif btn.name == 'EVENT_BONUS_CONFIRM':
+                state['frame'] = 'closed'
 
         ev.loop = fake_loop
         ev.appear = fake_appear
         ev.device.click.side_effect = fake_click
+        _FakeClockTimer.now[0] = 0.0
 
-        self.assertTrue(ev.event_formation_depart())
+        with patch('module.trickcal.event.Timer', _FakeClockTimer):
+            self.assertTrue(ev.event_formation_depart())
+
         self.assertEqual(
-            clicks,
+            [name for name, _ in clicks],
             ['EVENT_QUICK_TAP', 'EVENT_AUTO_TAP', 'EVENT_DEPART', 'EVENT_BONUS_CONFIRM'],
         )
+        depart_t = clicks[2][1]
+        self.assertGreaterEqual(depart_t - state['auto_t'], 2.0,
+                                '出发 must wait after the 开启自动 toggle tap')
+
+    def test_depart_click_swallowed_after_toggle_is_retried(self):
+        # Live 2026-12-21 21:24: tap 出发 0.17s after 开启自动: the formation
+        # page flashes, 出发 disappears for a few frames, then the formation
+        # page comes back without any bonus prompt/battle. Old code returned
+        # True on 3 absent frames and sat in event_battle_wait forever.
+        ev = _make_event()
+        state = {'frame': 'ready', 'dim': 0, 'after_dim': 'ready', 'depart_clicks': 0}
+        clicks = []
+
+        def fake_loop(timeout=10):
+            for _ in range(100):
+                _FakeClockTimer.now[0] += 0.25
+                if state['frame'] == 'dim':
+                    state['dim'] += 1
+                    if state['dim'] >= 2:
+                        state['frame'] = state['after_dim']
+                ev.device.image = np.zeros((720, 1280, 3), dtype=np.uint8)
+                qx1, qy1, qx2, qy2 = EVENT_QUICK_AREA
+                ax1, ay1, ax2, ay2 = EVENT_AUTO_AREA
+                ev.device.image[qy1:qy2, qx1:qx2] = (140, 188, 110)
+                ev.device.image[ay1:ay2, ax1:ax2] = (140, 188, 110)
+                yield
+
+        def fake_appear(btn, offset=(0, 0), interval=0, similarity=0.85):
+            frame = state['frame']
+            if frame == 'ready':
+                return btn is EVENT_DEPART
+            if frame == 'dim':
+                return False
+            if frame == 'bonus':
+                return btn in (EVENT_BONUS_CONFIRM, EVENT_DEPART)
+            if frame == 'closed':
+                return False
+            return False
+
+        def fake_click(btn):
+            clicks.append((btn.name, round(_FakeClockTimer.now[0], 2)))
+            if btn.name == 'EVENT_DEPART':
+                state['depart_clicks'] += 1
+                state['frame'] = 'dim'
+                state['dim'] = 0
+                state['after_dim'] = 'ready' if state['depart_clicks'] == 1 else 'bonus'
+            elif btn.name == 'EVENT_BONUS_CONFIRM':
+                state['frame'] = 'closed'
+
+        ev.loop = fake_loop
+        ev.appear = fake_appear
+        ev.device.click.side_effect = fake_click
+        _FakeClockTimer.now[0] = 0.0
+
+        with patch('module.trickcal.event.Timer', _FakeClockTimer):
+            self.assertTrue(ev.event_formation_depart())
+
+        self.assertEqual(
+            [name for name, _ in clicks],
+            ['EVENT_DEPART', 'EVENT_DEPART', 'EVENT_BONUS_CONFIRM'],
+        )
+        self.assertGreaterEqual(clicks[1][1] - clicks[0][1], 2.0,
+                                'the swallowed 出发 tap must be retried after the cooldown')
 
     def test_battle_wait_dismisses_auto_end_and_exits(self):
         ev = _make_event()
