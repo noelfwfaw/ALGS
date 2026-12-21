@@ -44,3 +44,27 @@ class TestFriendLeaves(unittest.TestCase):
         self.task.device.image = self.claim
         self.task.handle_reward_popup.side_effect = [True, False]
         self.assertTrue(self.task.friend_wait_claimed())
+
+    def test_claim_button_after_claiming_is_still_present_with_new_counter(self):
+        from module.trickcal.assets import FRIEND_CLAIM_LIT
+
+        # Real frame 2026-12-21 21:13: 一键领取 20/20 grey, 一键发送 0/50 lit.
+        # The old full-button templates included the counter (0/20 / 1/20), so
+        # luma dropped to 0.76 after claiming and the send button was skipped.
+        shot = load_image('dev_tools/fixtures/trickcal/friend/claim_20_send_0_20261221.png')
+        self.task.device.image = shot
+        self.assertTrue(FRIEND_CLAIM_ALL.match_luma(shot, offset=(30, 30)))
+        FRIEND_CLAIM_ALL.clear_offset()
+        self.assertTrue(FRIEND_CLAIM_ALL.appear_on(shot))
+        self.assertFalse(FRIEND_CLAIM_LIT.appear_on(shot))
+        self.assertFalse(self.task.friend_claim_available())
+        self.assertTrue(self.task.friend_send_present())
+        self.assertTrue(self.task.friend_send_available())
+
+        self.task.loop = Mock(return_value=range(2))
+        self.task.handle_reward_popup = Mock(side_effect=[True, False])
+        self.assertTrue(self.task.friend_wait_claimed())
+
+        self.task.device.click.reset_mock()
+        self.assertTrue(self.task.friend_send_leaves())
+        self.task.device.click.assert_called_once_with(FRIEND_SEND_ALL)

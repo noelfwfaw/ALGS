@@ -313,6 +313,7 @@ dev_tools/fixtures/trickcal/event/*
 !dev_tools/fixtures/trickcal/event/stage_*.png
 !dev_tools/fixtures/trickcal/event/bag_*.png
 !dev_tools/fixtures/trickcal/event/auto_end.png
+!dev_tools/fixtures/trickcal/friend/
 !dev_tools/fixtures/resonance/
 dev_tools/fixtures/resonance/*
 !dev_tools/fixtures/resonance/aquarium/
