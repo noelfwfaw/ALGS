@@ -40,6 +40,12 @@ PASS_TRIES = 8
 # whole thing is called done. Two, because a press that lands while the panel is
 # still sliding in is swallowed and looks exactly like an empty pass.
 PASS_EMPTY_ROUNDS = 2
+# Measured 23:36: the reward popup shows up ~0.6 s after a paying press, so 2 s
+# is already three times the observed latency. Waiting 5 s per press made every
+# empty round waste ~10 s for a popup that was never coming.
+PASS_POPUP_TIMEOUT = 2
+# Wait for the panel / claim button to finish sliding in before pressing.
+PASS_SETTLE_TIMEOUT = 5
 
 
 class LostswordBattlePass(LostswordUI):
@@ -91,7 +97,10 @@ class LostswordBattlePass(LostswordUI):
 
         The press is repeated once: the panel has just faded in and a tap that
         lands during the fade is swallowed, which is indistinguishable from an
-        empty pass.
+        empty pass. Wait for the button to settle first so the first press is
+        not skipped outright (23:36: the panel was still sliding in when the
+        button was checked, so no press happened and the full popup timeout was
+        spent waiting for a popup that could not arrive).
 
         Pages:
             in: page_pass
@@ -100,10 +109,13 @@ class LostswordBattlePass(LostswordUI):
         Returns:
             bool: If a reward popup showed up.
         """
+        if not self.wait_overlay_settle(PASS_CLAIM_ALL, timeout=PASS_SETTLE_TIMEOUT):
+            logger.warning('Battle pass claim button did not appear')
+            return False
         for attempt in range(2):
             if self.appear(PASS_CLAIM_ALL, offset=30):
                 self.device.click(PASS_CLAIM_ALL)
-            if self.wait_overlay(REWARD_POPUP_TITLE, timeout=5):
+            if self.wait_overlay(REWARD_POPUP_TITLE, timeout=PASS_POPUP_TIMEOUT):
                 logger.info('Claimed the battle pass rewards')
                 self.handle_reward_popup()
                 return True
@@ -137,7 +149,7 @@ class LostswordBattlePass(LostswordUI):
         for attempt in range(2):
             if self.appear(PASS_BTN, offset=30):
                 self.device.click(PASS_BTN)
-            if self.wait_overlay(PASS_TITLE, timeout=timeout):
+            if self.wait_overlay_settle(PASS_TITLE, timeout=timeout):
                 return True
             if attempt == 0:
                 logger.info('Battle pass panel did not open, tap again')

@@ -20,6 +20,25 @@ class SidebarTest(unittest.TestCase):
         self.gap[70:440, 1170:1260] = load_image('dev_tools/fixtures/hazeworld/lobby_between_passes.png')
         self.task.device.image = self.gap
 
+    def test_pass_claim_over_seasonal_background(self):
+        from module.hazeworld.assets import PASS_CLAIM_ALL, PASS_CLAIM_ALL_DISABLED
+
+        def state():
+            return self.task.claim_state(PASS_CLAIM_ALL, PASS_CLAIM_ALL_DISABLED,
+                                         self.task.pass_claim_available)
+
+        image = load_image(PASS_CLAIM_ALL.file).copy()
+        self.task.device.image = image
+        self.assertIs(state(), True)
+        x1, y1, x2, y2 = PASS_CLAIM_ALL.area
+        buttons = load_image('dev_tools/fixtures/hazeworld/pass_disabled.png')
+        for button in (buttons[:50], buttons[50:]):
+            image[y1:y2, x1:x2] = button
+            self.assertIs(state(), False)
+        image[y1:y2, x1:x2] = 150
+        self.assertIsNone(state())
+        self.task.device.click.assert_not_called()
+
     def test_gap_finishes_run_with_daily_schedule(self):
         self.task.run()
         self.task.device.click.assert_not_called()

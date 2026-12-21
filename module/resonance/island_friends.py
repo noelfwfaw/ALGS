@@ -95,7 +95,30 @@ def has_friend_clean_cooldown(image):
 
 def _dismiss_clean_popup(ui):
     return (ui.handle_reward_popup() or ui.appear_then_click(assets.ISLAND_FRIEND_CLEAN_RESULT, offset=OFFSET, interval=1.5)
-            or ui.appear_then_click(assets.TAP_BLANK_EXIT, offset=(40, 100), similarity=0.80, interval=1.5))
+            or ui.appear_then_click_tap_blank(offset=(40, 100), similarity=0.80, interval=1.5))
+
+
+def _dismiss_clean_fail(ui):
+    """Dismiss the '清扫失败！' result overlay by tapping blank; wait back on friend island.
+
+    The overlay is a full-screen blurred result banner; its bottom hint moved to
+    y≈682 and the old TAP_BLANK_EXIT template (y 624~646) no longer matches, so
+    the title itself is the positive check and the tap is a guarded blank point.
+    """
+    tap_timer = Timer(1.2).start()
+    for _ in ui.loop(skip_first=False, timeout=6):
+        if ui.appear(assets.ISLAND_FRIEND_CLEAN_FAIL, offset=OFFSET):
+            if tap_timer.reached():
+                ui.device.click(_box_button((610, 590, 670, 620), 'FRIEND_CLEAN_FAIL_BLANK'))
+                ui.device.click_record_clear()
+                tap_timer.reset()
+            continue
+        if ui.appear(assets.ISLAND_FRIEND_CHECK, offset=OFFSET):
+            return True
+        if (ui.appear(assets.ISLAND_BEACH_CHECK, offset=OFFSET)
+                or ui.appear(assets.ISLAND_HUB_CHECK, offset=OFFSET)):
+            return True
+    return False
 
 
 def is_friend_next_enabled(image):
@@ -321,6 +344,10 @@ def _clean_current_friend(ui):
     reward_seen = False
     settle = Timer(0.8).start()
     for _ in ui.loop(timeout=8):
+        if ui.appear(assets.ISLAND_FRIEND_CLEAN_FAIL, offset=OFFSET):
+            logger.info('[Friend clean] 清扫失败，关闭提示并换下一位')
+            _dismiss_clean_fail(ui)
+            return 'failed'
         if is_garbage_full_toast(ui.device.image):
             logger.warning('火车垃圾箱暂存区已满，停止好友清扫')
             return 'garbage_full'
@@ -334,7 +361,7 @@ def _clean_current_friend(ui):
                 reward_seen = True
             settle.reset()
             continue
-        if ui.appear_then_click(assets.TAP_BLANK_EXIT, offset=(40, 100), similarity=0.80, interval=1.5):
+        if ui.appear_then_click_tap_blank(offset=(40, 100), similarity=0.80, interval=1.5):
             settle.reset()
             continue
         if ui.appear(assets.ISLAND_FRIEND_CHECK, offset=OFFSET):
@@ -369,7 +396,7 @@ def _advance_next_friend(ui):
                 if is_friend_banner_overlay(ui.device.image):
                     continue
                 if not is_friend_next_enabled(ui.device.image):
-                    logger.info('[Friend clean] 下一位按钮不可用，结束好友遍历')
+                    logger.info('下一位按钮不可用（已是最后一个好友），结束好友遍历')
                     return False
                 ui.device.click(assets.ISLAND_FRIEND_NEXT)
                 ui.device.click_record_clear()
@@ -418,8 +445,7 @@ def _run_friend_fight_phase(ui, arrest=False):
     """Visit friends sorted by 治安 and fight daily monster assists (up to 5)."""
     if not _open_friend_and_visit_first(ui, assets.ISLAND_FRIEND_SORT_SEC):
         return
-    no_monster_streak = 0
-    for _ in range(25):
+    for _ in range(40):
         assists = read_friend_assist_remaining(ui.device.image)
         if assists is not None and assists <= 0:
             logger.info('好友助力次数已用完 (0/5)')
@@ -429,13 +455,9 @@ def _run_friend_fight_phase(ui, arrest=False):
         if after_assists <= 0:
             logger.info('好友助力次数已用完 (0/5)')
             break
-        if after_assists < before_assists:
-            no_monster_streak = 0
-        else:
-            no_monster_streak += 1
-        if no_monster_streak >= 3:
-            logger.info('连续多名好友无怪，结束好友打怪')
-            break
+        # 不按“连续 3 个好友无怪”提前结束：治安排序靠前的好友可能显示有怪但实际
+        # 没有，真正的怪在第 4 个甚至更后面（2026-12-20 17:55）。只有“下一位”变灰
+        # （最后一个好友）或助力次数用完才结束。
         if not _advance_next_friend(ui):
             break
 
@@ -486,6 +508,9 @@ def _run_friend_clean_phase(ui):
 def _exit_friend_island(ui):
     """Return from friend island back to own beach (`ISLAND_BEACH_CHECK`), stopping cleanly if exited further."""
     for _ in ui.loop(timeout=20):
+        if ui.appear(assets.ISLAND_FRIEND_CLEAN_FAIL, offset=OFFSET):
+            _dismiss_clean_fail(ui)
+            continue
         if _dismiss_clean_popup(ui):
             continue
         if ui.appear(assets.ISLAND_FRIEND_LIST, offset=OFFSET):

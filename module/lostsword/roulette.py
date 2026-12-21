@@ -21,7 +21,7 @@ ROULETTE_TAB_OFFSET = (-12, -210, 12, 125)
 class LostswordRoulette(LostswordUI):
     """领取免费轮盘并把持有的轮盘票券用完。"""
 
-    def roulette_read_count(self, area, letter, name):
+    def roulette_read_count(self, area, letter, name, *, before=None):
         """
         连续两帧读到同一个数字才返回，否则返回 None。
 
@@ -34,9 +34,21 @@ class LostswordRoulette(LostswordUI):
         previous = None
         stable = 0
         for _ in self.loop(timeout=3):
+            if not self.appear(ROULETTE_PUSH, offset=20):  # alas-lint: allow - a transition frame means no reading yet, the loop retries without clicking
+                stable = 0
+                continue
             value = ocr.ocr(self.device.image)
             if isinstance(value, (list, tuple)):
                 value = value[0] if value else None
+            # The paid layout moves PUSH up 11px and removes the free counter.
+            if area == ROULETTE_FREE_COUNT:
+                paid = ROULETTE_PUSH.button[1] < 295
+                if value != (0 if paid else 1):
+                    stable = 0
+                    continue
+            if value is None or (before is not None and value >= before):
+                stable = 0
+                continue
             if value == previous:
                 stable += 1
             else:
@@ -107,9 +119,9 @@ class LostswordRoulette(LostswordUI):
             if not self.roulette_spin_once():
                 self.roulette_fail('Roulette paid spin did not complete')
             remaining = self.roulette_read_count(
-                ROULETTE_TICKET_COUNT, (240, 230, 210), 'ROULETTE_TICKET_COUNT')
+                ROULETTE_TICKET_COUNT, (240, 230, 210), 'ROULETTE_TICKET_COUNT', before=tickets)
             if remaining is None:
-                self.roulette_fail('Could not read roulette tickets after spin')
+                self.roulette_fail(f'Could not verify a decrease from {tickets} roulette tickets after spin')
             if remaining >= tickets:
                 self.roulette_fail(
                     f'Roulette tickets did not decrease: {tickets} -> {remaining}')

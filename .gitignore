@@ -287,6 +287,7 @@ dev_tools/fixtures/lostsword/*
 !dev_tools/fixtures/hazeworld/
 dev_tools/fixtures/hazeworld/*
 !dev_tools/fixtures/hazeworld/lobby_between_passes.png
+!dev_tools/fixtures/hazeworld/pass_disabled.png
 !dev_tools/fixtures/promilia/
 !dev_tools/fixtures/promilia/*.png
 !dev_tools/fixtures/chaoszero/
@@ -341,6 +342,7 @@ dev_tools/fixtures/resonance/passenger/*
 !dev_tools/fixtures/resonance/formation_tail.png
 !dev_tools/fixtures/resonance/island_beach_garbage.png
 !dev_tools/fixtures/resonance/island_exchange_ball.png
+!dev_tools/fixtures/resonance/island_ball_sold_out.png
 !dev_tools/fixtures/resonance/island_garbage_overflow.png
 !dev_tools/fixtures/resonance/wilderness_visit_region.png
 !dev_tools/fixtures/resonance/rest_area_silver_modal.png

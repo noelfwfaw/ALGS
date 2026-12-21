@@ -295,7 +295,27 @@ class TestResonanceTrade(unittest.TestCase):
             ['重型货厢2', '重型货厢1'],
             ['标准客厢', '标准客厢', '标准货厢', '标准货厢'],
         ))
-        self.assertEqual(task.device.swipe.call_count, 5)
+        self.assertEqual(task.device.swipe.call_count, 7)
+
+    def test_tail_retries_a_swallowed_swipe_and_rejects_unconfirmed_end(self):
+        from module.resonance import assets
+        from module.resonance.train_formation import ResonanceTrainFormation
+
+        task = ResonanceTrainFormation.__new__(ResonanceTrainFormation)
+        task.device = Mock()
+        task.appear = Mock(side_effect=lambda btn, **kw: btn is assets.TRAIN_FORMATION_APPLY)
+        head, middle, tail = ({2, 3}, {6, 7, 8}, {9, 10, 11})
+        task._read_settled_cars = Mock(side_effect=[head, head, middle, middle, tail, tail, tail])
+        self.assertTrue(task.open_formation_tail())
+        self.assertEqual(task.device.swipe.call_count, 6)
+        task._read_settled_cars = Mock(side_effect=[head, head, middle, middle, tail])
+        self.assertTrue(task.open_formation_tail(target_slot=10))
+        for windows in ([head, middle, tail], [middle, head, head], [middle, set(), middle]):
+            task._read_settled_cars = Mock(side_effect=windows)
+            self.assertFalse(task.open_formation_tail(max_swipes=2))
+        task.appear = Mock(return_value=True)  # A partially visible car is still on the left.
+        task._read_settled_cars = Mock(return_value=middle)
+        self.assertFalse(task.open_formation_tail())
 
     def test_open_formation_tail_target_slot_behavior(self):
         from module.resonance import assets, train_formation
@@ -844,6 +864,12 @@ class TestResonanceTrade(unittest.TestCase):
         img[200:312, 484:494] = (30, 170, 210)
         img[400:430, 484:494] = (30, 170, 210)
         self.assertEqual(find_cyan_card_runs(img), [(200, 312)])
+
+    def test_sell_report_template_matches_settlement_screenshot(self):
+        from module.resonance import assets
+
+        frame = load_image(FIXTURES / 'trade_sell_report_20261220.png')
+        self.assertTrue(assets.TRADE_SELL_REPORT.match(frame, offset=(5, 5)))
 
     def test_sell_all_skips_empty_and_executes_stocked_sale(self):
         from module.resonance import assets

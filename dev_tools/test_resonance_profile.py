@@ -15,6 +15,17 @@ class TestResonanceProfile(unittest.TestCase):
         self.addCleanup(server.set_server, server.server)
         server.set_server('resonance')
 
+    def test_profile_more_info_matches_updated_drawer_button(self):
+        from PIL import Image
+        from module.resonance import assets
+
+        path = 'screenshots/resonance/profile_drawer_20261219.png'
+        if not os.path.exists(path):
+            return
+        image = np.array(Image.open(path).convert('RGB'))
+        self.assertTrue(assets.PROFILE_DRAWER_CHECK.match(image, offset=(5, 5)))
+        self.assertTrue(assets.PROFILE_MORE_INFO.match(image, offset=(5, 5)))
+
     def test_prestige_thresholds_and_city_matching(self):
         from module.resonance.profile import match_prestige_city, prestige_points_to_level
 

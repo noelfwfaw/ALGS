@@ -75,7 +75,7 @@ class ResonanceExchange(ResonanceUI):
                         continue
                     inspected.append((y, picture))
                     self.device.click(button)
-                    self.exchange_offer(wanted)
+                    self.exchange_offer(wanted, button=button, picture=picture)
                     if not wanted:
                         return
                     break
@@ -103,29 +103,65 @@ class ResonanceExchange(ResonanceUI):
         match = re.fullmatch(r'(.+?)[×xX*]\d+', normalize_name(text))
         return match[1] if match else None
 
-    def exchange_offer(self, wanted):
-        if self.wait_until_appear(assets.EXCHANGE_MODAL_ARROW, offset=EXCHANGE_MODAL_OFFSET, timeout=3, settle=2):
-            for _ in self.loop(timeout=8):
-                if self.appear(assets.EXCHANGE_MODAL_ARROW, offset=EXCHANGE_MODAL_OFFSET):
-                    name = self.read_offer_name()
-                    if name not in wanted:
-                        break
-                    quantity = re.fullmatch(r'(\d+)/(\d+)', QUANTITY.ocr(self.device.image))
-                    if quantity:
-                        current, maximum = map(int, quantity.groups())
-                        if 0 < current == maximum and self.appear(assets.SHOP_CONFIRM, offset=OFFSET):
-                            self.device.click(assets.SHOP_CONFIRM)
-                            wanted.discard(name)
-                            self.finish_exchange(name)
-                            return
-                        if 0 < current < maximum:
-                            self.appear_then_click(assets.SHOP_MAX, offset=OFFSET, interval=2)
-            self.ui_click(assets.SHOP_CANCEL, assets.EXCHANGE_HUB, offset=OFFSET, retry_wait=2,
-                          skip_first_screenshot=True)
-            return
-        if self.ui_page_appear(page_resonance_exchange, offset=OFFSET):
-            return
-        raise GameStuckError('Resonance exchange opened an unrecognized dialog')
+    def same_offer_available(self, button, picture):
+        """同一件商品仍在原位置且按钮可点，才允许重试点击。"""
+        if button is None:
+            return False
+        if not self.appear(assets.EXCHANGE_HUB, offset=OFFSET):  # alas-lint: allow - "not on the exchange page" is the answer being returned, no click is made
+            return False
+        y = button.area[1]
+        for match in assets.TEMPLATE_EXCHANGE_OPEN.match_multi(
+                self.image_crop(BUTTONS), similarity=0.88, threshold=8):
+            if abs(BUTTONS[1] + match.area[1] - y) >= 5:
+                continue
+            candidate = match.move(BUTTONS[:2], name=button.name)
+            if not self.image_color_count(candidate, (248, 176, 12), threshold=65, count=300):  # alas-lint: allow - a dimmed button is the answer being returned, no click is made
+                return False
+            if picture is not None:
+                current = self.image_crop((650, y, 782, y + 65))
+                if cv2.absdiff(picture, current).mean() >= 5:
+                    return False
+            return True
+        return False
+
+    def exchange_offer(self, wanted, button=None, picture=None):
+        opened = False
+        for attempt in range(2):
+            if attempt:
+                # The tap right after closing a dialog can be swallowed while the
+                # overlay is still fading. Verify the same offer before retrying.
+                if not self.same_offer_available(button, picture):
+                    break
+                logger.info('Resonance exchange offer tap was swallowed, retrying the same offer')
+                self.device.click(button)  # alas-lint: allow - same_offer_available() verified the same offer button and picture right above
+            if self.wait_until_appear(assets.EXCHANGE_MODAL_ARROW, offset=EXCHANGE_MODAL_OFFSET, timeout=3, settle=2):
+                opened = True
+                break
+            if self.ui_page_appear(page_resonance_exchange, offset=OFFSET):
+                continue
+            raise GameStuckError('Resonance exchange opened an unrecognized dialog')
+        if not opened:
+            if self.ui_page_appear(page_resonance_exchange, offset=OFFSET):
+                return
+            raise GameStuckError('Resonance exchange opened an unrecognized dialog')
+        for _ in self.loop(timeout=8):
+            if self.appear(assets.EXCHANGE_MODAL_ARROW, offset=EXCHANGE_MODAL_OFFSET):
+                name = self.read_offer_name()
+                if name not in wanted:
+                    break
+                quantity = re.fullmatch(r'(\d+)/(\d+)', QUANTITY.ocr(self.device.image))
+                if quantity:
+                    current, maximum = map(int, quantity.groups())
+                    if 0 < current == maximum and self.appear(assets.SHOP_CONFIRM, offset=OFFSET):
+                        self.device.click(assets.SHOP_CONFIRM)
+                        wanted.discard(name)
+                        self.finish_exchange(name)
+                        return
+                    if 0 < current < maximum:
+                        self.appear_then_click(assets.SHOP_MAX, offset=OFFSET, interval=2)
+        self.ui_click(assets.SHOP_CANCEL, assets.EXCHANGE_HUB, offset=OFFSET, retry_wait=2,
+                      skip_first_screenshot=True)
+        return
 
     def finish_exchange(self, name):
         received = False

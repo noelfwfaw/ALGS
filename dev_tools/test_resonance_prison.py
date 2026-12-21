@@ -1053,6 +1053,77 @@ class TestResonancePrison(unittest.TestCase):
             self.assertIsNone(task.workshop_collection_button())
             self.assertEqual(task.workshop_collection_button().name, 'PRISON_COLLECT_PRODUCTS')
 
+    def test_workshop_actions_ready_requires_full_label_and_collect_waits_fade_in(self):
+        import numpy as np
+        from module.resonance import assets
+        from module.resonance.prison import ResonancePrison
+
+        image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        with patch('module.resonance.prison.WORKSHOP_ACTIONS.ocr', return_value=['辑', '', '']):
+            self.assertFalse(ResonancePrison._workshop_actions_non_empty(image))
+        with patch('module.resonance.prison.WORKSHOP_ACTIONS.ocr', return_value=['车', '辑', '', '']):
+            self.assertFalse(ResonancePrison._workshop_actions_non_empty(image))
+        with patch('module.resonance.prison.WORKSHOP_ACTIONS.ocr', return_value=['编辑', '', '绒取']):
+            self.assertTrue(ResonancePrison._workshop_actions_non_empty(image))
+
+        task = ResonancePrison.__new__(ResonancePrison)
+        clicks = []
+        task.device = SimpleNamespace(
+            image=image,
+            screenshot=lambda: None,
+            click=lambda button: clicks.append(button.name),
+        )
+        task.open_first_workshop = lambda index=0: True
+        task.handle_workshop_medical = lambda: False
+        task.workshop_collection_button = Mock(
+            side_effect=[None, assets.PRISON_WORKSHOP_EDIT, None],
+        )
+        task.loop = lambda **kwargs: iter([0])
+        task.ui_page_appear = lambda page, **kwargs: True
+        task.appear_then_click = lambda *args, **kwargs: False
+        task.handle_reward_popup = lambda: False
+        task._mark_workshop_idle = lambda *args, **kwargs: None
+
+        self.assertTrue(task.collect_workshop_products(0))
+        self.assertEqual(clicks, ['PRISON_WORKSHOP_EDIT'])
+
+    def test_workshop2_screenshot_detects_collection_after_render(self):
+        import numpy as np
+        from PIL import Image
+        from module.resonance.prison import ResonancePrison
+
+        path = 'screenshots/resonance/workshop2_20261219.png'
+        if not os.path.exists(path):
+            return
+        image = np.array(Image.open(path).convert('RGB'))
+        task = ResonancePrison.__new__(ResonancePrison)
+        task.device = SimpleNamespace(image=image)
+        self.assertTrue(ResonancePrison._workshop_actions_non_empty(image))
+        self.assertEqual(task.workshop_collection_button().name, 'PRISON_COLLECT_PRODUCTS')
+
+    def test_production_screenshot_finds_all_idle_workers(self):
+        import numpy as np
+        from PIL import Image
+        from module.resonance import assets
+        from module.resonance.prison import ResonancePrison
+
+        path = 'screenshots/resonance/workshop_production_20261220.png'
+        if not os.path.exists(path):
+            return
+        state = {'selected': 0}
+        task = ResonancePrison.__new__(ResonancePrison)
+        task.device = SimpleNamespace(
+            image=np.array(Image.open(path).convert('RGB')),
+            click=lambda button: state.__setitem__('selected', state['selected'] + 1),
+            screenshot=lambda: None,
+        )
+        task.appear = lambda btn, **kw: btn is assets.PRISON_PRODUCTION
+        task.loop = lambda **kw: range(1)
+        task._selected_workers = lambda image: (state['selected'], 18)
+        picked = task.choose_idle_workers()
+        self.assertEqual(len(picked), 14)
+        self.assertEqual(state['selected'], 14)
+
     def test_prison_plan_rules(self):
         from module.resonance.prison_plan import (
             WeeklyOrder, choose_weekly_orders, expand_recipe_chain,
@@ -2980,6 +3051,33 @@ class TestResonancePrison(unittest.TestCase):
         self.assertEqual(len(swipes), 1)
         self.assertEqual(clicks, ['PRISON_TRANSFER_ROOM', 'PRISON_TRANSFER_OPEN'])
 
+    def test_transfer_room_ignores_power_center_suffix_and_tracks_panned_label(self):
+        import numpy as np
+        from module.resonance import assets, prison
+
+        image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        noisy = ['19/1', '07心', '3', '1', '1/13', '']
+        with patch.object(prison.TRANSFER_FIELD, 'ocr', return_value=noisy) as ocr:
+            self.assertIsNone(prison._find_transfer_room_box(image))
+            ocr.return_value = noisy[:4] + ['缝运心', '']
+            self.assertEqual(prison._find_transfer_room_box(image), (760, 596, 855, 636))
+            label = assets.PRISON_TRANSFER_ROOM_LABEL
+            self.addCleanup(label.clear_offset)
+            image[539:560, 726:799] = load_image(label.file, label.area)
+            self.assertEqual(prison._find_transfer_room_box(image), (797, 580, 892, 620))
+            self.assertEqual(ocr.call_count, 2)
+
+    def test_transfer_room_does_not_click_unverified_coordinates(self):
+        from module.resonance.prison import ResonancePrison
+
+        task = ResonancePrison.__new__(ResonancePrison)
+        task.ui_ensure = Mock()
+        task.appear = Mock(return_value=True)
+        task.device = Mock()
+        task._pan_to_transfer_room = Mock(return_value=None)
+        self.assertFalse(task.open_transfer_center())
+        task.device.click.assert_not_called()
+
     def test_non_graduate_overflow_transfer_sell_and_reserved_protection(self):
         import numpy as np
         from module.resonance import assets
@@ -3665,6 +3763,36 @@ class TestResonancePrison(unittest.TestCase):
 
     @unittest.skipIf(os.environ.get('GITHUB_ACTIONS') == 'true',
                      'runner cnocr drops traits on the transport modal')
+    def test_transfer_candidates_recognize_new_skin_release_card(self):
+        import numpy as np
+
+        from module.resonance import assets, prison
+        from module.resonance.prison import ADMISSION_TRAITS, transfer_prisoner_candidates
+
+        diag = load_image(self.fixtures / 'prison_shots' / 'transfer_target_20261220.png')
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        frame[264:348, 768:1112] = diag
+        self.assertTrue(assets.PRISON_RELEASE_CARD_NEW.match(
+            frame, offset=(480, 49, 490, 138), similarity=0.88))
+        with patch.object(prison, 'prisoner_rarity', return_value='purple'), \
+                patch.object(prison.TRANSFER_FIELD, 'ocr', return_value=['消极']):
+            candidates = transfer_prisoner_candidates(frame)
+        self.assertEqual(candidates, [(1088, 316, ADMISSION_TRAITS.index('消极'))])
+
+    def test_transfer_candidates_match_left_column_bottom_card(self):
+        import numpy as np
+
+        from module.resonance import prison
+        from module.resonance.prison import ADMISSION_TRAITS, transfer_prisoner_candidates
+
+        diag = load_image(self.fixtures / 'prison_shots' / 'transfer_target_20261220_2221.png')
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        frame[490:574, 283:627] = diag
+        with patch.object(prison, 'prisoner_rarity', return_value='purple'), \
+                patch.object(prison.TRANSFER_FIELD, 'ocr', return_value=['消极']):
+            candidates = transfer_prisoner_candidates(frame)
+        self.assertEqual(candidates, [(603, 544, ADMISSION_TRAITS.index('消极'))])
+
     def test_transfer_prisoner_candidates_replay(self):
         from module.resonance.prison import ADMISSION_TRAITS, ResonancePrison, TRANSFER_FIELD, transfer_prisoner_candidates
 

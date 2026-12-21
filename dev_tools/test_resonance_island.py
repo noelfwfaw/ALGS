@@ -607,6 +607,39 @@ class TestResonanceIsland(unittest.TestCase):
         )
         self.assertEqual(task.device.screenshot_interval_set.call_args_list, [call(0.03), call()])
 
+    def test_close_volleyball_mode_select_taps_blank_when_hint_template_misses(self):
+        from module.resonance import assets
+        from module.resonance.island_volleyball import _close_volleyball_mode_select
+
+        vb_mode = _blank_with(assets.VB_MODE_MATCH)
+        hub = _blank_with(assets.ISLAND_HUB_CHECK)
+        task = _new_island_task()
+        task.device.image = vb_mode
+        frames = iter([vb_mode, vb_mode, hub])
+        task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
+
+        with patch('module.base.timer.time', side_effect=count(100, 1.0)):
+            _close_volleyball_mode_select(task)
+
+        clicked = [getattr(c[0][0], 'name', str(c[0][0])) for c in task.device.click.call_args_list]
+        self.assertEqual(clicked, ['VB_MODE_EXIT_TAP'])
+
+    def test_friend_island_check_matches_new_hud_screenshot(self):
+        from module.resonance import assets
+        from module.resonance.island_friends import (
+            read_friend_assist_remaining, read_friend_clean_remaining,
+        )
+
+        path = 'screenshots/resonance/friend_island_20261219.png'
+        if not os.path.exists(path):
+            return
+        frame = np.array(Image.open(path).convert('RGB'))
+        self.assertTrue(assets.ISLAND_FRIEND_CHECK.match(frame, offset=(5, 5)))
+        self.assertEqual(read_friend_assist_remaining(frame), 5)
+        self.assertEqual(read_friend_clean_remaining(frame), 3)
+        self.assertTrue(assets.ISLAND_FRIEND_CLEAN.match(frame, offset=(5, 5)))
+        self.assertTrue(assets.ISLAND_FRIEND_NEXT.match(frame, offset=(5, 5)))
+
     def test_collect_daily_income_and_zero_skip(self):
         from module.resonance import assets
 
@@ -820,6 +853,32 @@ class TestResonanceIsland(unittest.TestCase):
             self.assertEqual(_clean_current_friend(task_zero_coin), 'no_quota')
         task_zero_coin.device.click.assert_not_called()
 
+    def test_friend_clean_fail_overlay_dismisses_and_returns_failed(self):
+        from module.resonance import assets
+        from module.resonance.island_friends import _clean_current_friend
+
+        friend = _blank_with(assets.ISLAND_FRIEND_CHECK, assets.ISLAND_FRIEND_CLEAN)
+        fail = _blank_with(assets.ISLAND_FRIEND_CLEAN_FAIL)
+        task = _new_island_task()
+        task.device.image = friend
+        frames = iter([fail, fail, fail, friend])
+        task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
+        with patch('module.resonance.island_friends.read_friend_clean_remaining', return_value=1), \
+             patch('module.base.timer.time', side_effect=count(100, 1.0)):
+            self.assertEqual(_clean_current_friend(task), 'failed')
+        clicked = [getattr(c[0][0], 'name', str(c[0][0])) for c in task.device.click.call_args_list]
+        self.assertEqual(clicked, ['ISLAND_FRIEND_CLEAN', 'FRIEND_CLEAN_FAIL_BLANK'])
+
+    def test_friend_clean_fail_template_matches_overlay_screenshot(self):
+        from module.resonance import assets
+
+        path = 'screenshots/resonance/friend_clean_fail_20261219.png'
+        if not os.path.exists(path):
+            return
+        frame = np.array(Image.open(path).convert('RGB'))
+        self.assertTrue(assets.ISLAND_FRIEND_CLEAN_FAIL.match(frame, offset=(5, 5)))
+        self.assertFalse(assets.ISLAND_FRIEND_CHECK.match(frame, offset=(5, 5)))
+
     def test_friend_clean_unknown_moves_to_later_candidate(self):
         from module.resonance.island_friends import _run_friend_clean_phase
 
@@ -959,6 +1018,61 @@ class TestResonanceIsland(unittest.TestCase):
             clicked4,
             ['OP_TEAM_START', 'OP_WIN_ARREST', 'ARREST_MAX', 'ARREST_CONFIRM', 'TAP_BLANK_EXIT'],
         )
+
+    def test_friend_fight_keeps_visiting_after_three_monsterless_friends(self):
+        from module.resonance.island_friends import _run_friend_fight_phase
+
+        ui = _new_island_task()
+        ui.device.image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        with patch('module.resonance.island_friends._open_friend_and_visit_first', return_value=True), \
+             patch('module.resonance.island_friends.read_friend_assist_remaining', return_value=5), \
+             patch('module.resonance.island_friends._clear_monsters_on_friend',
+                   side_effect=[5, 5, 5, 4, 0]) as m_clear, \
+             patch('module.resonance.island_friends._advance_next_friend', return_value=True) as m_next:
+            _run_friend_fight_phase(ui)
+        self.assertEqual(m_clear.call_count, 5)
+        self.assertEqual(m_next.call_count, 4)
+
+        ui2 = _new_island_task()
+        ui2.device.image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        with patch('module.resonance.island_friends._open_friend_and_visit_first', return_value=True), \
+             patch('module.resonance.island_friends.read_friend_assist_remaining', return_value=5), \
+             patch('module.resonance.island_friends._clear_monsters_on_friend', return_value=5) as m_clear2, \
+             patch('module.resonance.island_friends._advance_next_friend', side_effect=[True, False]) as m_next2:
+            _run_friend_fight_phase(ui2)
+        self.assertEqual(m_clear2.call_count, 2)
+        self.assertEqual(m_next2.call_count, 2)
+
+    def test_volleyball_grid_blue_marker_under_character_occlusion(self):
+        from module.resonance.island_volleyball import detect_grid_blue_marker
+
+        cases = (
+            ('vb_grid_blue_20261220.png', (800, 355)),
+            ('vb_grid_blue_20261220_172459.png', (555, 517)),
+            ('vb_grid_blue_20261220_172526.png', (770, 250)),
+            ('vb_grid_blue_20261220_172541.png', (800, 355)),
+            ('vb_grid_blue_20261220_172619.png', (805, 355)),
+            ('vb_grid_blue_20261220_173406.png', (848, 517)),
+            ('vb_grid_blue_20261220_173420.png', (770, 246)),
+            ('vb_grid_blue_20261220_173457.png', (768, 247)),
+            ('vb_grid_blue_20261220_173514.png', (556, 349)),
+            ('vb_grid_blue_20261220_173530.png', (770, 250)),
+            ('vb_grid_blue_20261220_174211.png', (770, 250)),
+            ('vb_grid_blue_20261220_174240.png', (800, 355)),
+            ('vb_grid_blue_20261220_174307.png', (587, 249)),
+        )
+        for name, expected in cases:
+            path = 'dev_tools/fixtures/resonance/' + name
+            if not os.path.exists(path):
+                continue
+            with self.subTest(name=name):
+                frame = np.array(Image.open(path).convert('RGB'))
+                from module.resonance import assets
+                self.assertTrue(assets.VB_COURT_EXIT.match(frame, offset=(5, 5)))
+                pos = detect_grid_blue_marker(frame)
+                self.assertIsNotNone(pos)
+                self.assertLessEqual(abs(pos[0] - expected[0]), 15)
+                self.assertLessEqual(abs(pos[1] - expected[1]), 15)
 
     def test_volleyball_zoom_pan_blue_tile_and_training_end(self):
         from module.resonance import assets
@@ -1623,7 +1737,7 @@ class TestResonanceIsland(unittest.TestCase):
     def test_island_exchange_requires_receipt_and_opens_only_one_purchase(self):
         from module.resonance.island_exchange import _exchange_one_ball
 
-        shop = ('ISLAND_EXCHANGE_CHECK', 'ISLAND_EXCHANGE_BALL_ROW', 'ISLAND_EXCHANGE_BUTTON')
+        shop = ('ISLAND_EXCHANGE_CHECK', 'ISLAND_EXCHANGE_BALL_LOCATOR', 'ISLAND_EXCHANGE_BUTTON')
         modal = ('ISLAND_EXCHANGE_MODAL', 'ISLAND_EXCHANGE_CONFIRM', 'ISLAND_EXCHANGE_CANCEL')
         cases = (
             ([shop, modal, shop, ('reward',), shop], True,
@@ -1646,13 +1760,78 @@ class TestResonanceIsland(unittest.TestCase):
         from module.resonance import assets, island_exchange as exchange
 
         ui = _new_island_task()
-        ui.device.image = load_image('dev_tools/fixtures/resonance/island_exchange_ball.png')
+        ui.device.image = load_image('dev_tools/fixtures/resonance/island_exchange_ball_20261220.png')
         ui.loop = Mock(return_value=[None])
         ui.handle_reward_popup = Mock(return_value=False)
 
         self.assertEqual(exchange._read_ball_quota(ui), 5)
         self.assertEqual(exchange.run_island_exchange_ball_purchase(ui, daily_limit=5), 0)
         ui.device.click.assert_called_once_with(assets.ISLAND_EXCHANGE_BUTTON)
+
+    def test_island_exchange_missing_first_row_counts_as_sold_out_without_scrolling(self):
+        from module.resonance import island_exchange as exchange
+
+        sold = load_image('dev_tools/fixtures/resonance/island_ball_sold_out.png')
+        first = sold.copy()
+        first[480:609] = 0
+        for image, expected in ((sold, 0), (first, 0)):
+            ui = _new_island_task()
+            ui.device.image = image
+            ui.loop = Mock(return_value=[None] * 3)
+            self.assertEqual(exchange._read_ball_quota(ui), expected)
+            ui.device.drag.assert_not_called()
+            ui.device.click.assert_not_called()
+
+    def test_island_exchange_waits_for_list_to_render_before_judging_sold_out(self):
+        from module.resonance import island_exchange as exchange
+
+        sold = load_image('dev_tools/fixtures/resonance/island_ball_sold_out.png')
+        first = sold.copy()
+        first[480:609] = 0
+        ui = _new_island_task()
+
+        def frames(**kw):
+            ui.device.image = first
+            yield None
+            ui.device.image = sold
+            yield None
+
+        ui.loop = Mock(side_effect=frames)
+        self.assertEqual(exchange._read_ball_quota(ui), 0)
+        ui.device.drag.assert_not_called()
+        ui.device.click.assert_not_called()
+
+    def test_island_exchange_uses_button_in_matching_row(self):
+        from module.resonance import assets, island_exchange as exchange
+
+        ui = _new_island_task()
+        frame = load_image('dev_tools/fixtures/resonance/island_ball_sold_out.png').copy()
+        available = load_image('dev_tools/fixtures/resonance/island_exchange_ball_20261220.png')
+        frame[405:530, 590:1260] = available[145:270, 590:1260]
+        ui.device.image = frame
+        ui.loop = Mock(return_value=[None])
+        ui.handle_reward_popup = Mock(return_value=False)
+        button = assets.ISLAND_EXCHANGE_BUTTON
+        self.addCleanup(button.clear_offset)
+        self.assertEqual(exchange._read_ball_quota(ui), 5)
+        self.assertFalse(exchange._exchange_one_ball(ui))
+        ui.device.click.assert_called_once_with(button)
+        self.assertEqual(button.button[1], 410)
+
+    def test_island_exchange_confirm_and_reward_screens_20261220(self):
+        from module.resonance import island_exchange as exchange
+
+        shop = load_image('dev_tools/fixtures/resonance/island_exchange_ball_20261220.png')
+        modal = load_image('dev_tools/fixtures/resonance/island_exchange_modal_20261220.png')
+        reward = load_image('dev_tools/fixtures/resonance/island_exchange_reward_20261220.png')
+        ui = _new_island_task()
+        ui.device.image = shop
+        frames = iter([modal, reward, shop])
+        ui.device.screenshot.side_effect = lambda: setattr(ui.device, 'image', next(frames))
+        self.assertTrue(exchange._exchange_one_ball(ui))
+        clicked = [getattr(c[0][0], 'name', str(c[0][0])) for c in ui.device.click.call_args_list]
+        self.assertIn('ISLAND_EXCHANGE_BUTTON', clicked)
+        self.assertIn('ISLAND_EXCHANGE_CONFIRM', clicked)
 
     def test_island_exchange_counts_previous_purchases_and_stops_on_unclear_quota(self):
         from module.resonance import island_exchange as exchange
@@ -1664,6 +1843,7 @@ class TestResonanceIsland(unittest.TestCase):
             with self.subTest(readings=readings):
                 ui = Mock()
                 ui.loop.return_value = [None]
+                ui.appear.side_effect = lambda button, **kw: button is not exchange.assets.ISLAND_EXCHANGE_SOLD_OUT
                 with patch.object(exchange.BALL_QUOTA_OCR, 'ocr', side_effect=readings), \
                         patch.object(exchange, '_exchange_one_ball', return_value=True) as buy:
                     self.assertEqual(exchange.run_island_exchange_ball_purchase(ui, daily_limit=3), expected)

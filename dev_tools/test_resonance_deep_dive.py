@@ -663,6 +663,13 @@ class TestResonanceDeepDive(unittest.TestCase):
         claimed = load_image(str(FIXTURES / 'points_claimed.png'))
         self.assertIsNone(claimable_points_card(claimed))
 
+    def test_dark_reward_card_is_dismissed_by_dark_blank_exit_hint(self):
+        from module.resonance import assets as a
+
+        frame = load_image(str(FIXTURES / 'reward_card_dark.png'))
+        self.assertTrue(a.TAP_BLANK_EXIT_DARK.match(frame, offset=(40, 100), similarity=0.80))
+        self.assertFalse(a.TAP_BLANK_EXIT.match(frame, offset=(40, 100), similarity=0.80))
+
     def test_reward_is_claimed_before_closing_even_with_blank_exit_hint(self):
         from module.resonance import assets as a
 

@@ -913,3 +913,16 @@ class TestResonanceMap(unittest.TestCase):
         self.assertLess(cx, 499)
         self.assertGreaterEqual(cx, DOCKED_TRAIN_SEARCH[0])
         self.assertEqual(_docked_train_position(frame), (448, 367))
+
+    def test_assist_panel_matches_updated_title_bar_screenshot(self):
+        from module.resonance import assets
+        from module.resonance.map_nav import ASSIST_TOGGLES, is_assist_toggle_on
+
+        frame = _archived('drive_assist_panel_20261219.png')
+        if frame is None:
+            return
+        self.assertTrue(assets.MAP_ASSIST_PANEL.match(frame, offset=(5, 5)))
+        self.assertEqual(
+            [(key, is_assist_toggle_on(frame, area)) for key, area in ASSIST_TOGGLES],
+            [('auto_enter', True), ('auto_rush', True), ('auto_ram', False), ('auto_guard', True)],
+        )

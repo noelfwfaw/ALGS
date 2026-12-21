@@ -1,0 +1,46 @@
+import unittest
+from unittest.mock import Mock
+
+import cv2
+import numpy as np
+
+from module.config.server import set_server
+
+set_server('trickcal')
+
+from module.base.utils import load_image
+from module.trickcal.friend import FRIEND_CLAIM_ALL, FRIEND_SEND_ALL, TrickcalFriend
+
+
+class TestFriendLeaves(unittest.TestCase):
+    def setUp(self):
+        self.task = TrickcalFriend.__new__(TrickcalFriend)
+        self.claim = load_image(FRIEND_CLAIM_ALL.file)
+        self.send = load_image(FRIEND_SEND_ALL.file)
+        self.task.device = Mock(image=self.claim)
+        self.task.wait_until_still = Mock()
+
+    def test_send_rechecks_missing_and_shadowed_frames(self):
+        frames = iter([self.send // 2, self.send])
+        self.task.device.screenshot.side_effect = lambda: setattr(self.task.device, 'image', next(frames))
+        self.assertTrue(self.task.friend_send_leaves())
+        self.task.device.click.assert_called_once_with(FRIEND_SEND_ALL)
+
+    def test_grey_and_missing_send_do_not_click(self):
+        grey = cv2.cvtColor(self.send, cv2.COLOR_RGB2GRAY)
+        self.task.device.image = cv2.cvtColor((grey * 0.79).astype(np.uint8), cv2.COLOR_GRAY2RGB)
+        self.assertFalse(self.task.friend_send_leaves())
+        self.task.device.screenshot.assert_not_called()
+        self.task.device.image = self.claim
+        self.task.loop = Mock(return_value=range(3))
+        self.assertFalse(self.task.friend_send_leaves())
+        self.task.device.click.assert_not_called()
+
+    def test_popup_disappearance_alone_is_not_a_receipt(self):
+        self.task.device.image = self.send
+        self.task.loop = Mock(return_value=range(2))
+        self.task.handle_reward_popup = Mock(side_effect=[True, False])
+        self.assertFalse(self.task.friend_wait_claimed())
+        self.task.device.image = self.claim
+        self.task.handle_reward_popup.side_effect = [True, False]
+        self.assertTrue(self.task.friend_wait_claimed())

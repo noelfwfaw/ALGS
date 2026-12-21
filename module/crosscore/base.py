@@ -228,6 +228,29 @@ class CrosscoreBase(CrosscoreUI):
     # 2. 驻员换班
     # ------------------------------------------------------------------
 
+    def staff_enter(self):
+        """Retry swallowed taps only while the base entrance is still visible."""
+        previous = []
+        taps = 0
+        for _ in self.loop(skip_first=False, timeout=18):
+            if self.appear(E_5_1, offset=(20, 20)):
+                previous = []
+                self.handle_item_popup()
+                continue
+            # Rows slide in one at a time and change spacing as portraits load.
+            points = self.staff_presets()
+            if points:
+                if points == previous:
+                    return True
+                previous = points
+                continue
+            previous = []
+            if taps < 3 and self.appear(BASE_STAFF, offset=(20, 20), interval=2):
+                logger.info('Open the 驻员 page')
+                self.device.click(BASE_STAFF)
+                taps += 1
+        return False
+
     def base_staff(self):
         """
         Swap the staff of every facility on every run.
@@ -245,15 +268,7 @@ class CrosscoreBase(CrosscoreUI):
                 was not readable.
         """
         logger.hr('驻员换班', level=2)
-        opened = False
-        for _ in range(3):
-            if self.appear(BASE_STAFF, offset=(20, 20), interval=1):
-                logger.info('Open the 驻员 page')
-                self.device.click(BASE_STAFF)
-            if self.wait_until_appear(STAFF_PRESET, offset=(30, 260), timeout=6, settle=2):
-                opened = True
-                break
-        if not opened:
+        if not self.staff_enter():
             logger.warning('The 驻员 page did not open')
             return None
 

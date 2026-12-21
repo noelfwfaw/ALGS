@@ -35,6 +35,71 @@ class TestResonanceOperations(unittest.TestCase):
         self.assertEqual(task.device.click.call_args[0][0].button, (718, 581, 838, 618))
         task.device.swipe.assert_not_called()
 
+    def test_arrest_modal_matches_updated_screenshot(self):
+        from module.resonance import assets
+
+        path = 'screenshots/resonance/arrest_modal_20261220.png'
+        if not Path(path).exists():
+            return
+        frame = load_image(path)
+        self.assertTrue(assets.ARREST_MODAL.match(frame, offset=(5, 5)))
+        self.assertTrue(assets.ARREST_MAX.match(frame, offset=(5, 5)))
+        self.assertTrue(assets.ARREST_CONFIRM.match(frame, offset=(5, 5)))
+        self.assertTrue(assets.ARREST_CANCEL.match(frame, offset=(5, 5)))
+
+    def test_arrest_anim_skip_matches_updated_screenshot(self):
+        from module.resonance import assets
+
+        path = 'screenshots/resonance/arrest_anim_20261220.png'
+        if not Path(path).exists():
+            return
+        frame = load_image(path)
+        self.assertTrue(assets.ARREST_ANIM_SKIP.match(frame, offset=(5, 5)))
+
+    def test_ui_additional_dismisses_arrest_result_screen(self):
+        from unittest.mock import Mock
+        from module.resonance import assets
+        from module.resonance.operations import ResonanceOperations
+
+        path = 'screenshots/resonance/arrest_result_20261220.png'
+        if not Path(path).exists():
+            return
+        task = ResonanceOperations.__new__(ResonanceOperations)
+        task.device = Mock(image=load_image(path))
+        task.interval_timer = {}
+        self.assertTrue(task.ui_additional())
+        task.device.click.assert_called_once_with(assets.ARREST_RESULT)
+
+    def test_operation_screenshots_find_all_open_stages(self):
+        from module.resonance import assets
+        from module.resonance.operations import ResonanceOperations
+
+        cases = (
+            ('screenshots/resonance/ops_161301-868.png', 'siege', {'Order', 'Blade', 'Lantern'}),
+            ('screenshots/resonance/ops_161304-236.png', 'siege', {'Material', 'Knight', 'Think'}),
+            ('screenshots/resonance/ops_161307-639.png', 'siege', {'Report', 'Large', 'Total'}),
+            ('screenshots/resonance/ops_161237-317.png', 'supply', {'Standard', 'Salvation', 'Elegant'}),
+            ('screenshots/resonance/ops_161245-999.png', 'supply', {'Advanced', 'Chaos', 'Magic'}),
+            ('screenshots/resonance/ops_161314-498.png', 'weekly', {'Blind_Box'}),
+        )
+        for path, category, expected in cases:
+            if not Path(path).exists():
+                continue
+            task = ResonanceOperations.__new__(ResonanceOperations)
+            task.device = Mock(image=load_image(path))
+            with self.subTest(path=path):
+                self.assertEqual(set(task.visible_open_stages(category)), expected)
+
+        path = 'screenshots/resonance/ops_161304-236.png'
+        if Path(path).exists():
+            task = ResonanceOperations.__new__(ResonanceOperations)
+            task.device = Mock(image=load_image(path))
+            task.ui_page_appear = lambda page, **kw: True
+            stage, seen = task.find_stage('siege', 'Think')
+            self.assertEqual(stage, 'Think')
+            self.assertIn('Think', seen)
+            task.device.swipe.assert_not_called()
+
     def test_starts_real_battle_and_enables_auto_only_if_off(self):
         from module.resonance import assets
         from module.resonance.operations import ResonanceOperations

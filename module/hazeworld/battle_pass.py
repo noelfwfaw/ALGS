@@ -34,6 +34,8 @@ PASS_TAB_DARK_RATIO = 0.5
 # to claim and plain grey while there is not. Measured: colour spread 182 for
 # the orange of a clickable one, 6 for the disabled one.
 PASS_CLAIM_SATURATION = 100
+# The translucent plate and the last glyph can sit over bright seasonal artwork.
+PASS_DISABLED_TEXT = PASS_CLAIM_ALL_DISABLED.crop((52, 14, 122, 38), name='PASS_DISABLED_TEXT')
 
 # Switching a tab redraws the list, and a list that has not been drawn yet
 # still shows the previous tab, including its claimable tasks. Same window as
@@ -304,6 +306,14 @@ class HazeworldPass(HazeworldUI):
         patch = crop(self.device.image, self.pass_tab_probe(tab)).astype(int)
         grey = patch.mean(axis=2)
         return (grey < PASS_TAB_DARK).mean() > PASS_TAB_DARK_RATIO
+
+    def claim_state(self, claim, disabled=None, available=None):
+        state = super().claim_state(claim, disabled=disabled, available=available)
+        if state is None and disabled is PASS_CLAIM_ALL_DISABLED:
+            if not self.button_saturated(disabled) and PASS_DISABLED_TEXT.match_luma(
+                    self.device.image, offset=(3, 3), similarity=0.72):
+                return False
+        return state
 
     def pass_claim_available(self):
         """

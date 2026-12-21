@@ -11,6 +11,8 @@ set_server('crosscore')
 
 from module.base.utils import crop, load_image  # noqa: E402
 from module.crosscore.assets import (  # noqa: E402
+    BASE_STAFF,
+    E_5_1,
     ORDER_BUILD,
     ORDER_LACK,
     ORDER_NEXT,
@@ -105,6 +107,35 @@ def _paint_rare_card_border(patch):
                 continue
             out[y, x] = gold
     return out
+
+
+class TestStaffEntry(unittest.TestCase):
+    def test_retry_after_popup_and_require_consecutive_presets(self):
+        base = _make_base()
+        frames = ['popup', 'base', 'base', 'preset', 'loading', 'partial', 'preset', 'preset']
+
+        def replay(**kwargs):
+            for frame in frames:
+                base.device.image = frame
+                yield frame
+
+        base.loop.side_effect = replay
+        base.appear.side_effect = lambda button, **kw: (
+            button is E_5_1 and base.device.image == 'popup'
+            or button is BASE_STAFF and base.device.image in ('popup', 'base', 'preset'))
+        rows = {'partial': [(986, 172), (986, 322)], 'preset': [(986, 172), (986, 311), (986, 450)]}
+        base.staff_presets = MagicMock(side_effect=lambda: rows.get(base.device.image, []))
+        self.assertTrue(base.staff_enter())
+        base.handle_item_popup.assert_called_once()
+        self.assertEqual(base.staff_presets.call_count, 7)
+        self.assertEqual([c[0][0] for c in base.device.click.call_args_list], [BASE_STAFF] * 2)
+
+    def test_staff_entry_caps_swallowed_taps(self):
+        base = _make_base()
+        base.loop.side_effect = lambda **kw: iter(range(10))
+        base.appear.side_effect = lambda button, **kw: button is BASE_STAFF
+        self.assertFalse(base.staff_enter())
+        self.assertEqual(base.device.click.call_count, 3)
 
 
 class TestCrosscoreBaseOrders(unittest.TestCase):

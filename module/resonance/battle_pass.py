@@ -106,11 +106,21 @@ class ResonancePass(ResonanceUI):
             self.image_color_count((lx1 + dx, ly1, lx2 + dx, ly2), (255, 255, 255), threshold=35, count=90)
             for dx in BOOK_SELECTED_DX
         )
-        if not left_ok:
-            return False
-        return any(
+        if left_ok and any(
             self.image_color_count((tx1, ty1 + dy, tx2, ty2 + dy), (255, 255, 255), threshold=35, count=120)
             for dy in BOOK_SELECTED_DY
+        ):
+            return True
+
+        # Low resolution blurs the white frame. Require a narrow bright ridge and a horizontal edge.
+        edge = self.device.image[ty1 + 6:ty1 + 64, 18:32].min(axis=2)
+        peak = edge[:, 3:9].max(axis=1)
+        sides = np.maximum(edge[:, :3].mean(axis=1), edge[:, -3:].mean(axis=1))
+        if np.mean((peak > 185) & (peak > sides + 20)) < 0.8:
+            return False
+        return any(
+            np.mean(self.device.image[y1:y2, 35:172].min(axis=2).max(axis=0) >= 165) >= 0.8
+            for y1, y2 in ((ty1 - 1, ty1 + 5), (ty1 + 66, ty1 + 74))
         )
 
     def selected_book(self):

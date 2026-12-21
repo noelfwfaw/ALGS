@@ -31,7 +31,8 @@ CHAR_CARDS = ((40, 540, 136, 630), (178, 540, 274, 630))
 CHAR_CARD_RECTS = ((26, 530, 150, 625), (164, 530, 288, 625))
 CHAR_LOCK_SEARCH_ROI = (15, 620, 450, 685)
 TIMING_HIT_BOX = (155, 515, 255, 605)
-GRID_COURT_ROI = (0, 220, 1280, 710)
+GRID_COURT_ROI = (0, 150, 1280, 710)
+GRID_TILE_TOP = 200
 VOLLEYBALL_STATE_DIR = Path('config/state')
 VOLLEYBALL_RETURN_PAGES = (page_main, page_resonance_terminal, page_resonance_island_beach)
 
@@ -112,8 +113,20 @@ def detect_grid_blue_marker(image):
     g = roi[:, :, 1].astype(np.int16)
     b = roi[:, :, 2].astype(np.int16)
     mask = ((b > 185) & (g > 155) & ((b - r) > 70)).astype(np.uint8)
+    # Top-row tiles start at y≈207; the blue serve arrow sits above y=200 and
+    # must not be mistaken for a tile. ROI starts at 150 so the close kernel
+    # does not touch the image border near the top-row tile.
+    mask[:GRID_TILE_TOP - ry1, :] = 0
     mask[640 - ry1:, 880:] = 0
-    closed = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
+    # Full-width blue bands (ocean, hint pill) would be bridged into a top-row
+    # tile by the wide close kernel; no real tile row is wider than ~300px.
+    mask[mask.sum(axis=1) > 600, :] = 0
+    # The character standing on the target tile splits the blue frame left/right.
+    # Bridge horizontally with a wide kernel only: a square 41px close also
+    # merged the blue ball/lightning effect above a tile and dragged its center
+    # up by 38px (2026-12-20 17:35 screenshot). 55px also stays short of the
+    # net pole / overhead arrow distractors.
+    closed = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((15, 55), np.uint8))
     count, _, stats, _ = cv2.connectedComponentsWithStats(closed)
     best = None
     best_px = 0
@@ -183,7 +196,7 @@ def _handle_volleyball_end(ui):
     """Dismiss end-of-match or training defeat/victory overlays after entering a match."""
     return (
         ui.appear_then_click(assets.VB_TRAINING_END, offset=OFFSET, interval=2)
-        or ui.appear_then_click(assets.TAP_BLANK_EXIT, offset=(40, 100), similarity=0.80, interval=2)
+        or ui.appear_then_click_tap_blank(offset=(40, 100), similarity=0.80, interval=2)
         or ui.handle_operation_victory()
     )
 
@@ -332,6 +345,7 @@ def _close_volleyball_mode_select(ui):
         in: VB_MODE_MATCH overlay or page_resonance_island_hub
         out: page_resonance_island_hub
     """
+    tap_timer = Timer(2).start()
     for _ in ui.loop(skip_first=False, timeout=15):
         ui.device.stuck_record_clear()
         if ui.appear(assets.ISLAND_HUB_CHECK, offset=OFFSET):
@@ -342,8 +356,16 @@ def _close_volleyball_mode_select(ui):
             ui.goto_island_hub()
             return
         if ui.appear(assets.VB_MODE_MATCH, offset=OFFSET) or ui.appear(assets.VB_ITEM_DETAIL, offset=OFFSET):
-            if ui.appear_then_click(assets.TAP_BLANK_EXIT, offset=(40, 100), similarity=0.80, interval=2):
+            if ui.appear_then_click_tap_blank(offset=(40, 100), similarity=0.80, interval=2):
                 continue
+            # 提示条压在动态海面上，TAP_BLANK_EXIT 的模板分会掉到 0.68 左右（2026-12-19
+            # 实测 0.679，阈值 0.80），15 秒都点不出去。模式选择层已经由 VB_MODE_MATCH
+            # 正面确认，直接点底部提示条所在的空白处退出（原提示条中心）。
+            if tap_timer.reached() and ui.appear(assets.VB_MODE_MATCH, offset=OFFSET):
+                ui.device.click(_box_button((620, 625, 660, 645), 'VB_MODE_EXIT_TAP'))
+                ui.device.click_record_clear()
+                tap_timer.reset()
+            continue
         if ui.handle_reward_popup():
             continue
     raise GameStuckError('Volleyball mode select did not close back to island hub')

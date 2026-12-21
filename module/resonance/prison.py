@@ -297,6 +297,17 @@ def admission_filter_selected(image, x, y):
     return np.count_nonzero(np.min(border, axis=2) >= 220) >= 15
 
 
+def _match_release_card(image, offset, similarity):
+    """Match the 放TA一马 button in either its old or new-skin look."""
+    for card in (assets.PRISON_RELEASE_CARD, assets.PRISON_RELEASE_CARD_NEW):
+        # The new-skin button sits at a fractional subpixel offset at the bottom
+        # of the left column, scoring ~0.90 there vs 0.91 for the left-column rule.
+        limit = similarity if card is assets.PRISON_RELEASE_CARD else min(similarity, 0.88)
+        if card.match(image, offset=offset, similarity=limit):
+            return card
+    return None
+
+
 def find_common_prisoner_release(image):
     card = assets.PRISON_RELEASE_CARD
     _, base_y, _, _ = card.area
@@ -308,12 +319,13 @@ def find_common_prisoner_release(image):
             # The left-column template scores lower in the right column after fractional-pixel scrolling.
             similarity = 0.88 if dx else 0.91
             offset = (dx - 5, top - base_y, dx + 5, bottom - base_y)
-            if card.match(image, offset=offset, similarity=similarity):
-                x, y, _, _ = card.button
+            matched = _match_release_card(image, offset, similarity)
+            if matched is not None:
+                x, y, _, _ = matched.button
                 # The stripe is visible through y + 28 even at the bottom of the viewport.
                 rarity = prisoner_rarity(image[y + 20:min(y + 31, PRISON_RELEASE_VIEW[3]), x - 186:x - 122])
                 if rarity == 'blue':
-                    return card
+                    return matched
     return None
 
 
@@ -332,9 +344,10 @@ def transfer_prisoner_candidates(image):
         for top in range(TRANSFER_CARD_MIN_Y, TRANSFER_CARD_MAX_Y + 1, 90):
             bottom = min(top + 89, TRANSFER_CARD_MAX_Y)
             offset = (dx - 5, top - base_y, dx + 5, bottom - base_y)
-            if not card.match(image, offset=offset, similarity=similarity):
+            matched = _match_release_card(image, offset, similarity)
+            if matched is None:
                 continue
-            x, y, _, _ = card.button
+            x, y, _, _ = matched.button
             # The stripe is visible through y + 28 even at the bottom of the viewport.
             rarity = prisoner_rarity(image[y + 20:min(y + 31, PRISON_RELEASE_VIEW[3]), x - 186:x - 122])
             if rarity in ('purple', 'rainbow'):
@@ -747,17 +760,19 @@ def _find_transfer_room_box(image):
     """Locate 转运中心 in the right-hand prison column and return a safe interior click box."""
     if image is None or getattr(image, 'shape', (0, 0))[0] < 620:
         return None
+    label = assets.PRISON_TRANSFER_ROOM_LABEL
+    if label.match(image, offset=(-110, -190, 420, 58), similarity=0.90):
+        return tuple(label.button)
     ys = (425, 455, 485, 515, 548, 580)
     crops = [cv2.resize(image[y:y + 36, 675:785], None, fx=2, fy=2) for y in ys]
     labels = TRANSFER_FIELD.ocr(crops, direct_ocr=True)
-    other_room_chars = ('电', '力', '研', '发', '财', '务', '原', '料', '车', '间')
     power_y = None
     for y, raw in zip(ys, labels):
         text = str(raw or '').replace(' ', '')
         if not text:
             continue
-        if ('转' in text or '运' in text
-                or (('中' in text or '心' in text) and not any(ch in text for ch in other_room_chars))):
+        # 电力中心 can read as "07心". A shared suffix alone cannot identify the room.
+        if '转运' in text or (('转' in text or '运' in text) and ('中' in text or '心' in text)):
             return (760, min(645, y + 48), 855, min(680, y + 88))
         if power_y is None and ('电' in text or '力' in text):
             power_y = y
@@ -1304,7 +1319,7 @@ class ResonancePrison(ResonanceProfile):
         overflowed = False
         settled = 0
         grace = Timer(2.5).start()
-        self.interval_clear((assets.TAP_BLANK_EXIT, assets.PRISON_CRAFT_COMPLETE, assets.LOGIN_REWARD))
+        self.interval_clear((assets.TAP_BLANK_EXIT, assets.TAP_BLANK_EXIT_DARK, assets.PRISON_CRAFT_COMPLETE, assets.LOGIN_REWARD))
         for _ in self.loop(skip_first=False, timeout=10):
             if self.appear_then_click(assets.PRISON_OVERFLOW, offset=OFFSET, interval=2):
                 overflowed = True
@@ -2623,7 +2638,16 @@ class ResonancePrison(ResonanceProfile):
     def _workshop_actions_non_empty(image):
         boxes = [(x, 671, x + 76, 710) for x in (1000, 1095, 1190)]
         labels = WORKSHOP_ACTIONS.ocr([image[y0:y1, x0:x1] for x0, y0, x1, y1 in boxes], direct_ocr=True)
-        return any(re.search(r'[\u4e00-\u9fff]', label) for label in labels)
+        # 切车间时底部动作栏是淡入的：刚切过来只能读到半个字（2026-12-19 2号车间
+        # 读到 ['辑','',''] / ['车','辑','','']，「全部领取」还没画出来）。至少
+        # 认出一个完整按钮词才算就绪，否则后面的领取判断会把可领成品漏掉。
+        for label in labels:
+            text = label.replace(' ', '')
+            if len(text) >= 2 and any(
+                word in text for word in ('编辑', '车编', '生产', '领取', '绒取', '加速', '取消', '终止', '停止')
+            ):
+                return True
+        return False
 
     def _wait_workshop_actions_ready(self, timeout=1.5):
         if self._workshop_actions_non_empty(self.device.image):
@@ -2907,6 +2931,13 @@ class ResonancePrison(ResonanceProfile):
             return False
         self.handle_workshop_medical()
         button = self.workshop_collection_button()
+        if button is None and hasattr(self.device, 'screenshot'):
+            # 动作栏刚切过来可能还在淡入，单帧读不到「全部领取」时再等一小段，
+            # 别直接当成没有可领成品（2026-12-19 2号车间就是这么漏领的）。
+            for _ in self.loop(skip_first=False, timeout=1.5):
+                button = self.workshop_collection_button()
+                if button is not None:
+                    break
         if button is None:
             labels = [lbl.replace(' ', '') for lbl in self._workshop_action_labels()]
             has_idle = any(k in lbl for lbl in labels for k in ('编辑', '生产', '车编'))
@@ -3899,6 +3930,15 @@ class ResonancePrison(ResonanceProfile):
                 break
         all_idle = self.choose_idle_workers(limit=limit)
         if not all_idle:
+            # 刚进生产页时工人卡片还在淡入（2026-12-20 03:58 5号车间：0.8 秒时
+            # 卡片还没画出来，闲置工人模板一个都匹配不上，直接当成没人可用跳过）。
+            # 空结果再等一小段重试，确认真的没有可派工人才放弃。
+            for _ in self.loop(skip_first=False, timeout=2):
+                all_idle = self.choose_idle_workers(limit=limit)
+                if all_idle:
+                    break
+        if not all_idle:
+            logger.info('没有可用的空闲囚犯，%d号生产车间跳过排产', index + 1)
             return False
         duration_setting = (getattr(self.config, 'ResonancePrison_BatchDuration', 'auto')
                             if hasattr(self, 'config') else 'short')
@@ -4167,8 +4207,10 @@ class ResonancePrison(ResonanceProfile):
     def open_transfer_center(self):
         self.ui_ensure(page_resonance_prison, skip_first_screenshot=False)
         if self.appear(assets.PRISON_CENTER, offset=OFFSET):
-            box = self._pan_to_transfer_room()
-            target_box = box or (760, 602, 855, 642)
+            target_box = self._pan_to_transfer_room()
+            if not target_box:
+                logger.warning('整顿中心未定位到转运中心房间，跳过本次转运')
+                return False
             room_timer = Timer(2.5).start()
             open_timer = Timer(2.0)
             open_grace = Timer(2.5)
@@ -4197,11 +4239,11 @@ class ResonancePrison(ResonanceProfile):
                     if self.appear(assets.PRISON_CENTER, offset=OFFSET):
                         found = self._pan_to_transfer_room() if need_repan else _find_transfer_room_box(self.device.image)
                         need_repan = False
-                        if found:
-                            target_box = found
-                        self.device.click(prison_button('PRISON_TRANSFER_ROOM', target_box))
+                        if found and self.appear(assets.PRISON_CENTER, offset=OFFSET):
+                            self.device.click(prison_button('PRISON_TRANSFER_ROOM', found))
                     elif self.appear(assets.PRISON_ORDER_ENTRY, offset=OFFSET):
                         self.device.click(prison_button('PRISON_ROOM_DISMISS', (1100, 220, 1200, 300)))
+                        need_repan = True
                     room_timer.reset()
         return False
 

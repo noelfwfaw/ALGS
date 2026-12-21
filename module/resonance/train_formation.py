@@ -225,22 +225,32 @@ class ResonanceTrainFormation(ResonanceUI):
         cars = self._read_settled_cars(settle_time=0.35, timeout=2.5)
         if target_slot is not None and target_slot in cars and target_slot + 1 in cars:
             return True
-        prev_highest = max(cars) if cars else 0
+        highest = max(cars, default=0)
+        unchanged = 0
         for _ in range(max_swipes):
             if self.appear(assets.TRAIN_FORMATION_APPLY, offset=OFFSET):
-                self.device.swipe((200, 383), (1160, 383), duration=(0.35, 0.45), name='TRAIN_FORMATION_TAIL')
+                # A swallowed swipe can leave the same middle cars on screen. Retry on a different strip.
+                y = 364 if unchanged else 383
+                self.device.swipe((200, y), (1160, y), duration=(0.35, 0.45), name='TRAIN_FORMATION_TAIL')
             else:
                 return False
             cars = self._read_settled_cars(settle_time=0.65, timeout=3.5)
             if not cars:
+                unchanged = 0
                 continue
             if target_slot is not None and target_slot in cars and target_slot + 1 in cars:
                 return True
-            highest = max(cars)
-            if highest <= prev_highest and highest > 0:
-                return True if target_slot is None else (target_slot in cars and target_slot + 1 in cars)
-            prev_highest = highest
-        return (target_slot in cars and target_slot + 1 in cars) if target_slot is not None else bool(cars)
+            current = max(cars)
+            unchanged = unchanged + 1 if current == highest and current - 1 in cars else 0
+            highest = max(highest, current)
+            if target_slot is None and unchanged >= 2:
+                # A clipped carriage on the left still has an unload icon even when its number is unreadable.
+                x1, _, x2, _ = assets.TRAIN_FORMATION_REMOVE.area
+                if self.appear(assets.TRAIN_FORMATION_REMOVE, offset=(-x1, -5, 300 - x2, 5), similarity=0.90):
+                    continue
+                if self.appear(assets.TRAIN_FORMATION_APPLY, offset=OFFSET):
+                    return True
+        return False
 
     def inspect_formation_tail(self, include_garage=True):
         """Return the two consecutive trailing cars and, if requested, the garage names."""
@@ -351,12 +361,14 @@ class ResonanceTrainFormation(ResonanceUI):
         """Leave the editor through the save prompt's Cancel button."""
         back_clicked = False
         cancel_clicked = False
+        back_retry = Timer(1.5)
         for _ in self.loop(skip_first=False, timeout=8):
             if self.ui_page_appear(page_main, offset=OFFSET):
                 self.ui_current = page_main
                 return True
-            if self.ui_additional():
-                continue
+            # The save prompt's Cancel button must win over the generic blank-exit
+            # handler: tapping the dark hint dismisses the prompt but leaves the
+            # editor open, and the old one-shot OP_BACK guard then never retried.
             if not cancel_clicked and self.appear_then_click(assets.TRAIN_FORMATION_DISCARD, offset=OFFSET, interval=1):
                 cancel_clicked = True
                 continue
@@ -364,4 +376,12 @@ class ResonanceTrainFormation(ResonanceUI):
                                      or self.appear(assets.TRAIN_FORMATION_EDIT, offset=OFFSET))
                     and self.appear_then_click(assets.OP_BACK, offset=OFFSET, interval=1)):
                 back_clicked = True
+                back_retry.reset()
+                continue
+            if (back_clicked and not cancel_clicked and back_retry.reached()
+                    and self.appear(assets.TRAIN_FORMATION_APPLY, offset=OFFSET)):
+                back_clicked = False
+                continue
+            if self.ui_additional():
+                continue
         return False

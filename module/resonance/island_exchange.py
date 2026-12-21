@@ -11,19 +11,41 @@ from module.resonance.page import page_resonance_island_exchange, page_resonance
 
 OFFSET = (5, 5)
 BALL_DAILY_STOCK = 5
+BALL_QUOTA_AREA = (1142, 242, 1242, 266)
 # Read the full label so clipped Chinese strokes do not decode as digits.
-BALL_QUOTA_OCR = Ocr((1142, 242, 1242, 266), threshold=150,
+BALL_QUOTA_OCR = Ocr(BALL_QUOTA_AREA, threshold=150,
                      alphabet='当日剩余次0123456789', name='今日剩余排球')
 
 
+def _ball_row(ui):
+    row = assets.ISLAND_EXCHANGE_BALL_LOCATOR
+    if ui.appear(row, offset=(-5, -5, 5, 428)):
+        return row.button[1] - row.area[1]
+    return None
+
+
 def _read_ball_quota(ui, expected=None):
-    for _ in ui.loop(timeout=4):
-        if ui.appear(assets.ISLAND_EXCHANGE_CHECK, offset=OFFSET) and ui.appear(assets.ISLAND_EXCHANGE_BALL_ROW, offset=OFFSET):
-            match = re.fullmatch(r'当日剩余([0-5])次', BALL_QUOTA_OCR.ocr(ui.device.image))
-            if match:
-                quota = int(match[1])
-                if expected is None or quota == expected:
-                    return quota
+    timeout = Timer(4).start()
+    page_seen = False
+    for _ in ui.loop(timeout=timeout):
+        if ui.appear(assets.ISLAND_EXCHANGE_CHECK, offset=OFFSET):
+            page_seen = True
+            dy = _ball_row(ui)
+            if dy is None:
+                # 列表切进来后要几百毫秒才画完；售罄时球会排在可用商品后面，
+                # 只要在可见范围里就能被 _ball_row 找到。这里等它画出来，不主动下拉。
+                continue
+            if ui.appear(assets.ISLAND_EXCHANGE_SOLD_OUT, offset=(-5, dy - 5, 5, dy + 5)):
+                return 0
+            x1, y1, x2, y2 = BALL_QUOTA_AREA
+            crop = ui.image_crop((x1, y1 + dy, x2, y2 + dy))
+            match = re.fullmatch(r'当日剩余([0-5])次', BALL_QUOTA_OCR.ocr(crop, direct_ocr=True))
+            if match and (expected is None or int(match[1]) == expected):
+                return int(match[1])
+    if page_seen and expected is None:
+        # 页面已加载但等了 4 秒仍找不到排球行：按已售罄/今日不可兑换处理，
+        # 不要再报「读不到」的失败。
+        return 0
     return None
 
 
@@ -85,8 +107,12 @@ def _exchange_one_ball(ui):
             # The request may already have succeeded. Wait for its receipt.
             continue
         if ui.appear(assets.ISLAND_EXCHANGE_CHECK, offset=OFFSET):
-            if ui.appear(assets.ISLAND_EXCHANGE_BALL_ROW, offset=OFFSET):
-                if ui.appear_then_click(assets.ISLAND_EXCHANGE_BUTTON, offset=OFFSET, interval=2):
+            dy = _ball_row(ui)
+            if dy is not None:
+                offset = (-5, dy - 5, 5, dy + 5)
+                if ui.appear(assets.ISLAND_EXCHANGE_SOLD_OUT, offset=offset):
+                    break
+                if ui.appear_then_click(assets.ISLAND_EXCHANGE_BUTTON, offset=offset, interval=2):
                     opening = True
                 continue
             if not opening:

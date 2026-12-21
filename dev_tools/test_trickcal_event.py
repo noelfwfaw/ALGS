@@ -21,6 +21,7 @@ from module.trickcal.assets import (  # noqa: E402
     EVENT_GUIDE_CLOSE,
     EVENT_NEW_STORY,
     EVENT_PASS_CLAIM_ALL,
+    EVENT_PASS_ENTRY_PARTY,
     EVENT_SELECT_DECK,
     EVENT_SHOP_BUY_TITLE,
     EVENT_SHOP_CANCEL,
@@ -1029,6 +1030,15 @@ class TestTrickcalEvent(unittest.TestCase):
         ev.ui_goto_main.assert_called_once_with()
         ev.handle_idle_title.assert_not_called()
         EVENT_STORY_MENU.clear_offset()
+
+    def test_party_pass_uses_left_planner_and_stops_on_dim_claim(self):
+        ev = _replay_bag('main')
+        opened = load_image(page_event_pass.check_button.file).copy()
+        x1, y1, x2, y2 = EVENT_PASS_CLAIM_ALL.area
+        opened[y1:y2, x1:x2] = 162
+        ev.device.click.side_effect = lambda button: setattr(ev.device, 'image', opened)
+        self.assertTrue(ev.event_claim_pass())
+        ev.device.click.assert_called_once_with(EVENT_PASS_ENTRY_PARTY)
 
     def test_event_claim_pass_opens_and_claims_until_dim(self):
         img_lit = load_image('./assets/trickcal/trickcal/EVENT_PASS_CLAIM_ALL.png')

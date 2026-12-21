@@ -175,9 +175,8 @@ PANEL_BOSS = (700, 78, 866, 114)
 # 活动内容是**按周慢慢解锁**的（用户 2026-11-08 提醒）：魔兽追踪者木牌能点进来，
 # 页面也能正常画出来，但没开的时候底部「编辑队伍 / 去战斗」全是灰的，按下去
 # 什么都不发生 —— 2026-11-08 实测点「编辑队伍」三秒后魔兽页纹丝不动。
-# 只框前面四个字：后面的天数每天都在变，模板和 OCR 都稳不住。
-# 实测 `距离开始还剩4天` 读成 `o距离开始`（多一个圈，少的都是后面的字）。
-PANEL_COUNTDOWN = (945, 20, 1055, 48)
+# 保留整行倒计时，避开左边的时钟图标。
+PANEL_COUNTDOWN = (941, 26, 1070, 54)
 # 魔兽未开启时底部「编辑队伍」「去战斗」呈灰暗状态：未开实测 mean 约 80.5，开启后约 197.0
 WB_BUTTON_ACTIVE_MEAN = 130
 
@@ -240,7 +239,9 @@ class EventWorldBoss:
             self.ui_goto(page_event)
             return
 
-        self.ensure_team()
+        if not self.ensure_team() and not self.world_boss_started():
+            self.ui_goto(page_event)
+            return
         if not self.difficulty_to_lowest():
             logger.warning('Cannot go back to the lowest difficulty')
             self.ui_goto(page_event)
@@ -290,8 +291,14 @@ class EventWorldBoss:
         Returns:
             bool: 开了没有。
         """
-        self.wait_until_still(WB_EDIT_TEAM.area, timeout=3)
+        # The panel can show a bright placeholder before the locked buttons turn grey.
+        if not self.wait_until_appear(WB_EDIT_TEAM, offset=(20, 20), timeout=5, settle=3):
+            return False
+        if not self.wait_until_still(WB_EDIT_TEAM.area, timeout=3):
+            return False
         self.device.screenshot()
+        if not self.appear(WB_EDIT_TEAM, offset=(20, 20)):  # alas-lint: allow - "left the boss page" is the answer being returned, nothing is pressed on this path
+            return False
         ocr = Ocr(PANEL_COUNTDOWN, lang='cnocr', letter=(255, 255, 255),
                   threshold=RESULT_DAMAGE_THRESHOLD, name='WB_COUNTDOWN')
         text = str(ocr.ocr(self.device.image))

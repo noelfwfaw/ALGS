@@ -10,6 +10,7 @@ from module.logger import logger
 from module.trickcal.assets import (
     E_4_1,
     EVENT_PASS_CLAIM_ALL,
+    EVENT_PASS_ENTRY_PARTY,
     EVENT_SHOP_BUY_TITLE,
     EVENT_SHOP_CANCEL,
     EVENT_SHOP_CONFIRM,
@@ -47,7 +48,7 @@ EVENT_TASK_TABS = (
 TASK_CLAIM_COLOR_THRESHOLD = 30
 TASK_TAB_YELLOW_PIXELS = 3000
 
-# Event-exclusive pass plaque on the bottom-right of `page_event` (title rotates per event).
+# Older events placed the pass plaque at the top right.
 EVENT_PASS_ENTRY_AREA = (985, 128, 1240, 176)
 EVENT_PASS_CLAIM_COLOR_THRESHOLD = 30
 
@@ -288,7 +289,7 @@ class TrickcalEventExtra:
 
     def event_claim_pass(self):
         """
-        Open the event-exclusive pass from bottom-right of `page_event` and
+        Open the event-exclusive pass from `page_event` and
         claim all lit rewards via `一键领取`.
         """
         logger.hr('Event pass', level=2)
@@ -302,7 +303,10 @@ class TrickcalEventExtra:
                 break
             if self.ui_page_appear(page_event) and entry_retry.reached():
                 entry_retry.reset()
-                logger.info('Open event-exclusive pass from page_event bottom-right')
+                if self.appear(EVENT_PASS_ENTRY_PARTY, offset=(8, 8)):
+                    self.device.click(EVENT_PASS_ENTRY_PARTY)
+                    continue
+                logger.info('Open event-exclusive pass from legacy top-right plaque')
                 self.device.click(_tap_box(EVENT_PASS_ENTRY_AREA, 'EVENT_PASS_ENTRY'))  # alas-lint: allow - guarded by ui_page_appear(page_event)
         if not opened:
             logger.warning('Event-exclusive pass did not open, skip')

@@ -27,7 +27,7 @@ from module.resonance.assets import (
     PRISON_CRAFT_COMPLETE, PRISON_DAILY_REPORT, PRISON_LEVEL_UP, PRISON_RELEASE_CONFIRM, PRISON_WEEKLY_ACCEPT_CANCEL,
     REST_AREA_SILVER_CANCEL, REST_AREA_SILVER_MODAL,
     SERVER_RETRY_CONFIRM, SERVER_RETRY_MODAL,
-    PREP_REWARD_MODAL, SHOP_CANCEL, SHOP_MAX, SHOP_MODAL_PRICE, TAP_BLANK_EXIT, TRADE_BUY_REPORT,
+    PREP_REWARD_MODAL, SHOP_CANCEL, SHOP_MAX, SHOP_MODAL_PRICE, TAP_BLANK_EXIT, TAP_BLANK_EXIT_DARK, TRADE_BUY_REPORT,
     TRADE_ITEMS_MODAL, TRADE_RESTOCK_CANCEL, TRADE_RESTOCK_MODAL, TRADE_SELL_REPORT,
 )
 from module.resonance.ocr import ResonanceOcr
@@ -521,14 +521,14 @@ class ResonanceUI(UI):
             brake.clear()
             return True
         blank_exit = dict(offset=(40, 100), similarity=0.80)
-        if self.appear(TAP_BLANK_EXIT, **blank_exit):
+        if self.appear_tap_blank(**blank_exit):
             brake.clear()
             # A generic exit hint can be visible before the passenger settlement title.
             for _ in self.loop(skip_first=False, timeout=1):
                 self.device.stuck_record_clear()
-                if self.handle_reward_popup() or not self.appear(TAP_BLANK_EXIT, **blank_exit):  # alas-lint: allow - drop the generic click if the hint disappears.
+                if self.handle_reward_popup() or not self.appear_tap_blank(**blank_exit):  # alas-lint: allow - drop the generic click if the hint disappears.
                     return True
-            return self.appear_then_click(TAP_BLANK_EXIT, interval=2, **blank_exit)
+            return self.appear_then_click_tap_blank(interval=2, **blank_exit)
         timer = getattr(self, '_transit_recovery_timer', None)
         if timer is None:
             timer = Timer(2)
@@ -692,7 +692,7 @@ class ResonanceUI(UI):
         """Dismiss buy or sell settlement report popup."""
         offset = (5, 5)
         return any(
-            self.appear_then_click(button, offset=offset, interval=2)
+            self.appear_then_click(button, offset=offset, similarity=0.82, interval=2)
             for button in (TRADE_BUY_REPORT, TRADE_SELL_REPORT)
         )
 
@@ -739,6 +739,14 @@ class ResonanceUI(UI):
                 return True
         return False
 
+    def appear_tap_blank(self, **kwargs):
+        """Match the generic blank-area exit hint in either its old blue or new dark overlay style."""
+        return any(self.appear(button, **kwargs) for button in (TAP_BLANK_EXIT, TAP_BLANK_EXIT_DARK))
+
+    def appear_then_click_tap_blank(self, interval=2, **kwargs):
+        return any(self.appear_then_click(button, interval=interval, **kwargs)
+                   for button in (TAP_BLANK_EXIT, TAP_BLANK_EXIT_DARK))
+
     def ui_additional(self):
         if (self.handle_network_reconnect() or self.handle_operation_defeat()
                 or self.handle_dive_leave_dialog() or self.handle_book_maze_gate_unlock()
@@ -751,6 +759,7 @@ class ResonanceUI(UI):
                 and self.appear_then_click(PRISON_WEEKLY_ACCEPT_CANCEL, offset=(5, 5), interval=2)):
             return True
         if (self.handle_update_popup() or self.handle_silver_branch_modal() or self.handle_reward_popup()
+                or self.appear_then_click(ARREST_RESULT, offset=(5, 5), interval=1.5)
                 or self.handle_operation_victory()
                 or self.handle_shop_preview() or self.handle_trade_report() or self.handle_trade_modal()):
             return True
@@ -762,4 +771,4 @@ class ResonanceUI(UI):
         # The deep-dive task claims its points rewards before dismissing this overlay.
         if self.appear(DIVE_POINTS_OVERLAY, offset=(5, 5), similarity=0.86):
             return False
-        return self.appear_then_click(TAP_BLANK_EXIT, offset=(40, 100), similarity=0.80, interval=2)
+        return self.appear_then_click_tap_blank(offset=(40, 100), similarity=0.80, interval=2)

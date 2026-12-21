@@ -509,8 +509,9 @@ class ResonanceTrade(ResonanceMapNav):
     def _confirm_and_dismiss_report(self, page_check, confirm_btn, report_btn):
         """Click buy/sell confirm, wait for settlement report, and dismiss it."""
         self.interval_clear((confirm_btn, report_btn))
+        report_similarity = 0.82
         for _ in self.loop(timeout=15):
-            if self.appear(report_btn, offset=OFFSET):
+            if self.appear(report_btn, offset=OFFSET, similarity=report_similarity):
                 break
             if self.appear(page_check, offset=OFFSET) and self.appear_then_click(confirm_btn, offset=OFFSET, interval=2):
                 continue
@@ -518,8 +519,8 @@ class ResonanceTrade(ResonanceMapNav):
             raise GameStuckError('Resonance trade settlement report did not appear')
 
         for _ in self.loop(timeout=12):
-            if self.appear(report_btn, offset=OFFSET):
-                self.appear_then_click(report_btn, offset=OFFSET, interval=2)
+            if self.appear(report_btn, offset=OFFSET, similarity=report_similarity):
+                self.appear_then_click(report_btn, offset=OFFSET, similarity=report_similarity, interval=2)
                 continue
             if self.appear(page_check, offset=OFFSET):
                 return

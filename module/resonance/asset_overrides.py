@@ -32,7 +32,13 @@ ISLAND_EXCHANGE_ENTRY = Button(area={'resonance': (1040, 27, 1098, 70)}, color={
 
 ISLAND_EXCHANGE_CHECK = Button(area={'resonance': (905, 72, 1015, 110)}, color={'resonance': (122, 182, 221)}, button=(), file={'resonance': './assets/resonance/resonance/ISLAND_EXCHANGE_CHECK.png'})
 
-ISLAND_EXCHANGE_BALL_ROW = Button(area={'resonance': (645, 240, 790, 268)}, color={'resonance': (87, 90, 92)}, button=(), file={'resonance': './assets/resonance/resonance/ISLAND_EXCHANGE_BALL_ROW.png'})
+ISLAND_EXCHANGE_BALL_ROW = Button(area={'resonance': (645, 242, 790, 266)}, color={'resonance': (85, 85, 85)}, button=(), file={'resonance': './assets/resonance/resonance/ISLAND_EXCHANGE_BALL_ROW.png'})
+
+# Keep the indicator non-clickable. Only the locator retains the matched row offset.
+ISLAND_EXCHANGE_BALL_LOCATOR = Button(
+    area=ISLAND_EXCHANGE_BALL_ROW.raw_area, color=ISLAND_EXCHANGE_BALL_ROW.raw_color,
+    button=ISLAND_EXCHANGE_BALL_ROW.raw_area, file=ISLAND_EXCHANGE_BALL_ROW.raw_file,
+    name='ISLAND_EXCHANGE_BALL_LOCATOR')
 
 ISLAND_EXCHANGE_BUTTON = Button(area={'resonance': (1120, 160, 1240, 235)}, color={'resonance': (189, 223, 244)}, button={'resonance': (1110, 150, 1240, 235)}, file={'resonance': './assets/resonance/resonance/ISLAND_EXCHANGE_BUTTON.png'})
 
@@ -53,6 +59,8 @@ OP_START_WIDE = Button(area={'resonance': (846, 476, 1018, 530)}, color={'resona
 OP_WIN_ARREST = Button(area={'resonance': (1080, 348, 1205, 390)}, color={'resonance': (89, 142, 243)}, button={'resonance': (1080, 348, 1205, 390)}, file={'resonance': './assets/resonance/resonance/OP_WIN_ARREST.png'})
 
 TAP_BLANK_EXIT = Button(area={'resonance': (574, 624, 708, 646)}, color={'resonance': (157, 194, 230)}, button={'resonance': (574, 624, 708, 646)}, file={'resonance': './assets/resonance/resonance/TAP_BLANK_EXIT.png'})
+
+TAP_BLANK_EXIT_DARK = Button(area={'resonance': (568, 668, 708, 696)}, color={'resonance': (84, 82, 80)}, button={'resonance': (568, 668, 708, 696)}, file={'resonance': './assets/resonance/resonance/TAP_BLANK_EXIT_DARK.png'})
 
 VB_ATTEMPT_ADDED = Button(area={'resonance': (530, 335, 760, 368)}, color={'resonance': (72, 73, 73)}, button=(), file={'resonance': './assets/resonance/resonance/VB_ATTEMPT_ADDED.png'})
 

@@ -86,7 +86,7 @@ class LostswordRouletteTest(unittest.TestCase):
             ROULETTE_TICKET_COUNT, (240, 230, 210), 'ROULETTE_TICKET_COUNT'), 5)
 
     def test_count_requires_two_stable_frames_and_rejects_unstable_zero(self):
-        task = self._task()
+        task = self._task(load_image(PAID_ROULETTE_SHOT))
         digit = Mock()
         digit.ocr.side_effect = [1, 0, 1]
         task.loop = Mock(return_value=iter([None, None, None]))
@@ -97,6 +97,26 @@ class LostswordRouletteTest(unittest.TestCase):
         task.loop = Mock(return_value=iter([None, None]))
         with patch('module.ocr.ocr.Digit', return_value=digit):
             self.assertEqual(task.roulette_read_count((0, 0, 1, 1), (1, 1, 1), 'TEST'), 0)
+
+    def test_free_counter_waits_for_the_matching_push_layout(self):
+        task = self._task(load_image(ROULETTE_SHOT))
+        task.loop = Mock(return_value=range(4))
+        with patch('module.ocr.ocr.Digit') as digit:
+            digit.return_value.ocr.side_effect = [0, 0, 1, 1]
+            self.assertEqual(task.roulette_read_count(ROULETTE_FREE_COUNT, (235, 235, 235), 'FREE'), 1)
+            task.device.image = load_image(PAID_ROULETTE_SHOT)
+            digit.return_value.ocr.side_effect = [1, 1, 0, 0]
+            self.assertEqual(task.roulette_read_count(ROULETTE_FREE_COUNT, (235, 235, 235), 'FREE'), 0)
+
+    def test_ticket_refresh_waits_for_two_lower_readings_without_spinning_again(self):
+        task = self._task(load_image(PAID_ROULETTE_SHOT))
+        task.loop = Mock(return_value=range(6))
+        with patch('module.ocr.ocr.Digit') as digit:
+            digit.return_value.ocr.side_effect = [2, 2, 0, 2, 1, 1]
+            self.assertEqual(task.roulette_read_count(ROULETTE_TICKET_COUNT, (240, 230, 210), 'T', before=2), 1)
+            digit.return_value.ocr.side_effect = [2] * 6
+            self.assertIsNone(task.roulette_read_count(ROULETTE_TICKET_COUNT, (240, 230, 210), 'T', before=2))
+        task.device.adb_shell.assert_not_called()
 
     def test_spin_waits_for_reward_and_settled_roulette(self):
         task = self._task()

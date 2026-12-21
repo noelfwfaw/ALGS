@@ -67,6 +67,7 @@ elsewhere; the entry icon 0.999~1.000 on every lobby frame (it also shows
 through the mailbox overlay, so it is only clicked from `page_main`).
 """
 
+from module.base.utils import color_similar, get_color
 from module.logger import logger
 from module.trickcal.assets import (FRIEND_CLAIM_ALL, FRIEND_CLAIM_LIT,
                                     FRIEND_SEND_ALL)
@@ -120,15 +121,18 @@ class TrickcalFriend(TrickcalUI):
         """
         logger.hr('Friend leaves', level=2)
         self.ui_ensure(page_friend)
-        self.friend_wait_bar()
         claimed = sent = 0
         for _ in range(FRIEND_ROUNDS):
+            if not self.friend_wait_bar():
+                break
             claimed_now = self.friend_claim_leaves()
+            if claimed_now is None:
+                break
             sent_now = self.friend_send_leaves()
             claimed += claimed_now
             sent += sent_now
-            # 这一轮两边都点不动才是收工：只发不领（或反过来）都要再转一轮去看另一头。
-            if not (claimed_now or sent_now):
+            # Only a send can trigger a new batch of replies.
+            if not sent_now:
                 break
         logger.info(f'[Friend leaves] claim {claimed}, send {sent}')
         self.ui_goto_main()
@@ -206,7 +210,7 @@ class TrickcalFriend(TrickcalUI):
             out: page_friend
 
         Returns:
-            bool: Whether a claim was clicked.
+            bool or None: Whether claimed, or None if the popup never cleared.
         """
         if not self.friend_claim_available():
             logger.info('No leaves to claim')
@@ -215,8 +219,7 @@ class TrickcalFriend(TrickcalUI):
         # friend_claim_available() 刚刚同时验了按钮和它的颜色（灰=没得领），
         # 亮着才走到这里，所以这一下是有判据的点击。
         self.device.click(FRIEND_CLAIM_ALL)  # alas-lint: allow
-        self.friend_wait_claimed()
-        return True
+        return True if self.friend_wait_claimed() else None
 
     def friend_wait_claimed(self, timeout=FRIEND_CLAIM_TIMEOUT):
         """
@@ -246,7 +249,7 @@ class TrickcalFriend(TrickcalUI):
                 continue
             if not popup_seen:
                 continue
-            if not self.friend_claim_available():
+            if self.friend_claim_present() and FRIEND_CLAIM_ALL.appear_on(self.device.image):
                 logger.info('Leaves claimed, reward popup closed')
                 return True
         logger.warning('Claim gave no sign of life: '
@@ -278,13 +281,17 @@ class TrickcalFriend(TrickcalUI):
         Returns:
             bool: True if the button is lit and can be clicked.
         """
-        if not self.friend_send_present():
-            logger.warning('Send button not found, skip sending')
-            return False
-        if not FRIEND_SEND_ALL.appear_on(self.device.image):
-            logger.info('Send button is greyed out, already sent today')
-            return False
-        return True
+        # The claim popup can fade before the send button has been repainted.
+        for _ in self.loop(timeout=FRIEND_BAR_TIMEOUT):
+            if not self.friend_send_present():
+                continue
+            if FRIEND_SEND_ALL.appear_on(self.device.image):
+                return True
+            if color_similar(get_color(self.device.image, FRIEND_SEND_ALL.area), FRIEND_CLAIM_ALL.color):
+                logger.info('Send button is greyed out, no leaves to send')
+                return False
+        logger.warning('Friend send button did not settle, skip sending')
+        return False
 
     def friend_send_leaves(self):
         """

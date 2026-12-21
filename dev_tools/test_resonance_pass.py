@@ -3,6 +3,7 @@ from itertools import count
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
+import cv2
 import numpy as np
 
 from module.base.utils import load_image
@@ -47,6 +48,21 @@ class TestResonancePass(unittest.TestCase):
         task.ui_ensure = Mock()
         task.ui_goto_main = Mock()
         return task
+
+    def test_low_quality_book_selection(self):
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        task = self.make_task(frame)
+        for index in range(3):
+            frame[110:348, :210] = fixture('low_selected_%d' % (index + 1))
+            self.assertEqual(task.selected_book(), index)
+        frame[110:186, :210] = fixture('low_selected_1')[:76]
+        self.assertIsNone(task.selected_book())
+
+        for name, index in (('two_books_first', 0), ('three_books_first', 0), ('two_books_second', 1)):
+            for size in ((960, 540), (640, 360)):
+                small = cv2.resize(fixture(name), size, interpolation=cv2.INTER_AREA)
+                frame[:] = cv2.resize(small, (1280, 720))
+                self.assertEqual(task.selected_book(), index, (name, size))
 
     def test_real_reward_layouts(self):
         from module.resonance.assets import PASS_REWARDS_SELECTED

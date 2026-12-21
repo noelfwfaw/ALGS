@@ -45,8 +45,8 @@ def _handle_arrest_screens(ui, state):
         state['confirmed'] = True
         ui.appear_then_click(assets.ARREST_RESULT, offset=OFFSET, interval=1.5)
         return True
-    if state['confirmed'] and ui.appear(assets.TAP_BLANK_EXIT, offset=(40, 100), similarity=0.80):
-        ui.appear_then_click(assets.TAP_BLANK_EXIT, offset=(40, 100), similarity=0.80, interval=1.5)
+    if state['confirmed'] and ui.appear_tap_blank(offset=(40, 100), similarity=0.80):
+        ui.appear_then_click_tap_blank(offset=(40, 100), similarity=0.80, interval=1.5)
         return True
     return False
 

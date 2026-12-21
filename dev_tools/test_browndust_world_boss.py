@@ -52,6 +52,32 @@ class BrowndustWorldBossTest(unittest.TestCase):
         ):
             self.addCleanup(btn.clear_offset)
 
+    def test_season_requires_stable_active_button_even_with_garbled_countdown(self):
+        self.task.wait_until_still = Mock(return_value=True)
+        WB_EDIT_TEAM.ensure_template()
+        x1, y1, x2, y2 = WB_EDIT_TEAM.area
+        button = self.task.device.image[y1:y2, x1:x2]
+        button[:] = WB_EDIT_TEAM.image
+        with patch('module.browndust.world_boss.Ocr') as ocr:
+            ocr.return_value.ocr.return_value = '距离开始还剩3天'
+            self.assertFalse(self.task.world_boss_started())
+            ocr.return_value.ocr.return_value = '距离结束还剩3天'
+            self.assertTrue(self.task.world_boss_started())
+            ocr.return_value.ocr.return_value = '5%弃如3e'
+            self.task.device.screenshot.side_effect = lambda: button.__setitem__(slice(None), WB_EDIT_TEAM.image // 2)
+            self.assertFalse(self.task.world_boss_started())
+        self.task.device.click.assert_not_called()
+
+    def test_closed_season_after_team_failure_does_not_start_a_fight(self):
+        self.task.world_boss_enter = Mock(return_value=True)
+        self.task.world_boss_started = Mock(side_effect=[True, False])
+        self.task.ensure_team = Mock(return_value=False)
+        self.task.ui_goto = Mock()
+        self.task.wb_battle = Mock()
+        self.task.event_world_boss_run()
+        self.task.wb_battle.assert_not_called()
+        self.task.ui_goto.assert_called_once_with(page_event)
+
     def test_team_header_matches_template_and_links_to_world_boss(self):
         WB_TEAM_HEADER.ensure_template()
         x1, y1, x2, y2 = WB_TEAM_HEADER.area
