@@ -40,7 +40,8 @@ from module.base.timer import Timer
 from module.chaoszero.assets import (ANNOUNCE_CLOSE, ARK_TITLE, ARK_WAR_AUTO, ARK_WAR_TARGET,
                                      BOOT_CONNECT_FAILED, BOOT_DOWNLOAD_CONFIRM, BOOT_TOUCH_START,
                                      CHECKIN_CLAIM, CHECKIN_CLOSE,
-                                     PANEL_CLOSE, POLICY_APPROVED, POLICY_TITLE, RESULT_CONFIRM, REWARD_HINT,
+                                     PANEL_CLOSE, PASS_TITLE, POLICY_APPROVED, POLICY_TITLE,
+                                     RESULT_CONFIRM, REWARD_HINT,
                                      ROGUE_DREAM_ON, ROGUE_DISTORTION_LABEL, ROGUE_MODE_ENTRY,
                                      ROGUE_SEASON_HUB, ROGUE_SEASON_REROLL, ROGUE_SEASON_TITLE,
                                      ROGUE_TEAM_MODE, ROGUE_TEAM_MODE_DARK,
@@ -55,6 +56,9 @@ from module.ui.ui import UI
 # 时灵时不灵（政策室首页实测按不动），而这个白底箭头一直在。
 CHAOSZERO_BACK = Button(area=(20, 12, 86, 58), color=(0, 0, 0),  # alas-lint: allow - a point to tap, there is no image to match
                         button=(20, 12, 86, 58), name='CHAOSZERO_BACK')
+
+# 通行證页左上角返回箭头的中心（`battle_pass.PASS_BACK` 用的同一个点）。
+PASS_BACK_POINT = (45, 33)
 
 # 点画面中间那一下用的坐标。标题页、连接失败提示、闲置立绘这三种屏都吃
 # "点任意处"，而画面正中永远不会落在「資源修復」或右上角那排系统键上。
@@ -364,6 +368,12 @@ class ChaoszeroUI(Maintenance, UI):
                     self.device.click(CHAOSZERO_BACK)
                 continue
 
+            # 通行證（阿爾基亞農補給）：整屏任务页，没有右上 ✕，只有左上返回箭头。
+            # 停在这一页时旧逻辑当成未知屏，一直点顶部直到 300 秒超时
+            # （2026-12-21 19:58 真机日志）。
+            if self.handle_pass_page():
+                continue
+
             if self.appear(SIM_PAGE, offset=(20, 20)) \
                     or self.appear(TRAINING_TITLE, offset=(20, 20)) \
                     or self.appear(TRAINING_TABS, offset=(20, 20)) \
@@ -404,6 +414,26 @@ class ChaoszeroUI(Maintenance, UI):
                     'Game did not reach page_main after launch. '
                     'If the connection-failure dialog kept coming back, the emulator has no network '
                     'to the game server.')
+
+    def handle_pass_page(self):
+        """
+        Close the 通行證 page (阿爾基亞農補給) when it was left open.
+
+        It is a full-screen task page: no ✕ in the corner, only the back arrow
+        at the top-left. Both the boot loop and `ui_get_current_page()` used to
+        treat it as an unknown screen (boot tapped the top until the 300 s
+        timeout, `ui_get_current_page()` raised `GamePageUnknownError`).
+
+        Returns:
+            bool: If the pass page is on screen.
+        """
+        if self.appear(PASS_TITLE, offset=(20, 20)):
+            if self.get_interval_timer(PASS_TITLE, 2).reached_and_reset():
+                logger.info('通行證 page is open, tap the back arrow')
+                self.device.click_record_clear()
+                self.tap_point(*PASS_BACK_POINT, name='CHAOSZERO_PASS_BACK')
+            return True
+        return False
 
     def handle_connect_failed(self):
         """
@@ -605,6 +635,9 @@ class ChaoszeroUI(Maintenance, UI):
             return True
 
         if self.handle_checkin_popup():
+            return True
+
+        if self.handle_pass_page():
             return True
 
         return False

@@ -8,6 +8,8 @@ DAILY_CLAIM = Button(area={'chaoszero': (140, 570, 345, 636)}, color={'chaoszero
 
 DIALOG_ENTER = Button(area={'chaoszero': (815, 583, 880, 615)}, color={'chaoszero': (241, 138, 70)}, button={'chaoszero': (780, 570, 990, 630)}, file={'chaoszero': './assets/chaoszero/chaoszero/DIALOG_ENTER.png'})
 
+DIALOG_HIGHER_ENTER = Button(area={'chaoszero': (820, 522, 880, 554)}, color={'chaoszero': (241, 141, 73)}, button={'chaoszero': (700, 518, 990, 558)}, file={'chaoszero': './assets/chaoszero/chaoszero/DIALOG_HIGHER_ENTER.png'})
+
 PASS_CLAIM_ALL = Button(area={'chaoszero': (760, 634, 936, 680)}, color={'chaoszero': (205, 204, 205)}, button={'chaoszero': (700, 616, 944, 694)}, file={'chaoszero': './assets/chaoszero/chaoszero/PASS_CLAIM_ALL.png'})
 
 PASS_MENU_ITEM = Button(area={'chaoszero': (925, 100, 1056, 132)}, color={'chaoszero': (222, 214, 208)}, button={'chaoszero': (925, 100, 1056, 132)}, file={'chaoszero': './assets/chaoszero/chaoszero/PASS_MENU_ITEM.png'})

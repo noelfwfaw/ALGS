@@ -165,6 +165,9 @@ Chaoszero:
     ChaoszeroSimulation:
       - Scheduler
       - ChaoszeroSimulation
+    ChaoszeroWeekly:
+      - Scheduler
+      - ChaoszeroWeekly
     ChaoszeroDaily:
       - Scheduler
     ChaoszeroPass:

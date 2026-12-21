@@ -332,24 +332,34 @@ class TestCrosscoreEventFlow(unittest.TestCase):
             task.device.image = _shot(name)
             self.assertEqual(task.read_sweep_qty(), expected, name)
 
-    def test_sweep_set_qty_small_remainder_uses_plus(self):
+    def test_sweep_set_qty_small_remainder_clicks_plus_one_by_one(self):
         dialog = _shot('event_20261219_sweep_dialog.png')
         task = _new_task()
         task.device.image = dialog
-        task.read_sweep_qty = Mock(side_effect=[4])
+        task.read_sweep_qty = Mock(side_effect=[1, 2, 3, 4])
+        task.sweep_wait_qty_change = Mock(return_value=2)
         self.assertTrue(task.sweep_set_qty(4))
-        task.device.multi_click.assert_called_once_with(EVENT_SWEEP_PLUS, n=3, interval=0.15)
         task.device.swipe.assert_not_called()
+        self.assertEqual(task.device.click.call_count, 3)
+        self.assertTrue(all(c[0][0] is EVENT_SWEEP_PLUS for c in task.device.click.call_args_list))
+        task.device.multi_click.assert_not_called()
 
-    def test_sweep_set_qty_big_batch_drags_then_minus(self):
+    def test_sweep_set_qty_big_batch_drags_to_target_then_verifies(self):
+        from unittest.mock import call
+
         dialog = _shot('event_20261219_sweep_dialog.png')
         task = _new_task()
         task.device.image = dialog
-        task.read_sweep_qty = Mock(side_effect=[20])
+        task.find_slider_thumb = Mock(side_effect=[(299, 368), (427, 496)])
+        task.sweep_adjust_qty = Mock(return_value=True)
         self.assertTrue(task.sweep_set_qty(20))
-        task.device.swipe.assert_called_once_with(
-            ((299 + 368) // 2, SWEEP_SLIDER_Y), (SWEEP_SLIDER_RIGHT_X, SWEEP_SLIDER_Y), duration=0.6)
-        task.device.multi_click.assert_called_once_with(EVENT_SWEEP_MINUS, n=10, interval=0.15)
+        self.assertEqual(task.device.swipe.call_args_list, [
+            call(((299 + 368) // 2, SWEEP_SLIDER_Y),
+                 (SWEEP_SLIDER_RIGHT_X, SWEEP_SLIDER_Y), duration=0.6),
+            call(((427 + 496) // 2, SWEEP_SLIDER_Y), (418, SWEEP_SLIDER_Y), duration=0.6),
+        ])
+        task.sweep_adjust_qty.assert_called_once_with(20)
+        task.device.multi_click.assert_not_called()
 
     def test_sweep_set_qty_30_drags_only(self):
         dialog = _shot('event_20261219_sweep_dialog_30.png')

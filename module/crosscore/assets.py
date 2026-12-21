@@ -184,6 +184,8 @@ from module.crosscore.asset_overrides import (
     PRESET_USE_2,
     PRESET_WORKING_1,
     PRESET_WORKING_2,
+    SIGN_ANNIV_CLAIM,
+    SIGN_ANNIV_TAB,
     STAFF_BACK,
     STAFF_PRESET,
     STORY_CONFIRM,

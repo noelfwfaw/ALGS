@@ -12,6 +12,12 @@ E_4_1 = Button(area={'crosscore': (53, 264, 170, 307)}, color={'crosscore': (76,
 
 E_4_2 = Button(area={'crosscore': (1132, 587, 1195, 618)}, color={'crosscore': (187, 141, 48)}, button={'crosscore': (1124, 579, 1203, 626)}, file={'crosscore': './assets/crosscore/crosscore/E_4_2.png'})
 
+# 2026-12-21 签到页新增「周年签到」页签：选中态文字（与 E_4_1 同尺寸，未选中只有 0.52）
+# 和卡片底部「领取」胶囊（整颗含红点，和已领取/LOCKED 最高 0.72）。
+SIGN_ANNIV_TAB = Button(area={'crosscore': (53, 152, 170, 195)}, color={'crosscore': (75, 76, 78)}, button={'crosscore': (53, 152, 170, 195)}, file={'crosscore': './assets/crosscore/crosscore/SIGN_ANNIV_TAB.png'})
+
+SIGN_ANNIV_CLAIM = Button(area={'crosscore': (447, 576, 574, 612)}, color={'crosscore': (211, 201, 185)}, button={'crosscore': (447, 576, 574, 612)}, file={'crosscore': './assets/crosscore/crosscore/SIGN_ANNIV_CLAIM.png'})
+
 E_5_1 = Button(area={'crosscore': (531, 171, 745, 234)}, color={'crosscore': (110, 112, 118)}, button={'crosscore': (523, 163, 753, 242)}, file={'crosscore': './assets/crosscore/crosscore/E_5_1.png'})
 
 E_5_2 = Button(area={'crosscore': (563, 519, 727, 555)}, color={'crosscore': (33, 36, 45)}, button={'crosscore': (555, 511, 735, 563)}, file={'crosscore': './assets/crosscore/crosscore/E_5_2.png'})

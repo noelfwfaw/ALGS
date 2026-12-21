@@ -75,6 +75,7 @@
     "tasks": [
       "ChaoszeroArk",
       "ChaoszeroSimulation",
+      "ChaoszeroWeekly",
       "ChaoszeroDaily",
       "ChaoszeroPass",
       "ChaoszeroRedeem",

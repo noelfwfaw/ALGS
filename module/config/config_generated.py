@@ -171,6 +171,10 @@ class GeneratedConfig:
     ChaoszeroSimulation_TrainingEfficiency = 6  # 0, 1, 2, 3, 4, 5, 6
     ChaoszeroSimulation_TrainingTimes = 0  # 0, 1, 2, 3, 4, 5, 6, 8, 10
 
+    # Group `ChaoszeroWeekly`
+    ChaoszeroWeekly_Dungeon = '嚎叫浪子'  # 嚎叫浪子, 面對的恐懼
+    ChaoszeroWeekly_Difficulty = 10  # 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+
     # Group `ChaoszeroRogue`
     ChaoszeroRogue_RogueWorld = '霧之城市'  # 霧之城市, 雙星之影, 審判之沼, 藍壺, 降臨的混沌, 賽季卡厄思
     ChaoszeroRogue_RogueSeasonDifficulty = 9  # 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11

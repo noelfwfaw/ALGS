@@ -83,6 +83,7 @@ from module.chaoszero.asset_overrides import (
     ANNOUNCE_CLOSE,
     DAILY_CLAIM,
     DIALOG_ENTER,
+    DIALOG_HIGHER_ENTER,
     PASS_CLAIM_ALL,
     PASS_MENU_ITEM,
     PASS_REWARD_VIEW,

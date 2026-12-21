@@ -254,6 +254,11 @@ class AlGS(GameScheduler):
         from module.chaoszero.simulation import ChaoszeroSimulation
         ChaoszeroSimulation(config=self.config, device=self.device).run()
 
+    def chaoszero_weekly(self):
+        # 周本（模擬 → 戰鬥訓練 → 挑戰）：每周 3 次免费次数，打完排到下周。
+        from module.chaoszero.weekly import ChaoszeroWeekly
+        ChaoszeroWeekly(config=self.config, device=self.device).run()
+
     def chaoszero_ark(self):
         # 方舟都市：政策室批政策 + 咖啡廳领体力。
         from module.chaoszero.ark import ChaoszeroArk

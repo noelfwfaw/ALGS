@@ -39,7 +39,8 @@
 是两个模板，`handle_lobby_popup()` 按公告 → 充值依次处理。
 
 签到页只在当天首次登录时出现；已经签到过再重启，游戏直接进大厅，只剩公告和
-充值奖励两个弹窗。所以签到页是可选分支，认不出来就跳过，不能等。
+充值奖励两个弹窗。所以签到页是可选分支，认不出来就跳过，不能等。签到页有
+「每日签到」和「周年签到」两个页签，后者每天一张卡、当天可领的卡带「领取」。
 """
 
 from module.base.button import Button
@@ -47,7 +48,8 @@ from module.base.timer import Timer
 from module.crosscore.assets import (BOOT_BACK, BOOT_HOME, BOOT_POPUP_CLOSE,
                                      BOOT_START_GAME, DIALOG_CONFIRM, DIALOG_EXIT_BASE,
                                      E_3_1, E_4_1, E_4_2, E_5_1, E_5_2, E_6_1,
-                                     E_6_2, E_7_1, E_7_2)
+                                     E_6_2, E_7_1, E_7_2,
+                                     SIGN_ANNIV_CLAIM, SIGN_ANNIV_TAB)
 from module.crosscore.page import page_main, page_mail, page_pass, page_task
 from module.exception import GameStuckError
 from module.logger import logger
@@ -70,6 +72,14 @@ CROSSCORE_RETRY_INTERVAL = 2
 # 点在屏幕正中：片头 / 加载层的点击本来就没有作用，标题屏和已知页面又都先被
 # 各自的分支接走了，所以这里只可能是待机画面。
 IDLE_WAKE_INTERVAL = 8
+
+# 签到页左侧两个页签的点击点（页签只能按坐标点：选中态文字模板 E_4_1 /
+# SIGN_ANNIV_TAB 只用于判断当前在哪一页，未选中态文字亮度只有 0.5 左右）。
+SIGN_DAILY_TAB_POINT = (111, 284)
+SIGN_ANNIV_TAB_POINT = (111, 172)
+# 周年签到卡片底部「领取」按钮的搜索范围：6 张可见卡，卡片间距 162px。
+# 基准区域是 06 号卡 (447,576,574,612)，左右放宽到 x 270..1225。
+SIGN_ANNIV_CLAIM_OFFSET = (-177, -8, 651, 8)
 
 
 class CrosscoreUI(UI):
@@ -116,10 +126,11 @@ class CrosscoreUI(UI):
            top of: it covers the sign-in page, and the 已签到 button behind it
            matches at 0.998, so a signed-in check running first would press the
            back arrow while the reward is still unclaimed.
-        4. The daily sign-in page and the 已签到 panel only show up on the first
-           login of the day, so they are optional branches: press 签到, wait for
-           the reward popup, then leave the greyed-out panel. On a restart after
-           signing in the game skips all three.
+        4. The sign-in page (每日签到 / 周年签到) and the 已签到 panel only show
+           up on the first login of the day, so they are optional branches:
+           claim 每日签到's 签到 and 周年签到's 领取, wait for the reward popup,
+           then leave through the back arrow. On a restart after signing in the
+           game skips all of them.
         5. 「是否退出基地？」 - the dialog the base-building page raises when it
            is left. It is a dialog, so it comes after the lobby check and before
            everything that is a page.
@@ -145,6 +156,7 @@ class CrosscoreUI(UI):
         logger.hr('App boot', level=2)
         timeout = Timer(CROSSCORE_BOOT_TIMEOUT, count=3).start()
         idle = Timer(IDLE_WAKE_INTERVAL).start()
+        self._signin_daily_done = False
 
         while 1:
             if skip_first_screenshot:
@@ -175,10 +187,8 @@ class CrosscoreUI(UI):
             if self.handle_item_popup():
                 continue
 
-            # Daily sign-in, only on the first login of the day
+            # Sign-in page (每日签到 / 周年签到), only on the first login of the day
             if self.handle_sign_in():
-                continue
-            if self.handle_signed_in_page():
                 continue
 
             # 「是否退出基地？」 over the base page
@@ -324,50 +334,97 @@ class CrosscoreUI(UI):
 
     def handle_sign_in(self):
         """
-        Press 「签到」 on the daily sign-in page.
+        Claim both tabs of the sign-in page: 每日签到 and the new 周年签到.
 
-        The page only shows up on the first login of the day; a restart after
-        signing in goes straight to the lobby (2026-11-08 实测), so this is an
-        optional branch. The page and the button are checked together, then the
-        code waits for the 「获得物品」 popup: the click is swallowed while the
-        panel is still fading in.
+        The page has two tabs in the left rail. 每日签到 (E_4_1 selected) has
+        the 「签到」 button (E_4_2), which turns into 「已签到」 (E_7_2) after
+        the claim. 周年签到 (SIGN_ANNIV_TAB selected) shows one card per day;
+        the current day's card carries a cream 「领取」 pill (SIGN_ANNIV_CLAIM).
+        Both claims raise the same 「获得物品」 popup (E_5_1 / E_5_2), which
+        `handle_item_popup()` dismisses before this handler runs again.
+
+        Daily is claimed first when its tab is selected, then the page moves
+        to 周年签到. If the page opens on the 周年签到 tab instead (the game
+        remembers the last tab), its claimable cards are taken first, then
+        每日签到 is visited and the page is left from the anniversary tab.
+        The page only shows up on the first login of the day, so this stays an
+        optional branch; once both tabs are done it leaves through the back
+        arrow (E_7_1).
 
         Returns:
-            bool: If handled.
+            bool: If the sign-in page (either tab) is on screen.
         """
-        if self.appear(E_4_1, offset=(20, 20)) \
-                and self.appear(E_4_2, offset=(20, 20), interval=CROSSCORE_RETRY_INTERVAL):
-            logger.info('Sign-in page, press 签到')
-            self.device.click_record_clear()
-            self.device.click(E_4_2)
-            if not self.wait_until_appear(E_5_1, offset=(20, 20), timeout=10, settle=2):
-                logger.warning('Sign-in popup did not show up')
+        daily = bool(self.appear(E_4_1, offset=(20, 20)))
+        anniv = False if daily else bool(self.appear(SIGN_ANNIV_TAB, offset=(20, 20)))
+        if not daily and not anniv:
+            return False
+
+        if daily:
+            if self.appear(E_4_2, offset=(20, 20), interval=CROSSCORE_RETRY_INTERVAL):
+                logger.info('Sign-in page, press 签到')
+                self.device.click_record_clear()
+                self.device.click(E_4_2)
+                if not self.wait_until_appear(E_5_1, offset=(20, 20), timeout=10, settle=2):
+                    logger.warning('Sign-in popup did not show up')
+                return True
+            if self.appear(E_7_2, offset=(20, 20)):
+                self._signin_daily_done = True
+                logger.info('Daily sign-in done, switch to 周年签到')
+                self.sign_in_switch_tab(SIGN_ANNIV_TAB_POINT, 'SIGN_ANNIV_TAB')
+                return True
+            # 页面还在切/淡入，按钮还没画出来，下一帧再看。
             return True
 
-        return False
+        if self.sign_in_anniv_claimable(timeout=2):
+            logger.info('Anniversary sign-in, press 领取')
+            self.device.click_record_clear()
+            self.device.click(SIGN_ANNIV_CLAIM)  # alas-lint: allow - sign_in_anniv_claimable() matched it right above and set its offset
+            if not self.wait_until_appear(E_5_1, offset=(20, 20), timeout=10, settle=2):
+                logger.warning('Anniversary sign-in popup did not show up')
+            return True
 
-    def handle_signed_in_page(self):
-        """
-        Leave the 已签到 panel through its back arrow.
+        if not getattr(self, '_signin_daily_done', False):
+            logger.info('Anniversary sign-in done, switch to 每日签到')
+            self.sign_in_switch_tab(SIGN_DAILY_TAB_POINT, 'SIGN_DAILY_TAB')
+            return True
 
-        After the reward popup is closed the panel stays on screen with the
-        bottom-right button greyed out; its only way out is the top-left arrow.
-        The page check is that greyed button (E_7_2), the action is the arrow
-        (E_7_1).
-
-        Returns:
-            bool: If handled.
-        """
-        if self.appear(E_7_2, offset=(20, 20)) \
-                and self.appear(E_7_1, offset=(20, 20), interval=CROSSCORE_RETRY_INTERVAL):
-            logger.info('Signed-in panel, press the back arrow')
+        logger.info('Sign-in page done, press the back arrow')
+        if self.appear(E_7_1, offset=(20, 20)):
             self.device.click_record_clear()
             self.device.click(E_7_1)
-            if not self.wait_until_disappear(E_7_2, offset=(20, 20), timeout=5, settle=2):
-                logger.warning('The signed-in panel is still there')
-            return True
+            if not self.wait_until_disappear(SIGN_ANNIV_TAB, offset=(20, 20), timeout=5, settle=2):
+                logger.warning('The sign-in page is still there')
+        self._signin_daily_done = False
+        return True
 
+    def sign_in_anniv_claimable(self, timeout=2):
+        """
+        Wait for a claimable 「领取」 pill on the anniversary tab.
+
+        The cards slide/fade in after a tab switch, so a single frame without
+        the pill is not proof that nothing is claimable. No warning is logged
+        when nothing shows up: after claiming, "no pill left" is the normal
+        end state.
+
+        Args:
+            timeout (int, float): Seconds.
+
+        Returns:
+            bool: If a claimable pill is visible (SIGN_ANNIV_CLAIM offset set).
+        """
+        timeout = Timer(timeout).start()
+        for _ in self.loop(timeout=timeout):
+            if self.appear(SIGN_ANNIV_CLAIM, offset=SIGN_ANNIV_CLAIM_OFFSET):
+                return True
         return False
+
+    def sign_in_switch_tab(self, point, name):
+        """Press one of the two sign-in tabs in the left rail."""
+        x, y = point
+        button = Button(area=(x - 8, y - 8, x + 8, y + 8), color=(0, 0, 0),
+                        button=(x - 8, y - 8, x + 8, y + 8), name=name)
+        self.device.click_record_clear()
+        self.device.click(button)  # alas-lint: allow - unselected tab text is too dim for a template; the selected-tab template is the page check
 
     def handle_exit_dialog(self):
         """
@@ -480,6 +537,8 @@ class CrosscoreUI(UI):
             return True
         if self.handle_home():
             return True
+        if self.handle_sign_in():
+            return True
         if self.handle_sub_page():
             return True
 
@@ -502,6 +561,8 @@ class CrosscoreUI(UI):
             if self.handle_lobby_popup():
                 continue
             if self.handle_exit_dialog():
+                continue
+            if self.handle_sign_in():
                 continue
             if self.appear(BOOT_HOME, offset=(20, 20), interval=2):
                 self.device.click(BOOT_HOME)

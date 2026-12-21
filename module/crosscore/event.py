@@ -114,6 +114,11 @@ SWEEP_SLIDER_LEFT_X = 270
 SWEEP_SLIDER_RIGHT_X = 620
 SWEEP_THUMB_ROW = 558
 SWEEP_QTY_BAND = (290, 480, 520, 585)
+# 拇指中心随数量线性移动：qty 1 ≈ 336，qty 30 ≈ 462（2026-12-21 截图实测
+# 15 → 396.5、30 → 461.5）。数量直接由拇指位置反推，不读数字框：数字框跟着
+# 拇指走且 OCR 对裁剪边距极敏感，同样的「15」换几像素裁剪就会读成「5」。
+SWEEP_THUMB_X_MIN = 336
+SWEEP_THUMB_X_MAX = 462
 
 # Fallback ticket cost per sweep when 「扫荡后」 cannot be read.
 COST_FALLBACK = {'普通模式': 1, '困难模式': 2, '挑战模式': 2}
@@ -702,9 +707,13 @@ class CrosscoreEvent(CrosscoreUI):
     def sweep_set_qty(self, target):
         """Set the sweep quantity to `target` (1..30) with the slider or +/-.
 
-        A big batch drags the slider to its 30 cap; a small remainder taps +.
-        The floating quantity box is OCR'd afterwards and corrected if the
-        drag or the button burst did not land exactly.
+        A big batch drags the slider to its 30 cap to measure the right anchor,
+        then drags it to the target position (the thumb centre moves linearly
+        between the two ends); a small remainder taps + from the reset position
+        of 1. Every step is verified by reading the thumb position and corrected
+        one click at a time: a burst of 0.15 s taps was swallowed by the game
+        (15 taps only moved 30 -> 26 on 2026-12-21 20:11), so no multi_click
+        bursts are used here.
 
         Pages:
             in: 扫荡弹窗
@@ -713,40 +722,67 @@ class CrosscoreEvent(CrosscoreUI):
         if target <= 1:
             return True
         if target <= SWEEP_CLICK_LIMIT:
-            if self.appear(EVENT_SWEEP_PLUS, offset=(20, 20)):
-                logger.info(f'Press + {target - 1} time(s)')
-                self.device.multi_click(EVENT_SWEEP_PLUS, n=target - 1, interval=0.15)
-        else:
-            thumb = self.find_slider_thumb()
-            if thumb is None:
-                logger.warning('Slider thumb not found')
-                return False
-            logger.info(f'Drag slider to {SWEEP_MAX_QTY}')
-            self.device.swipe(((thumb[0] + thumb[1]) // 2, SWEEP_SLIDER_Y),
-                              (SWEEP_SLIDER_RIGHT_X, SWEEP_SLIDER_Y), duration=0.6)
-            self.wait_until_still(SWEEP_QTY_BAND, timeout=2)
-            if target < SWEEP_MAX_QTY and self.appear(EVENT_SWEEP_MINUS, offset=(20, 20)):
-                logger.info(f'Press - {SWEEP_MAX_QTY - target} time(s)')
-                self.device.multi_click(EVENT_SWEEP_MINUS, n=SWEEP_MAX_QTY - target, interval=0.15)
+            return self.sweep_adjust_qty(target)
+
+        thumb = self.find_slider_thumb()
+        if thumb is None:
+            logger.warning('Slider thumb not found')
+            return False
+        center = (thumb[0] + thumb[1]) // 2
+        logger.info(f'Drag slider to {SWEEP_MAX_QTY}')
+        self.device.swipe((center, SWEEP_SLIDER_Y),
+                          (SWEEP_SLIDER_RIGHT_X, SWEEP_SLIDER_Y), duration=0.6)
         self.wait_until_still(SWEEP_QTY_BAND, timeout=2)
-        for _ in range(3):
+        right_thumb = self.find_slider_thumb()
+        right_x = (right_thumb[0] + right_thumb[1]) // 2 if right_thumb else SWEEP_THUMB_X_MAX
+        self._sweep_right_x = right_x
+        left_x = getattr(self, '_sweep_left_x', None)
+        if left_x is None:
+            left_x = SWEEP_THUMB_X_MIN
+        if target < SWEEP_MAX_QTY and right_x > left_x:
+            target_x = int(round(left_x + (target - 1) * (right_x - left_x)
+                                 / float(SWEEP_MAX_QTY - 1)))
+            logger.info(f'Drag slider to {target} (x={target_x})')
+            self.device.swipe((right_x, SWEEP_SLIDER_Y),
+                              (target_x, SWEEP_SLIDER_Y), duration=0.6)
+            self.wait_until_still(SWEEP_QTY_BAND, timeout=2)
+        return self.sweep_adjust_qty(target)
+
+    def sweep_adjust_qty(self, target, timeout=25):
+        """Fine-tune the sweep count one +/- click at a time until it reads target.
+
+        Pages:
+            in: 扫荡弹窗
+            out: 扫荡弹窗
+        """
+        timeout = Timer(timeout).start()
+        while not timeout.reached():
             self.device.screenshot()
             qty = self.read_sweep_qty()
             if qty == target:
                 logger.info(f'Sweep count set to {qty}')
                 return True
-            if qty < 0:
-                break
-            delta = target - qty
-            if delta > 0 and self.appear(EVENT_SWEEP_PLUS, offset=(20, 20)):
-                self.device.multi_click(EVENT_SWEEP_PLUS, n=delta, interval=0.15)
-            elif delta < 0 and self.appear(EVENT_SWEEP_MINUS, offset=(20, 20)):
-                self.device.multi_click(EVENT_SWEEP_MINUS, n=-delta, interval=0.15)
+            if not 1 <= qty <= SWEEP_MAX_QTY:
+                continue
+            if qty < target:
+                button, sign = EVENT_SWEEP_PLUS, '+'
             else:
-                break
-            self.wait_until_still(SWEEP_QTY_BAND, timeout=2)
+                button, sign = EVENT_SWEEP_MINUS, '-'
+            if self.appear(button, offset=(20, 20)):
+                logger.info(f'Sweep count is {qty}, press {sign} toward {target}')
+                self.device.click(button)  # alas-lint: allow - guarded by appear() right above, one click per verified step
+                self.sweep_wait_qty_change(qty, timeout=2)
         logger.warning(f'Cannot set sweep count to {target}')
         return False
+
+    def sweep_wait_qty_change(self, previous, timeout=2):
+        """Wait until one +/- click moves the slider away from `previous`."""
+        timeout = Timer(timeout).start()
+        for _ in self.loop(skip_first=False, timeout=timeout):
+            qty = self.read_sweep_qty()
+            if qty != previous:
+                return qty
+        return None
 
     def sweep_press_start(self):
         """Press 开始战斗 in the sweep dialog.
@@ -880,7 +916,15 @@ class CrosscoreEvent(CrosscoreUI):
         return runs[0] if runs else None
 
     def read_sweep_qty(self):
-        """OCR the floating quantity box above the slider thumb (-1 if lost).
+        """Read the sweep quantity from the slider thumb position (-1 if lost).
+
+        The floating quantity box is centred above the thumb and its digits
+        are thin white on dark grey; the old crop `(thumb[0]-4, 503,
+        thumb[1]+4, 532)` cut the right edge of the box and turned `15` into
+        `5` (2026-12-21 20:13 screenshot), which sent the correction clicks the
+        wrong way. The thumb centre moves linearly from qty 1 to qty 30, so
+        the quantity is derived from its x position instead. The anchors are
+        calibrated from the two ends of the slider when available.
 
         Pages:
             in: 扫荡弹窗
@@ -888,10 +932,17 @@ class CrosscoreEvent(CrosscoreUI):
         thumb = self.find_slider_thumb()
         if thumb is None:
             return -1
-        area = (thumb[0] - 4, 503, thumb[1] + 4, 532)
-        ocr = EventTicketOcr(area, lang='azur_lane', letter=(255, 255, 255),
-                             threshold=150, name='EVENT_SWEEP_QTY')
-        return int(ocr.ocr(self.device.image))
+        center = (thumb[0] + thumb[1]) / 2.0
+        left = getattr(self, '_sweep_left_x', None)
+        if left is None:
+            left = SWEEP_THUMB_X_MIN
+        right = getattr(self, '_sweep_right_x', None)
+        if right is None:
+            right = SWEEP_THUMB_X_MAX
+        if right <= left:
+            return -1
+        qty = int(round(1 + (center - left) * (SWEEP_MAX_QTY - 1) / float(right - left)))
+        return max(1, min(SWEEP_MAX_QTY, qty))
 
     def sweep_reset_qty(self):
         """Drag the slider to its left end so the quantity becomes 1.
@@ -900,9 +951,14 @@ class CrosscoreEvent(CrosscoreUI):
             in: 扫荡弹窗
             out: 扫荡弹窗
         """
+        self._sweep_left_x = None
+        self._sweep_right_x = None
         for _ in self.loop(timeout=8):
             qty = self.read_sweep_qty()
             if qty == 1:
+                thumb = self.find_slider_thumb()
+                if thumb is not None:
+                    self._sweep_left_x = (thumb[0] + thumb[1]) / 2.0
                 return True
             thumb = self.find_slider_thumb()
             if thumb is None:

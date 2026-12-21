@@ -284,6 +284,11 @@ dev_tools/fixtures/lostsword/*
 !dev_tools/fixtures/lostsword/roulette_menu.png
 !dev_tools/fixtures/lostsword/boot_presto_error.png
 !dev_tools/fixtures/lostsword/boot_download_confirm.png
+!dev_tools/fixtures/lostsword/maze_floor50_current_node.png
+!dev_tools/fixtures/lostsword/maze_floor50_move_dialog.png
+!dev_tools/fixtures/browndust/
+dev_tools/fixtures/browndust/*
+!dev_tools/fixtures/browndust/event_mission_claim_20261221.png
 !dev_tools/fixtures/hazeworld/
 dev_tools/fixtures/hazeworld/*
 !dev_tools/fixtures/hazeworld/lobby_between_passes.png
@@ -295,6 +300,12 @@ dev_tools/fixtures/chaoszero/*
 !dev_tools/fixtures/chaoszero/cafe/
 !dev_tools/fixtures/chaoszero/rogue_residue.json
 !dev_tools/fixtures/chaoszero/season_entry/
+!dev_tools/fixtures/chaoszero/boot/
+!dev_tools/fixtures/chaoszero/weekly/
+!dev_tools/fixtures/crosscore/
+dev_tools/fixtures/crosscore/*
+!dev_tools/fixtures/crosscore/checkin/
+!dev_tools/fixtures/crosscore/event/
 !dev_tools/fixtures/trickcal/
 dev_tools/fixtures/trickcal/*
 !dev_tools/fixtures/trickcal/event/

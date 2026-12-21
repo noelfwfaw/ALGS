@@ -33,8 +33,9 @@ import numpy as np
 
 from module.base.timer import Timer
 from module.chaoszero.assets import (BATTLE_AUTO, BATTLE_EXIT, DIALOG_ENTER,
-                                     RESULT_CONFIRM, SIM_PAGE, TEAM_ENTER,
-                                     TEAM_TITLE, TRAINING_TABS, TRAINING_TITLE)
+                                     DIALOG_HIGHER_ENTER, RESULT_CONFIRM, SIM_PAGE,
+                                     TEAM_ENTER, TEAM_TITLE, TRAINING_TABS,
+                                     TRAINING_TITLE)
 from module.chaoszero.chaoszero_ui import ChaoszeroUI, page_main
 from module.exception import GameStuckError
 from module.logger import logger
@@ -1049,6 +1050,17 @@ class ChaoszeroSimulation(ChaoszeroUI):
                     started.reset()
                 logger.info('Confirm dialog, press 進入')
                 self.device.click(DIALOG_ENTER)
+                continue
+
+            # 「更高難度已解鎖。要以目前難度進入嗎？」的橙色「進入」比上面那个
+            # 确认框高约 60px（文字区 y≈522..554，2026-12-21 截图），旧模板的
+            # offset=(20,20) 够不到它，必须单独认。
+            if self.appear(DIALOG_HIGHER_ENTER, offset=(20, 20)):
+                if started.reached():
+                    logger.warning('Still on the higher-difficulty dialog, press 進入 again')
+                    started.reset()
+                logger.info('Higher difficulty unlocked dialog, press 進入')
+                self.device.click(DIALOG_HIGHER_ENTER)
                 continue
 
             # 战斗页：确认自动战斗开着。只判一次，之后按钮会随回合重绘。
