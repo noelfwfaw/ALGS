@@ -35,6 +35,8 @@ class AppControl(Adb, WSA, Uiautomator2):
         logger.info(f'App start: {self.package}')
         if self.config.Emulator_Serial == 'wsa-0':
             self.app_start_wsa(display=0)
+        elif callable(getattr(self, 'mumu_app_launch', None)) and self.mumu_app_launch(self.package):
+            return
         elif method in AppControl._app_u2_family:
             self.app_start_uiautomator2()
         else:
@@ -43,6 +45,8 @@ class AppControl(Adb, WSA, Uiautomator2):
     def app_stop(self):
         method = self.config.Emulator_ControlMethod
         logger.info(f'App stop: {self.package}')
+        if callable(getattr(self, 'mumu_app_close', None)):
+            self.mumu_app_close(self.package)
         if method in AppControl._app_u2_family:
             self.app_stop_uiautomator2()
         else:

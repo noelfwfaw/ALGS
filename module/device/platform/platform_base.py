@@ -68,6 +68,12 @@ class PlatformBase(Connection, EmulatorManagerBase):
         """
         logger.info(f'Current platform {sys.platform} does not support emulator_stop, skip')
 
+    def mumu_app_launch(self, package_name: str) -> bool:
+        return False
+
+    def mumu_app_close(self, package_name: str) -> bool:
+        return False
+
     @staticmethod
     def _parse_emulator_info(value):
         if isinstance(value, str):

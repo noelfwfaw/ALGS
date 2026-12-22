@@ -684,13 +684,16 @@ class GameScheduler:
             if not restart:
                 try:
                     self.game_ui().app_start()
-                except GameBugError as e:
+                except (GameBugError, GameStuckError) as e:
                     logger.warning(e)
                     restart = True
             if restart:
                 logger.hr('Restart app', level=1)
                 self.game_in_foreground = False
                 self.device.app_stop()
+                # Pause briefly so emulator network/accelerator hooks finish
+                # tearing down the previous session before the fresh launch.
+                time.sleep(4)
                 self.game_ui().app_start()
         except TaskEnd as e:
             logger.warning(f'Game `{self.game}` declined to boot: {e}')

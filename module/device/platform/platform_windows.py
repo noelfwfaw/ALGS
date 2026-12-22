@@ -168,6 +168,59 @@ class PlatformWindows(PlatformBase, EmulatorManager):
             return False
         return True
 
+    def _mumu12_instance(self):
+        try:
+            instance = self.emulator_instance
+        except Exception:
+            return None
+        if instance is None or instance != Emulator.MuMuPlayer12 or instance.MuMuPlayer12_id is None:
+            return None
+        return instance
+
+    def _mumu_manager_control_app(self, action: str, package_name: str, timeout: int = 20) -> bool:
+        """Launch or close an Android package through MuMu 12's official CLI."""
+        if not package_name:
+            return False
+        instance = self._mumu12_instance()
+        if instance is None:
+            return False
+        console = Emulator.single_to_console(instance.emulator.path)
+        command = [console, 'control', '-v', str(instance.MuMuPlayer12_id), 'app', action, '-pkg', package_name]
+        logger.info(f'Execute: {" ".join(command)}')
+        try:
+            result = subprocess.run(command, capture_output=True, timeout=timeout)
+        except (subprocess.TimeoutExpired, OSError) as e:
+            logger.warning(f'MuMuManager app {action} failed: {e}')
+            return False
+
+        stdout = result.stdout or b''
+        data = self._parse_mumu_api_output(stdout)
+        if data is not None:
+            if data.get('errcode') == 0:
+                return True
+            logger.warning(f'MuMuManager app {action} failed: {data}')
+            return False
+        if result.returncode != 0:
+            logger.warning(f'MuMuManager app {action} failed, returncode {result.returncode}')
+            return False
+        return True
+
+    def mumu_app_launch(self, package_name: str) -> bool:
+        """Launch an installed package via MuMuManager so MuMu's built-in hooks run."""
+        if not package_name or self._mumu12_instance() is None:
+            return False
+        try:
+            installed = 'package:' in self.adb_shell(['pm', 'path', package_name])
+        except Exception:
+            return False
+        if not installed:
+            return False
+        return self._mumu_manager_control_app('launch', package_name)
+
+    def mumu_app_close(self, package_name: str) -> bool:
+        """Close a package via MuMuManager so MuMu's accelerator releases its session."""
+        return self._mumu_manager_control_app('close', package_name)
+
     def _emulator_start(self, instance: EmulatorInstance):
         """
         Start a emulator without error handling

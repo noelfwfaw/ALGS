@@ -116,6 +116,81 @@ class AppStartRetryTest(unittest.TestCase):
         dev.detect_package.assert_called_once_with()
         self.assertEqual(seen, ['com.stale.missing', 'com.installed.game'])
 
+    def test_mumu_app_launch_uses_cli_for_installed_package_and_skips_missing(self):
+        from module.device.app_control import AppControl
+        from module.device.platform.emulator_windows import Emulator, EmulatorInstance
+        from module.device.platform.platform_windows import PlatformWindows
+
+        inst = EmulatorInstance(
+            serial='127.0.0.1:16448',
+            name='MuMuPlayer-12.0-2',
+            path=r'E:\MuMu\nx_main\MuMuNxMain.exe',
+        )
+        self.assertEqual(inst, Emulator.MuMuPlayer12)
+
+        plat = PlatformWindows.__new__(PlatformWindows)
+        plat.emulator_instance = inst
+        plat.adb_shell = Mock(return_value='package:/data/app/base.apk\n')
+        fake_ok = SimpleNamespace(returncode=0, stdout=b'{\n  "errcode": 0,\n  "errmsg": ""\n}')
+        with patch('module.device.platform.platform_windows.subprocess.run', return_value=fake_ok) as run_mock:
+            self.assertTrue(plat.mumu_app_launch('com.smilegate.chaoszero.stove.google'))
+        run_mock.assert_called_once_with(
+            ['E:/MuMu/nx_main/MuMuManager.exe', 'control', '-v', '2', 'app', 'launch',
+             '-pkg', 'com.smilegate.chaoszero.stove.google'],
+            capture_output=True, timeout=20,
+        )
+
+        # Missing package must never invoke MuMuManager (avoids Android "App 启动失败" modal).
+        plat.adb_shell = Mock(return_value='')
+        with patch('module.device.platform.platform_windows.subprocess.run') as run_mock:
+            self.assertFalse(plat.mumu_app_launch('com.missing.pkg'))
+        run_mock.assert_not_called()
+
+        # AppControl falls back to app_start_adb when mumu_app_launch returns False.
+        ctrl = AppControl.__new__(AppControl)
+        ctrl.package = 'com.example.game'
+        ctrl.config = SimpleNamespace(Emulator_ControlMethod='minitouch', Emulator_Serial='127.0.0.1:16448')
+        ctrl.mumu_app_launch = Mock(return_value=True)
+        ctrl.app_start_adb = Mock()
+        ctrl.app_start()
+        ctrl.app_start_adb.assert_not_called()
+
+        ctrl.mumu_app_launch = Mock(return_value=False)
+        ctrl.app_start()
+        ctrl.app_start_adb.assert_called_once_with()
+
+    def test_scheduler_start_restarts_once_on_boot_stuck(self):
+        from alas import GameScheduler, TaskEnd
+        from module.exception import GameStuckError
+
+        sched = GameScheduler.__new__(GameScheduler)
+        sched.game = 'chaoszero'
+        sched.game_in_foreground = False
+        sched.boot_declined = False
+        sched.device = Mock()
+        ui = Mock()
+        ui.app_start = Mock(side_effect=[GameStuckError('Wait game boot timeout'), None])
+        sched.game_ui = Mock(return_value=ui)
+
+        with patch('alas.time.sleep') as sleep_mock:
+            sched.start()
+        self.assertTrue(sched.game_in_foreground)
+        sched.device.app_stop.assert_called_once_with()
+        sleep_mock.assert_called_once_with(4)
+        self.assertEqual(ui.app_start.call_count, 2)
+
+        # Server maintenance TaskEnd must still decline without restarting.
+        sched.game_in_foreground = False
+        sched.boot_declined = False
+        sched.device.app_stop.reset_mock()
+        ui.app_start = Mock(side_effect=TaskEnd('maintenance'))
+        with patch('alas.time.sleep') as sleep_mock:
+            sched.start()
+        self.assertTrue(sched.boot_declined)
+        self.assertFalse(sched.game_in_foreground)
+        sched.device.app_stop.assert_not_called()
+        sleep_mock.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()
