@@ -157,15 +157,42 @@ class TestCrosscoreEventAssets(unittest.TestCase):
         bonus_on = _shot('event_20261219_stage_detail_bonus_on.png')
         help_ = _shot('event_20261219_bonus_help.png')
 
-        self.assertTrue(EVENT_BONUS_TOGGLE.match(detail, offset=BONUS_TOGGLE_OFFSET))
-        self.assertFalse(EVENT_BONUS_TOGGLE.match(bonus_on, offset=BONUS_TOGGLE_OFFSET))
-        self.assertTrue(EVENT_BONUS_TOGGLE_ON.match(bonus_on, offset=BONUS_TOGGLE_OFFSET))
-        self.assertFalse(EVENT_BONUS_TOGGLE_ON.match(detail, offset=BONUS_TOGGLE_OFFSET))
+        self.assertTrue(EVENT_BONUS_TOGGLE.match_template_color(detail, offset=BONUS_TOGGLE_OFFSET))
+        self.assertFalse(EVENT_BONUS_TOGGLE.match_template_color(bonus_on, offset=BONUS_TOGGLE_OFFSET))
+        self.assertTrue(EVENT_BONUS_TOGGLE_ON.match_template_color(bonus_on, offset=BONUS_TOGGLE_OFFSET))
+        self.assertFalse(EVENT_BONUS_TOGGLE_ON.match_template_color(detail, offset=BONUS_TOGGLE_OFFSET))
         self.assertTrue(EVENT_BONUS_HELP.match(help_, offset=(20, 20)))
         self.assertFalse(EVENT_BONUS_HELP.match(detail, offset=(20, 20)))
-        # The popup dims the page, so neither switch template matches while it is open.
-        self.assertFalse(EVENT_BONUS_TOGGLE.match(help_, offset=BONUS_TOGGLE_OFFSET))
-        self.assertFalse(EVENT_BONUS_TOGGLE_ON.match(help_, offset=BONUS_TOGGLE_OFFSET))
+        # The popup dims the page, so color-checked switch templates do not match while it is open.
+        self.assertFalse(EVENT_BONUS_TOGGLE.match_template_color(help_, offset=BONUS_TOGGLE_OFFSET))
+        self.assertFalse(EVENT_BONUS_TOGGLE_ON.match_template_color(help_, offset=BONUS_TOGGLE_OFFSET))
+
+    def test_bonus_toggle_matches_shifted_hard_stage_with_border_line(self):
+        from module.base.utils import load_image
+
+        self.addCleanup(EVENT_BONUS_TOGGLE.clear_offset)
+        self.addCleanup(EVENT_BONUS_TOGGLE_ON.clear_offset)
+        off_frame = load_image('dev_tools/fixtures/crosscore/event/detail_bonus_off_20261222.png')
+        on_frame = load_image('dev_tools/fixtures/crosscore/event/detail_bonus_on_20261222.png')
+        dim_frame = (off_frame.astype(np.float32) * 0.45).astype(np.uint8)
+
+        self.assertTrue(EVENT_BONUS_TOGGLE.match_template_color(off_frame, offset=BONUS_TOGGLE_OFFSET))
+        x1, y1, x2, y2 = EVENT_BONUS_TOGGLE.button
+        cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+        self.assertTrue(1107 <= cx <= 1131 and 665 <= cy <= 690, (cx, cy))
+        self.assertFalse(EVENT_BONUS_TOGGLE_ON.match_template_color(off_frame, offset=BONUS_TOGGLE_OFFSET))
+
+        self.assertTrue(EVENT_BONUS_TOGGLE_ON.match_template_color(on_frame, offset=BONUS_TOGGLE_OFFSET))
+        self.assertFalse(EVENT_BONUS_TOGGLE.match_template_color(on_frame, offset=BONUS_TOGGLE_OFFSET))
+
+        # Dimmed backdrop (e.g. help or sweep modal) must not trigger either toggle state.
+        self.assertFalse(EVENT_BONUS_TOGGLE.match_template_color(dim_frame, offset=BONUS_TOGGLE_OFFSET))
+        self.assertFalse(EVENT_BONUS_TOGGLE_ON.match_template_color(dim_frame, offset=BONUS_TOGGLE_OFFSET))
+
+        task = _new_task()
+        _play_frames(task, [off_frame, on_frame])
+        self.assertTrue(task.event_enable_bonus())
+        self.assertEqual(_click_names(task), ['EVENT_BONUS_TOGGLE'])
 
     def test_bonus_toggle_follows_shifted_row(self):
         detail = _shot('event_20261219_stage_detail.png')

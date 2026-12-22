@@ -596,10 +596,10 @@ class CrosscoreEvent(CrosscoreUI):
         for _ in self.loop(timeout=15):
             if self.event_close_bonus_help():
                 continue
-            if self.appear(EVENT_BONUS_TOGGLE_ON, offset=BONUS_TOGGLE_OFFSET):
+            if self.match_template_color(EVENT_BONUS_TOGGLE_ON, offset=BONUS_TOGGLE_OFFSET):
                 logger.info('类型掉落加成 is ON')
                 return True
-            if self.appear(EVENT_BONUS_TOGGLE, offset=BONUS_TOGGLE_OFFSET, interval=2):
+            if self.match_template_color(EVENT_BONUS_TOGGLE, offset=BONUS_TOGGLE_OFFSET, interval=2):
                 logger.info('Press 类型掉落加成 switch')
                 self.device.click(EVENT_BONUS_TOGGLE)
         logger.warning('类型掉落加成 toggle did not turn on')

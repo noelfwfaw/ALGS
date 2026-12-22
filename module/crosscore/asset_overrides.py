@@ -575,11 +575,13 @@ EVENT_STAGE_10 = Button(area={'crosscore': (1022, 592, 1100, 658)}, color={'cros
 
 # 「类型掉落加成」开关：关=浅蓝底白钮（左侧白圆钮）、开=金底黑钮（右侧黑圆钮）。
 # 2026-12-19 10:59 真机：点了整条浅蓝底右侧（x1117）落在说明文字热区，弹出「掉落加成说明」；
-# 开关要落在圆钮上，且弹窗打开时整行会下移约 (+33,+28)，所以按模板匹配 + 宽 offset 跟随位置，
-# button 指向关态的圆钮（(1074,634)-(1098,658)）。匹配偏移会同步平移点击点（硬约束 136）。
-EVENT_BONUS_TOGGLE = Button(area={'crosscore': (1068, 630, 1146, 660)}, color={'crosscore': (104, 185, 225)}, button={'crosscore': (1074, 634, 1098, 658)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_BONUS_TOGGLE.png'}, name='EVENT_BONUS_TOGGLE')
+# 2026-12-22 14:25 真机（困难第3关）：开关整行位于 (1101,662)，底边压在详情卡白色手绘边线上，
+# 原 (1068,630,1146,660) 模板顶部还沾了「开始战斗」黄边，导致匹配分跌到 0.66。
+# 裁窄到胶囊中段 (1068,633,1146,649) 避开顶底边缘背景，配合 match_template_color 同时校验形状与颜色；
+# button 指向关态圆钮（(1074,634)-(1098,658)），匹配偏移会同步平移点击点（硬约束 136）。
+EVENT_BONUS_TOGGLE = Button(area={'crosscore': (1068, 633, 1146, 649)}, color={'crosscore': (117, 193, 233)}, button={'crosscore': (1074, 634, 1098, 658)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_BONUS_TOGGLE.png'}, name='EVENT_BONUS_TOGGLE')
 
-EVENT_BONUS_TOGGLE_ON = Button(area={'crosscore': (1068, 630, 1146, 660)}, color={'crosscore': (184, 165, 88)}, button={'crosscore': (1068, 630, 1146, 660)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_BONUS_TOGGLE_ON.png'}, name='EVENT_BONUS_TOGGLE_ON')
+EVENT_BONUS_TOGGLE_ON = Button(area={'crosscore': (1068, 633, 1146, 649)}, color={'crosscore': (189, 157, 72)}, button={'crosscore': (1068, 633, 1146, 649)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_BONUS_TOGGLE_ON.png'}, name='EVENT_BONUS_TOGGLE_ON')
 
 # 点「类型掉落加成」文字弹出的说明面板标题（模态，点框外关闭）。
 EVENT_BONUS_HELP = Button(area={'crosscore': (715, 385, 880, 418)}, color={'crosscore': (96, 99, 102)}, button={'crosscore': (715, 385, 880, 418)}, file={'crosscore': './assets/crosscore/crosscore/EVENT_BONUS_HELP.png'}, name='EVENT_BONUS_HELP')
