@@ -1050,6 +1050,59 @@ class TestTrickcalEvent(unittest.TestCase):
         for card, buy in ((card1, buy1), (card2, buy2)):
             self.assertGreater(buy[1], (card[1] + card[3]) // 2)
 
+    def test_shop_buy_waits_for_delayed_reward_and_rescans_on_late_popup(self):
+        from itertools import count
+
+        # Case 1: 2-frame shop gap right after pressing 购买 before reward overlay arrives.
+        ev = _make_event()
+        cx1, cy1, cx2, cy2 = EVENT_SHOP_CONFIRM.area
+        ev.device.image[cy1:cy2, cx1:cx2] = (242, 210, 117)
+        phases = iter(['buy', 'gap1', 'gap2', 'reward', 'shop1', 'shop2'])
+        cur = {'p': 'buy'}
+
+        def step_loop(timeout=15):
+            for _ in range(10):
+                yield ev.device.image
+                cur['p'] = next(phases, 'shop2')
+
+        ev.loop = step_loop
+        ev.appear = lambda btn, offset=(0, 0), interval=0, similarity=0.85: (
+            btn in (EVENT_SHOP_BUY_TITLE, EVENT_SHOP_CONFIRM)
+            if cur['p'] == 'buy'
+            else (btn is EVENT_SHOP_REWARD if cur['p'] == 'reward' else False)
+        )
+        ev.ui_page_appear = lambda page: page is page_event_shop and cur['p'] in ('gap1', 'gap2', 'shop1', 'shop2')
+
+        with patch('module.base.timer.time', side_effect=count(100, 0.2)):
+            self.assertTrue(ev._shop_buy_dialog_once())
+        clicked = [c[0][0] for c in ev.device.click.call_args_list]
+        self.assertEqual(clicked, [EVENT_SHOP_CONFIRM, EVENT_SHOP_REWARD])
+
+        # Case 2: late reward popup shows up during card-open loop -> dismiss & re-scan, do not abort.
+        ev2 = _make_event()
+        ev2.device.image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        ev2.device.image[148:343, 568:763] = (244, 240, 228)
+        late = {'calls': 0, 'opened': False}
+
+        def handle_late():
+            late['calls'] += 1
+            return late['calls'] == 2
+
+        ev2._handle_event_reward = MagicMock(side_effect=handle_late)
+        ev2.appear = lambda btn, offset=(0, 0), interval=0, similarity=0.85: (
+            btn is EVENT_SHOP_BUY_TITLE and late['opened']
+        )
+        ev2.ui_page_appear = lambda page: page is page_event_shop
+        ev2.device.click.side_effect = lambda btn: late.__setitem__('opened', True)
+        ev2._shop_buy_dialog_once = MagicMock(return_value=False)
+
+        with patch('module.trickcal.event_extra.Timer') as mock_timer_cls:
+            inst = mock_timer_cls.return_value
+            inst.start.return_value = inst
+            inst.reached.return_value = True
+            self.assertTrue(ev2.event_shop_buy())
+        ev2._shop_buy_dialog_once.assert_called_once()
+
     def test_event_story_menu_luma_over_varied_backgrounds(self):
         EVENT_STORY_MENU.clear_offset()
         x1, y1, x2, y2 = EVENT_STORY_MENU.area

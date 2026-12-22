@@ -247,6 +247,12 @@ class TestTrickcalPvp(unittest.TestCase):
         self.assertTrue(pvp.ui_additional())
         pvp.device.click.assert_called_once_with(PVP_BUY_CANCEL)
 
+    def test_read_pvp_attempts_accepts_dropped_slash(self):
+        img = np.zeros((720, 1280, 3), dtype=np.uint8)
+        for raw, expected in (('2/5', 2), ('25', 2), ('05', 0), ('95', None), ('', None)):
+            with patch('module.trickcal.pvp._ocr_bw', return_value=raw):
+                self.assertEqual(read_pvp_attempts(img, on_hub=False), expected)
+
 
 if __name__ == '__main__':
     unittest.main()

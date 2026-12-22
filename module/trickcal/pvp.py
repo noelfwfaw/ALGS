@@ -68,6 +68,9 @@ def read_pvp_attempts(image, on_hub=False):
         m = re.search(r'(\d+)\s*/\s*(\d+)', last_txt)
         if m:
             return int(m.group(1))
+        m = re.fullmatch(r'([0-5])5', last_txt.strip())
+        if m:
+            return int(m.group(1))
     logger.warning(f'Could not parse PvP attempts: {last_txt!r}')
     return None
 

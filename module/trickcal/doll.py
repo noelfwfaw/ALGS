@@ -76,6 +76,9 @@ def read_doll_tickets(image, on_hub=True):
         m = re.search(r'(\d+)\s*/\s*(\d+)', txt)
         if m:
             return int(m.group(1))
+        m = re.fullmatch(r'([0-4])4', txt.strip())
+        if m:
+            return int(m.group(1))
         logger.warning(f'Could not parse Doll Buster hub tickets: {txt!r}')
         return None
 

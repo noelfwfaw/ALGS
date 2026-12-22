@@ -308,6 +308,12 @@ class TestTrickcalDoll(unittest.TestCase):
             ['DOLL_RACE_WITCH', 'DOLL_SWEEP_BTN', 'EVENT_SWEEP_MAX', 'DUNGEON_SWEEP_CONFIRM', 'LEVEL_UP_POPUP', 'EVENT_SWEEP_CLEAR'],
         )
 
+    def test_read_doll_tickets_accepts_dropped_slash(self):
+        img = np.zeros((720, 1280, 3), dtype=np.uint8)
+        for raw, expected in (('4/4', 4), ('44', 4), ('04', 0), ('94', None), ('', None)):
+            with patch('module.trickcal.doll._ocr_bw', return_value=raw):
+                self.assertEqual(read_doll_tickets(img, on_hub=True), expected)
+
 
 if __name__ == '__main__':
     unittest.main()

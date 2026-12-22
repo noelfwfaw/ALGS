@@ -377,6 +377,7 @@ class TrickcalEventExtra:
         confirm_retry = Timer(2.0)
         confirmed = False
         post_confirm = Timer(4.5)
+        reward_wait = Timer(2.5)
         reward_seen = False
         clean_shop = 0
 
@@ -426,17 +427,21 @@ class TrickcalEventExtra:
                         confirm_retry.reset()
                         confirmed = True
                         post_confirm = Timer(4.5).start()
+                        reward_wait = Timer(2.5).start()
                         logger.info('Press 购买 on event shop dialog')
                         self.device.click(EVENT_SHOP_CONFIRM)  # alas-lint: allow - guarded by appear + appear_on lit check
                 continue
 
             if confirmed:
                 if self._shop_reward_active():
+                    reward_seen = True
                     clean_shop = 0
                     continue
                 if self.ui_page_appear(page_event_shop):
                     clean_shop += 1
-                    if clean_shop >= 2 or reward_seen:
+                    # Wait for the post-purchase reward popup instead of returning on the brief gap
+                    # between the buy dialog closing and the reward overlay appearing.
+                    if clean_shop >= 2 and (reward_seen or reward_wait.reached()):
                         return True
 
         self._close_shop_cancel()
@@ -486,8 +491,14 @@ class TrickcalEventExtra:
             card = cards[0]
             tap_area = _shop_card_buy_area(card)
             opened = False
+            reward_interrupted = False
             open_retry = Timer(2.0)
             for _ in self.loop(timeout=8):
+                if self._handle_event_reward():
+                    reward_interrupted = True
+                    continue
+                if reward_interrupted:
+                    break
                 if self.appear(EVENT_SHOP_BUY_TITLE, offset=EXTRA_OFFSET):
                     opened = True
                     break
@@ -495,6 +506,8 @@ class TrickcalEventExtra:
                     open_retry.reset()
                     logger.info(f'Open top-most unsold shop item at {card} via price strip {tap_area}')
                     self.device.click(_tap_box(tap_area, 'EVENT_SHOP_CARD'))  # alas-lint: allow - card detected by find_event_shop_unsold_cards() on this frame
+            if reward_interrupted:
+                continue
             if not opened:
                 logger.warning('Shop buy dialog did not open, stop')
                 return False
