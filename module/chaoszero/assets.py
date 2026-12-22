@@ -76,6 +76,7 @@ SHOP_COIN = Button(area={'chaoszero': (1074, 496, 1186, 604)}, color={'chaoszero
 SHOP_MAX = Button(area={'chaoszero': (472, 536, 628, 576)}, color={'chaoszero': (243, 243, 243)}, button={'chaoszero': (472, 536, 628, 576)}, file={'chaoszero': './assets/chaoszero/chaoszero/SHOP_MAX.png'})
 SHOP_TITLE = Button(area={'chaoszero': (84, 20, 300, 62)}, color={'chaoszero': (36, 56, 68)}, button={'chaoszero': (84, 20, 300, 62)}, file={'chaoszero': './assets/chaoszero/chaoszero/SHOP_TITLE.png'})
 SIM_PAGE = Button(area={'chaoszero': (1092, 653, 1254, 689)}, color={'chaoszero': (105, 82, 70)}, button={'chaoszero': (1092, 653, 1254, 689)}, file={'chaoszero': './assets/chaoszero/chaoszero/SIM_PAGE.png'})
+SIM_TITLE = Button(area={'chaoszero': (98, 14, 174, 54)}, color={'chaoszero': (48, 55, 67)}, button={'chaoszero': (98, 14, 174, 54)}, file={'chaoszero': './assets/chaoszero/chaoszero/SIM_TITLE.png'})
 TEAM_ENTER = Button(area={'chaoszero': (995, 640, 1090, 688)}, color={'chaoszero': (70, 60, 88)}, button={'chaoszero': (985, 640, 1250, 692)}, file={'chaoszero': './assets/chaoszero/chaoszero/TEAM_ENTER.png'})
 TEAM_TITLE = Button(area={'chaoszero': (75, 8, 235, 60)}, color={'chaoszero': (185, 186, 189)}, button={'chaoszero': (75, 8, 235, 60)}, file={'chaoszero': './assets/chaoszero/chaoszero/TEAM_TITLE.png'})
 TRAINING_TABS = Button(area={'chaoszero': (68, 421, 197, 457)}, color={'chaoszero': (136, 92, 70)}, button={'chaoszero': (68, 421, 197, 457)}, file={'chaoszero': './assets/chaoszero/chaoszero/TRAINING_TABS.png'})

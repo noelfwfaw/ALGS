@@ -33,7 +33,7 @@ import numpy as np
 
 from module.base.timer import Timer
 from module.chaoszero.assets import (BATTLE_AUTO, BATTLE_EXIT, DIALOG_ENTER,
-                                     DIALOG_HIGHER_ENTER, RESULT_CONFIRM, SIM_PAGE,
+                                     DIALOG_HIGHER_ENTER, RESULT_CONFIRM, SIM_PAGE, SIM_TITLE,
                                      TEAM_ENTER, TEAM_TITLE, TRAINING_TABS,
                                      TRAINING_TITLE)
 from module.chaoszero.chaoszero_ui import ChaoszeroUI, page_main
@@ -281,7 +281,7 @@ class ChaoszeroSimulation(ChaoszeroUI):
         Returns:
             bool: If the stage list is there.
         """
-        if self.appear(SIM_PAGE, offset=(20, 20)):
+        if self.appear(SIM_PAGE, offset=(20, 20)) or self.appear(SIM_TITLE, offset=(20, 20)):
             return False
         return self.appear(TRAINING_TABS, offset=(20, 20)) \
             or self.appear(TRAINING_TITLE, offset=(20, 20))
@@ -310,7 +310,7 @@ class ChaoszeroSimulation(ChaoszeroUI):
                 continue
             # 模擬 hub now also shares the `< 戰鬥訓練` header, so check `SIM_PAGE`
             # first before declaring arrival at the stage list.
-            if self.appear(SIM_PAGE, offset=(20, 20)):
+            if self.appear(SIM_PAGE, offset=(20, 20)) or self.appear(SIM_TITLE, offset=(20, 20)):
                 # 模擬页：点第一张卡。卡片要滑入，点太早会被吃掉，靠 `tap` 重试。
                 if tap.reached():
                     tap.reset()

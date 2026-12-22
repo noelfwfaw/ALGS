@@ -46,7 +46,7 @@ from module.chaoszero.assets import (ANNOUNCE_CLOSE, ARK_TITLE, ARK_WAR_AUTO, AR
                                      ROGUE_DISTORTION_LABEL, ROGUE_MODE_ENTRY,
                                      ROGUE_SEASON_HUB, ROGUE_SEASON_REROLL, ROGUE_SEASON_TITLE,
                                      ROGUE_TEAM_MODE, ROGUE_TEAM_MODE_DARK,
-                                     SIM_PAGE, TEAM_TITLE, TRAINING_TABS, TRAINING_TITLE,
+                                     SIM_PAGE, SIM_TITLE, TEAM_TITLE, TRAINING_TABS, TRAINING_TITLE,
                                      TWILIGHT_MAP_TITLE, TWILIGHT_MODE_ENTRY, TWILIGHT_REWARD_TITLE,
                                      TWILIGHT_SAVE_TITLE, TWILIGHT_STAGE_CONFIG)
 from module.chaoszero.maintenance import Maintenance
@@ -417,6 +417,7 @@ class ChaoszeroUI(Maintenance, UI):
                 continue
 
             if self.appear(SIM_PAGE, offset=(20, 20)) \
+                    or self.appear(SIM_TITLE, offset=(20, 20)) \
                     or self.appear(TRAINING_TITLE, offset=(20, 20)) \
                     or self.appear(TRAINING_TABS, offset=(20, 20)) \
                     or self.appear(TEAM_TITLE, offset=(20, 20)):
@@ -656,6 +657,7 @@ class ChaoszeroUI(Maintenance, UI):
             # 主界面的闲置态（UI 全收起来了，`page_main` 也不成立），在那里按返回键
             # 游戏会问"要不要退出客户端"。
             if not (self.appear(SIM_PAGE, offset=(20, 20))
+                    or self.appear(SIM_TITLE, offset=(20, 20))
                     or self.appear(TRAINING_TITLE, offset=(20, 20))
                     or self.appear(TRAINING_TABS, offset=(20, 20))
                     or self.appear(TEAM_TITLE, offset=(20, 20))):

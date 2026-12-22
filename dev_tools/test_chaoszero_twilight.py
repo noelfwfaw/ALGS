@@ -218,7 +218,8 @@ class ChaoszeroTwilightBootTests(unittest.TestCase):
         from module.chaoszero import assets
         for btn in (assets.TWILIGHT_REWARD_TITLE, assets.TWILIGHT_MAP_TITLE,
                     assets.TWILIGHT_MODE_ENTRY, assets.TRAINING_TITLE,
-                    assets.MAIN_MENU_STORY, assets.ROGUE_DEFEAT_TIP):
+                    assets.MAIN_MENU_STORY, assets.ROGUE_DEFEAT_TIP,
+                    assets.SIM_PAGE, assets.SIM_TITLE):
             self.addCleanup(btn.clear_offset)
 
     def test_boot_closes_reward_modal_before_checkin_or_unknown(self):
@@ -280,6 +281,29 @@ class ChaoszeroTwilightBootTests(unittest.TestCase):
         self.assertTrue(task.handle_app_boot())
         task.device.click.assert_called_once_with(assets.ROGUE_DEFEAT_TIP)
 
+    def test_boot_backs_out_of_returned_sim_hub_without_save_badge(self):
+        from module.chaoszero import assets
+
+        task = _new_task()
+        task.handle_maintenance = Mock(return_value=False)
+        task.handle_download_confirm = Mock(return_value=False)
+        task.handle_policy_result = Mock(return_value=False)
+        task.handle_announce = Mock(return_value=False)
+        task.handle_connect_failed = Mock(return_value=False)
+        task.handle_checkin_popup = Mock(return_value=False)
+        task.handle_click_close = Mock(return_value=False)
+        task.handle_pass_page = Mock(return_value=False)
+
+        sim_ret = _frame_with('sim_hub_returned_top.png', (0, 0, 260, 70))
+        self.assertTrue(assets.SIM_TITLE.match(sim_ret, offset=(20, 20)))
+        self.assertFalse(assets.SIM_PAGE.match(sim_ret, offset=(20, 20)))
+        lobby = _blank_with_buttons(assets.MAIN_MENU_STORY)
+        task.device.image = sim_ret
+        frames = iter([lobby])
+        task.device.screenshot = Mock(side_effect=lambda: setattr(task.device, 'image', next(frames)))
+        self.assertTrue(task.handle_app_boot())
+        task.device.adb_shell.assert_called_once_with(['input', 'keyevent', '4'])
+
 
 class ChaoszeroTwilightActionTests(unittest.TestCase):
     def setUp(self):
@@ -290,7 +314,8 @@ class ChaoszeroTwilightActionTests(unittest.TestCase):
                     assets.DIALOG_HIGHER_ENTER, assets.RESULT_CONFIRM,
                     assets.TWILIGHT_VICTORY, assets.ROGUE_DEFEAT_TIP,
                     assets.TWILIGHT_REWARD_TITLE, assets.TWILIGHT_MAP_TITLE,
-                    assets.REWARD_HINT, assets.ROGUE_CLICK_CLOSE):
+                    assets.REWARD_HINT, assets.ROGUE_CLICK_CLOSE,
+                    assets.SIM_PAGE, assets.SIM_TITLE, assets.MAIN_MENU_STORY):
             self.addCleanup(btn.clear_offset)
 
     def test_claim_rewards_claims_dismisses_scrolls_and_closes(self):
@@ -328,6 +353,49 @@ class ChaoszeroTwilightActionTests(unittest.TestCase):
         task._claim_reward_row.assert_called_once_with(1086, 189)
         task.device.drag.assert_called_once()
         task.tap_point.assert_called_with(1193, 102, name='CHAOSZERO_TWILIGHT_REWARD_CLOSE')
+
+    def test_dismiss_reward_popup_taps_outside_panel_for_both_templates(self):
+        from module.chaoszero import assets
+        from module.chaoszero.chaoszero_ui import CLICK_CLOSE_POINT
+
+        task = _new_task()
+        task.tap_point = Mock()
+        popup = _frame_with('enemy_intro_hint.png', (500, 645, 780, 695))
+        clear = np.zeros((720, 1280, 3), dtype=np.uint8)
+        task.device.image = popup
+        frames = iter([clear, clear])
+        task.device.screenshot = Mock(side_effect=lambda: setattr(task.device, 'image', next(frames)))
+        self.assertTrue(task._dismiss_reward_popup())
+        task.tap_point.assert_called_once_with(
+            *CLICK_CLOSE_POINT, name='CHAOSZERO_TWILIGHT_REWARD_POPUP_CLOSE')
+
+    def test_twilight_quit_survives_fade_and_backs_out_of_sim_title(self):
+        from module.chaoszero import assets
+        from module.chaoszero.chaoszero_ui import CHAOSZERO_BACK
+        from module.chaoszero import twilight as twilight_mod
+
+        task = _new_task()
+        task.ui_quit_to_main = Mock(return_value=True)
+        map_frame = _blank_with_buttons(assets.TWILIGHT_MAP_TITLE)
+        fade_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        sim_ret = _frame_with('sim_hub_returned_top.png', (0, 0, 260, 70))
+        lobby = _blank_with_buttons(assets.MAIN_MENU_STORY)
+        task.device.image = map_frame
+        frames = iter([fade_frame, sim_ret, lobby])
+        task.device.screenshot = Mock(side_effect=lambda: setattr(task.device, 'image', next(frames)))
+
+        orig_timer = twilight_mod.Timer
+
+        def fast_press(limit, count=0):
+            if limit == 2:
+                return orig_timer(0, count=count)
+            return orig_timer(limit, count=count)
+
+        with patch.object(twilight_mod, 'Timer', side_effect=fast_press):
+            self.assertTrue(task.twilight_quit())
+        self.assertEqual(task.device.click.call_count, 2)
+        task.device.click.assert_called_with(CHAOSZERO_BACK)
+        task.ui_quit_to_main.assert_not_called()
 
     def test_fight_once_handles_dialogs_and_victory(self):
         from module.chaoszero import assets
@@ -591,7 +659,8 @@ class ChaoszeroTwilightScreenshotTests(unittest.TestCase):
                     assets.TWILIGHT_STAGE_CONFIG, assets.TWILIGHT_SAVE_TITLE,
                     assets.TWILIGHT_ENTER, assets.DIALOG_CONFIRM,
                     assets.TWILIGHT_VICTORY, assets.TWILIGHT_REWARD_TITLE,
-                    assets.DIALOG_ENTER, assets.RESULT_CONFIRM, assets.SIM_PAGE):
+                    assets.DIALOG_ENTER, assets.RESULT_CONFIRM, assets.SIM_PAGE,
+                    assets.SIM_TITLE):
             self.addCleanup(btn.clear_offset)
 
     def _shot(self, name):
@@ -605,6 +674,7 @@ class ChaoszeroTwilightScreenshotTests(unittest.TestCase):
 
         shots = {
             'sim': self._shot('twilight_00_sim_hub_20261222.png'),
+            'sim_ret': self._shot('sim_hub_returned_20261222.png'),
             'mode': self._shot('twilight_01_mode_select_20261222.png'),
             'map0': self._shot('twilight_02_map_00_20261222.png'),
             'detail': self._shot('twilight_03_stage_detail_20261222.png'),
@@ -637,6 +707,13 @@ class ChaoszeroTwilightScreenshotTests(unittest.TestCase):
                     self.assertFalse(matched, f'{btn.name} must not match {key}')
 
         self.assertTrue(assets.SIM_PAGE.match(shots['sim'], offset=(20, 20)))
+        self.assertFalse(assets.SIM_PAGE.match(shots['sim_ret'], offset=(20, 20)))
+        self.assertTrue(assets.SIM_TITLE.match(shots['sim'], offset=(20, 20)))
+        self.assertTrue(assets.SIM_TITLE.match(shots['sim_ret'], offset=(20, 20)))
+        for key, image in shots.items():
+            if key not in ('sim', 'sim_ret'):
+                self.assertFalse(assets.SIM_TITLE.match(image, offset=(20, 20)),
+                                 f'SIM_TITLE must not match {key}')
         self.assertTrue(assets.DIALOG_ENTER.match(shots['partner'], offset=(20, 20)))
         self.assertTrue(assets.RESULT_CONFIRM.match(shots['victory'], offset=(20, 20)))
         self.assertTrue(assets.ROGUE_DEFEAT_TIP.match(shots['defeat'], offset=(18, 12), similarity=0.85))

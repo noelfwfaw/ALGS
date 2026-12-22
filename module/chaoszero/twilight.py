@@ -26,12 +26,12 @@ import numpy as np
 from module.base.timer import Timer
 from module.chaoszero.assets import (
     BATTLE_AUTO, DIALOG_CONFIRM, DIALOG_ENTER, DIALOG_HIGHER_ENTER, RESULT_CONFIRM,
-    REWARD_HINT, ROGUE_DEFEAT_TIP, SIM_PAGE, TWILIGHT_ENTER, TWILIGHT_MAP_TITLE,
-    TWILIGHT_MODE_ENTRY, TWILIGHT_REWARD_TITLE, TWILIGHT_SAVE_TITLE,
-    TWILIGHT_STAGE_CONFIG, TWILIGHT_VICTORY,
+    ROGUE_CLICK_CLOSE, ROGUE_DEFEAT_TIP, SIM_PAGE, SIM_TITLE, TWILIGHT_ENTER,
+    TWILIGHT_MAP_TITLE, TWILIGHT_MODE_ENTRY, TWILIGHT_REWARD_TITLE,
+    TWILIGHT_SAVE_TITLE, TWILIGHT_STAGE_CONFIG, TWILIGHT_VICTORY,
 )
 from module.chaoszero.chaoszero_ui import (
-    CHAOSZERO_BACK, CHAOSZERO_TAP_CENTRE, TWILIGHT_REWARD_CLOSE_POINT, page_main,
+    CHAOSZERO_BACK, CLICK_CLOSE_POINT, TWILIGHT_REWARD_CLOSE_POINT, page_main,
 )
 from module.chaoszero.ocr import ChaoszeroOcr
 from module.chaoszero.simulation import (
@@ -236,7 +236,7 @@ class ChaoszeroTwilight(ChaoszeroSimulation):
                     self.device.click(TWILIGHT_MODE_ENTRY)
                 continue
 
-            if self.appear(SIM_PAGE, offset=(20, 20)):
+            if self.appear(SIM_PAGE, offset=(20, 20)) or self.appear(SIM_TITLE, offset=(20, 20)):
                 if tap.reached():
                     tap.reset()
                     self.device.click_record_clear()
@@ -334,30 +334,36 @@ class ChaoszeroTwilight(ChaoszeroSimulation):
         return False
 
     def twilight_quit(self, timeout=30):
-        """Walk back from any Twilight screen to page_main."""
+        """Walk back from any Twilight / 模擬 screen to page_main."""
         press = Timer(2)
+        lost = Timer(3).start()
         for _ in self.loop(timeout=timeout):
             if self.ui_page_appear(page_main):
                 logger.info('Back at page_main')
                 return True
-            if self.reward_appear():
+            if self._reward_popup_appear():
+                lost.reset()
                 if press.reached():
                     press.reset()
-                    self.device.click(CHAOSZERO_TAP_CENTRE)  # alas-lint: allow - guarded by reward_appear()
+                    self.device.click_record_clear()
+                    self.tap_point(*CLICK_CLOSE_POINT, name='CHAOSZERO_TWILIGHT_REWARD_POPUP_CLOSE')
                 continue
             if self.appear(TWILIGHT_REWARD_TITLE, offset=(20, 20)):
+                lost.reset()
                 if press.reached():
                     press.reset()
                     self.device.click_record_clear()
                     self.tap_point(*TWILIGHT_REWARD_CLOSE_POINT, name='CHAOSZERO_TWILIGHT_REWARD_CLOSE')
                 continue
             if self.appear(RESULT_CONFIRM, offset=(20, 20)):
+                lost.reset()
                 if press.reached():
                     press.reset()
                     self.device.click_record_clear()
                     self.device.click(RESULT_CONFIRM)
                 continue
             if self.appear(ROGUE_DEFEAT_TIP, offset=(18, 12), similarity=0.85):
+                lost.reset()
                 if press.reached():
                     press.reset()
                     self.device.click_record_clear()
@@ -367,13 +373,16 @@ class ChaoszeroTwilight(ChaoszeroSimulation):
                     or self.appear(TWILIGHT_STAGE_CONFIG, offset=(20, 20))
                     or self.appear(TWILIGHT_SAVE_TITLE, offset=(20, 20))
                     or self.appear(TWILIGHT_MODE_ENTRY, offset=(20, 20))
-                    or self.appear(SIM_PAGE, offset=(20, 20))):
+                    or self.appear(SIM_PAGE, offset=(20, 20))
+                    or self.appear(SIM_TITLE, offset=(20, 20))):
+                lost.reset()
                 if press.reached():
                     press.reset()
                     self.device.click_record_clear()
                     self.device.click(CHAOSZERO_BACK)
                 continue
-            break
+            if lost.reached():
+                break
         return self.ui_quit_to_main()
 
     # ------------------------------------------------------------------ 战斗
@@ -576,16 +585,24 @@ class ChaoszeroTwilight(ChaoszeroSimulation):
             points.append((TWILIGHT_REWARD_CLAIM_X, y1 + (start + len(row_counts)) // 2))
         return points
 
+    def _reward_popup_appear(self):
+        """Whether 「獲得道具」 is visible (matches either REWARD_HINT or dark ROGUE_CLICK_CLOSE)."""
+        return self.reward_appear() or bool(self.appear(ROGUE_CLICK_CLOSE, offset=(20, 20), similarity=0.88))
+
     def _dismiss_reward_popup(self, timeout=10):
-        """Dismiss the generic 獲得道具 popup until it disappears."""
+        """Dismiss 「獲得道具」 by tapping outside its white panel until it disappears."""
         tap = Timer(2)
+        clear_frames = 0
         for _ in self.loop(timeout=timeout):
-            if self.reward_appear():
+            if self._reward_popup_appear():
+                clear_frames = 0
                 if tap.reached():
                     tap.reset()
-                    self.device.click(CHAOSZERO_TAP_CENTRE)  # alas-lint: allow - guarded by reward_appear()
+                    self.device.click_record_clear()
+                    self.tap_point(*CLICK_CLOSE_POINT, name='CHAOSZERO_TWILIGHT_REWARD_POPUP_CLOSE')
                 continue
-            if self.wait_until_disappear(REWARD_HINT, offset=(20, 20), timeout=2, settle=2):
+            clear_frames += 1
+            if clear_frames >= 2:
                 return True
         logger.warning('The 獲得道具 popup did not close in time')
         return False
@@ -599,15 +616,17 @@ class ChaoszeroTwilight(ChaoszeroSimulation):
 
         wait = Timer(timeout).start()
         for _ in self.loop(timeout=wait):
-            if self.reward_appear():
+            if self._reward_popup_appear():
                 self._dismiss_reward_popup()
                 return True
             after = self.image_crop(patch_area).astype(int)
             changed = int((np.abs(before - after).max(axis=2) > 30).sum())
             if changed >= 150:
                 # Reward popup can lag ~0.5s behind the button turning grey.
-                if self.wait_until_appear(REWARD_HINT, offset=(20, 20), timeout=1.5):
-                    self._dismiss_reward_popup()
+                for _ in self.loop(timeout=1.5):
+                    if self._reward_popup_appear():
+                        self._dismiss_reward_popup()
+                        break
                 return True
         return False
 
@@ -643,7 +662,7 @@ class ChaoszeroTwilight(ChaoszeroSimulation):
         scrolls = 0
 
         while claimed < TWILIGHT_REWARD_MAX_CLAIMS:
-            if self.reward_appear():
+            if self._reward_popup_appear():
                 self._dismiss_reward_popup()
                 continue
             if not self.wait_until_appear(TWILIGHT_REWARD_TITLE, offset=(20, 20), timeout=3):
@@ -682,7 +701,7 @@ class ChaoszeroTwilight(ChaoszeroSimulation):
         # Close modal back to map.
         press = Timer(2)
         for _ in self.loop(timeout=15):
-            if self.reward_appear():
+            if self._reward_popup_appear():
                 self._dismiss_reward_popup()
                 continue
             if self.appear(TWILIGHT_REWARD_TITLE, offset=(20, 20)):
