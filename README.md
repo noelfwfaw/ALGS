@@ -5,7 +5,7 @@
 **单模拟器多游戏任务调度脚本**
 
 ![games](https://img.shields.io/badge/games-8-success?style=flat-square)
-![tasks](https://img.shields.io/badge/tasks-91-blue?style=flat-square)
+![tasks](https://img.shields.io/badge/tasks-94-blue?style=flat-square)
 ![release](https://img.shields.io/github/v/release/noelfwfaw/ALGS?style=flat-square)
 ![python](https://img.shields.io/badge/python-3.7.6-blue?style=flat-square&logo=python&logoColor=white)
 ![platform](https://img.shields.io/badge/platform-Windows-informational?style=flat-square&logo=windows&logoColor=white)
@@ -22,7 +22,7 @@
 
 AlGS 基于 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript) 框架改造：在一个 Android 模拟器中运行多个游戏，按任务排期依次执行。每个任务独立记录下次运行时间，到期后自动启动模拟器完成对应操作，结束后关闭游戏。
 
-当前支持 8 个游戏、91 个任务，另有 2 个不参与排期的独立工具。各游戏的页面导航相互独立，切换游戏时不会误用其它游戏的页面路径。
+当前支持 8 个游戏、94 个任务，另有 2 个不参与排期的独立工具。各游戏的页面导航相互独立，切换游戏时不会误用其它游戏的页面路径。
 
 各游戏支持的服务器版本见 [游戏服务器适配说明](docs/游戏服务器适配说明.md)。
 
