@@ -64,6 +64,8 @@ class CrosscoreMail(CrosscoreUI):
                 continue
             if self.handle_lobby_popup():
                 continue
+            if self.handle_sign_in():
+                continue
             if self.mail_page_appear():
                 # The list fades in, and a button mid-fade reads as grey: the
                 # first answer has to come from a still frame, otherwise an

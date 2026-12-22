@@ -133,7 +133,12 @@ class EventTicketOcr(Digit):
     def pre_process(self, image):
         lum = image.min(axis=2).astype(np.float32)
         inv = np.clip((235.0 - lum) * (255.0 / (235.0 - self.threshold)), 0, 255).astype(np.uint8)
-        return cv2.copyMakeBorder(inv, 4, 4, 12, 12, cv2.BORDER_CONSTANT, value=255)
+        # Tight-crop to digit ink so CTC does not squish repeated thin digits (e.g. `11` -> `1`).
+        ys, xs = np.where(inv < 200)
+        if len(xs):
+            inv = inv[max(0, int(ys.min()) - 2):min(inv.shape[0], int(ys.max()) + 3),
+                      max(0, int(xs.min()) - 2):min(inv.shape[1], int(xs.max()) + 3)]
+        return cv2.copyMakeBorder(inv, 4, 4, 6, 6, cv2.BORDER_CONSTANT, value=255)
 
 
 def warm_pixels(image, area):
@@ -243,6 +248,8 @@ class CrosscoreEvent(CrosscoreUI):
             if self.handle_item_popup():
                 continue
             if self.handle_lobby_popup():
+                continue
+            if self.handle_sign_in():
                 continue
             if self.appear(EVENT_HUB_TITLE, offset=(20, 20)):
                 self.wait_until_still(EVENT_HUB_TITLE.area, timeout=3)
@@ -692,6 +699,9 @@ class CrosscoreEvent(CrosscoreUI):
             logger.info('扫荡后 is negative even for one sweep, tickets are not enough')
             return now, 0, 0
         after = self.read_ticket_after()
+        if after > now:
+            logger.warning(f'Inconsistent ticket OCR (now={now} < after={after}), retry later')
+            return None
         if 0 < after < now:
             cost = now - after
         elif after == 0 and now <= 5:

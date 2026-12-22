@@ -93,3 +93,24 @@ class CrosscoreEventSweepQtyTest(unittest.TestCase):
         self.assertTrue(task.sweep_adjust_qty(2))
         task.device.click.assert_called_once_with(EVENT_SWEEP_PLUS)
         task.device.multi_click.assert_not_called()
+
+    def test_read_ticket_now_handles_repeated_ones(self):
+        img = load_image(SWEEP_15)
+        task = _new_task(img)
+        self.assertEqual(task.read_ticket_now(), 31)
+
+        # Synthesize `11` by replacing the left digit `3` with a copy of `1`.
+        syn11 = img.copy()
+        bg = img[510:533, 745:755].mean(axis=(0, 1)).astype(img.dtype)
+        syn11[514:531, 757:770] = bg
+        syn11[514:531, 759:769] = img[514:531, 769:779]
+        task.device.image = syn11
+        self.assertEqual(task.read_ticket_now(), 11)
+
+    def test_sweep_plan_rejects_after_greater_than_now(self):
+        task = _new_task(load_image(SWEEP_15))
+        task.sweep_reset_qty = Mock(return_value=True)
+        task.read_ticket_now = Mock(return_value=1)
+        task.sweep_after_is_negative = Mock(return_value=False)
+        task.read_ticket_after = Mock(return_value=9)
+        self.assertIsNone(task.sweep_plan())
