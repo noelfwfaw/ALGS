@@ -240,7 +240,7 @@ class TestChaoszeroArkCafe(unittest.TestCase):
             ('CAFE_ORDER', 'available'),
             ('CHAOSZERO_TAP_791_293', 'menu'),
             ('CHAOSZERO_TAP_940_628', 'selected'),
-            ('CHAOSZERO_TAP_CENTRE', 'reward'),
+            ('CHAOSZERO_REWARD_CLOSE', 'reward'),
             ('CHAOSZERO_BACK', 'ordered'),
         ])
 
@@ -284,7 +284,30 @@ class TestChaoszeroArkCafe(unittest.TestCase):
         self.replay('selected', 'selected')
         with patch('module.base.timer.time', side_effect=count(100, 1)):
             self.assertFalse(self.task.cafe_order())
-        self.assertEqual(self.clicks, [('CHAOSZERO_TAP_940_628', 'selected')])
+        self.assertGreaterEqual(len(self.clicks), 2)
+        self.assertTrue(all(c == ('CHAOSZERO_TAP_940_628', 'selected') for c in self.clicks))
+
+    def test_swallowed_confirm_click_is_retried_and_succeeds(self):
+        # Menu stays open after 1st click, closes after 2nd click once 2.5s retry fires.
+        self.replay('menu', 'selected', 'selected', 'selected', 'selected', 'selected',
+                    'loading', 'loading', 'reward', 'ordered')
+        with patch('module.base.timer.time', side_effect=count(100, 1.5)):
+            self.assertTrue(self.task.cafe_order())
+        confirm_clicks = [c for c in self.clicks if c[0] == 'CHAOSZERO_TAP_940_628']
+        self.assertEqual(len(confirm_clicks), 2)
+        self.assertIn(('CHAOSZERO_REWARD_CLOSE', 'reward'), self.clicks)
+
+    def test_shop_scan_returns_bought_so_run_counts_and_rescans(self):
+        self.task.shop_cell_empty = Mock(return_value=False)
+        self.task.shop_cell_capped = Mock(return_value=False)
+        self.task.shop_cell_coin = Mock(return_value=False)
+        self.task.shop_cell_mark = Mock(return_value='')
+        self.task.shop_cell_image = Mock(return_value=np.zeros((10, 10, 3), dtype=np.uint8))
+        # First scan: cell 1 skipped, cell 2 bought -> returns immediately; second scan: all skip.
+        self.task.shop_buy = Mock(side_effect=['skip', 'bought'] + ['skip'] * 6)
+        self.task.shop_scroll = Mock(return_value=False)
+        self.assertTrue(self.task.shop_run())
+        self.assertEqual(self.task.shop_buy.call_count, 8)
 
     def test_unconfirmed_order_reports_failure_after_shop(self):
         self.task.config.ChaoszeroArk_PolicyEnable = False

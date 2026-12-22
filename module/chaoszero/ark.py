@@ -54,8 +54,7 @@ from module.chaoszero.assets import (ARK_TITLE, ARK_WAR_AUTO, ARK_WAR_TARGET, CA
                                      POLICY_STAMP, POLICY_TITLE, RESULT_CONFIRM, REWARD_HINT,
                                      SHOP_CLOSE, SHOP_COIN, SHOP_LOCK, SHOP_MAX, SHOP_SOLD,
                                      SHOP_TITLE)
-from module.chaoszero.chaoszero_ui import (CHAOSZERO_BACK, CHAOSZERO_TAP_CENTRE,
-                                           ChaoszeroUI)
+from module.chaoszero.chaoszero_ui import CHAOSZERO_BACK, ChaoszeroUI
 from module.chaoszero.page import page_cafe, page_main
 from module.config.utils import get_server_last_update
 from module.exception import GameStuckError, TaskFailed
@@ -1056,8 +1055,7 @@ class ChaoszeroArk(ChaoszeroUI):
                 # 货架往上顶以后照样认得出来，不用再点开等一次十秒。
                 self.shop_capped.append(card)
                 continue
-            if result != 'bought':
-                return result
+            return result
         return 'none'
 
     def shop_scroll(self):
@@ -1196,15 +1194,27 @@ class ChaoszeroArk(ChaoszeroUI):
             logger.warning('The 內用 dish did not get selected')
             return False
 
+        # 菜单先关掉才算点中了「點餐」。剛选完「內用」后按钮还在过渡，首下可能被吞
+        # （2026-12-22 11:00 实机 0.19s 后点一次未关直接死等 10s），菜单还开着且按钮
+        # 亮橙时按 2.5s 重试，连续两帧看不到菜单再进入后续等待。
         logger.info('Order it')
-        self.device.click_record_clear()
-        self.tap_point(*CAFE_CONFIRM)
-
-        # 菜单先关掉才算点中了「點餐」。页面判据只看左上角的标题，而
-        # 菜单是盖在咖啡廳页面上的浮层 —— 标题一直露在外面，所以菜单开着的时候
-        # 它也是 True（2026-11-04：点完 0.2 秒就报「Stamina claimed」，其实订单
-        # 才刚开始过场，点空了也看不出来）。
-        if not self.wait_until_disappear(CAFE_DINEIN, offset=(20, 20), timeout=10, settle=2):
+        confirm_press = Timer(2.5, count=2)
+        gone_frames = 0
+        for _ in self.loop(timeout=10):
+            if self.ui_additional():
+                gone_frames = 0
+                continue
+            if self.cafe_menu_appear():
+                gone_frames = 0
+                if self.ui_cafe_confirm_ready() and confirm_press.reached():
+                    confirm_press.reset()
+                    self.device.click_record_clear()
+                    self.tap_point(*CAFE_CONFIRM)
+                continue
+            gone_frames += 1
+            if gone_frames >= 2:
+                break
+        else:
             return False
 
         # 过场 + 「獲得道具」 + 回到咖啡廳，都在这一段里。回到咖啡廳还不够：
@@ -1218,11 +1228,11 @@ class ChaoszeroArk(ChaoszeroUI):
             self.device.stuck_record_clear()
             if self.ui_additional():
                 continue
-            if self.appear(REWARD_HINT, offset=(20, 20)):
+            if self.reward_appear():
                 red_frames = 0
                 if tap.reached():
                     tap.reset()
-                    self.device.click(CHAOSZERO_TAP_CENTRE)
+                    self.reward_close()
                 continue
             state = self.cafe_order_state()
             if state == 'ordered':

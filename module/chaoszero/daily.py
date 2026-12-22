@@ -25,7 +25,7 @@
 from module.base.timer import Timer
 from module.chaoszero.assets import (DAILY_CLAIM, DAILY_MENU_ITEM, DAILY_TITLE,
                                      LOBBY_ARK, MAIL_CLAIM, MAIL_TITLE)
-from module.chaoszero.chaoszero_ui import CHAOSZERO_TAP_CENTRE, ChaoszeroUI
+from module.chaoszero.chaoszero_ui import ChaoszeroUI
 from module.chaoszero.page import page_main
 from module.logger import logger
 
@@ -136,19 +136,22 @@ class ChaoszeroDaily(ChaoszeroUI):
         # 按钮变灰以后最多再等 5 秒的奖励窗；`expect_reward` 才用。
         grey = Timer(5, count=1)
         seen = False
+        clear_frames = 0
 
         for _ in self.loop(timeout=timeout):
             if self.reward_appear():
                 seen = True
+                clear_frames = 0
                 if tap.reached():
                     tap.reset()
-                    # CHAOSZERO_TAP_CENTRE 是纯坐标 Button，不是 (x, y)；
-                    # 以前写成 tap_point(*...) 会在走到这支时 TypeError。
-                    self.device.click(CHAOSZERO_TAP_CENTRE)  # alas-lint: allow - only reached inside `if self.reward_appear()`, the 「獲得道具」 window is on screen
+                    self.reward_close()
                 continue
             if seen:
-                logger.info('Reward window closed')
-                return True
+                clear_frames += 1
+                if clear_frames >= 2:
+                    logger.info('Reward window closed')
+                    return True
+                continue
             claimable = self.ui_claimable(area)
             if not claimable:
                 if not expect_reward:

@@ -32,7 +32,7 @@
 from module.base.timer import Timer
 from module.chaoszero.assets import (LOBBY_ARK, PASS_CLAIM_ALL, PASS_MENU_ITEM,
                                      PASS_REWARD_VIEW, PASS_TASK_VIEW, PASS_TITLE)
-from module.chaoszero.chaoszero_ui import CHAOSZERO_TAP_CENTRE, ChaoszeroUI
+from module.chaoszero.chaoszero_ui import ChaoszeroUI
 from module.chaoszero.page import page_main
 from module.logger import logger
 
@@ -219,15 +219,19 @@ class ChaoszeroPass(ChaoszeroUI):
         """
         timeout = Timer(timeout, count=3).start()
         retry = Timer(2, count=2)
+        tap = Timer(2, count=2)
 
         for _ in self.loop(timeout=timeout):
             if self.reward_appear():
-                self.device.click(CHAOSZERO_TAP_CENTRE)  # alas-lint: allow - only reached inside `if self.reward_appear()`, the 「獲得道具」 window is on screen
+                if tap.reached():
+                    tap.reset()
+                    self.reward_close()
                 continue
             if self.appear(LOBBY_ARK, offset=(20, 20)):
                 return True
             if retry.reached():
                 retry.reset()
+                self.device.click_record_clear()
                 self.tap_point(*PASS_BACK)
         else:
             logger.warning('The 通行證 page did not close')
@@ -269,17 +273,22 @@ class ChaoszeroPass(ChaoszeroUI):
         # 按钮变灰以后最多再等 5 秒的奖励窗；只有 `expect_reward` 用。
         grey = Timer(5, count=1)
         seen = False
+        clear_frames = 0
 
         for _ in self.loop(timeout=timeout):
             if self.reward_appear():
                 seen = True
+                clear_frames = 0
                 if tap.reached():
                     tap.reset()
-                    self.device.click(CHAOSZERO_TAP_CENTRE)  # alas-lint: allow - only reached inside `if self.reward_appear()`
+                    self.reward_close()
                 continue
             if seen:
-                logger.info('Reward window closed')
-                return True
+                clear_frames += 1
+                if clear_frames >= 2:
+                    logger.info('Reward window closed')
+                    return True
+                continue
 
             if self.pass_claim_gold():
                 grey.clear()

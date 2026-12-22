@@ -70,6 +70,11 @@ TWILIGHT_REWARD_CLOSE_POINT = (1193, 102)
 # 关闭点击点：避开中部横幅、顶部血条 HUD 与底部手牌区（与肉鸽 CUTSCENE_POINT 同点）。
 CLICK_CLOSE_POINT = (60, 150)
 
+# 「獲得道具」白条弹窗（通行證/當日行程/信箱/咖啡廳/商店）的关闭点击点：
+# 中央白条与道具图标会吞掉点击（2026-12-22 通行證实机狂点正中触发 TooManyClick），
+# 必须点白条下方的暗色空白区（与 ark.SHOP_REWARD_CLOSE 同点）。
+REWARD_CLOSE_POINT = (640, 600)
+
 # 点画面中间那一下用的坐标。标题页、连接失败提示、闲置立绘这三种屏都吃
 # "点任意处"，而画面正中永远不会落在「資源修復」或右上角那排系统键上。
 CHAOSZERO_TAP_CENTRE = Button(area=(540, 300, 740, 420), color=(0, 0, 0),  # alas-lint: allow - a point to tap, there is no image to match
@@ -173,6 +178,11 @@ class ChaoszeroUI(Maintenance, UI):
             bool: True if the reward window is up.
         """
         return bool(self.appear(REWARD_HINT, offset=(20, 20)))
+
+    def reward_close(self):
+        """Dismiss 「獲得道具」 by tapping the dark band below its central white panel."""
+        self.device.click_record_clear()
+        self.tap_point(*REWARD_CLOSE_POINT, name='CHAOSZERO_REWARD_CLOSE')
 
     def ui_gold_count(self, area):
         """
