@@ -1,6 +1,7 @@
 import re
 
 import cv2
+import numpy as np
 
 from module.exception import GameStuckError, TaskFailed
 from module.logger import logger
@@ -14,6 +15,9 @@ from module.resonance.shop import QUANTITY, filter_names, normalize_name
 OFFSET = (5, 5)
 OFFERS = (809, 151, 1252, 693)
 BUTTONS = (1116, 150, 1245, 696)
+COST_X = (805, 1095)
+COST_DY = (72, 92)
+COST_RED_MIN = 8
 PROMPT = (390, 428, 895, 461)
 ITEM_NAME = Ocr(PROMPT, lang='cnocr', threshold=100, name='Exchange item')
 
@@ -67,7 +71,7 @@ class ResonanceExchange(ResonanceUI):
                     y = BUTTONS[1] + button.area[1]
                     button = button.move(BUTTONS[:2], name=f'EXCHANGE_OFFER_{y}')
                     active = self.image_color_count(button, (248, 176, 12), threshold=65, count=300)
-                    if not active:
+                    if not active or not self.offer_affordable(y):
                         continue
                     picture = self.image_crop((650, y, 782, y + 65))
                     if any(abs(y - previous_y) < 5 and cv2.absdiff(picture, previous).mean() < 5
@@ -103,6 +107,18 @@ class ResonanceExchange(ResonanceUI):
         match = re.fullmatch(r'(.+?)[×xX*]\d+', normalize_name(text))
         return match[1] if match else None
 
+    def offer_affordable(self, y):
+        """Return False when any material count in the row is rendered in red (insufficient)."""
+        image = self.device.image
+        y1 = y + COST_DY[0]
+        y2 = min(OFFERS[3], y + COST_DY[1])
+        if image is None or y2 <= y1 or y1 < 0 or image.shape[0] < y2 or image.shape[1] < COST_X[1]:
+            return True
+        strip = image[y1:y2, COST_X[0]:COST_X[1]].astype(np.int16)
+        red, green, blue = strip[:, :, 0], strip[:, :, 1], strip[:, :, 2]
+        lacking = int(np.count_nonzero((red > 150) & (green < 80) & (blue < 80) & ((red - green) > 90)))
+        return lacking < COST_RED_MIN
+
     def same_offer_available(self, button, picture):
         """同一件商品仍在原位置且按钮可点，才允许重试点击。"""
         if button is None:
@@ -116,6 +132,8 @@ class ResonanceExchange(ResonanceUI):
                 continue
             candidate = match.move(BUTTONS[:2], name=button.name)
             if not self.image_color_count(candidate, (248, 176, 12), threshold=65, count=300):  # alas-lint: allow - a dimmed button is the answer being returned, no click is made
+                return False
+            if not self.offer_affordable(y):
                 return False
             if picture is not None:
                 current = self.image_crop((650, y, 782, y + 65))

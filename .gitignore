@@ -333,6 +333,7 @@ dev_tools/fixtures/resonance/daily_like/*
 !dev_tools/fixtures/resonance/dispatch/*.png
 !dev_tools/fixtures/resonance/exchange_prompts/
 !dev_tools/fixtures/resonance/exchange_prompts/*.png
+!dev_tools/fixtures/resonance/exchange_unaffordable_20261222.png
 !dev_tools/fixtures/resonance/map_exchange/
 !dev_tools/fixtures/resonance/map_exchange/*.png
 !dev_tools/fixtures/resonance/material_planner/

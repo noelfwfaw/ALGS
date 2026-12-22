@@ -210,3 +210,31 @@ class TestResonanceExchange(unittest.TestCase):
         self.assertEqual(task.device.click.call_args_list, [call(button), call(assets.SHOP_CONFIRM)])
         task.finish_exchange.assert_called_once_with('追加注资申请书')
         self.assertNotIn('追加注资申请书', wanted)
+
+    def test_exchange_visible_skips_unaffordable_red_cost_rows(self):
+        from module.resonance.exchange import ResonanceExchange
+        from module.resonance.shop import filter_names
+
+        frame = load_image('dev_tools/fixtures/resonance/exchange_unaffordable_20261222.png')
+        task = ResonanceExchange.__new__(ResonanceExchange)
+        task.device = Mock(image=frame)
+        task.interval_timer = {}
+        task.exchange_offer = Mock()
+        wanted = filter_names('进货采买书')
+
+        task.exchange_visible(wanted)
+
+        clicked = [click[0][0].name for click in task.device.click.call_args_list]
+        self.assertEqual(clicked, ['EXCHANGE_OFFER_214', 'EXCHANGE_OFFER_345', 'EXCHANGE_OFFER_476'])
+        self.assertFalse(task.offer_affordable(606))
+        self.assertTrue(task.offer_affordable(214))
+
+    def test_same_offer_available_rejects_unaffordable_row(self):
+        from module.resonance.exchange import ResonanceExchange
+
+        frame = load_image('dev_tools/fixtures/resonance/exchange_unaffordable_20261222.png')
+        task = ResonanceExchange.__new__(ResonanceExchange)
+        task.device = Mock(image=frame)
+        task.interval_timer = {}
+        button = Mock(area=(1128, 606, 1227, 672), name='EXCHANGE_OFFER_606')
+        self.assertFalse(task.same_offer_available(button, None))
