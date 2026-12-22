@@ -308,7 +308,8 @@ def read_passenger_revenue(image):
     total = PASSENGER_TOTAL_OCR.ocr(image)
     parts = PASSENGER_INCOME_OCR.ocr(image)
     amounts = [total] + parts
-    if any(not re.fullmatch(r'[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+', text) for text in amounts):
+    # Allow a dropped thousands comma (e.g. `1,033555`) as long as trailing groups are multiples of 3 digits.
+    if any(not re.fullmatch(r'[0-9]+(?:,(?:[0-9]{3})+)*', text) for text in amounts):
         return None
     revenue, ticket, extra = (int(text.replace(',', '')) for text in amounts)
     return revenue if 0 < revenue <= MAX_SINGLE_PROFIT and revenue == ticket + extra else None

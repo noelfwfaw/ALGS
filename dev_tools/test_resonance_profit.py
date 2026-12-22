@@ -162,6 +162,17 @@ class TestResonanceProfit(unittest.TestCase):
         self.assertIsNone(resonance_ui.read_passenger_revenue(animating))
         self.assertEqual(resonance_ui.read_passenger_revenue(larger), 89377)
 
+        # Dropped thousands comma (e.g. `1,033555` or `1955,731`) still verifies exact sum.
+        with patch.object(resonance_ui.PASSENGER_TOTAL_OCR, 'ocr', return_value='1,955,731'), \
+                patch.object(resonance_ui.PASSENGER_INCOME_OCR, 'ocr', return_value=['922,176', '1,033555']):
+            self.assertEqual(resonance_ui.read_passenger_revenue(settled), 1955731)
+        with patch.object(resonance_ui.PASSENGER_TOTAL_OCR, 'ocr', return_value='1955,731'), \
+                patch.object(resonance_ui.PASSENGER_INCOME_OCR, 'ocr', return_value=['922,176', '1,033,555']):
+            self.assertEqual(resonance_ui.read_passenger_revenue(settled), 1955731)
+        with patch.object(resonance_ui.PASSENGER_TOTAL_OCR, 'ocr', return_value='1,955,731'), \
+                patch.object(resonance_ui.PASSENGER_INCOME_OCR, 'ocr', return_value=['922,17', '1,033,555']):
+            self.assertIsNone(resonance_ui.read_passenger_revenue(settled))
+
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, 'profit_log.json')
             journal_file = Path(tmp) / 'passenger.json'

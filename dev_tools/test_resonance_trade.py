@@ -565,6 +565,25 @@ class TestResonanceTrade(unittest.TestCase):
         frame[438:464, 563:643] = price
         self.assertEqual(PRINT_COST.ocr(frame), '11700')
 
+    def test_passenger_print_tolerates_swipe_ripple_over_title(self):
+        from module.resonance import assets
+        from module.resonance.passenger import OFFSET, ResonancePassenger
+
+        img = load_image('dev_tools/fixtures/resonance/passenger/print_ripple_55.png')
+        task = ResonancePassenger.__new__(ResonancePassenger)
+        task.device = Mock(image=img)
+        task.interval_timer = {}
+        task.passenger_wait = Mock(return_value=True)
+
+        # Real 2026-12-22 crash frame: blue swipe particles drop PASSENGER_PRINT_QUANTITY below 0.85.
+        self.assertFalse(assets.PASSENGER_PRINT_QUANTITY.match(img, offset=OFFSET))
+        assets.PASSENGER_PRINT_QUANTITY.clear_offset()
+        self.assertTrue(task._passenger_print_open())
+        self.assertTrue(task._close_unconfirmed_print())
+        clicked = task.device.click.call_args[0][0]
+        self.assertEqual(clicked.name, 'PASSENGER_PRINT_CANCEL')
+        self.assertEqual(clicked.button, assets.PASSENGER_PRINT_CANCEL.button)
+
     def test_passenger_leaflets_tries_remaining_stock_after_failed_print(self):
         from types import SimpleNamespace
         from module.resonance import assets

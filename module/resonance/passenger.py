@@ -379,6 +379,22 @@ class ResonancePassenger(ResonanceTrainFormation):
         self._save_passenger_diagnostic('print', (350, 345, 1010, 592))
         return None
 
+    def _passenger_print_open(self):
+        """Return True while the leaflet print modal is visible, even if swipe particles blur its title."""
+        return self.appear(assets.PASSENGER_PRINT_QUANTITY, offset=OFFSET) or (
+            self.appear(assets.PASSENGER_PRINT_SEND, offset=OFFSET)
+            and self.appear(assets.PASSENGER_PRINT_CURRENCY, offset=OFFSET)
+        )
+
+    def _close_unconfirmed_print(self):
+        if self.passenger_press(assets.PASSENGER_PRINT_CANCEL, assets.PASSENGER_LEAFLET_DEST):
+            return True
+        if self._passenger_print_open():
+            area = assets.PASSENGER_PRINT_CANCEL.button
+            self.device.click(Button(area, (), area, name='PASSENGER_PRINT_CANCEL'))  # alas-lint: allow - guarded by _passenger_print_open() right above
+            return self.passenger_wait(assets.PASSENGER_LEAFLET_DEST)
+        return False
+
     def passenger_print(self, amount, journal, stock, quota):
         if not (self.passenger_press(assets.PASSENGER_LEAFLET_PRINT, assets.PASSENGER_PRINT_QUANTITY)
                 and self._wait_modal_settled((assets.PASSENGER_PRINT_MAX, assets.PASSENGER_PRINT_SEND))):
@@ -394,11 +410,11 @@ class ResonancePassenger(ResonanceTrainFormation):
                 selected = self.appear_then_click(assets.PASSENGER_PRINT_MAX, offset=OFFSET, interval=1)
                 if not selected:
                     return False
-            elif abs(amount - quantity[0]) <= 3 and self.appear(assets.PASSENGER_PRINT_QUANTITY, offset=OFFSET):
+            elif abs(amount - quantity[0]) <= 3 and self._passenger_print_open():
                 x = 827 if amount > quantity[0] else 453
                 area = (x - 3, 375, x + 3, 383)
-                self.device.click(Button(area, (), area, name='PASSENGER_PRINT_STEP'))
-            elif self.appear(assets.PASSENGER_PRINT_QUANTITY, offset=OFFSET):
+                self.device.click(Button(area, (), area, name='PASSENGER_PRINT_STEP'))  # alas-lint: allow - guarded by _passenger_print_open() right above and verified by _passenger_print_selection()
+            elif self._passenger_print_open():
                 # The white thumb spans multiple rows, unlike the thin track.
                 rail = self.device.image[382:400, 498:784]
                 thumb = np.flatnonzero((rail.min(axis=2) >= 225).all(axis=0))
@@ -450,7 +466,7 @@ class ResonancePassenger(ResonanceTrainFormation):
             if amount > 0:
                 if self.passenger_print(amount, journal, stock[0], quota):
                     return False
-                if not self.passenger_press(assets.PASSENGER_PRINT_CANCEL, assets.PASSENGER_LEAFLET_DEST):
+                if not self._close_unconfirmed_print():
                     raise GameStuckError('Could not close the unconfirmed leaflet print dialog')
                 logger.warning('加印传单未完成，尝试使用现有库存 %s 张（载客 %s/%s）', stock[0], *seats)
         if not stock[0]:
