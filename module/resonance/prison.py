@@ -228,7 +228,7 @@ TRAIT_NAMES = GOOD_TRAITS + BAD_TRAITS + ('懒惰',)
 TRAIT_CHAR_MAP = {
     '细': '细致', '致': '细致', '热': '热情', '情': '热情', '幽': '幽默', '默': '幽默',
     '孤': '孤僻', '僻': '孤僻', '懒': '懒惰', '惰': '懒惰', '暴': '暴戾', '戾': '暴戾',
-    '冲': '冲动', '动': '冲动', '胆': '胆小', '消': '消极', '极': '消极', '叛': '叛逆',
+    '冲': '冲动', '动': '冲动', '胆': '胆小', '小': '胆小', '消': '消极', '极': '消极', '叛': '叛逆',
     '逆': '叛逆', '执': '执拗', '拗': '执拗', '吃': '贪吃', '婪': '贪婪', '贪': '贪婪',
 }
 
@@ -771,6 +771,20 @@ def _is_picker_card_stationed(card):
     white = ((badge[:, :, 0] > 215) & (badge[:, :, 1] > 215) & (badge[:, :, 2] > 215)).mean()
     dark = (badge.mean(axis=2) < 160).mean()
     return bool(white > 0.04 and dark > 0.40)
+
+
+def _is_busy_production_card(card):
+    """Return True if a non-empty production card is genuinely busy ('生产计划中').
+
+    Resonance's client can leak another workshop's countdown digits onto an idle card's
+    bottom-right timer strip without the dark dim veil or '生产计划中' overlay, dropping
+    TEMPLATE_PRISON_IDLE below 0.91. Real busy cards dim the timer strip (~68-73 vs idle
+    ~101-118) and upper-right card background (~34-44 vs ~57-75).
+    """
+    badge = card[88:115, 102:191]
+    if assets.TEMPLATE_PRISON_IDLE.match_result(badge)[0] >= 0.91:
+        return False
+    return float(badge.mean()) < 88.0 or float(card[10:35, 110:185].mean()) < 50.0
 
 
 def _raw_action_startable(text):
@@ -3010,6 +3024,7 @@ class ResonancePrison(ResonanceProfile):
                 button = self.workshop_collection_button()
                 if button is not None:
                     break
+            self.handle_workshop_medical()
         if button is None:
             labels = [lbl.replace(' ', '') for lbl in self._workshop_action_labels()]
             has_idle = any(k in lbl for lbl in labels for k in ('编辑', '生产', '车编'))
@@ -3709,7 +3724,7 @@ class ResonancePrison(ResonanceProfile):
                 yellow = ((badge[:, :, 0] > 200) & (badge[:, :, 1] > 140) & (badge[:, :, 2] < 60)).mean()
                 if yellow >= 0.30:
                     selected.append(button)
-                elif assets.TEMPLATE_PRISON_IDLE.match_result(badge)[0] >= 0.91:
+                elif not _is_busy_production_card(card):
                     idle_buttons.append(button)
         before = self._selected_workers(image)
         if before is None or before[0] != len(selected):

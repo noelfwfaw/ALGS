@@ -7609,3 +7609,72 @@ class TestResonancePrison(unittest.TestCase):
                 r.ui_goto_main = lambda: None
                 r.run()
                 self.assertEqual(delays, [{'server_update': True}])
+
+    def test_choose_idle_workers_handles_leaked_timers_and_busy_dimming(self):
+        import numpy as np
+        from module.resonance import assets, prison
+
+        # 1. Synthetic image with 3 occupied cards:
+        #    (0,0): normal idle (--:--:-- matched)
+        #    (0,1): leaked-timer idle (TEMPLATE_PRISON_IDLE < 0.91, bright badge=112, bright wall=64)
+        #    (0,2): genuinely busy (TEMPLATE_PRISON_IDLE < 0.91, dimmed badge=70, dimmed wall=38)
+        image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        # (0,1) leaked-timer idle card
+        x1, y1 = 41 + 200 * 1, 98
+        image[y1 + 10:y1 + 35, x1 + 110:x1 + 185] = 64
+        image[y1 + 88:y1 + 115, x1 + 102:x1 + 191] = 112
+        # (0,2) genuinely busy dimmed card
+        x2, y2 = 41 + 200 * 2, 98
+        image[y2 + 10:y2 + 35, x2 + 110:x2 + 185] = 38
+        image[y2 + 88:y2 + 115, x2 + 102:x2 + 191] = 70
+
+        self.assertFalse(prison._is_busy_production_card(image[y1:y1 + 116, x1:x1 + 193]))
+        self.assertTrue(prison._is_busy_production_card(image[y2:y2 + 116, x2:x2 + 193]))
+
+        clicked = []
+        state = {'selected': 0}
+        task = prison.ResonancePrison.__new__(prison.ResonancePrison)
+        task.device = SimpleNamespace(
+            image=image,
+            click=lambda btn: (clicked.append(btn.name), state.__setitem__('selected', state['selected'] + 1)),
+            screenshot=lambda: None,
+        )
+        task.appear = lambda btn, **kw: btn is assets.PRISON_PRODUCTION
+        task.loop = lambda **kw: range(1)
+        task._selected_workers = lambda img: (state['selected'], 18)
+
+        empty_idx = {'n': 0}
+
+        def fake_empty(region):
+            i = empty_idx['n']
+            empty_idx['n'] += 1
+            return (0.15 if i < 3 else 0.95, None)
+
+        idle_idx = {'n': 0}
+
+        def fake_idle(badge):
+            i = idle_idx['n']
+            idle_idx['n'] += 1
+            return (0.98 if i == 0 else 0.66, None)
+
+        with patch.object(assets.TEMPLATE_PRISON_MACHINE_EMPTY, 'match_result', side_effect=fake_empty), \
+                patch.object(assets.TEMPLATE_PRISON_IDLE, 'match_result', side_effect=fake_idle):
+            picked = task.choose_idle_workers()
+        self.assertEqual([b.name for b in picked], ['PRISON_IDLE_WORKER_0_0', 'PRISON_IDLE_WORKER_0_1'])
+        self.assertEqual(clicked, ['PRISON_IDLE_WORKER_0_0', 'PRISON_IDLE_WORKER_0_1'])
+
+        # 2. Delayed red alert after workshop switch is re-checked after the 1.5s collection settle loop
+        med_calls = []
+        t_col = prison.ResonancePrison.__new__(prison.ResonancePrison)
+        t_col.device = SimpleNamespace(image=np.zeros((720, 1280, 3), dtype=np.uint8), screenshot=lambda: None)
+        t_col.open_first_workshop = lambda index=0: True
+        t_col.handle_workshop_medical = lambda: (med_calls.append(1), False)[1]
+        t_col.workshop_collection_button = lambda: None
+        t_col._workshop_action_labels = lambda: ['', '车间编辑', '生产']
+        t_col._mark_workshop_idle = lambda idx: None
+        t_col.loop = lambda **kw: [0]
+        self.assertTrue(t_col.collect_workshop_products(1))
+        self.assertEqual(len(med_calls), 2)
+
+        # 3. Single-char OCR '小' maps to '胆小'
+        self.assertEqual(prison.parse_trait('小'), '胆小')
