@@ -202,6 +202,59 @@ def choose_weekly_orders(orders, remaining_slots, daily_reserve, leveling_only=T
     return selected
 
 
+def plan_weekly_staging_targets(orders, remaining_slots, owned_recipes=None,
+                                leveling_only=True, allowed_recipes=None):
+    """Pick up to `remaining_slots` unaccepted weekly orders to pre-produce to one milestone."""
+    if remaining_slots <= 0:
+        return {}
+    whitelist = set(allowed_recipes or ())
+    owned = set(owned_recipes or ())
+    room_load = {}
+    for order in orders:
+        if order.accepted and order.progress < order.total:
+            room = recipe_primary_raw_room(order.name)
+            if room:
+                room_load[room] = room_load.get(room, 0) + 1
+    candidates = []
+    for order in orders:
+        if order.accepted or order.total <= 0 or order.step <= 0:
+            continue
+        if order.stock >= order.step or order.name not in RECIPE_INPUTS:
+            continue
+        if whitelist:
+            if order.name not in whitelist:
+                continue
+        elif leveling_only and order.name not in WEEKLY_LEVELING_RECIPES:
+            continue
+        if owned and order.name not in owned:
+            continue
+        candidates.append(order)
+    targets = {}
+    used = set()
+    for _ in range(remaining_slots):
+        best = None
+        best_key = None
+        for idx, order in enumerate(candidates):
+            if idx in used or order.name in targets:
+                continue
+            room = recipe_primary_raw_room(order.name)
+            load_penalty = room_load.get(room, 0) if room else 0
+            stars = LEVELING_STARS.get(order.name, 0) if leveling_only and not whitelist else 0
+            progress = order.stock / float(order.step)
+            key = (-load_penalty, stars, progress, -order.total, order.name)
+            if best_key is None or key > best_key:
+                best_key = key
+                best = (idx, order, room)
+        if best is None:
+            break
+        idx, order, room = best
+        used.add(idx)
+        targets[order.name] = order.step - order.stock
+        if room:
+            room_load[room] = room_load.get(room, 0) + 1
+    return targets
+
+
 def recipe_primary_raw_room(recipe, ratios=None):
     """Return dominant primary raw room (`plant`/`animal`/`artificial`) for `recipe`, or None."""
     if not recipe or recipe not in RECIPE_INPUTS:

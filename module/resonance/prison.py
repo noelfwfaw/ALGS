@@ -34,7 +34,7 @@ from module.resonance.prison_plan import (
     compute_prison_delay_minutes, compute_raw_target_quantity, estimate_raw_eta_minutes,
     expand_recipe_chain, graduate_recipe_order, grid_violations, is_bad_trait, is_good_trait, is_mild_bad_trait, match_recipe_label,
     material_deficits, max_feasible_workers, move_for_claim, order_prisoner_candidates,
-    parse_order_filter, parse_raw_speed, parse_workshop_index, plan_workshop_grid,
+    parse_order_filter, parse_raw_speed, parse_workshop_index, plan_weekly_staging_targets, plan_workshop_grid,
     plan_workshop_recipe_order, product_warehouse_crowded, raw_deposit_slider_x, raw_hourly_rate,
     raw_power_reserve_for_needs, raw_stock_limit, raw_workshop_speed,
     recipe_ingredient_need, recipe_primary_raw_room, recipe_raw_pressure, recipe_unlock_hint,
@@ -655,16 +655,24 @@ def _match_raw_material_label(label, outputs):
     return None
 
 
+def _raw_slot_selected(image, idx):
+    """Return True if raw workshop WORKTABLE recipe card `idx` (0..3) shows its gold selection border."""
+    if image is None or getattr(image, 'shape', (0, 0))[0] < 130 or image.shape[1] < 1180 or not (0 <= idx < 4):
+        return False
+    x = 576 + 152 * idx
+    border = image[120:130, x:x + 142]
+    yellow = ((border[:, :, 0] > 180) & (border[:, :, 1] > 150) & (border[:, :, 2] < 80)).mean()
+    return float(yellow) >= 0.10
+
+
 def _read_selected_raw_material(image, outputs):
     """Identify highlighted WORKTABLE raw recipe matching one of `outputs`."""
     if image is None or getattr(image, 'shape', (0, 0))[0] < 262 or image.shape[1] < 1180 or not outputs:
         return None
     for idx in range(4):
-        x = 576 + 152 * idx
-        border = image[120:130, x:x + 142]
-        yellow = ((border[:, :, 0] > 180) & (border[:, :, 1] > 150) & (border[:, :, 2] < 80)).mean()
-        if float(yellow) < 0.10:
+        if not _raw_slot_selected(image, idx):
             continue
+        x = 576 + 152 * idx
         label = _ocr_first(PRISON_FIELD.ocr([image[236:262, x:x + 142]], direct_ocr=True)).replace(' ', '')
         if not label:
             continue
@@ -739,6 +747,20 @@ def _is_locked_workshop_card(card):
     left_y = ((left[:, :, 0] > 160) & (left[:, :, 1] > 120) & (left[:, :, 2] < 60)).mean()
     right_y = ((right[:, :, 0] > 160) & (right[:, :, 1] > 120) & (right[:, :, 2] < 60)).mean()
     return float(left_y) >= 0.35 and float(right_y) >= 0.35
+
+
+def _is_empty_workshop_card(card):
+    """Detect unoccupied workshop seats while keeping dark-helmet prisoners with low head contrast."""
+    if card is None or getattr(card, 'shape', (0, 0))[0] < 114 or card.shape[1] < 109:
+        return True
+    empty_score, _ = assets.TEMPLATE_PRISON_MACHINE_EMPTY.match_result(card[40:93, :109])
+    if empty_score >= 0.87:
+        return True
+    if float(card[20:80, 22:76].std()) >= 38.0:
+        return False
+    portrait = card[15:114, 8:95]
+    sat = float((portrait.max(axis=2).astype(np.int16) - portrait.min(axis=2).astype(np.int16)).mean())
+    return sat < 8.0
 
 
 def _is_picker_card_stationed(card):
@@ -1278,6 +1300,7 @@ class ResonancePrison(ResonanceProfile):
                 opened = False
                 for _ in self.loop(skip_first=False, timeout=9):
                     if self.appear(assets.PRISON_RAW, offset=OFFSET):
+                        self._wait_raw_panel_ready()
                         opened = True
                         break
                     if self.appear_then_click(assets.PRISON_RAW_OPEN, offset=OFFSET, interval=2):
@@ -1472,6 +1495,19 @@ class ResonancePrison(ResonanceProfile):
                     continue
         return False
 
+    def _wait_raw_panel_ready(self, timeout=2.5):
+        """Wait for the left raw-workshop bottom action bar to finish fading in after PRISON_RAW appears."""
+        image = self.device.image
+        if _raw_is_running(image) or _raw_action_startable(RAW_START.ocr(image)):
+            return True
+        if not hasattr(self, 'loop'):
+            return False
+        for _ in self.loop(skip_first=False, timeout=timeout):
+            image = self.device.image
+            if _raw_is_running(image) or _raw_action_startable(RAW_START.ocr(image)):
+                return True
+        return False
+
     def raw_room(self, category):
         self.ui_ensure(page_resonance_prison, skip_first_screenshot=False)
         template = getattr(assets, 'TEMPLATE_PRISON_RAW_' + category.upper())
@@ -1488,6 +1524,7 @@ class ResonancePrison(ResonanceProfile):
             room_timer = Timer(2.5).start()
             for _ in self.loop(skip_first=False, timeout=9):
                 if self.appear(assets.PRISON_RAW, offset=OFFSET):
+                    self._wait_raw_panel_ready()
                     return True
                 if self.appear_then_click(assets.PRISON_RAW_OPEN, offset=OFFSET, interval=2):
                     room_timer.reset()
@@ -1504,11 +1541,26 @@ class ResonancePrison(ResonanceProfile):
             image = self.device.image
             slots = [576 + 152 * i for i in range(4)]
             labels = PRISON_FIELD.ocr([image[236:262, x:x + 142] for x in slots], direct_ocr=True)
-            for x, label in zip(slots, labels):
+            for idx, (x, label) in enumerate(zip(slots, labels)):
                 if '解锁' not in label and _match_raw_material_label(label, (material,)) == material:
-                    self.device.click(prison_button('PRISON_RAW_RECIPE', (x + 42, 164, x + 107, 218)))
-                    self.wait_until_still((221, 234, 329, 356), timeout=3, skip_first_screenshot=False)
-                    return _read_selected_raw_material(self.device.image, (material,)) == material
+                    if _raw_slot_selected(image, idx):
+                        return True
+                    card_btn = prison_button('PRISON_RAW_RECIPE', (x + 42, 164, x + 107, 218))
+                    self.device.click(card_btn)
+                    retry_timer = Timer(1.2).start()
+                    if hasattr(self, 'loop'):
+                        for _ in self.loop(skip_first=False, timeout=2.5):
+                            if _raw_slot_selected(self.device.image, idx):
+                                if hasattr(self, 'wait_until_still'):
+                                    self.wait_until_still((330, 468, 480, 606), timeout=1.5, skip_first_screenshot=True)
+                                return True
+                            if retry_timer.reached() and self.appear(assets.PRISON_RAW, offset=OFFSET):
+                                self.device.click(card_btn)
+                                retry_timer.reset()
+                    if hasattr(self, 'wait_until_still'):
+                        self.wait_until_still((221, 234, 329, 356), timeout=3, skip_first_screenshot=False)
+                    return (_raw_slot_selected(self.device.image, idx)
+                            or _read_selected_raw_material(self.device.image, (material,)) == material)
         return False
 
     def _raw_backup_tab_selected(self, image):
@@ -1749,7 +1801,11 @@ class ResonancePrison(ResonanceProfile):
                     can_collect = self.appear(assets.PRISON_RAW_CLAIM, offset=OFFSET)
             known_max = workers[1] if workers else None
             workers = _read_raw_workers(image, known_max=known_max) or workers
-            if can_collect or workers is None or not _raw_action_startable(RAW_START.ocr(image)):
+            if can_collect or workers is None:
+                continue
+            action_text = RAW_START.ocr(image)
+            if not _raw_action_startable(action_text):
+                logger.warning('原料车间 %s 底部状态未就绪（action=%r），本轮跳过', category, action_text)
                 continue
             self._mark_raw_idle(category)
             if not desired_mat:
@@ -2553,6 +2609,7 @@ class ResonancePrison(ResonanceProfile):
             row = self.weekly_row(index)
             if row:
                 rows[index] = row
+        unaccepted_before = {idx for idx, order in rows.items() if not order.accepted}
         new = (choose_weekly_orders(
             rows.values(), slots[1] - slots[0], {}, leveling_only=not graduate, allowed_recipes=allowed_recipes,
         ) if slots and not graduate else [])
@@ -2592,6 +2649,21 @@ class ResonancePrison(ResonanceProfile):
             for name, need in reserved.items()
             if need - stock_map.get(name, 0) > 0
         }
+        if slots and not graduate:
+            newly_accepted = sum(1 for idx in unaccepted_before if idx in rows and rows[idx].accepted)
+            remaining_slots = max(0, (slots[1] - slots[0]) - newly_accepted)
+            if remaining_slots > 0:
+                owned_recipes = (
+                    get_owned_recipes(self._get_prison_state())
+                    if getattr(self, '_prison_state', None) is not None else set()
+                )
+                staging = plan_weekly_staging_targets(
+                    rows.values(), remaining_slots, owned_recipes=owned_recipes,
+                    leveling_only=not graduate, allowed_recipes=allowed_recipes,
+                )
+                for name, deficit in staging.items():
+                    if name not in self._weekly_deficits and deficit > 0:
+                        self._weekly_deficits[name] = deficit
         return reserved
 
     def current_workshop_index(self):
@@ -3301,7 +3373,7 @@ class ResonancePrison(ResonanceProfile):
                 if _is_locked_workshop_card(card):
                     self._editor_locked_cells.add((row, col))
                     continue
-                if float(card[20:80, 22:76].std()) < 38.0:
+                if _is_empty_workshop_card(card):
                     continue
                 badge = card[88:115, 102:191]
                 idle_score, _ = assets.TEMPLATE_PRISON_IDLE.match_result(badge)
@@ -3325,6 +3397,8 @@ class ResonancePrison(ResonanceProfile):
                 elif self.appear(assets.PRISON_EDITOR, offset=OFFSET):
                     self.device.click(prison_button(f'PRISON_EDITOR_CELL_{row}_{col}', (x + 24, y + 18, x + 110, y + 92)))
                     self.wait_until_still((205, 620, 745, 702), timeout=1.0, skip_first_screenshot=False)
+                    if self.appear(assets.PRISON_SEAT_ADD, offset=OFFSET):
+                        continue
                     detail = self._read_editor_detail()
                     detail['busy'] = False
                     grid[(row, col)] = detail
@@ -3569,7 +3643,7 @@ class ResonancePrison(ResonanceProfile):
         if self.appear(assets.PRISON_EDITOR, offset=OFFSET) or self._unlock_area_modal(self.device.image):
             if self.appear(assets.PRISON_EDITOR, offset=OFFSET):
                 self.interval_clear(assets.OP_BACK)
-                complete = self.appear_then_click(assets.OP_BACK, offset=OFFSET, interval=1) and complete
+                self.appear_then_click(assets.OP_BACK, offset=(20, 20), interval=1.5)
             for _ in self.loop(skip_first=False, timeout=4):
                 if self.ui_page_appear(page_resonance_prison_workshop, offset=OFFSET):
                     return complete
@@ -3579,6 +3653,8 @@ class ResonancePrison(ResonanceProfile):
                 elif self._unsaved_editor_modal(self.device.image):
                     complete = False
                     self.device.click(prison_button('PRISON_EDITOR_DISCARD', (200, 468, 430, 502)))
+                elif self.appear(assets.PRISON_EDITOR, offset=OFFSET):
+                    self.appear_then_click(assets.OP_BACK, offset=(20, 20), interval=1.5)
         self.ui_ensure(page_resonance_prison_workshop, skip_first_screenshot=False)
         return False
 
@@ -3938,6 +4014,9 @@ class ResonancePrison(ResonanceProfile):
                 if all_idle:
                     break
         if not all_idle:
+            idle = getattr(self, '_idle_workshops', None)
+            if isinstance(idle, set):
+                idle.discard(int(index))
             logger.info('没有可用的空闲囚犯，%d号生产车间跳过排产', index + 1)
             return False
         duration_setting = (getattr(self.config, 'ResonancePrison_BatchDuration', 'auto')
@@ -3950,7 +4029,7 @@ class ResonancePrison(ResonanceProfile):
         fallback_recipes = []
         active_preferred = list(filtered_pref)
         using_fallback = False
-        for attempt in range(4):
+        for attempt in range(8):
             if fallback_recipes and (not active_preferred or attempt == 3):
                 active_preferred = [name for name in fallback_recipes if name not in unbuildable]
                 fallback_recipes = []
@@ -3996,6 +4075,9 @@ class ResonancePrison(ResonanceProfile):
             for tier in tier_chain:
                 if self._select_duration_tier(tier):
                     if target_out is not None and target_out > 0:
+                        pre_mats = self.batch_materials()
+                        if any(pair is not None and pair[1] > 0 and pair[0] == 0 for pair in pre_mats):
+                            break
                         cur_out = prison_number(OUTPUT.ocr(self.device.image))
                         need_w = workers_for_target_output(len(selected_workers), cur_out, target_out)
                         if 0 < need_w < len(selected_workers):
@@ -4052,6 +4134,19 @@ class ResonancePrison(ResonanceProfile):
                                      or any(have < unit and need == unit * count[0]
                                             for (have, need), unit in zip(materials, unit_inputs)))):
                             unbuildable.add(selected)
+                            selected_inputs = RECIPE_INPUTS.get(selected, ())
+                            for ing, (have, need), unit in zip(
+                                selected_inputs, materials, unit_inputs or (0,) * len(materials),
+                            ):
+                                if have == 0 or (unit > 0 and have < unit and need == unit * count[0]):
+                                    for other, other_inputs in RECIPE_INPUTS.items():
+                                        if ing not in other_inputs:
+                                            continue
+                                        other_units = RECIPE_IO_RATIOS.get(other, ((), 0))[0]
+                                        pos = other_inputs.index(ing)
+                                        req_unit = other_units[pos] if pos < len(other_units) else 1
+                                        if have < req_unit:
+                                            unbuildable.add(other)
                             logger.info('共享库存不足，补料前暂缓生产 %s', selected)
                     chosen_tier = 'short'
                 elif (not using_fallback and feasible * 2 < target_cap
@@ -5036,6 +5131,7 @@ class ResonancePrison(ResonanceProfile):
                 if (order_only or not allow_fallback) and not order_pref:
                     if self._idle_workshops or len(in_flight_cnt) < 6:
                         self._has_idle_workshop = True
+                        self._order_starved_idle = True
                     if order_only:
                         logger.info('仅按刷出订单开工：当前无未覆盖目标订单，暂不开工')
                     else:
@@ -5154,6 +5250,7 @@ class ResonancePrison(ResonanceProfile):
         self._unbuildable_recipes = set()
         self._power_blocked = False
         self._has_idle_workshop = False
+        self._order_starved_idle = False
         self._idle_workshops = set()
         self._current_remaining_demands = {}
         self._order_only_production = False
@@ -5257,7 +5354,10 @@ class ResonancePrison(ResonanceProfile):
                     self._graduate_recipes = self._graduate_priority(sell_setting)
                     preferred = expand_recipe_chain(self._graduate_recipes)
                 else:
-                    preferred = expand_recipe_chain(recipe_priority(level, graduate, list(self._reserved) + wanted))
+                    preferred = expand_recipe_chain(recipe_priority(
+                        level, graduate,
+                        list(dict.fromkeys(list(self._reserved) + wanted + list(self._weekly_deficits))),
+                    ))
                 auto_staff = bool(getattr(self.config, 'ResonancePrison_AutoStaff', True))
                 start_raw_cfg = bool(getattr(self.config, 'ResonancePrison_StartRaw', True))
                 demands = dict(self._weekly_deficits)
@@ -5334,7 +5434,7 @@ class ResonancePrison(ResonanceProfile):
         deleted_refresh = bool(
             getattr(self, '_daily_deleted_count', 0) > 0
             and not getattr(self, '_power_blocked', False)
-            and (getattr(self, '_has_idle_workshop', False) or bool(getattr(self, '_idle_workshops', None)))
+            and getattr(self, '_order_starved_idle', False)
         )
         delay_min = compute_prison_delay_minutes(
             supplied, started, started_tiers,
