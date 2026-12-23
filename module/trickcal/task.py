@@ -34,6 +34,7 @@ Both claims are idempotent, so running twice a day costs nothing: once the
 rewards are taken the buttons are dim and both clicks are skipped.
 """
 
+from module.base.timer import Timer
 from module.logger import logger
 from module.trickcal.assets import (TASK_CLAIM_ALL, TASK_CLAIM_POINTS,
                                    TASK_WEEKLY_CLAIM_ALL,
@@ -172,13 +173,31 @@ class TrickcalTask(TrickcalUI):
         Returns:
             bool: False if the button never went dim.
         """
+        popup_seen = False
+        dim_grace = Timer(2.5)
         for _ in self.loop(timeout=timeout):
             # interval=0：连领两个奖励时，上一批的弹窗节流还没到期，
             # 会把"弹窗在里面"误读成"按钮变灰了"（mail.py 踩过同一个坑）。
             if self.handle_reward_popup(interval=0):
+                popup_seen = True
+                dim_grace.reset()
+                continue
+            if self.reward_popup_appear():
+                popup_seen = True
+                dim_grace.reset()
                 continue
             if not self.task_claim_available(button):
-                logger.info(f'{button.name} went dim, claimed')
-                return True
+                # Click press-down or server round-trip can dim the button ~1-2s
+                # before the reward popup lands; wait briefly so the popup does
+                # not cover the next button (e.g. TASK_CLAIM_POINTS).
+                if popup_seen:
+                    logger.info(f'{button.name} went dim, claimed')
+                    return True
+                dim_grace.start()
+                if dim_grace.reached():
+                    logger.info(f'{button.name} went dim, claimed')
+                    return True
+            else:
+                dim_grace.clear()
         logger.warning(f'{button.name} is still lit after the claim')
         return False

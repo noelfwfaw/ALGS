@@ -317,10 +317,21 @@ class TrickcalDungeon(TrickcalUI):
                 clean = 0
         return False
 
+    def _read_stamina_checked(self, cost, bakery=False):
+        """Re-read stamina once if below `cost` to guard against single-frame dropped digits."""
+        best = read_dungeon_stamina(self.device.image, bakery=bakery)
+        if best is not None and best >= cost:
+            return best
+        self.device.screenshot()
+        second = read_dungeon_stamina(self.device.image, bakery=bakery)
+        if second is not None and (best is None or second > best):
+            return second
+        return best
+
     def _sweep_stage(self, kind, sweep_btn, stage_page, cost, bakery=False, is_clone=False):
         """Sweep the already-selected stage until stamina < `cost` or entries exhausted."""
         for _ in range(SWEEP_MAX_ROUNDS):
-            stamina = read_dungeon_stamina(self.device.image, bakery=bakery)
+            stamina = self._read_stamina_checked(cost, bakery=bakery)
             if stamina is not None and stamina < cost:
                 logger.info(f'Star-candy stamina {stamina} < {cost}, stop {kind}')
                 return True
@@ -358,7 +369,7 @@ class TrickcalDungeon(TrickcalUI):
             logger.info('Clone factory daily entries 0/8, skip')
             return True
 
-        stamina = read_dungeon_stamina(self.device.image)
+        stamina = self._read_stamina_checked(20)
         if stamina is not None and stamina < 20:
             logger.info(f'Star-candy stamina {stamina} < 20, skip clone factory')
             return True

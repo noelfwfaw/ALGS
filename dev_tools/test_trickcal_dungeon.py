@@ -337,6 +337,22 @@ class TestTrickcalDungeon(unittest.TestCase):
             self.assertFalse(dg5._open_sweep_dialog(DUNGEON_CLONE_SWEEP))
         dg5.device.click.assert_not_called()
 
+    def test_read_dungeon_stamina_rejects_truncated_denominator_and_rechecks_low_reads(self):
+        from module.trickcal.dungeon_stage import read_dungeon_stamina
+
+        # Repro 2026-12-23: '0/18' (truncated '28/180') must be rejected as None.
+        with patch('module.trickcal.dungeon_stage._get_stamina_ocr') as mock_get:
+            mock_get.return_value.ocr.return_value = '0/18'
+            self.assertIsNone(read_dungeon_stamina(np.zeros((720, 1280, 3), dtype=np.uint8)))
+            mock_get.return_value.ocr.return_value = '28/180'
+            self.assertEqual(read_dungeon_stamina(np.zeros((720, 1280, 3), dtype=np.uint8)), 28)
+
+        # Single-frame dropped-digit read '0' followed by '28' must take the higher valid read.
+        dg = _make_dungeon()
+        with patch('module.trickcal.dungeon.read_dungeon_stamina', side_effect=[None, 28]):
+            self.assertEqual(dg._read_stamina_checked(20), 28)
+        dg.device.screenshot.assert_called_once()
+
 
 if __name__ == '__main__':
     unittest.main()

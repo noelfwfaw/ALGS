@@ -105,7 +105,7 @@ EVENT_AUTO_AREA = (1182, 634, 1244, 682)
 # The carousel opens from the star row between the arrows, below the stage artwork.
 EVENT_STAGE_CAROUSEL_AREA = (222, 669, 296, 695)
 EVENT_STAGE_FOCUS_AREA = (340, 310, 438, 410)
-EVENT_STAMINA_AREA = (896, 26, 1002, 53)
+EVENT_STAMINA_AREA = (896, 26, 984, 53)
 
 # Bright green toggle circle pixel count threshold (measured: OFF=0, ON=2134/2242).
 TOGGLE_GREEN_PIXELS = 500
@@ -554,12 +554,15 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
         """
         retry = Timer(2.0)
         clean = 0
+        clean_timer = Timer(2.5)
         for _ in self.loop(timeout=SWEEP_TIMEOUT):
             if self.handle_reward_popup():
                 clean = 0
+                clean_timer.clear()
                 continue
             if self.appear(EVENT_SWEEP_CLEAR, offset=EVENT_OFFSET):
                 clean = 0
+                clean_timer.clear()
                 if retry.reached():
                     retry.reset()
                     logger.info('Dismiss sweep CLEAR result, press 确定')
@@ -569,13 +572,16 @@ class TrickcalEvent(TrickcalEventExtra, TrickcalUI):
                 return True
             if self.handle_stamina_buy_popup():
                 clean = 0
+                clean_timer.clear()
                 continue
             if self.ui_page_appear(page_event_stage):
                 clean += 1
-                if clean >= 3:
+                clean_timer.start()
+                if clean >= 6 and clean_timer.reached():
                     return True
             else:
                 clean = 0
+                clean_timer.clear()
         return False
 
     def event_battle_sweep(self):

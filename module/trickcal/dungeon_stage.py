@@ -138,7 +138,11 @@ def read_dungeon_stamina(image, bakery=False):
     if not m:
         logger.warning(f'Could not parse star-candy stamina: {raw!r}')
         return None
-    return int(m.group(1))
+    cur, cap = int(m.group(1)), int(m.group(2))
+    if cap < 50:
+        logger.warning(f'Reject truncated star-candy stamina OCR: {raw!r}')
+        return None
+    return cur
 
 
 def read_clone_daily_remaining(image, on_splash=True):

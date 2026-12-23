@@ -30,6 +30,7 @@ Three things here are not what they look like:
 Verified offline: 34-frame matrix (see `.workbuddy/memory/2026-11-11.md`).
 """
 
+from module.base.timer import Timer
 from module.logger import logger
 from module.trickcal.assets import MAIL_CLAIM_ALL
 from module.trickcal.page import page_mail, page_main
@@ -132,6 +133,7 @@ class TrickcalMail(TrickcalUI):
         Returns:
             bool: False only if the claim left no trace at all.
         """
+        dim_grace = Timer(2.5)
         for _ in self.loop(timeout=timeout):
             # 这里必须 interval=0：连领两批时，上一批的弹窗节流还没到期，
             # 会把"弹窗在后面"误读成"按钮变灰了"，然后把一整批当成领完。
@@ -142,10 +144,15 @@ class TrickcalMail(TrickcalUI):
                 return True
             if self.reward_popup_appear():
                 # 弹窗还在，只是这一帧没点成，别急着判"领完"。
+                dim_grace.clear()
                 continue
             if not self.mail_claim_available():
-                # 纯货币邮件不弹结算页，按钮直接变灰。
-                logger.info('No reward popup, the button went grey')
-                return True
+                # 奖励弹窗可能在按钮变灰后 1~2s 才弹出，先宽限等待再按无弹窗收尾。
+                dim_grace.start()
+                if dim_grace.reached():
+                    logger.info('No reward popup, the button went grey')
+                    return True
+            else:
+                dim_grace.clear()
         logger.warning('The claim gave no sign of life')
         return False

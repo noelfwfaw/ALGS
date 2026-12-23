@@ -76,8 +76,17 @@ class UI(ModuleBase):
             return False
 
         if isinstance(page.check_button, (list, tuple)):
+            if interval:
+                timer = self.interval_timer.get(page.name)
+                if timer is None or timer.limit != interval:
+                    timer = Timer(interval)
+                    self.interval_timer[page.name] = timer
+                if not timer.reached():
+                    return False
             for button in page.check_button:
-                if self.appear(button, offset=offset, interval=interval):
+                if self.appear(button, offset=offset):
+                    if interval:
+                        self.interval_timer[page.name].reset()
                     return True
             return False
 

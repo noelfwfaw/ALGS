@@ -111,6 +111,44 @@ class TestUiPageIsolation(unittest.TestCase):
         self.assertIs(ui.ui_current, tr_main)
         self.assertIsNone(tr_mail.parent)
 
+    def test_multi_check_button_page_shares_single_interval_and_does_not_starve_ui_additional(self):
+        # Repro 2026-12-23 TrickcalEvent BACK crash: a page with 2 matching check_buttons
+        # must share one interval timer so ui_goto() falls through to ui_additional().
+        from itertools import count
+        from unittest.mock import patch
+
+        server.set_server('trickcal')
+        from module.trickcal.assets import EVENT_STAGE_TITLE, EVENT_STAGE_TITLE_BAG
+        from module.trickcal.page import page_event, page_event_stage
+        from module.trickcal.trickcal_ui import TrickcalUI
+
+        ui = TrickcalUI.__new__(TrickcalUI)
+        ui.config = Mock()
+        ui.device = Mock()
+        ui.interval_timer = {}
+        ui.ui_loading_appear = Mock(return_value=False)
+
+        stage_both = _blank_with(EVENT_STAGE_TITLE, EVENT_STAGE_TITLE_BAG)
+        event_img = _blank_with(page_event.check_button)
+        popup_open = [True]
+
+        def fake_additional():
+            popup_open[0] = False
+            ui.device.image = event_img
+            return True
+
+        ui.ui_additional = Mock(side_effect=fake_additional)
+        ui.device.image = stage_both
+        ui.ui_wait_page_leave = Mock(return_value=False)
+        ui.device.screenshot.side_effect = lambda: None
+
+        # Time ticks by 1s (< interval=5): second loop iteration must NOT re-click via 2nd check button!
+        with patch('module.base.timer.time', side_effect=count(100, 1.0)):
+            ui.ui_goto(page_event, skip_first_screenshot=True)
+
+        ui.ui_additional.assert_called_once_with()
+        self.assertEqual(ui.device.click.call_count, 1)
+
 
 if __name__ == '__main__':
     unittest.main()
