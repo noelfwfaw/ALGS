@@ -54,13 +54,13 @@ from module.resonance.winter_tower_logic import (
     find_free_training_row,
     find_reachable,
     find_shop_buy_row,
-    find_shortest_nonwall_path,
     find_walk_waypoint,
     find_winter_tower_tab,
     has_story_skip_button,
     inspect_forge_modal,
     is_break_active,
     is_deferred_endgame_boss,
+    learn_crossing,
     ocr_int,
     pick_best_magic_card,
     player_hp_ratio,
@@ -72,6 +72,7 @@ from module.resonance.winter_tower_logic import (
     read_slash_damage,
     scan_magic_cards,
     tile_box,
+    update_floor_tiles,
 )
 
 
@@ -91,6 +92,8 @@ def _point_button(x, y, name, half=14):
 
 def _new_floor_mem():
     return {
+        'tiles': {},
+        'changes': {},
         'done': set(),
         'walls': set(),
         'walkable': set(),
@@ -460,12 +463,13 @@ class ResonanceWinterTower(ResonanceUI):
         encounter = read_encounter_info(img)
         hud = read_hud_stats(img)
         state['last_hp_ratio'] = hud['hp_ratio']
-        depth = hud['depth'] or state['current_depth']
-        if depth is not None:
-            state['current_depth'] = depth
-            if state['deepest_depth'] is None or depth > state['deepest_depth']:
-                state['deepest_depth'] = depth
-        fmem = state['floors'].setdefault(depth or 0, _new_floor_mem())
+        if hud.get('soul') is not None:
+            state['last_soul'] = hud['soul']
+        depth = state['current_depth']
+        if depth is None or (hud['depth'] and hud['depth'] != depth):
+            # A menu can overlap the floor transition. Never apply the old tap to the new floor.
+            return 0.8
+        fmem = state['floors'].setdefault(depth, _new_floor_mem())
         pend = state['pending_target']
         pend_pos = (pend[0], pend[1]) if pend else None
         pend_reason = pend[2] if pend else ''
@@ -574,21 +578,15 @@ class ResonanceWinterTower(ResonanceUI):
         return 1.0
 
     def _clear_post_combat_area(self, state):
-        """Clear stale done/wall/attempt marks around a defeated enemy (handles 3x3 boss drops)."""
-        depth = state.get('current_depth') or 0
-        fmem = state['floors'].get(depth)
-        pos = state.get('last_fight_pos')
+        """Recheck the combat target. Changed neighbouring sprites are reconciled by update_floor_tiles."""
+        fmem = state['floors'].get(state.get('current_depth'))
+        pos = state.pop('last_fight_pos', None)
         if fmem is None or pos is None:
             return
         fmem['taps'].clear()
-        fr, fc = pos
-        for dr in range(-2, 3):
-            for dc in range(-2, 3):
-                p = (fr + dr, fc + dc)
-                fmem['done'].discard(p)
-                fmem['skipped'].discard(p)
-                fmem['walls'].discard(p)
-                fmem['attempts'].pop(p, None)
+        fmem['done'].discard(pos)
+        fmem['skipped'].discard(pos)
+        fmem['attempts'].pop(pos, None)
 
     def _tap_board(self, state, fmem, player, target, reason):
         # Count the physical move even when the planner alternates reasons or walks A-B-A.
@@ -650,19 +648,34 @@ class ResonanceWinterTower(ResonanceUI):
         if hud.get('soul') is not None:
             state['last_soul'] = hud['soul']
         state['pending_fight'] = None
-        depth = hud['depth'] or state['current_depth']
-        if depth is not None:
-            if state['current_depth'] != depth:
-                logger.info('冬之塔进入深度 %d (HP=%s/%s ATK=%s DEF=%s 魂=%s 观测者之魂=%s)',
-                            depth, hud['hp'], hud['max_hp'], hud['atk'], hud['def'], hud['soul'], hud['obs_soul'])
-                state['current_depth'] = depth
-                state['pending_target'] = None
-                state['last_player_pos'] = None
-                state['stall'].reset()
-                if state['deepest_depth'] is None or depth > state['deepest_depth']:
-                    state['deepest_depth'] = depth
-                    state['frontier_deaths'] = 0
-        fmem = state['floors'].setdefault(depth or 0, _new_floor_mem())
+        depth = hud['depth']
+        if not depth:
+            state['next_depth'] = None
+            state['no_target_streak'] = 0
+            return 'settling'
+        grid, player_pos = classify_board(img)
+        if player_pos is None:
+            state['no_target_streak'] = 0
+            return 'no_player'
+        if state['current_depth'] != depth:
+            if state.get('next_depth') != depth:
+                state['next_depth'] = depth
+                return 'settling'
+            logger.info('冬之塔进入深度 %d (HP=%s/%s ATK=%s DEF=%s 魂=%s 观测者之魂=%s)',
+                        depth, hud['hp'], hud['max_hp'], hud['atk'], hud['def'], hud['soul'], hud['obs_soul'])
+            state['current_depth'] = depth
+            state['pending_target'] = None
+            state['last_player_pos'] = None
+            state['last_enc_text'] = None
+            state['last_enc_pos'] = None
+            if state['deepest_depth'] is None or depth > state['deepest_depth']:
+                state['deepest_depth'] = depth
+                state['frontier_deaths'] = 0
+        state['next_depth'] = None
+        fmem = state['floors'].setdefault(depth, _new_floor_mem())
+        if not update_floor_tiles(fmem, grid, player_pos):
+            state['no_target_streak'] = 0
+            return 'settling'
 
         # If keys or combat stats improved, re-open previously locked doors
         key_sig = (hud['keys']['bronze'], hud['keys']['blood'], hud['keys']['master'])
@@ -681,9 +694,6 @@ class ResonanceWinterTower(ResonanceUI):
             logger.info('冬之塔在深度 %s 阵亡达 %d 次，保留进度并结算观测者之魂', state['deepest_depth'], state['frontier_deaths'])
             return 'done'
 
-        grid, player_pos = classify_board(img)
-        if player_pos is None:
-            return 'no_player'
         if player_pos != state.get('last_player_pos'):
             state['stall'].reset()
             state['no_target_streak'] = 0
@@ -700,30 +710,13 @@ class ResonanceWinterTower(ResonanceUI):
             elif kind in ('chest', 'corpse', 'book', 'entity'):
                 # The sprite can persist after looting. Do not assume the tile is walkable.
                 fmem['skipped'].add(pos)
-        # Every tile Grimm has stood on is guaranteed walkable; remember stairs so glow never tricks us back down
-        fmem['walkable'].add(player_pos)
-        for r in range(8):
-            for c in range(8):
-                if grid[r][c] == 'fountain':
-                    fmem['fountains'].add((r, c))
-                elif grid[r][c] == 'dry_fountain':
-                    fmem['fountains'].discard((r, c))
-                elif grid[r][c] == 'stairs':
-                    fmem['stairs'].add((r, c))
 
         # Reconcile outcome of previous board tap once Grimm settled without opening a menu
         pend = state['pending_target']
         if pend is not None:
             pr, pc, preason, prev_pos = pend
-            # If the game's pathfinder walked Grimm across an unrecorded prop (e.g. fountain/chest), learn it as walkable
             if prev_pos is not None and player_pos != prev_pos:
-                walk_now, _ = find_reachable(grid, player_pos, extra_walkable=fmem['walkable'] | fmem['fountains'], extra_blocked=fmem['walls'])
-                if prev_pos not in walk_now:
-                    mid_path = find_shortest_nonwall_path(grid, prev_pos, player_pos, fmem['walls'])
-                    if mid_path:
-                        for mp in mid_path:
-                            if mp in fmem['done'] and grid[mp[0]][mp[1]] in ('corpse', 'chest', 'entity'):
-                                fmem['walkable'].add(mp)
+                learn_crossing(grid, prev_pos, player_pos, fmem)
             enc = read_encounter_info(img)
             enc_text = enc.get('text', '')
             enc_fresh = bool(enc_text) and not (
@@ -740,7 +733,7 @@ class ResonanceWinterTower(ResonanceUI):
                 fmem['attempts'][(pr, pc)] = tries
                 if preason == 'approach_target' and tries >= 2 and grid[pr][pc] != 'floor':
                     fmem['walkable'].discard((pr, pc))
-            elif enc_fresh and enc.get('is_depleted'):
+            elif enc_fresh and enc.get('is_depleted') and grid[pr][pc] not in ('enemy', 'boss', 'door'):
                 fmem['done'].add((pr, pc))
                 if player_pos == (pr, pc) or (
                     is_adj
@@ -748,7 +741,7 @@ class ResonanceWinterTower(ResonanceUI):
                     and any(k in enc_text for k in ('血痕', '血迹', '泉水', '干枯'))
                 ):
                     fmem['walkable'].add((pr, pc))
-            elif enc_fresh and enc.get('is_locked') and player_pos == prev_pos:
+            elif enc_fresh and enc.get('is_locked') and grid[pr][pc] in ('door', 'chest', 'entity') and player_pos == prev_pos:
                 keys = hud['keys']
                 missing_key = (
                     ('古铜' in enc_text and keys['bronze'] <= 0)
@@ -765,7 +758,7 @@ class ResonanceWinterTower(ResonanceUI):
                 # Already-investigated bloodstain decal: no menu opens, tile is walkable floor
                 fmem['done'].add((pr, pc))
                 fmem['walkable'].add((pr, pc))
-            elif enc_fresh and enc.get('is_enemy') and (pr, pc) != player_pos:
+            elif enc_fresh and enc.get('is_enemy') and grid[pr][pc] in ('entity', 'enemy', 'boss'):
                 fmem['deferred_enemies'][(pr, pc)] = {
                     'hp': enc['hp'], 'atk': enc['atk'], 'def': enc['def'],
                 }
@@ -820,12 +813,17 @@ class ResonanceWinterTower(ResonanceUI):
                     warp_target_depth=1,
                 )
         if target is None:
-            # Wait confirmation cycles so delayed inspect/loot modals or board toast banners fade out
+            snapshot = (depth, player_pos, tuple(map(tuple, grid)))
+            if state.get('empty_snapshot') != snapshot:
+                state['empty_snapshot'] = snapshot
+                state['no_target_streak'] = 0
             state['no_target_streak'] = state.get('no_target_streak', 0) + 1
             if state['no_target_streak'] < 5:
                 state['still_frames'] = 0
                 return 'confirm_done'
-            if any('portal_open' in row for row in grid) or fmem['skipped']:
+            if (any('portal_open' in row or 'portal_closed' in row for row in grid)
+                    or fmem['skipped'] or fmem['locked_doors'] or fmem['deferred_enemies']
+                    or not any('stairs' in row or 'bonfire_lit' in row for row in grid)):
                 logger.warning('冬之塔深度 %s 仍有出口或未确认目标，暂停并重试', depth)
                 return 'stalled'
             logger.info('冬之塔深度 %s 无更多可达目标，结算本次进度', depth)
@@ -842,23 +840,29 @@ class ResonanceWinterTower(ResonanceUI):
             return 'bag_heal'
 
         # For distant targets (>4 steps) or non-adjacent interactables, relay via <=4-step floor waypoints / adjacent tile
-        extra_walk = fmem['walkable'] | fmem['fountains']
+        extra_walk = (fmem['walkable'] | fmem['fountains']) - fmem['locked_doors']
+        failed = {p for p, count in fmem['attempts'].items()
+                  if count >= 2 and p != (tr, tc) and grid[p[0]][p[1]] in WALKABLE}
+        blocked = fmem['walls'] | failed
         need_approach = (
             reason in ('fight_boss_or_gatekeeper', 'fight_safe_deferred', 'fountain_heal', 'fountain_heal_boss', 'pull_lever', 'bonfire_light', 'bonfire_warp')
             or (reason == 'explore_entity' and fmem['attempts'].get((tr, tc), 0) >= 1)
         )
         hop = None
         if need_approach and abs(tr - player_pos[0]) + abs(tc - player_pos[1]) > 1:
-            adj = find_adjacent_walkable(grid, player_pos, (tr, tc), extra_walk, fmem['walls'])
+            adj = find_adjacent_walkable(grid, player_pos, (tr, tc), extra_walk, blocked)
             if adj is not None and adj != player_pos:
-                wp = find_walk_waypoint(grid, player_pos, adj, extra_walk, fmem['walls'], max_steps=4)
+                wp = find_walk_waypoint(grid, player_pos, adj, extra_walk, blocked, max_steps=4)
                 hop = wp if (wp is not None and fmem['attempts'].get(wp, 0) < 2) else adj
         else:
-            wp = find_walk_waypoint(grid, player_pos, (tr, tc), extra_walk, fmem['walls'], max_steps=4)
+            wp = find_walk_waypoint(grid, player_pos, (tr, tc), extra_walk, blocked, max_steps=4)
             if wp is not None and wp != player_pos:
                 hop = wp
         if hop is not None and hop != player_pos and fmem['attempts'].get(hop, 0) < 2:
             return self._tap_board(state, fmem, player_pos, hop, 'approach_target')
+        if failed and reason != 'escape_prop' and (tr, tc) not in find_reachable(grid, player_pos, extra_walk, blocked)[1]:
+            logger.warning('冬之塔绕开无效路径后仍无法接近 %s', (tr, tc))
+            return 'stalled'
         return self._tap_board(state, fmem, player_pos, (tr, tc), reason)
 
     def _run_tower_loop(self):

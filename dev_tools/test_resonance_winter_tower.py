@@ -98,6 +98,55 @@ class TestWinterTowerGraphAndStrategy(unittest.TestCase):
         self.assertIn((2, 2), walk2)
         self.assertNotIn((0, 1), touch2)
 
+    def test_floor_memory_confirms_changes_and_preserves_underfoot(self):
+        floor = wt_mod._new_floor_mem()
+        grid = [['floor'] * 8 for _ in range(8)]
+        grid[1][1], grid[1][2] = 'bonfire_lit', 'door'
+        self.assertTrue(wt.update_floor_tiles(floor, grid, (1, 0)))
+        floor['locked_doors'].add((1, 2))
+        floor['skipped'].add((1, 2))
+        floor['attempts'][(1, 2)] = 2
+        grid[1][1], grid[1][2] = 'player', 'door_open'
+        self.assertFalse(wt.update_floor_tiles(floor, grid, (1, 1)))
+        self.assertIn((1, 2), floor['locked_doors'])
+        self.assertTrue(wt.update_floor_tiles(floor, grid, (1, 1)))
+        self.assertEqual(floor['tiles'][(1, 1)], 'bonfire_lit')
+        self.assertNotIn((1, 2), floor['locked_doors'])
+        self.assertNotIn((1, 2), floor['skipped'])
+        self.assertNotIn((1, 2), floor['attempts'])
+        grid[1][2] = 'enemy'
+        self.assertFalse(wt.update_floor_tiles(floor, grid, (1, 1)))
+        grid[1][2] = 'door_open'
+        self.assertTrue(wt.update_floor_tiles(floor, grid, (1, 1)))
+        self.assertEqual(floor['tiles'][(1, 2)], 'door_open')
+
+    def test_only_proven_crossings_become_walkable(self):
+        floor = wt_mod._new_floor_mem()
+        grid = [['wall'] * 8 for _ in range(8)]
+        grid[0][:3] = ['floor', 'corpse', 'player']
+        grid[1][:3] = ['floor', 'chest', 'floor']
+        floor['skipped'].update({(0, 1), (1, 1)})
+        wt.learn_crossing(grid, (0, 0), (0, 2), floor)
+        self.assertFalse(floor['walkable'])
+        grid[1][1] = 'door'
+        wt.learn_crossing(grid, (0, 0), (0, 2), floor)
+        self.assertEqual(floor['walkable'], {(0, 1)})
+        for kind in ('door', 'wall', 'enemy', 'boss', 'stairs'):
+            grid[0][1] = kind
+            self.assertNotIn((0, 2), wt.find_reachable(grid, (0, 0), floor['walkable'])[0])
+            self.assertIsNone(wt.find_walk_waypoint(grid, (0, 0), (0, 2), floor['walkable'], max_steps=1))
+
+    def test_failed_waypoint_reroutes_without_crossing_enemies(self):
+        grid = [['wall'] * 8 for _ in range(8)]
+        grid[0] = ['player'] + ['floor'] * 6 + ['portal_open']
+        grid[1] = ['floor'] * 8
+        self.assertEqual(wt.find_walk_waypoint(grid, (0, 0), (0, 7), extra_blocked={(0, 2)}), (1, 3))
+        grid[0][1:4] = ['corpse', 'enemy', 'floor']
+        grid[1] = ['wall'] * 8
+        floor = wt_mod._new_floor_mem()
+        floor['skipped'].add((0, 1))
+        self.assertIsNone(wt.choose_next_board_target(grid, (0, 0), 7, 7, floor, {}))
+
     def test_estimate_combat_outcome(self):
         # Weak skeleton: 128 HP, 33 ATK, 15 DEF vs 78 ATK, 40 DEF, 360 HP
         weak = wt.estimate_combat_outcome(78, 40, 360, 128, 33, 15)
@@ -466,8 +515,10 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             self.assertEqual(task._step_board_explore(state), 'tapped')
             self.assertEqual(state['pending_target'][:3], (5, 0, 'escape_prop'))
             fmem['attempts'][(5, 0)] = 1
-            state.update(pending_target=None, still_frames=2, no_target_streak=4)
-            self.assertEqual(task._step_board_explore(state), 'stalled')
+            state.update(pending_target=None, no_target_streak=4)
+            for expected in ['confirm_done'] * 4 + ['stalled']:
+                state['still_frames'] = 2
+                self.assertEqual(task._step_board_explore(state), expected)
             self.assertEqual(task.device.click.call_count, 1)
 
     def test_door_must_open_before_it_is_walkable(self):

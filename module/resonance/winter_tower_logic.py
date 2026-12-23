@@ -437,6 +437,10 @@ def classify_board(image, templates=None):
     return grid, player_pos
 
 
+def _can_walk(kind, pos, extra_walk):
+    return kind in WALKABLE or (pos in extra_walk and kind in ('corpse', 'chest', 'entity', 'fountain'))
+
+
 def find_reachable(grid, start, extra_walkable=None, extra_blocked=None):
     """Run 4-neighbor BFS from `start` on the 8x8 grid.
 
@@ -461,43 +465,64 @@ def find_reachable(grid, start, extra_walkable=None, extra_blocked=None):
                 continue
             pos = (nr, nc)
             kind = grid[nr][nc]
-            if pos in extra_blk or (kind == 'wall' and pos not in extra_walk):
+            if pos in extra_blk or kind == 'wall':
                 continue
             if pos not in touch_dist or d + 1 < touch_dist[pos]:
                 touch_dist[pos] = d + 1
-            if pos not in walk_dist and (kind in WALKABLE or pos in extra_walk):
+            if pos not in walk_dist and _can_walk(kind, pos, extra_walk):
                 walk_dist[pos] = d + 1
                 q.append(pos)
     return walk_dist, touch_dist
 
 
-def find_shortest_nonwall_path(grid, start, goal, extra_blocked=None):
-    """Return shortest 4-neighbor non-wall path from `start` to `goal` (excluding endpoints), or None."""
-    if start is None or goal is None or start == goal:
-        return None
-    blk = set(extra_blocked or ())
-    q = deque([start])
-    parent = {start: None}
-    while q:
-        r, c = q.popleft()
-        if (r, c) == goal:
-            path = []
-            cur = parent[goal]
-            while cur is not None and cur != start:
-                path.append(cur)
-                cur = parent[cur]
-            path.reverse()
-            return path
-        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-            nr, nc = r + dr, c + dc
-            if not (0 <= nr < GRID_SIZE and 0 <= nc < GRID_SIZE):
-                continue
-            pos = (nr, nc)
-            if pos in parent or pos in blk or grid[nr][nc] == 'wall':
-                continue
-            parent[pos] = (r, c)
-            q.append(pos)
-    return None
+def update_floor_tiles(floor, grid, player):
+    """Keep the tile under Grimm and confirm changed objects on two settled frames."""
+    tiles = floor['tiles']
+    visible = {(r, c): kind for r, row in enumerate(grid) for c, kind in enumerate(row)
+               if (r, c) != player}
+    changes = {p: kind for p, kind in visible.items() if p in tiles and tiles[p] != kind}
+    if changes and changes != floor['changes']:
+        floor['changes'] = changes
+        return False
+    floor['changes'] = {}
+    for pos, kind in changes.items():
+        for key in ('done', 'skipped', 'stairs', 'fountains', 'walls', 'locked_doors', 'walkable'):
+            floor[key].discard(pos)
+        floor['attempts'].pop(pos, None)
+        floor['deferred_enemies'].pop(pos, None)
+        if kind in WALKABLE or kind == 'portal_open':
+            for move in list(floor['taps']):
+                if move[1] == pos:
+                    del floor['taps'][move]
+    tiles.update(visible)
+    floor['walkable'].add(player)
+    for pos, kind in visible.items():
+        if kind == 'stairs':
+            floor['stairs'].add(pos)
+        elif kind == 'fountain':
+            floor['fountains'].add(pos)
+        elif kind == 'dry_fountain':
+            floor['fountains'].discard(pos)
+        if kind in ('wall', 'enemy', 'boss', 'door', 'npc', 'stairs', 'portal_closed', 'portal_open'):
+            floor['walkable'].discard(pos)
+        if kind in WALKABLE:
+            floor['walls'].discard(pos)
+    return True
+
+
+def learn_crossing(grid, start, end, floor):
+    """Only learn a prop if every plausible route crossed it."""
+    walk = floor['walkable'] | floor['fountains']
+    blocked = floor['walls'] | floor['locked_doors']
+    if end in find_reachable(grid, start, walk, blocked)[0]:
+        return
+    props = {p for p in floor['done'] | floor['skipped']
+             if grid[p[0]][p[1]] in ('corpse', 'chest', 'entity')} - walk - blocked
+    if not props or end not in find_reachable(grid, start, walk | props, blocked)[0]:
+        return
+    for pos in props:
+        if end not in find_reachable(grid, start, walk | props, blocked | {pos})[0]:
+            floor['walkable'].add(pos)
 
 
 def find_walk_waypoint(grid, start, goal, extra_walkable=None, extra_blocked=None, max_steps=4):
@@ -534,7 +559,9 @@ def find_walk_waypoint(grid, start, goal, extra_walkable=None, extra_blocked=Non
             if pos in parent or pos in extra_blk:
                 continue
             kind = grid[nr][nc]
-            if pos == goal or kind in WALKABLE or pos in extra_walk:
+            if kind == 'wall':
+                continue
+            if pos == goal or _can_walk(kind, pos, extra_walk):
                 parent[pos] = (r, c)
                 q.append(pos)
     return None
@@ -1344,7 +1371,7 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
         return None
     done = floor_mem.get('done', set()) | floor_mem.get('skipped', set())
     walls = floor_mem.get('walls', set())
-    walkable = floor_mem.get('walkable', set())
+    walkable = floor_mem.get('walkable', set()) - floor_mem.get('locked_doors', set())
     stairs_mem = floor_mem.get('stairs', set())
     deferred = floor_mem.get('deferred_enemies', {})
     locked = floor_mem.get('locked_doors', set())
@@ -1378,7 +1405,7 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
         if bonfires:
             p = min(bonfires, key=dist)
             return (p[0], p[1], 'bonfire_warp')
-        if player_pos not in done:
+        if player_pos not in done and floor_mem.get('tiles', {}).get(player_pos) in (None, 'bonfire_lit'):
             return (player_pos[0], player_pos[1], 'bonfire_warp_underfoot')
         # If no lit bonfire on this floor (e.g. Depth 4), step back via stairs to reach Depth 3's bonfire
         if warp_target_depth < depth:
@@ -1406,7 +1433,7 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
             p = min(portals, key=dist)
             return (p[0], p[1], 'portal_climb')
         # After warping onto a bonfire, Grimm stands directly on it so grid marks it `'player'`
-        if player_pos not in done:
+        if player_pos not in done and floor_mem.get('tiles', {}).get(player_pos) in (None, 'bonfire_lit'):
             return (player_pos[0], player_pos[1], 'bonfire_warp_underfoot')
 
     # 2. Always light unlit bonfires immediately (+20% HP + warp checkpoint)
@@ -1490,18 +1517,18 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
         pos = reach_def[0][4]
         return (pos[0], pos[1], 'fight_boss_or_gatekeeper')
 
-    # 9. Escape across a walkable non-wall prop (e.g. opened/sealed chest, looted corpse, or fountain in a 1-wide corridor)
+    # 9. Probe beyond a previously inspected prop, never across a second blocker.
     # when Grimm stands behind it and an open floor tile lies immediately on the other side
     attempts = floor_mem.get('attempts', {})
     escape_cands = []
     for (er, ec), ed in touch.items():
-        if grid[er][ec] in ('entity', 'corpse', 'chest') and (er, ec) in (done | locked) and (er, ec) not in walls:
+        if grid[er][ec] in ('entity', 'corpse', 'chest') and (er, ec) in done and (er, ec) not in walls and (er, ec) not in locked:
             for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
                 for step in (1, 2):
                     nr, nc = er + dr * step, ec + dc * step
                     if 0 <= nr < GRID_SIZE and 0 <= nc < GRID_SIZE:
                         np_pos = (nr, nc)
-                        if grid[nr][nc] == 'wall' or np_pos in walls:
+                        if grid[nr][nc] not in WALKABLE or np_pos in walls or np_pos in locked:
                             break
                         if grid[nr][nc] == 'floor' and np_pos not in walk_dist and attempts.get(np_pos, 0) < 1:
                             escape_cands.append((ed + step, np_pos))
