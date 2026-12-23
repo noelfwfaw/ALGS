@@ -104,9 +104,13 @@ class TestWinterTowerGraphAndStrategy(unittest.TestCase):
         self.assertEqual(wt.decide_floating_menu_action(npc_opts, {}, hud, 5, 5, want_forge=True), ('click', 3))
         self.assertEqual(wt.decide_floating_menu_action(npc_opts, {}, hud, 1, 5, want_shop=True), ('click', 2))
 
-        # Bonfire warp supports deliberate warp_target_depth (e.g. Depth 5 forge or Depth 1 key shop)
+        # Bonfire warp supports deliberate warp_target_depth and pixel-font OCR confusion (`深度S` -> 5)
         self.assertEqual(wt.decide_floating_menu_action(['传送至深度1', '传送至深度5', '离开'], {}, hud, 16, 16, warp_target_depth=5), ('click', 1))
         self.assertEqual(wt.decide_floating_menu_action(['传送至深度1', '离开'], {}, hud, 3, 4, warp_target_depth=1), ('click', 0))
+        self.assertEqual(wt.decide_floating_menu_action(['传送至深度3', '传送至深度S', '离开'], {}, hud, 1, 6), ('click', 1))
+
+        # Blank top option (`['', '离开']`) with enemy encounter still runs safety check instead of blind click
+        self.assertEqual(wt.decide_floating_menu_action(['', '离开'], boss_enc, hud, 6, 6, False), ('leave', 1))
 
         # Hidden early endgame boss (剧作家·洛德 on Depth 7) is refused even with allow_risky=True
         lord_enc = {'is_enemy': True, 'name': '剧作家·洛德', 'hp': 46000, 'atk': 256, 'def': 60}
@@ -406,6 +410,20 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertIsNone(state['pending_target'])
         self.assertEqual(state['pending_fight'], ((3, 3), 'fight_boss_or_gatekeeper'))
         self.assertAlmostEqual(state['last_hp_ratio'], 0.71)
+
+    def test_combat_turn_ignores_dropped_hp_digit_when_bar_is_high(self):
+        task = self._make_task()
+        state = {'combat': wt_mod._new_combat_ctx(), 'last_hp_ratio': 0.78, 'pending_fight': None}
+        # HP bar is 78% full, OCR misreads 277 as 27 vs 390 max -> must NOT open combat items on T1!
+        with mock.patch.object(wt_mod, 'player_hp_ratio', return_value=0.78), \
+             mock.patch.object(wt_mod, 'enemy_hp_ratio', return_value=0.95), \
+             mock.patch.object(wt_mod, 'ocr_int', side_effect=[27, 390]), \
+             mock.patch.object(wt_mod, 'count_orbs', return_value=0), \
+             mock.patch.object(wt_mod, 'read_slash_damage', return_value=80), \
+             mock.patch.object(wt_mod, 'is_break_active', return_value=False):
+            task._handle_combat_turn(state)
+        self.assertEqual(task.device.click.call_args[0][0].name, 'WT_COMBAT_SLASH')
+        self.assertFalse(state['combat']['items_checked_empty'])
 
     def test_config_and_i18n_wiring(self):
         import json

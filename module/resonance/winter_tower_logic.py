@@ -815,7 +815,7 @@ def read_encounter_info(image):
                 info['def'] = int(m_def.group(1)) if m_def else 15
                 info['is_enemy'] = True
 
-    if any(k in full for k in ('干枯', '不再接', '闭合', '已搜刮', '已拉下', '空空如也')):
+    if any(k in full for k in ('干枯', '不再接', '闭合', '已搜刮', '已拉下', '空空如也', '已经空', '己经空', '空了')):
         info['is_depleted'] = True
     if '传送门' in full or '通往深度' in full:
         info['is_portal'] = True
@@ -1085,6 +1085,18 @@ def is_deferred_endgame_boss(encounter, hud, depth):
     return False
 
 
+def _parse_warp_depth(opt):
+    """Parse target depth integer from bonfire warp text, fixing pixel-font confusions like `深度S` -> 5."""
+    if '传送' not in opt:
+        return None
+    tail = opt.split('深度', 1)[1] if '深度' in opt else opt.split('传送', 1)[1]
+    fixed = tail.translate(str.maketrans({
+        'S': '5', 's': '5', 'O': '0', 'o': '0', 'I': '1', 'l': '1', 'Z': '2', 'B': '8',
+    }))
+    m = re.search(r'(\d+)', fixed)
+    return int(m.group(1)) if m else None
+
+
 def decide_floating_menu_action(
     options, encounter, hud, depth, deepest_depth, allow_risky=False,
     warp_target_depth=None, want_forge=False, want_shop=False, allow_free_train=True,
@@ -1104,40 +1116,44 @@ def decide_floating_menu_action(
     # 1. Bonfire warp: warp to requested target (e.g. Depth 5 Mabel forge / Depth 1 key shop) or deeper floors
     if warp_target_depth is not None and depth is not None and warp_target_depth != depth:
         for i, opt in enumerate(options):
-            m = re.search(r'传送.*?(\d+)', opt)
-            if m and int(m.group(1)) == warp_target_depth:
+            if _parse_warp_depth(opt) == warp_target_depth:
                 return ('click', i)
     best_warp = None
     for i, opt in enumerate(options):
-        m = re.search(r'传送.*?(\d+)', opt)
-        if m:
-            target_d = int(m.group(1))
-            if depth is not None and target_d > depth:
-                if best_warp is None or target_d > best_warp[0]:
-                    best_warp = (target_d, i)
+        target_d = _parse_warp_depth(opt)
+        if target_d is not None and depth is not None and target_d > depth:
+            if best_warp is None or target_d > best_warp[0]:
+                best_warp = (target_d, i)
     if best_warp is not None:
         return ('click', best_warp[1])
     if any('传送' in opt for opt in options):
         return ('leave', leave_idx)
 
     # 2. Combat menu: refuse early hidden endgame bosses (剧作家·洛德), verify combat safety mathematically
+    fight_idx = None
     for i, opt in enumerate(options):
         if '战斗' in opt or '挑战' in opt:
-            if is_deferred_endgame_boss(encounter, hud, depth):
-                return ('leave', leave_idx)
-            if encounter and encounter.get('is_enemy'):
-                est = estimate_combat_outcome(
-                    hud.get('atk'), hud.get('def'), hud.get('hp') or int((hud.get('hp_ratio') or 1.0) * 300),
-                    encounter['hp'], encounter['atk'], encounter['def'],
-                    orb_count=hud.get('orbs', 0),
-                )
-                if est['safe'] or (allow_risky and (est['winnable'] or (hud.get('hp_ratio', 1.0) >= 0.65))):
-                    return ('click', i)
-                return ('leave', leave_idx)
-            # Enemy stats unread: fight only if HP healthy or risky allowed
-            if allow_risky or hud.get('hp_ratio', 1.0) >= 0.55:
-                return ('click', i)
+            fight_idx = i
+            break
+    # Fallback when CnOcr drops `战斗` on row 0 (`['', '离开']`) while encounter card shows an enemy
+    if fight_idx is None and encounter and encounter.get('is_enemy') and leave_idx != 0:
+        fight_idx = 0
+    if fight_idx is not None:
+        if is_deferred_endgame_boss(encounter, hud, depth):
             return ('leave', leave_idx)
+        if encounter and encounter.get('is_enemy'):
+            est = estimate_combat_outcome(
+                hud.get('atk'), hud.get('def'), hud.get('hp') or int((hud.get('hp_ratio') or 1.0) * 300),
+                encounter['hp'], encounter['atk'], encounter['def'],
+                orb_count=hud.get('orbs', 0),
+            )
+            if est['safe'] or (allow_risky and (est['winnable'] or (hud.get('hp_ratio', 1.0) >= 0.65))):
+                return ('click', fight_idx)
+            return ('leave', leave_idx)
+        # Enemy stats unread: fight only if HP healthy or risky allowed
+        if allow_risky or hud.get('hp_ratio', 1.0) >= 0.55:
+            return ('click', fight_idx)
+        return ('leave', leave_idx)
 
     # 3. Fountain: heal when HP < 72% (or pre-boss heal) and we have >= 40 souls
     for i, opt in enumerate(options):
@@ -1215,6 +1231,8 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
         if bonfires:
             p = min(bonfires, key=dist)
             return (p[0], p[1], 'bonfire_warp')
+        if player_pos not in done:
+            return (player_pos[0], player_pos[1], 'bonfire_warp_underfoot')
         # If no lit bonfire on this floor (e.g. Depth 4), step back via stairs to reach Depth 3's bonfire
         if warp_target_depth < depth:
             stairs = [p for p in touch if grid[p[0]][p[1]] == 'stairs' and p not in done]
@@ -1232,6 +1250,9 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
         if portals:
             p = min(portals, key=dist)
             return (p[0], p[1], 'portal_climb')
+        # After warping onto a bonfire, Grimm stands directly on it so grid marks it `'player'`
+        if player_pos not in done:
+            return (player_pos[0], player_pos[1], 'bonfire_warp_underfoot')
 
     # 2. Always light unlit bonfires immediately (+20% HP + warp checkpoint)
     unlit = [p for p in touch if grid[p[0]][p[1]] == 'bonfire_unlit' and p not in done]

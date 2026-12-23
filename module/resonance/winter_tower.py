@@ -376,6 +376,10 @@ class ResonanceWinterTower(ResonanceUI):
         cctx['last_hp_ratio'] = hp_r
         cctx['last_enemy_hp_ratio'] = enemy_r
         hp_cur = ocr_int(img[250:282, 166:220])
+        hp_max = ocr_int(img[254:282, 224:268])
+        if hp_cur is not None and hp_max and hp_max > 0 and hp_r > 0.05:
+            if abs(hp_cur / float(hp_max) - hp_r) > 0.20:
+                hp_cur = int(round(hp_r * hp_max))
         orbs = count_orbs(img)
         cctx['last_orbs'] = orbs
         slash = read_slash_damage(img)
@@ -388,7 +392,7 @@ class ResonanceWinterTower(ResonanceUI):
             self.device.click(_box_button(COMBAT_BREAK_BOX, 'WT_COMBAT_BREAK'))  # alas-lint: allow - guarded by combat_state == 'ready'
             return
 
-        low_hp = hp_r < 0.34 or (hp_cur is not None and hp_cur < 110)
+        low_hp = hp_r < 0.34 or (hp_r < 0.45 and hp_cur is not None and hp_cur < 110)
         if low_hp and enemy_r > 0.14 and not cctx['items_checked_empty']:
             logger.info('冬之塔战斗 T%d: HP=%s (%.0f%%)，打开战斗道具回血', cctx['turn_count'], hp_cur, hp_r * 100)
             cctx['want_watch'] = False
@@ -487,7 +491,7 @@ class ResonanceWinterTower(ResonanceUI):
         chosen_text = options[idx] if 0 <= idx < len(options) else ''
         if pend_pos is not None:
             if action == 'leave':
-                if any('战斗' in o or '挑战' in o for o in options):
+                if any('战斗' in o or '挑战' in o for o in options) or encounter.get('is_enemy'):
                     if is_deferred_endgame_boss(encounter, hud, depth):
                         logger.info('冬之塔跳过前期不可击杀隐藏Boss: %s', encounter.get('name'))
                         fmem['done'].add(pend_pos)
@@ -507,7 +511,7 @@ class ResonanceWinterTower(ResonanceUI):
             else:
                 if any(k in chosen_text for k in ('拉下', '铜柄', '搜刮', '拾取', '阅读', '点燃', '调查', '兑换', '破坏', '喝')):
                     fmem['done'].add(pend_pos)
-                elif any(k in chosen_text for k in ('战斗', '挑战')):
+                elif any(k in chosen_text for k in ('战斗', '挑战')) or (idx == 0 and encounter.get('is_enemy')):
                     fmem['deferred_enemies'].pop(pend_pos, None)
                     state['combat'] = _new_combat_ctx()
                     state['combat']['last_hp_ratio'] = hud['hp_ratio']
@@ -587,7 +591,7 @@ class ResonanceWinterTower(ResonanceUI):
             enc = read_encounter_info(img)
             if enc.get('is_depleted'):
                 fmem['done'].add((pr, pc))
-                if player_pos == (pr, pc):
+                if player_pos == (pr, pc) or any(k in enc.get('text', '') for k in ('尸', '空了', '已经空', '己经空')):
                     fmem['walkable'].add((pr, pc))
             elif enc.get('is_enemy') and (pr, pc) != player_pos:
                 fmem['deferred_enemies'][(pr, pc)] = {
@@ -773,7 +777,7 @@ class ResonanceWinterTower(ResonanceUI):
                 if not cctx['items_checked_empty']:
                     cctx['want_watch'] = False
                     self.device.click(_box_button(LETHAL_ITEM_BOX, 'WT_LETHAL_ITEMS'))
-                elif not cctx['defended_once'] and cctx.get('last_enemy_hp_ratio', 1.0) > 0.14:
+                elif not cctx['defended_once']:
                     cctx['try_defend'] = True
                     self.device.click(_box_button(LETHAL_CANCEL_BOX, 'WT_LETHAL_CANCEL'))
                 else:
@@ -869,11 +873,13 @@ class ResonanceWinterTower(ResonanceUI):
                         self.device.click(_point_button(*ci_modal['leave_xy'], name='WT_COMBAT_ITEM_LEAVE'))  # alas-lint: allow - guarded by detect_combat_items_modal
                 else:
                     row_xy = find_combat_item_row(img, ci_modal, ('星屑', '泉水', '恢复', '回复'))
-                    if row_xy is not None and player_hp_ratio(img) < 0.55:
+                    if row_xy is None:
+                        cctx['items_checked_empty'] = True
+                        self.device.click(_point_button(*ci_modal['leave_xy'], name='WT_COMBAT_ITEM_LEAVE'))  # alas-lint: allow - guarded by detect_combat_items_modal
+                    elif player_hp_ratio(img) < 0.65:
                         logger.info('冬之塔战斗道具: 使用星屑泉水回复生命')
                         self.device.click(_point_button(*row_xy, name='WT_COMBAT_ITEM_HEAL'))  # alas-lint: allow - guarded by detect_combat_items_modal
                     else:
-                        cctx['items_checked_empty'] = True
                         self.device.click(_point_button(*ci_modal['leave_xy'], name='WT_COMBAT_ITEM_LEAVE'))  # alas-lint: allow - guarded by detect_combat_items_modal
                 state['action'] = Timer(1.3).start()
                 state['stall'].reset()
