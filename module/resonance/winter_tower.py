@@ -13,7 +13,6 @@ from module.resonance.page import page_resonance_activity
 from module.resonance.resonance_ui import ResonanceUI
 from module.resonance.winter_tower_logic import (
     ALTAR_CONFIRM_BOX,
-    BAG_FIRST_USE_BOX,
     BAG_ITEMS_BTN_BOX,
     BOARD_X0,
     BOARD_X1,
@@ -37,6 +36,7 @@ from module.resonance.winter_tower_logic import (
     STORY_SKIP_BOX,
     VORPAL_FORGE_SOUL_TARGET,
     WALKABLE,
+    bag_heal_button,
     choose_next_board_target,
     choose_spell_card,
     classify_board,
@@ -56,10 +56,12 @@ from module.resonance.winter_tower_logic import (
     find_shop_buy_row,
     find_walk_waypoint,
     find_winter_tower_tab,
+    fountain_price,
     has_story_skip_button,
     inspect_forge_modal,
     is_break_active,
     is_deferred_endgame_boss,
+    key_requirement,
     learn_crossing,
     ocr_int,
     pick_best_magic_card,
@@ -70,6 +72,7 @@ from module.resonance.winter_tower_logic import (
     read_magic_damage,
     read_modal_title,
     read_slash_damage,
+    refresh_locks,
     scan_magic_cards,
     tile_box,
     update_floor_tiles,
@@ -90,6 +93,18 @@ def _point_button(x, y, name, half=14):
     return _box_button((x - half, y - half, x + half, y + half), name)
 
 
+def _shop_budget(state, soul):
+    if state.get('has_vorpal') and not state.get('vorpal_ur'):
+        return max(0, soul - VORPAL_FORGE_SOUL_TARGET)
+    return soul
+
+
+def _can_buy_hp(state, budget):
+    if state.get('vorpal_ur'):
+        return budget >= 90
+    return budget >= (400 if state.get('has_vorpal') else VORPAL_FORGE_SOUL_TARGET + 400)
+
+
 def _new_floor_mem():
     return {
         'tiles': {},
@@ -100,6 +115,9 @@ def _new_floor_mem():
         'stairs': set(),
         'deferred_enemies': {},
         'locked_doors': set(),
+        'lock_keys': {},
+        'last_keys': {},
+        'fountain_prices': {},
         'fountains': set(),
         'attempts': {},
         'taps': {},
@@ -482,11 +500,11 @@ class ResonanceWinterTower(ResonanceUI):
         if is_npc_menu and pend_pos is not None and depth is not None:
             state.setdefault('npc_pos', {})[depth] = pend_pos
 
-        soul = hud.get('soul') or 0
+        soul = _shop_budget(state, hud.get('soul') or 0)
         want_forge = bool(state.get('want_forge_depth5') and depth == 5)
         want_shop = bool(
             (state.get('want_bronze_shop') and depth == 1)
-            or (depth == 5 and (state.get('vorpal_ur') or soul >= VORPAL_FORGE_SOUL_TARGET + 400) and soul >= 90)
+            or (depth == 5 and _can_buy_hp(state, soul))
         )
         allow_free_train = (depth or 0) not in state.setdefault('free_train_checked', set())
 
@@ -510,6 +528,11 @@ class ResonanceWinterTower(ResonanceUI):
         chosen_text = options[idx] if 0 <= idx < len(options) else ''
         if pend_pos is not None:
             fmem['attempts'].pop(pend_pos, None)
+            for opt in options:
+                if '泉水' in opt:
+                    fmem['fountain_prices'][pend_pos] = fountain_price(opt)
+                    fmem['fountains'].add(pend_pos)
+                    break
             if action == 'leave':
                 if any('战斗' in o or '挑战' in o for o in options) or encounter.get('is_enemy'):
                     if is_deferred_endgame_boss(encounter, hud, depth):
@@ -520,18 +543,13 @@ class ResonanceWinterTower(ResonanceUI):
                     else:
                         fmem['deferred_enemies'][pend_pos] = dict(encounter, single_row=idx < 0)
                 elif any('泉水' in o for o in options):
-                    fmem['fountains'].add(pend_pos)
                     fmem['walkable'].add(pend_pos)
                 elif any(k in top_text for k in ('返回', '上一层', '阶梯')) or encounter.get('is_stairs'):
                     fmem['stairs'].add(pend_pos)
                     fmem['done'].add(pend_pos)
-                elif '需要' in top_text:
-                    if '白兔' in top_text:
-                        fmem['done'].add(pend_pos)
-                    else:
-                        fmem['locked_doors'].add(pend_pos)
-                elif '开门' in top_text or '打开宝箱' in top_text:
+                elif any(k in top_text for k in ('需要', '露要', '开门', '打开宝箱')):
                     fmem['locked_doors'].add(pend_pos)
+                    fmem['lock_keys'][pend_pos] = key_requirement(top_text + ' ' + encounter.get('text', ''))
                 else:
                     fmem['done'].add(pend_pos)
             else:
@@ -672,18 +690,8 @@ class ResonanceWinterTower(ResonanceUI):
             state['no_target_streak'] = 0
             return 'settling'
 
-        # If keys or combat stats improved, re-open previously locked doors
-        key_sig = (hud['keys']['bronze'], hud['keys']['blood'], hud['keys']['master'])
-        if state.get('last_keys') is not None and key_sig != state['last_keys']:
-            if sum(key_sig) > sum(state['last_keys']):
-                for lp in list(fmem['locked_doors']):
-                    fmem['attempts'].pop(lp, None)
-                    fmem['done'].discard(lp)
-                fmem['locked_doors'].clear()
-                fmem['taps'].clear()
-                fmem['skipped'].clear()
-                state['stall'].reset()
-        state['last_keys'] = key_sig
+        if refresh_locks(fmem, hud['keys']):
+            state['stall'].reset()
 
         if state['frontier_deaths'] >= MAX_FRONTIER_DEATHS:
             logger.info('冬之塔在深度 %s 阵亡达 %d 次，保留进度并结算观测者之魂', state['deepest_depth'], state['frontier_deaths'])
@@ -737,15 +745,10 @@ class ResonanceWinterTower(ResonanceUI):
                 ):
                     fmem['walkable'].add((pr, pc))
             elif enc_fresh and enc.get('is_locked') and grid[pr][pc] in ('door', 'chest', 'entity') and player_pos == prev_pos:
-                keys = hud['keys']
-                missing_key = (
-                    ('古铜' in enc_text and keys['bronze'] <= 0)
-                    or ('染血' in enc_text and keys['blood'] <= 0)
-                    or ('万能' in enc_text and keys['master'] <= 0)
-                    or is_adj
-                )
-                if missing_key:
+                key, count = key_requirement(enc_text)
+                if (key and (hud['keys'].get(key) or 0) < count) or (not key and is_adj):
                     fmem['locked_doors'].add((pr, pc))
+                    fmem['lock_keys'][(pr, pc)] = (key, count)
                     fmem['attempts'].pop((pr, pc), None)
                 else:
                     fmem['attempts'][(pr, pc)] = fmem['attempts'].get((pr, pc), 0) + 1
@@ -785,6 +788,10 @@ class ResonanceWinterTower(ResonanceUI):
             reason = 'mabel_forge_detour' if depth == 5 else 'bronze_key_shop_detour'
             return self._tap_board(state, fmem, player_pos, npc_pos, reason)
 
+        before = state.pop('bag_heal_before', None)
+        if before is not None and hud['hp_ratio'] <= before:
+            state['bag_heal_empty'] = True
+        hud['bag_heal_empty'] = state.get('bag_heal_empty', False)
         target = choose_next_board_target(
             grid, player_pos, depth, state['deepest_depth'], fmem, hud,
             warp_target_depth=warp_target,
@@ -793,7 +800,8 @@ class ResonanceWinterTower(ResonanceUI):
         if target is None:
             # Depth 4 boss room bronze-key gate: backtrack to Depth 1 shop to buy a 古铜钥匙 (25魂)
             if (
-                fmem['locked_doors']
+                any(k == 'bronze' and n == 1 and fmem['tiles'].get(pos) != 'chest'
+                    for pos, (k, n) in fmem['lock_keys'].items())
                 and hud['keys']['bronze'] == 0
                 and (hud.get('soul') or 0) >= 25
                 and not state.get('bronze_shop_tried')
@@ -825,9 +833,10 @@ class ResonanceWinterTower(ResonanceUI):
 
         tr, tc, reason = target
         # Before challenging a risky boss/gatekeeper at low HP, try drinking 星屑泉水 from bag
-        if reason == 'fight_boss_or_gatekeeper' and hud['hp_ratio'] < 0.72 and not state['bag_heal_empty']:
+        if reason in ('fight_boss_or_gatekeeper', 'bag_heal') and hud['hp_ratio'] < 0.72 and not hud['bag_heal_empty']:
             logger.info('冬之塔挑战强敌前 HP=%.0f%%，打开道具栏尝试回血', hud['hp_ratio'] * 100)
             state['want_bag_heal'] = True
+            state['bag_heal_before'] = hud['hp_ratio']
             self.device.click(_box_button(BAG_ITEMS_BTN_BOX, 'WT_BAG_ITEMS'))  # alas-lint: allow - guarded by WINTER_TOWER_BACK
             state['still_frames'] = 0
             return 'bag_heal'
@@ -880,7 +889,6 @@ class ResonanceWinterTower(ResonanceUI):
             'last_hp_ratio': 1.0,
             'prev_board': None,
             'still_frames': 0,
-            'last_keys': None,
             'want_bag_heal': False,
             'bag_heal_empty': False,
             'spell_card_picked': False,
@@ -995,11 +1003,11 @@ class ResonanceWinterTower(ResonanceUI):
                 continue
 
             if self.appear(assets.WINTER_TOWER_ITEMS_MODAL, offset=OFFSET):
-                if state['want_bag_heal'] and player_hp_ratio(img) < 0.75:
-                    use_btn = img[BAG_FIRST_USE_BOX[1]:BAG_FIRST_USE_BOX[3], BAG_FIRST_USE_BOX[0]:BAG_FIRST_USE_BOX[2]]
-                    if float(use_btn[:, :, 0].mean()) > 75.0:
+                if state['want_bag_heal'] and state.get('last_hp_ratio', 1.0) < 0.75:
+                    use_btn = bag_heal_button(img)
+                    if use_btn:
                         logger.info('冬之塔行囊道具: 使用星屑泉水回复生命')
-                        self.device.click(_box_button(BAG_FIRST_USE_BOX, 'WT_BAG_USE'))
+                        self.device.click(_box_button(use_btn, 'WT_BAG_USE'))
                         state['want_bag_heal'] = False
                         state['action'] = Timer(1.0).start()
                         state['stall'].reset()
@@ -1115,16 +1123,15 @@ class ResonanceWinterTower(ResonanceUI):
                         self.device.click(_point_button(*modal['right_btn_xy'], name='WT_TRAIN_LEAVE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                 elif '购买' in title:
                     hud_now = read_hud_stats(img)
-                    soul_now = hud_now.get('soul') or 0
+                    shop_soul = ocr_int(img[108:145, 960:1075])
+                    if shop_soul is None:
+                        shop_soul = hud_now.get('soul')
+                    soul_now = _shop_budget(state, shop_soul or 0)
                     targets = ()
-                    if state.get('want_bronze_shop') or (
-                        state.get('current_depth') == 1
-                        and hud_now['keys']['bronze'] == 0
-                        and soul_now >= 25
-                        and not state.get('bronze_shop_tried')
-                    ):
-                        targets = ('古铜', '铜钥匙')
-                    elif state.get('vorpal_ur') or soul_now >= VORPAL_FORGE_SOUL_TARGET + 400:
+                    if state.get('want_bronze_shop'):
+                        if (shop_soul or 0) >= 25 and hud_now['keys']['bronze'] == 0:
+                            targets = ('古铜', '铜钥匙')
+                    elif _can_buy_hp(state, soul_now):
                         targets = ('生命上限', '提升生命')
                     hit = find_shop_buy_row(img, targets) if targets else None
                     if hit is not None:

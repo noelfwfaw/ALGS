@@ -48,8 +48,8 @@ LETHAL_CANCEL_BOX = (452, 386, 588, 422)
 LETHAL_ITEM_BOX = (608, 386, 744, 422)
 COMBAT_ITEM_USE_BOX = (905, 344, 966, 384)
 COMBAT_ITEM_LEAVE_BOX = (854, 438, 994, 474)
-BAG_ITEMS_BTN_BOX = (208, 370, 262, 396)
-BAG_FIRST_USE_BOX = (844, 180, 926, 218)
+BAG_ITEMS_BTN_BOX = (216, 374, 268, 398)
+BAG_USE_BOXES = ((844, 180, 926, 218), (844, 250, 926, 298))
 FORGE_BTN_BOX = (940, 258, 1094, 298)
 VORPAL_FORGE_SOUL_TARGET = 2871
 SPELL_CARDS = ((148, 175, 466, 545), (480, 175, 798, 545), (812, 175, 1130, 545))
@@ -475,6 +475,53 @@ def find_reachable(grid, start, extra_walkable=None, extra_blocked=None):
     return walk_dist, touch_dist
 
 
+def bag_heal_button(image):
+    for box in BAG_USE_BOXES:
+        _, y1, _, y2 = box
+        cy = (y1 + y2) // 2
+        item = ocr_text_lines(image[cy - 32:cy + 3, 385:555], scale=3, stretch=True)
+        if '星屑泉水' in item and '使用' in ocr_text_lines(image[cy - 15:cy + 18, 851:917], scale=3, stretch=True):
+            return box
+    return None
+
+
+def key_requirement(text):
+    text = re.sub(r'\s+', '', text)
+    for name, labels in (('bronze', ('古铜', '铜钥')), ('blood', ('染血', '血钥')),
+                         ('master', ('万能', '能钥')), ('rabbit', ('白兔', '兔钥'))):
+        if any(k in text for k in labels):
+            count = re.search(r'(?:钥匙?|[×xX])(\d+)', text)
+            return name, max(1, int(count.group(1))) if count else 1
+    return None, 1
+
+
+def refresh_locks(floor, keys):
+    """Retry only doors whose requirement can now be met, even after a floor detour."""
+    previous = floor['last_keys']
+    gained = {k for k, n in keys.items() if n is not None and n > previous.get(k, 0)}
+    previous.update((k, n) for k, n in keys.items() if n is not None)
+    reopened = set()
+    for pos in floor['locked_doors']:
+        key, count = floor['lock_keys'].get(pos, (None, 1))
+        if (key is None and gained) or (key in gained and keys[key] >= count):
+            reopened.add(pos)
+            floor['lock_keys'].pop(pos, None)
+            floor['attempts'].pop(pos, None)
+            floor['done'].discard(pos)
+            floor['skipped'].discard(pos)
+    if reopened:
+        floor['locked_doors'].difference_update(reopened)
+        for move in list(floor['taps']):
+            if move[1] in reopened:
+                del floor['taps'][move]
+    return reopened
+
+
+def fountain_price(option):
+    match = re.search(r'泉水\D*(\d+)\s*魂', option)
+    return int(match.group(1)) if match and match.group(1) in ('20', '40') else None
+
+
 def update_floor_tiles(floor, grid, player):
     """Keep the tile under Grimm and confirm changed objects on two settled frames."""
     tiles = floor['tiles']
@@ -489,6 +536,8 @@ def update_floor_tiles(floor, grid, player):
         for key in ('done', 'skipped', 'stairs', 'fountains', 'walls', 'locked_doors', 'walkable'):
             floor[key].discard(pos)
         floor['attempts'].pop(pos, None)
+        floor['lock_keys'].pop(pos, None)
+        floor['fountain_prices'].pop(pos, None)
         floor['deferred_enemies'].pop(pos, None)
         if kind in WALKABLE or kind == 'portal_open':
             for move in list(floor['taps']):
@@ -884,9 +933,9 @@ def read_hud_stats(image):
         'obs_soul': obs_soul,
         'orbs': count_orbs(image),
         'keys': {
-            'bronze': key_bronze or 0,
-            'blood': key_blood or 0,
-            'master': key_master or 0,
+            'bronze': key_bronze,
+            'blood': key_blood,
+            'master': key_master,
         },
     }
 
@@ -978,8 +1027,10 @@ def read_encounter_info(image):
                 info['def'] = int(m_def.group(1)) if m_def else None
                 info['is_enemy'] = True
 
-    if any(k in full for k in ('干枯', '不再接', '闭合', '已搜刮', '已拉下', '空空如也', '已经空', '己经空', '空了')):
+    if any(k in full for k in ('干枯', '不再接', '闭合', '已搜刮', '已拉下', '空空如也', '已经空', '己经空', '空了', '显形')):
         info['is_depleted'] = True
+    if not info['is_depleted'] and any(k in full for k in ('印之门', '之门', '封印', '需要', '露要', '钥匙', '血钥', '铜钥', '能钥', '兔钥')):
+        info['is_locked'] = True
     if '传送门' in full or '通往深度' in full:
         info['is_portal'] = True
     if '阶梯' in full or '返回深度' in full:
@@ -1317,10 +1368,12 @@ def decide_floating_menu_action(
                 return ('click', fight_idx)
         return ('leave', leave_idx)
 
-    # 3. Fountain: heal when HP < 72% (or pre-boss heal) and we have >= 40 souls
+    # 3. Fountain: confirm the price on the actual menu, including after a planned heal.
     for i, opt in enumerate(options):
         if '泉水' in opt:
-            if (force_fountain or hud.get('hp_ratio', 1.0) < 0.72) and (hud.get('soul') or 0) >= 40:
+            price = fountain_price(opt)
+            ratio = hud.get('hp_ratio', 1)
+            if price and (hud.get('soul') or 0) >= price and ratio < (1 if force_fountain else 0.72):
                 return ('click', i)
             return ('leave', leave_idx)
 
@@ -1340,11 +1393,18 @@ def decide_floating_menu_action(
                     return ('click', i)
         return ('leave', leave_idx)
 
-    # 5. Locked door / sealed chest without required key
+    # 5. Locked door / sealed chest without required key (e.g. `需要白兔钥匙x1`)
     top = options[0]
     keys = hud.get('keys') or {}
+    if '需要' in top or '露要' in top:
+        return ('leave', leave_idx)
     if '开门' in top or '打开宝箱' in top:
-        if ('古铜' in top and keys.get('bronze', 0) <= 0) or ('染血' in top and keys.get('blood', 0) <= 0) or ('万能' in top and keys.get('master', 0) <= 0):
+        key, count = key_requirement(top)
+        if not key and '开门' in top:
+            key, count = key_requirement((encounter or {}).get('text', ''))
+        if key and (keys.get(key) or 0) < count:
+            return ('leave', leave_idx)
+        if not key and any(k in top for k in ('消耗', '钥', '×')):
             return ('leave', leave_idx)
         return ('click', 0)
 
@@ -1509,10 +1569,14 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
         p = max(unknown, key=lambda pos: (unlocks(pos), grid[pos[0]][pos[1]] != 'boss', -dist(pos)))
         return (*p, 'explore_entity')
 
-    if (heal_first or risky) and hud.get('hp_ratio', 1) < 0.85 and (hud.get('soul') or 0) >= 40:
-        avail = [p for p in fountains if p in touch and p not in done]
+    if (heal_first and hud.get('hp_ratio', 1) < 1) or (risky and hud.get('hp_ratio', 1) < 0.85):
+        prices = floor_mem.get('fountain_prices', {})
+        avail = [(prices.get(p, 20), dist(p), p) for p in fountains if p in touch and p not in done
+                 and prices.get(p, 20) and prices.get(p, 20) <= (hud.get('soul') or 0)]
         if avail:
-            return (*min(avail, key=dist), 'fountain_heal_boss')
+            return (*min(avail)[-1], 'fountain_heal_boss')
+    if heal_first and not risky and hud.get('hp_ratio', 1) < 0.72 and not hud.get('bag_heal_empty'):
+        return (*player_pos, 'bag_heal')
     if risky:
         return (*min(risky)[-1], 'fight_boss_or_gatekeeper')
 

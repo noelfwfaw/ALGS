@@ -295,6 +295,72 @@ class TestWinterTowerGraphAndStrategy(unittest.TestCase):
         with mock.patch.object(wt, 'ocr_text_lines', side_effect=['武器R', '武器R', '魔术师之杖', '猎兽锯']):
             self.assertTrue(wt.should_equip_comparison(img))
 
+    def test_key_kind_quantity_and_floor_revisit(self):
+        floor = wt_mod._new_floor_mem()
+        bronze, blood, other = (0, 0), (1, 1), (2, 2)
+        floor['lock_keys'] = {bronze: wt.key_requirement('露要古铜。'),
+                              blood: wt.key_requirement('需要染血钥匙×2')}
+        floor['locked_doors'].update(floor['lock_keys'])
+        floor['skipped'].update((bronze, other))
+        floor['taps'] = {(other, bronze): 3, (other, blood): 2}
+        self.assertFalse(wt.refresh_locks(floor, dict(bronze=0, blood=0, master=1)))
+        self.assertFalse(wt.refresh_locks(floor, dict(bronze=None, blood=0, master=1)))
+        self.assertEqual(wt.refresh_locks(floor, dict(bronze=1, blood=0, master=0)), {bronze})
+        self.assertEqual(floor['skipped'], {other})
+        self.assertEqual(floor['taps'], {(other, blood): 2})
+        self.assertFalse(wt.refresh_locks(floor, dict(bronze=1, blood=1, master=0)))
+        self.assertEqual(wt.refresh_locks(floor, dict(bronze=0, blood=2, master=0)), {blood})
+
+    def test_door_and_chest_costs(self):
+        hud = dict(keys=dict(bronze=None, master=1))
+        for top in ('开门消耗古铜钥匙1', '打开宝箱消耗万能钥匙x2', '打开宝箱消耗钥匙×1', '需要白兔钥匙'):
+            self.assertEqual(wt.decide_floating_menu_action([top, '离开'], {}, hud, 4, 4), ('leave', 1))
+        self.assertEqual(wt.decide_floating_menu_action(['开门', '离开'], dict(text='露要古铜。'), hud, 4, 4),
+                         ('leave', 1))
+        self.assertEqual(wt.decide_floating_menu_action(['打开宝箱消耗万能钥匙×1', '离开'], {}, hud, 4, 4),
+                         ('click', 0))
+
+    def test_heal_budget_and_menu_recheck(self):
+        grid = [['floor'] * 8 for _ in range(8)]
+        grid[0][:4] = ['player', 'enemy', 'fountain', 'fountain']
+        mem = wt_mod._new_floor_mem()
+        mem['fountains'].update(((0, 2), (0, 3)))
+        mem['fountain_prices'] = {(0, 2): 40, (0, 3): 20}
+        mem['deferred_enemies'][(0, 1)] = {'hp': 1000, 'atk': 82, 'def': 38}
+        hud = {'hp': 210, 'hp_ratio': 0.58, 'max_hp': 360, 'soul': 20, 'atk': 80, 'def': 50, 'orbs': 2}
+
+        def plan():
+            return wt.choose_next_board_target(grid, (0, 0), 5, 5, mem, hud)
+
+        self.assertEqual(plan(), (0, 3, 'fountain_heal_boss'))
+        for opt in ('使用泉水·40魂', '使用泉水·?魂', '使用泉水·4魂'):
+            self.assertEqual(wt.decide_floating_menu_action([opt, '离开'], {}, hud, 5, 5, force_fountain=True),
+                             ('leave', 1))
+        self.assertEqual(wt.decide_floating_menu_action(['使用泉水·20魂', '高开'], {}, hud, 5, 5), ('click', 0))
+        hud.update(soul=0)
+        self.assertEqual(plan(), (0, 0, 'bag_heal'))
+        hud.update(bag_heal_empty=True)
+        self.assertIsNone(plan())
+        hud.update(soul=40)
+        grid[2][2] = 'portal_open'
+        self.assertEqual(plan(), (2, 2, 'portal_advance'))
+
+    def test_bag_use_requires_healing_item_and_button(self):
+        img = _blank_frame(0)
+        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['星屑泉水×2', '使用']):
+            self.assertEqual(wt.bag_heal_button(img), (844, 180, 926, 218))
+        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['星屑泉水×1', '', '星涡宝匣×3']):
+            self.assertIsNone(wt.bag_heal_button(img))
+
+    def test_reserve_forge_cost_for_optional_purchases(self):
+        state = dict(has_vorpal=True)
+        self.assertEqual(wt_mod._shop_budget(state, 2800), 0)
+        self.assertFalse(wt_mod._can_buy_hp(state, wt_mod._shop_budget(state, 3000)))
+        self.assertTrue(wt_mod._can_buy_hp(state, wt_mod._shop_budget(state, 3271)))
+        state.update(vorpal_ur=True)
+        self.assertEqual(wt_mod._shop_budget(state, 3000), 3000)
+        self.assertFalse(wt_mod._can_buy_hp(state, 0))
+
     def test_choose_next_board_target_priorities(self):
         grid = [['floor'] * 8 for _ in range(8)]
         grid[0][0] = 'stairs'
