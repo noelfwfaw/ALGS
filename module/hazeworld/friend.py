@@ -1,6 +1,9 @@
+from module.base.timer import Timer
 from module.hazeworld.assets import FRIEND_LIKE_ALL
 from module.hazeworld.hazeworld_ui import HazeworldUI, page_friend
 from module.logger import logger
+
+REWARD_WAIT = 2.0
 
 
 class HazeworldFriend(HazeworldUI):
@@ -49,10 +52,14 @@ class HazeworldFriend(HazeworldUI):
             logger.info('Like all friends')
             self.device.click(FRIEND_LIKE_ALL)
 
-        while 1:
-            self.device.screenshot()
-            if self.handle_reward():
-                continue
-            break
+            timeout = Timer(REWARD_WAIT).start()
+            dismissed = False
+            while not timeout.reached():
+                self.device.screenshot()
+                if self.handle_reward():
+                    dismissed = True
+                    continue
+                if dismissed:
+                    break
 
         self.interval_clear(FRIEND_LIKE_ALL)

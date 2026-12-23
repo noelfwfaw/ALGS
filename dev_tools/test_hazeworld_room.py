@@ -84,6 +84,16 @@ class TestRoomStamina(unittest.TestCase):
 
         self.assertEqual(left, 219)
 
+    def test_ignores_dropped_digit_lower_reading_after_collect(self):
+        room = _make_room()
+        reads = iter([28, 128])
+        with patch('module.base.timer.time', side_effect=count(100, 0.5)), \
+                patch.object(HazeworldRoom, 'handle_reward', return_value=False), \
+                patch.object(HazeworldRoom, 'room_stamina', side_effect=lambda: next(reads)):
+            left = room.room_collect_stamina(31)
+
+        self.assertEqual(left, 128)
+
 
 class TestRoomPullCore(unittest.TestCase):
     def test_late_core_is_pulled_to_now(self):

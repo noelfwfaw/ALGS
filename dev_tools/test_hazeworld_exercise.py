@@ -76,6 +76,18 @@ class TestHazeworldExerciseProxyResult(unittest.TestCase):
         self.assertTrue(reached)
         self.assertEqual(clicked, ['EX_PROXY_CONFIRM', 'EX_PROXY_CONFIRM'])
 
+    def test_does_not_exit_while_confirm_button_remains_visible_in_cooldown(self):
+        both = _blank_with(assets.EX_PROXY_CONFIRM, assets.EX_BTN_PROXY)
+        hall = _blank_with(assets.EX_BTN_PROXY)
+        task = _make_task()
+        task.device.image = both
+        frames = iter([both, both, hall])
+        task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
+        with patch('module.base.timer.time', side_effect=count(100, 0.5)):
+            reached = task.exercise_proxy_result()
+        self.assertTrue(reached)
+        self.assertEqual([c[0][0].name for c in task.device.click.call_args_list], ['EX_PROXY_CONFIRM'])
+
 
 if __name__ == '__main__':
     unittest.main()

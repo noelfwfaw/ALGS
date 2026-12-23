@@ -86,10 +86,17 @@ class HazeworldSupport(HazeworldUI):
             # The popup covers the panel, so it must be handled before the
             # buttons below.
             if self.handle_support_reward():
+                if count >= len(SUPPORT_CLAIMS):
+                    # Give the fade-out a moment before leaving page_support.
+                    interval.reset()
                 continue
 
             if count >= len(SUPPORT_CLAIMS):
-                break
+                # Wait for the final slot's reward popup before returning to
+                # main; otherwise BACK_ARROW is swallowed by the arriving popup.
+                if interval.reached():
+                    break
+                continue
 
             claim = SUPPORT_CLAIMS[count]
             if self.appear(claim, offset=None):

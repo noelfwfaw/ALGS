@@ -275,6 +275,16 @@ class TestHazeworldArmorRun(unittest.TestCase):
         task.armor_sweep_boss.assert_not_called()
         task.config.task_delay.assert_called_once_with(server_update=True)
 
+    def test_armor_sweep_boss_counts_overflowed_stamina_accurately(self):
+        # Repro 2026-12-21: 310/261 -> 230/261 (spent 80 = 2 runs) must NOT trigger a 3rd Niai run.
+        task = _make_armor_task(niai_count=2, sobek_count=3)
+        task.core_stamina = Mock(side_effect=[(310, 40), (230, 40)])
+        task.core_sweep = Mock(return_value=True)
+
+        swept, short, last_cur, last_cost = task.armor_sweep_boss(2)
+        self.assertEqual((swept, short, last_cur, last_cost), (2, False, 230, 40))
+        task.core_sweep.assert_called_once_with(2)
+
 
 if __name__ == '__main__':
     unittest.main()

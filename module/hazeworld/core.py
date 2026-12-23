@@ -1,8 +1,9 @@
+import re
 from datetime import datetime, timedelta
 
 from module.base.button import Button
 from module.base.timer import Timer
-from module.exception import GameStuckError
+from module.exception import GameStuckError, TaskFailed
 from module.hazeworld.assets import (CORE_BTN_SWEEP, CORE_DIALOG_MAX,
                                      CORE_DIALOG_PLUS, CORE_DIALOG_START,
                                      CORE_DIALOG_TITLE, CORE_RESULT_CONFIRM,
@@ -34,7 +35,21 @@ CORE_WEEKDAY_KEYS = [
 # says "not enough stamina", the game only complains after the sweep is asked
 # for. The digits are a soft white, a pure white letter colour drops one of them
 # now and then, and a crop that is much wider than the text reads worse.
-CORE_STAMINA = DigitCounter(  # alas-lint: allow - a disabled-state variant of a generated asset
+class StaminaCounter(DigitCounter):
+    """DigitCounter that preserves overflowed stamina (e.g. `310/261`)."""
+
+    def ocr(self, image, direct_ocr=False):
+        result_list = super(DigitCounter, self).ocr(image, direct_ocr=direct_ocr)
+        result = result_list[0] if isinstance(result_list, list) else result_list
+        match = re.search(r'(\d+)/(\d+)', result)
+        if match:
+            current, total = int(match.group(1)), int(match.group(2))
+            return current, total - current, total
+        logger.warning(f'Unexpected ocr result: {result_list}')
+        return 0, 0, 0
+
+
+CORE_STAMINA = StaminaCounter(  # alas-lint: allow - a disabled-state variant of a generated asset
     Button(area=(1128, 24, 1205, 44), color=(), button=(1128, 24, 1205, 44),
            name='CORE_STAMINA'),
     letter=(240, 240, 240),
@@ -127,14 +142,19 @@ class HazeworldCore(HazeworldUI):
             return
 
         self.ui_ensure(page_core)
+        self.ui_wait_loading()
+        self.wait_until_settled(CORE_BTN_SWEEP, timeout=5)
 
         # Selecting the type comes first even though the stamina is read from
         # the page: the switch repaints the stage list and the cost of a run,
         # and the first frame after ui_ensure() is still the fade in, where no
         # number can be read.
-        if self.core_select_type(core):
-            self.core_sweep_all()
+        if not self.core_select_type(core):
+            self.ui_goto_main()
+            self.config.task_delay(minute=30)
+            raise TaskFailed(f'Core type {core.name} did not become selected')
 
+        self.core_sweep_all()
         self.ui_goto_main()
         self.core_delay()
 
@@ -180,18 +200,37 @@ class HazeworldCore(HazeworldUI):
             bool: If the type is selected.
         """
         logger.hr(f'Core type {button.name}', level=2)
+        if self.appear(button, offset=None):
+            return True
+
         # Switching reloads the stage list and the detail panel. Only the
         # selected block has a gold bar on its left edge, and the bar of the
         # previous type stays gold while the new one animates in, so waiting
         # for our own bar is the only positive way to know the switch landed.
+        # A single tap right after page fade-in can be swallowed, so retry with
+        # a bounded interval inside the 8s window.
         self.interval_clear(button)
-        # The check point is the gold bar of the selected block, so it is False
-        # for every type that is not selected yet: using it to guard the tap
-        # meant the sidebar was only ever clicked when it already showed the
-        # right type, and the switch never happened. Click first, verify after.
-        self.device.click(button)  # alas-lint: allow - the check point is the result, verified by wait_until_settled() below
-        if self.wait_until_settled(button, timeout=8, offset=None, skip_first_screenshot=False):
-            return True
+        timeout = Timer(8).start()
+        retry = Timer(3.0)
+        self.device.click(button)  # alas-lint: allow - the check point is the result, verified by settled match below
+        retry.reset()
+        settled = 0
+        while 1:
+            self.device.screenshot()
+            if self.handle_joint_raid():
+                settled = 0
+                continue
+            if self.appear(button, offset=None):
+                settled += 1
+                if settled >= 2:
+                    return True
+                continue
+            settled = 0
+            if retry.reached():
+                self.device.click(button)  # alas-lint: allow - retry swallowed tap until gold bar settles
+                retry.reset()
+            if timeout.reached():
+                break
 
         logger.warning(f'Core type {button.name} did not become selected')
         return False

@@ -4,14 +4,13 @@ from module.base.button import Button
 from module.base.timer import Timer
 from module.config.deep import deep_get
 from module.hazeworld.assets import BACK_ARROW, ROOM_BTN_COLLECT_ALL
-from module.hazeworld.core import CORE_TYPES, CORE_WEEKDAY_KEYS
+from module.hazeworld.core import CORE_TYPES, CORE_WEEKDAY_KEYS, StaminaCounter
 from module.hazeworld.hazeworld_ui import (HazeworldUI, page_expedition,
                                            page_room)
 from module.hazeworld.room_data import EXPEDITION_HOURS, EXPEDITION_TASKS
 from module.hazeworld.room_expedition import RoomExpedition
 from module.hazeworld.schedule import next_week_refresh
 from module.logger import logger
-from module.ocr.ocr import DigitCounter
 
 # Come back a little after the expedition should be over, the finish time is
 # rounded up to the second on the server.
@@ -26,7 +25,7 @@ PULL_MARGIN = 5
 # crop rather than sharing the one of `HazeworldCore`. The number is drawn from
 # a fixed left edge and grows to the right, so the crop has room for three
 # digits: at 66 px wide it cut the last digit of `219/261` and read `80/261`.
-ROOM_STAMINA = DigitCounter(  # alas-lint: allow - a disabled-state variant of a generated asset
+ROOM_STAMINA = StaminaCounter(  # alas-lint: allow - a disabled-state variant of a generated asset
     Button(area=(886, 20, 962, 50), color=(), button=(886, 20, 962, 50),
            name='ROOM_STAMINA'),
     letter=(240, 240, 240),
@@ -167,9 +166,10 @@ class HazeworldRoom(RoomExpedition, HazeworldUI):
                 continue
             read = self.room_stamina()
             if read is not None:
-                left = read
-                if before is None or left != before:
-                    return left
+                if before is None or read > before:
+                    return read
+                if left is None or read > left:
+                    left = read
             if timeout.reached():
                 # Nothing was collected, the bar keeps the number it had.
                 logger.info(f'Stamina is {left} after the collect')

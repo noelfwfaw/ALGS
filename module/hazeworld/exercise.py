@@ -324,8 +324,9 @@ class HazeworldExercise(HazeworldUI):
             # 第一次「确认」被吞掉之后，这个弹窗就没人认领了，循环空转 60 秒被
             # 看门狗带走。确认键是实心的，弹窗上 0.866 / 大厅 0.619，单独成一支、
             # 每 2 秒补按一次，吞几下都能救回来。
-            if self.appear_then_click(EX_PROXY_CONFIRM, offset=(20, 20), interval=2):
+            if self.appear(EX_PROXY_CONFIRM, offset=(20, 20)):
                 confirmed = True
+                self.appear_then_click(EX_PROXY_CONFIRM, offset=(20, 20), interval=2)
                 continue
 
             # 弹窗在、确认键还没画完（淡入中）：先记一笔，下一轮再按。
