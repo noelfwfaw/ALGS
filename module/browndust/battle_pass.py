@@ -48,7 +48,8 @@
 """
 from module.base.timer import Timer
 from module.browndust.assets import HUNT_REWARD, PASS_CLAIM
-from module.browndust.browndust_ui import BrowndustUI, page_main, page_pass
+from module.browndust.browndust_ui import (BROWNDUST_CLAIM_SETTLE, BrowndustUI,
+                                           page_main, page_pass)
 from module.logger import logger
 
 import cv2
@@ -135,6 +136,8 @@ PASS_REWARD_TIMEOUT = 15
 PASS_TAP_INTERVAL = 2
 # 一张卡最多试两次：第一次被吞掉（页面还在画）时能自愈，又不至于死磕一张废卡。
 PASS_CARD_TRIES = 2
+# 切页签后等待「全部获得」按钮稳定并变亮的窗口。
+PASS_CLAIM_SETTLE = BROWNDUST_CLAIM_SETTLE
 # 一轮领一张，最多这么多轮。本期 5 张卡，留一倍余量；循环每轮都重新扫红点，
 # 所以这个数只是防死循环，不是"最多领这么多张"。
 PASS_ROUNDS_MAX = 12
@@ -262,13 +265,15 @@ class BrowndustPass(BrowndustUI):
             self.device.screenshot()
 
         claimed = 0
-        if self.pass_goto_tab(PASS_TAB_REWARD, PASS_TAB_REWARD_AREA):
-            if self.pass_claim_here():
-                logger.info('Level rewards claimed')
-                claimed += 1
+        # 先领每日任务再领等级奖励：任务经验常会当场触发通行证升级，
+        # 紧接着切等级页即可当天一并领掉新解锁的等级奖励。
         if self.pass_goto_tab(PASS_TAB_TASK, PASS_TAB_TASK_AREA):
             if self.pass_claim_here():
                 logger.info('Task rewards claimed')
+                claimed += 1
+        if self.pass_goto_tab(PASS_TAB_REWARD, PASS_TAB_REWARD_AREA):
+            if self.pass_claim_here():
+                logger.info('Level rewards claimed')
                 claimed += 1
 
         if not claimed:
@@ -282,16 +287,21 @@ class BrowndustPass(BrowndustUI):
         Returns:
             bool: If a reward screen was opened and then closed.
         """
-        if not self.pass_claim_ready():
-            return False
-
         # 页签刚切过来时页面还在转场（`pass_goto_tab` 一确认页签变色就返回），
-        # 这个时候按「全部获得」会被动画吞掉 —— 2026-11-04 实机，艾瑞克 PASS 的
-        # 每日任务连按两次都没反应，几分钟后手动按就弹了（硬约束 40）。等按钮
-        # 一带静止再按；页面本来就停着时这一步立刻返回，没有代价。
-        self.wait_until_still(PASS_CLAIM.area, timeout=3)
-        if not self.pass_claim_ready():
-            # 静止之后再看一眼：转场前读到的是上一页的亮度。
+        # 「全部获得」按钮最后才画亮 —— 若先读单帧亮暗再等静止，切页第一帧还在
+        # 上一页灰态就会直接跳过整页任务奖励（连续 5 天 Task rewards = 0）。
+        # 先等按钮区静止，再在窗口内要求连续两帧亮态（既等得到新页变亮，也挡住
+        # 上一页残留的单帧亮态）。
+        self.wait_until_still(PASS_CLAIM.area, timeout=PASS_CLAIM_SETTLE)
+        ready_frames = 0
+        for _ in self.loop(timeout=PASS_CLAIM_SETTLE):
+            if self.pass_claim_ready():
+                ready_frames += 1
+                if ready_frames >= 2:
+                    break
+            else:
+                ready_frames = 0
+        else:
             return False
 
         logger.info('Press 全部获得')

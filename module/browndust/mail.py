@@ -38,7 +38,8 @@ import numpy as np
 from module.base.button import Button
 from module.base.timer import Timer
 from module.browndust.assets import HUNT_REWARD, MAIL_CLAIM
-from module.browndust.browndust_ui import BrowndustUI, page_mail
+from module.browndust.browndust_ui import (BROWNDUST_CLAIM_SETTLE, BrowndustUI,
+                                           page_mail)
 from module.logger import logger
 
 # 左侧三个页签。`label` 只数白像素（选中态），`point` 是文字的点击点。
@@ -66,6 +67,9 @@ MAIL_LABEL_PIXELS = 100
 # 模板分数在这一对状态里是 1.000 和 0.952，完全分不开，只能用亮度。
 MAIL_CLAIM_LUMA = 200
 MAIL_CLAIM_PIXELS = 100
+# 邮件列表区域（右侧主列表，避开左栏页签与底部按钮），切页/进页后先等列表静止。
+MAIL_LIST_AREA = (340, 110, 1180, 620)
+MAIL_CLAIM_SETTLE = BROWNDUST_CLAIM_SETTLE
 
 # 结算页的点击点：所有道具和「点击画面即可返回。」下面那条空白带。
 # 见模块 docstring 第 2 条 —— 快速狩猎的落点在这一页是 V 形条纹，点不动。
@@ -181,22 +185,27 @@ class BrowndustMail(BrowndustUI):
         claimed = 0
         pressed = False
         for i in range(MAIL_CLAIM_TRIES):
+            # 刚进邮箱或切完「普通邮箱」页签时，列表滑入未停稳就点「全部领取」
+            # 会被动画吞掉并白等 10s 超时；先等列表与按钮区都静止再判亮暗。
+            self.wait_until_still(MAIL_LIST_AREA, timeout=2)
+            self.wait_until_still(MAIL_CLAIM.area, timeout=MAIL_CLAIM_SETTLE)
             if not self.mail_claim_available():
                 break
             pressed = True
             logger.info(f'Claim all the mail ({i + 1})')
             self.device.click(MAIL_CLAIM)  # alas-lint: allow - the button being bright is checked right above, and the reward screen below is the proof it took
-            # 先记上再判结果：按钮已经按下去了，这一批的附件就已经进包，
-            # 哪怕结算页没点掉，也**不能**当成"没领到"报出去。
-            claimed += 1
-            if not self.mail_close_reward():
+            outcome = self.mail_close_reward()
+            if not outcome:
                 logger.warning('The claim did not come back to the mailbox')
                 break
+            if outcome in ('reward', 'dimmed'):
+                claimed += 1
 
-        # 「一次都没点下去」和「点了但没回来」是两件事，不能共用一个 "no mail"。
-        # 后者上面已经报过 warning 了，这里再说"没有邮件"会把人带偏。
+        # 「一次都没点下去」和「点了但没领到/没回来」是两件事，不能共用一个 "no mail"。
         if not claimed and not pressed:
             logger.info('No mail to claim')
+        elif pressed and not claimed:
+            logger.warning('Mail claim clicks were swallowed and did not claim any mail')
         return claimed
 
     def mail_close_reward(self):
@@ -213,15 +222,22 @@ class BrowndustMail(BrowndustUI):
             out: page_mail
 
         Returns:
-            bool: If the mailbox is back.
+            str: `'reward'` if a reward screen opened and closed, `'dimmed'` if
+                no reward screen appeared but `MAIL_CLAIM` turned grey (currency
+                only mail), `'swallowed'` if `MAIL_CLAIM` stayed bright (click
+                was swallowed, caller should retry), or `''` on failure.
         """
         if not self.wait_until_appear(HUNT_REWARD, offset=(20, 20), timeout=MAIL_REWARD_TIMEOUT, settle=2):
             if self.ui_page_appear(page_mail, offset=(20, 20)):
-                # 只有金币之类的纯货币邮件可能不弹结算页，直接回到列表。
-                logger.info('No reward screen, already back to the mailbox')
-                return True
+                self.wait_until_still(MAIL_CLAIM.area, timeout=2)
+                if not self.mail_claim_available():
+                    # 只有金币之类的纯货币邮件可能不弹结算页，但按钮会立刻变灰。
+                    logger.info('No reward screen, 全部领取 dimmed after claim')
+                    return 'dimmed'
+                logger.info('No reward screen and 全部领取 is still bright, retry')
+                return 'swallowed'
             logger.warning('Neither the reward screen nor the mailbox came back')
-            return False
+            return ''
 
         tap = Timer(MAIL_TAP_INTERVAL).start()
         for _ in self.loop(timeout=MAIL_RESULT_TIMEOUT):
@@ -232,7 +248,8 @@ class BrowndustMail(BrowndustUI):
                     self.device.click(MAIL_REWARD_TAP)  # alas-lint: allow - the reward screen has no button, it says 点击画面即可返回
                 continue
             if self.ui_page_appear(page_mail, offset=(20, 20)):
-                return True
+                self.wait_until_still(MAIL_CLAIM.area, timeout=2)
+                return 'reward'
 
         logger.warning('The reward screen did not go away')
-        return False
+        return ''

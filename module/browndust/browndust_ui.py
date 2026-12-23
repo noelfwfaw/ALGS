@@ -51,7 +51,8 @@ from module.browndust.assets import (BOOT_CHECK_DOWNLOAD, BOOT_DOWNLOADING,
                                      BOOT_UPDATE_NOTICE, EVENT_MISSION_CLAIM,
                                      HUNT_BUTTON, HUNT_REWARD, HUNT_START,
                                      MAIL_CLAIM, MAIN_HOME_ICON, MANAGER_TITLE,
-                                     MAP_HOME_BTN, TASK_CLAIM_ALL)
+                                     MAP_HOME_BTN, TASK_CLAIM_ALL,
+                                     TASK_TAB_DAILY, TASK_TAB_WEEKLY)
 from module.browndust.page import *  # noqa: F401,F403 - the pages, re-exported for the tasks
 from module.browndust.page import (page_event, page_event_battle, page_event_mission,
                                    page_event_story, page_hunt, page_main, page_mail,
@@ -232,7 +233,13 @@ class BrowndustUI(UI):
         if page is self.page_manager:
             return self.appear(MANAGER_TITLE, offset=offset, interval=interval) and self.ui_reward_clean(offset=offset)
         if page is self.page_task:
-            return self.appear(TASK_CLAIM_ALL, offset=offset, interval=interval) and self.ui_reward_clean(offset=offset)
+            # 邮箱页的「全部领取」对 TASK_CLAIM_ALL 模板也会打到 0.963（两颗按钮
+            # 位置仅差 2px），必须同时确认左侧任务页签存在，避免空邮箱被误判为
+            # page_task。先查页签可防止在邮箱页消耗 TASK_CLAIM_ALL 的 interval。
+            return ((self.appear(TASK_TAB_DAILY, offset=offset)
+                     or self.appear(TASK_TAB_WEEKLY, offset=offset))
+                    and self.appear(TASK_CLAIM_ALL, offset=offset, interval=interval)
+                    and self.ui_reward_clean(offset=offset))
         if page is self.page_event_mission:
             # 活动任务页的「全部领取」透过 REWARD 结算页照样 0.957，跟邮箱、日常任务
             # 完全同一个理由 —— 结算页是半透明的一条带子，画在列表上面而不是替掉它。
