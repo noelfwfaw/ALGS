@@ -284,6 +284,7 @@ dev_tools/fixtures/lostsword/*
 !dev_tools/fixtures/lostsword/roulette_menu.png
 !dev_tools/fixtures/lostsword/boot_presto_error.png
 !dev_tools/fixtures/lostsword/boot_download_confirm.png
+!dev_tools/fixtures/lostsword/boot_update_notice.png
 !dev_tools/fixtures/lostsword/maze_floor50_current_node.png
 !dev_tools/fixtures/lostsword/maze_floor50_move_dialog.png
 !dev_tools/fixtures/browndust/

@@ -1,9 +1,13 @@
 from datetime import datetime, timedelta
+import re
 
 from module.base.timer import Timer
-from module.exception import GameStuckError
+from module.config.server import to_package
+from module.exception import GameStuckError, RequestHumanTakeover
 from module.logger import logger
-from module.lostsword.assets import (BOOT_MAINTENANCE, BOOT_PRESTO_CONFIRM, BOOT_PRESTO_ERROR,
+from module.lostsword.assets import (BOOT_DOWNLOAD_DIALOG, BOOT_MAINTENANCE,
+                                     BOOT_PRESTO_CONFIRM, BOOT_PRESTO_ERROR,
+                                     BOOT_UPDATE_NOTICE,
                                      BOSS_VICTORY, DUNGEON_BTN_BACK,
                                      DUNGEON_CLEAR, LOGIN_CHECK, MAIN_DEFEAT,
                                      REWARD_POPUP_TITLE, SUMMON_SKIP)
@@ -23,6 +27,12 @@ from module.ui.ui import UI
 # enough: five minutes is three times the loading time, and short enough that a
 # maintenance window (the client sits on its notice for hours) is reported quickly.
 BOOT_TIMEOUT = 300
+LOSTSWORD_STORE_TIMEOUT = 1800
+LOSTSWORD_DOWNLOAD_TIMEOUT = 7200
+LOSTSWORD_DOWNLOAD_DIALOG_TIMEOUT = 60
+PLAY_STORE = 'com.android.vending'
+PLAY_UPDATE = ('//*[@text="更新" or @text="Update"]/ancestor-or-self::*'
+               '[@package="com.android.vending" and @clickable="true"][1][@enabled="true"]')
 
 
 class LostswordUI(BattleNav, LobbyHide, EventPassPopup, OfferPopup, SignIn, UI):
@@ -132,6 +142,12 @@ class LostswordUI(BattleNav, LobbyHide, EventPassPopup, OfferPopup, SignIn, UI):
             out: page_main
         """
         if self.device.app_is_running():
+            self.device.screenshot()
+            self.handle_maintenance()
+            if (self.appear(BOOT_UPDATE_NOTICE, offset=(20, 20))
+                    or self.appear(BOOT_DOWNLOAD_DIALOG, offset=(20, 20))):
+                self.handle_app_boot()
+                return
             if self.ui_any_page_appear():
                 logger.info('Game is running, walk to page_main')
                 self.ui_goto_main()
@@ -140,7 +156,64 @@ class LostswordUI(BattleNav, LobbyHide, EventPassPopup, OfferPopup, SignIn, UI):
             self.device.app_stop()
 
         self.device.app_start()
-        self.handle_app_boot()
+        self.handle_app_boot(skip_first_screenshot=False)
+
+    def _client_version(self):
+        package = to_package('lostsword')
+        result = self.device.adb_shell(['pm', 'list', 'packages', '--show-versioncode', package])
+        match = re.search(r'^package:' + re.escape(package) + r' versionCode:(\d+)$', result, re.M)
+        return int(match[1]) if match else None
+
+    def _update_client(self, version):
+        """Wait for the Play listing, then for Android to report a newer installed package."""
+        package = to_package('lostsword')
+        launch = Timer(90).start()
+        install = Timer(LOSTSWORD_STORE_TIMEOUT)
+        report = Timer(60).start()
+        poll = Timer(2)
+        while True:
+            poll.wait()
+            poll.reset()
+            self.device.stuck_record_clear()
+            current = self._client_version()
+            if current and current > version:
+                logger.info(f'失落之剑 安装完成 {version} -> {current}，重新启动')
+                self.device.app_start()
+                launch.reset()
+                retry = Timer(10).start()
+                while not launch.reached():
+                    self.device.stuck_record_clear()
+                    foreground = self.device.app_current()
+                    if foreground == package:
+                        return
+                    if foreground == PLAY_STORE and retry.started() and retry.reached():
+                        logger.info('Google Play 仍在前台，再次打开失落之剑')
+                        self.device.app_start()
+                        retry.clear()
+                    self.device.sleep(1)
+                raise GameStuckError('失落之剑 更新后未回到游戏')
+            if install.started():
+                if install.reached():
+                    raise GameStuckError('失落之剑 Google Play 安装超时')
+                if report.reached_and_reset():
+                    logger.info(f'等待 Google Play 安装失落之剑，已等待 {int(install.current_time())} 秒')
+                continue
+            if launch.reached():
+                raise RequestHumanTakeover('请检查 Google Play 是否已登录并显示失落之剑更新按钮')
+            if self.device.app_current() != PLAY_STORE:
+                continue
+            tree = self.device.dump_hierarchy()
+            if not (tree.xpath('//*[starts-with(@text,"Wemade Connect")]') and tree.xpath(
+                    '//*[starts-with(@text,"Lost Sword") or starts-with(@text,"失落之剑")'
+                    ' or starts-with(@text,"失落之劍")]')):
+                continue
+            update = self.device.xpath_to_button(PLAY_UPDATE)
+            if update and self.device.app_current() == PLAY_STORE:
+                logger.info('Google Play 更新失落之剑')
+                self.tap_asset(update)
+            elif not tree.xpath('//*[@text="取消" or @text="Cancel"]'):
+                continue
+            install.start()
 
     def handle_maintenance(self):
         if self.appear(BOOT_MAINTENANCE, offset=(15, 30)):
@@ -202,6 +275,11 @@ class LostswordUI(BattleNav, LobbyHide, EventPassPopup, OfferPopup, SignIn, UI):
         logger.hr('App boot', level=2)
         timeout = Timer(BOOT_TIMEOUT, count=3).start()
         presto_confirmed = Timer(5, count=3)
+        download = Timer(LOSTSWORD_DOWNLOAD_TIMEOUT)
+        download_dialog = Timer(LOSTSWORD_DOWNLOAD_DIALOG_TIMEOUT, count=3)
+        download_tap = Timer(5)
+        download_report = Timer(60)
+        updated = False
 
         while 1:
             if skip_first_screenshot:
@@ -222,7 +300,40 @@ class LostswordUI(BattleNav, LobbyHide, EventPassPopup, OfferPopup, SignIn, UI):
             self.device.stuck_record_clear()
 
             self.handle_maintenance()
+            if self.appear(BOOT_UPDATE_NOTICE, offset=(20, 20)):
+                if updated:
+                    raise RequestHumanTakeover('Google Play 更新后仍提示版本过旧，请检查商店版本')
+                version = self._client_version()
+                if not version or self.device.app_current() != to_package('lostsword'):
+                    raise RequestHumanTakeover('无法核实失落之剑客户端版本或前台应用')
+                logger.info('Client update notice, open Google Play')
+                self.tap_asset(BOOT_UPDATE_NOTICE)
+                self._update_client(version)
+                updated = True
+                download.clear()
+                download_dialog.clear()
+                timeout.reset()
+                continue
+
+            if self.appear(BOOT_DOWNLOAD_DIALOG, offset=(20, 20)):
+                if download_dialog.started() and download_dialog.reached():
+                    raise GameStuckError('Resource download dialog did not close during Lostsword boot')
+                if not download_dialog.started():
+                    download_dialog.start()
+                if download_tap.reached():
+                    logger.info('Resource download dialog, press 确认')
+                    self.tap_asset(BOOT_DOWNLOAD_DIALOG)
+                    download_tap.reset()
+                    if not download.started():
+                        download.start()
+                        download_report.reset()
+                continue
+            download_dialog.clear()
+
             if self.appear(BOOT_PRESTO_ERROR, offset=(8, 8)):
+                if download.started():
+                    download.clear()
+                    timeout.reset()
                 if timeout.reached() or (presto_confirmed.started() and presto_confirmed.reached()):
                     raise GameStuckError('PRESTO_INITIALIZE_FAILED during Lostsword boot')
                 if not presto_confirmed.started() and self.appear(BOOT_PRESTO_CONFIRM, offset=(8, 8)):
@@ -238,22 +349,34 @@ class LostswordUI(BattleNav, LobbyHide, EventPassPopup, OfferPopup, SignIn, UI):
 
             if self.appear_then_click(LOGIN_CHECK, offset=(20, 20), interval=3):
                 logger.info('Title screen, tap to start')
+                if download.started():
+                    download.clear()
+                    timeout.reset()
                 continue
 
             # 点掉标题屏以后，第一天会先播登录奖励、再把签到面板顶上来，
             # 那个面板挡住大厅，不留这一支就只能等着超时。
             if self.handle_sign_in():
+                if download.started():
+                    download.clear()
+                    timeout.reset()
                 continue
 
             # 礼包卡也是"盖住大厅"的一种，它按自己的节奏弹，冷启动撞上就
             # 一样进不了大厅。启动循环不经过 `ui_additional()`，得单独挂一次。
             if self.handle_offer_popup():
+                if download.started():
+                    download.clear()
+                    timeout.reset()
                 continue
 
             # 活动期的签到通行证弹窗（万圣节那版）同上。它关掉后会先弹
             # 「已获得道具」再把带勾的面板弹回来，所以下面还要有一支
             # reward popup，舞步才能一圈圈走完。
             if self.handle_event_pass():
+                if download.started():
+                    download.clear()
+                    timeout.reset()
                 continue
 
             # 「已获得道具」是所有领奖的公共弹窗（登录奖励、通行证 ✕、
@@ -261,12 +384,26 @@ class LostswordUI(BattleNav, LobbyHide, EventPassPopup, OfferPopup, SignIn, UI):
             # 没有任务会在 boot 中途领奖，直到通行证的 ✕ 打破了这个假设。
             if self.appear(REWARD_POPUP_TITLE, offset=30, interval=2):
                 logger.info('Reward popup during boot, dismiss it')
+                if download.started():
+                    download.clear()
+                    timeout.reset()
                 self.device.click(REWARD_POPUP_CLOSE)
                 continue
 
             # 影院模式（V1.610.1 闲置/登录完就藏 UI）：冷启动落到它上面就是
             # 300 秒白等，点画面 → 眼睛 → UI 回来。
             if self.handle_lobby_hide():
+                if download.started():
+                    download.clear()
+                    timeout.reset()
+                continue
+
+            if download.started():
+                if download.reached():
+                    logger.warning('Wait resource download timeout')
+                    raise GameStuckError('失落之剑 资源下载超时')
+                if download_report.reached_and_reset():
+                    logger.info(f'失落之剑 资源下载中，已等待 {int(download.current_time())} 秒')
                 continue
 
             if timeout.reached():

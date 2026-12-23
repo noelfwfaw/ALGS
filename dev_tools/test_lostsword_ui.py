@@ -3,17 +3,26 @@
 from datetime import datetime, timedelta
 from pathlib import Path
 import unittest
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import MagicMock, Mock, call, patch
 
+from lxml import etree
+import numpy as np
+
+from module.base.timer import Timer
 from module.base.utils import load_image
-from module.config.server import set_server
+from module.config.server import set_server, to_package
 from module.config.config import TaskEnd
-from module.exception import GameStuckError
+from module.device.method.utils import HierarchyButton
+from module.exception import GameStuckError, RequestHumanTakeover
 
 set_server('lostsword')
 
-from module.lostsword.assets import BOOT_MAINTENANCE, BOOT_PRESTO_CONFIRM, MAIN_BTN_BATTLE, REWARD_POPUP_TITLE
+from module.lostsword.assets import (BOOT_DOWNLOAD_DIALOG, BOOT_MAINTENANCE,
+                                     BOOT_PRESTO_CONFIRM, BOOT_PRESTO_ERROR,
+                                     BOOT_UPDATE_NOTICE, LOGIN_CHECK,
+                                     MAIN_BTN_BATTLE, REWARD_POPUP_TITLE)
 from module.lostsword.page import REWARD_POPUP_CLOSE
+from module.lostsword import lostsword_ui as boot
 from module.lostsword.lostsword_ui import LostswordUI
 
 FIXTURES = Path(__file__).resolve().parent / 'fixtures/lostsword'
@@ -90,15 +99,165 @@ class LostswordBootTest(unittest.TestCase):
         task.device.adb_shell.assert_not_called()
         task.device.click.assert_not_called()
 
-    def test_resource_download_confirmation_is_never_clicked(self):
-        download = load_image(FIXTURES / 'boot_download_confirm.png')
-        task = self._boot_task(download, [download] * 3, seconds_per_frame=110)
+    def _store_task(self, title='Lost Sword', developer='Wemade Connect', action='更新'):
+        task = LostswordUI.__new__(LostswordUI)
+        task.interval_timer = {}
+        task.device = Mock(has_cached_image=True)
+        task.device.app_current.return_value = boot.PLAY_STORE
+        task.device.xpath_to_button.side_effect = lambda path: HierarchyButton(task.device.hierarchy, path)
+        self._set_store(task, title=title, developer=developer, action=action)
+        return task
 
-        with self.assertRaisesRegex(GameStuckError, 'Game did not reach page_main'):
+    @staticmethod
+    def _set_store(task, title='Lost Sword', developer='Wemade Connect', action='更新'):
+        task.device.hierarchy = etree.fromstring(f'''
+            <hierarchy><node text="{developer}"/><node text="{title}"/>
+              <node package="com.android.vending" clickable="true" enabled="true" bounds="[72,421][329,493]">
+                <node content-desc="{action}"><node text="{action}"/></node>
+              </node>
+            </hierarchy>'''.encode())
+        task.device.dump_hierarchy.return_value = task.device.hierarchy
+
+    def test_boot_dialogs_are_mutually_exclusive(self):
+        update = load_image(FIXTURES / 'boot_update_notice.png')
+        download = load_image(FIXTURES / 'boot_download_confirm.png')
+        presto = load_image(FIXTURES / 'boot_presto_error.png')
+
+        self.assertTrue(BOOT_UPDATE_NOTICE.match(update, offset=(20, 20)))
+        self.assertFalse(BOOT_DOWNLOAD_DIALOG.match(update, offset=(20, 20)))
+        self.assertFalse(BOOT_PRESTO_ERROR.match(update, offset=(8, 8)))
+
+        self.assertTrue(BOOT_DOWNLOAD_DIALOG.match(download, offset=(20, 20)))
+        self.assertFalse(BOOT_UPDATE_NOTICE.match(download, offset=(20, 20)))
+        self.assertFalse(BOOT_PRESTO_ERROR.match(download, offset=(8, 8)))
+
+        self.assertTrue(BOOT_PRESTO_ERROR.match(presto, offset=(8, 8)))
+        self.assertFalse(BOOT_UPDATE_NOTICE.match(presto, offset=(20, 20)))
+        self.assertFalse(BOOT_DOWNLOAD_DIALOG.match(presto, offset=(20, 20)))
+
+    def test_download_confirmation_clicks_confirm_and_survives_long_download(self):
+        download = load_image(FIXTURES / 'boot_download_confirm.png')
+        blank = np.zeros_like(download)
+        title = load_image(LOGIN_CHECK.file)
+        lobby = load_image(MAIN_BTN_BATTLE.file)
+        # 4 blank frames * 110s = 440s > BOOT_TIMEOUT(300s), should not time out during download.
+        task = self._boot_task(download, [blank, blank, blank, blank, title, lobby], seconds_per_frame=110)
+
+        self.assertTrue(task.handle_app_boot())
+
+        # Right-hand 确认 button center is (770, 485); never clicks left-hand 取消.
+        task.device.adb_shell.assert_called_once_with(['input', 'tap', '770', '485'])
+        task.device.click.assert_called_once_with(LOGIN_CHECK)
+
+    def test_persistent_download_dialog_raises_fast(self):
+        download = load_image(FIXTURES / 'boot_download_confirm.png')
+        task = self._boot_task(download, [download] * 5, seconds_per_frame=20)
+
+        with self.assertRaisesRegex(GameStuckError, 'Resource download dialog did not close'):
             task.handle_app_boot()
 
+        # Should tap at t=0, 20, 40, 60 and fail at t=80 (count=3, << LOSTSWORD_DOWNLOAD_TIMEOUT).
+        self.assertEqual(task.device.adb_shell.call_count, 4)
+
+    def test_download_timeout_raises_game_stuck(self):
+        download = load_image(FIXTURES / 'boot_download_confirm.png')
+        blank = np.zeros_like(download)
+        task = self._boot_task(download, [blank, blank, blank], seconds_per_frame=4000)
+
+        with self.assertRaisesRegex(GameStuckError, '资源下载超时'):
+            task.handle_app_boot()
+
+        task.device.adb_shell.assert_called_once_with(['input', 'tap', '770', '485'])
+
+    @patch.object(Timer, 'wait')
+    def test_update_install_download_and_enter(self, _):
+        package = to_package('lostsword')
+        update = load_image(FIXTURES / 'boot_update_notice.png')
+        download = load_image(FIXTURES / 'boot_download_confirm.png')
+        title = load_image(LOGIN_CHECK.file)
+        lobby = load_image(MAIN_BTN_BATTLE.file)
+
+        task = self._boot_task(update, [download, title, lobby], seconds_per_frame=2)
+        self._set_store(task)
+        task.device.xpath_to_button.side_effect = lambda path: HierarchyButton(task.device.hierarchy, path)
+        task.device.app_current.side_effect = [package, boot.PLAY_STORE, boot.PLAY_STORE, package]
+        old = f'package:{package} versionCode:162901'
+        new = f'package:{package} versionCode:163000'
+        task.device.adb_shell.side_effect = [old, '', old, '', new, '']
+
+        self.assertTrue(task.handle_app_boot())
+
+        self.assertEqual(
+            [c for c in task.device.adb_shell.call_args_list if c[0][0][:2] == ['input', 'tap']],
+            [call(['input', 'tap', '640', '488']),
+             call(['input', 'tap', '200', '457']),
+             call(['input', 'tap', '770', '485'])],
+        )
+        task.device.app_start.assert_called_once_with()
+        task.device.click.assert_called_once_with(LOGIN_CHECK)
+
+    @patch.object(Timer, 'wait')
+    def test_update_play_keeps_focus_after_install(self, _):
+        package = to_package('lostsword')
+        task = self._store_task()
+        task._client_version = Mock(return_value=2)
+        task.device.app_current.side_effect = [boot.PLAY_STORE, package]
+        with patch.object(Timer, 'reached', side_effect=[False, True, False]):
+            task._update_client(1)
+        self.assertEqual(task.device.app_start.call_count, 2)
+
+    @patch.object(Timer, 'wait')
+    def test_update_wrong_game_or_store_does_not_click(self, _):
+        task = self._store_task()
+        task._client_version = Mock(return_value=1)
+        for title, dev, pkg in [
+            ('Other Game', 'Wemade Connect', boot.PLAY_STORE),
+            ('Lost Sword', 'Other Dev', boot.PLAY_STORE),
+            ('Lost Sword', 'Wemade Connect', 'other.app'),
+        ]:
+            self._set_store(task, title=title, developer=dev)
+            task.device.app_current.return_value = pkg
+            with patch.object(Timer, 'reached', side_effect=[False, True]):
+                with self.assertRaises(RequestHumanTakeover):
+                    task._update_client(1)
         task.device.adb_shell.assert_not_called()
-        task.device.click.assert_not_called()
+
+    @patch.object(Timer, 'wait')
+    def test_update_pending_install_never_cancels(self, _):
+        task = self._store_task(action='取消')
+        task._client_version = Mock(return_value=1)
+        with patch.object(boot, 'LOSTSWORD_STORE_TIMEOUT', -1):
+            with self.assertRaises(GameStuckError):
+                task._update_client(1)
+        task.device.adb_shell.assert_not_called()
+        task.device.app_start.assert_not_called()
+
+    def test_update_notice_after_install_does_not_loop(self):
+        package = to_package('lostsword')
+        update = load_image(FIXTURES / 'boot_update_notice.png')
+        task = self._boot_task(update, [update], seconds_per_frame=1)
+        task.device.app_current.return_value = package
+        task._client_version = Mock(return_value=1)
+        task._update_client = Mock()
+        with self.assertRaises(RequestHumanTakeover):
+            task.handle_app_boot()
+        task._update_client.assert_called_once_with(1)
+
+    def test_app_start_running_on_boot_dialog_enters_boot_directly(self):
+        for fixture in ('boot_update_notice.png', 'boot_download_confirm.png'):
+            img = load_image(FIXTURES / fixture)
+            task = LostswordUI.__new__(LostswordUI)
+            task.interval_timer = {}
+            task.device = Mock(image=img, has_cached_image=True)
+            task.device.app_is_running.return_value = True
+            task.handle_app_boot = Mock()
+            task.ui_any_page_appear = Mock(return_value=False)
+
+            task.app_start()
+
+            task.device.app_stop.assert_not_called()
+            task.device.app_start.assert_not_called()
+            task.handle_app_boot.assert_called_once_with()
 
 
 class LostswordRewardPopupTest(unittest.TestCase):
