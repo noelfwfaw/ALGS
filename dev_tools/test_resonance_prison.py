@@ -7708,3 +7708,185 @@ class TestResonancePrison(unittest.TestCase):
         self.assertEqual(chosen, '花呢')
         # Col 2 (花呢织造法): x = 24 + 179*2 = 382 -> click box x1 = 418 (NOT col 3 x1 = 597!)
         self.assertEqual(clicked, [(382 + 36, 535 + 34, 382 + 114, 535 + 108)])
+
+    def test_batch3_trait_priority_rate_percent_edit_guard_and_raw_budget(self):
+        import numpy as np
+        from module.resonance import prison
+        from module.resonance.prison_plan import choose_idle_raw_material
+
+        # B5: Bad traits (especially 懒惰) must beat leading good-trait OCR misreads.
+        self.assertEqual(prison.parse_trait('幽惰'), '懒惰')
+        self.assertEqual(prison.parse_trait('消惰'), '懒惰')
+        self.assertEqual(prison.parse_trait('热逆'), '叛逆')
+        self.assertEqual(prison.parse_trait('消热'), '消极')
+        self.assertEqual(prison.parse_trait('热情'), '热情')
+        self.assertEqual(prison.parse_trait('幽默'), '幽默')
+        self.assertEqual(prison.parse_trait('小'), '胆小')
+
+        # B5: CARD_RATE '%' misread as trailing '0' (50 -> 5, 70 -> 7), while real '7%' stays 7.
+        self.assertEqual(prison.parse_card_rate('50'), 5)
+        self.assertEqual(prison.parse_card_rate('70'), 7)
+        self.assertEqual(prison.parse_card_rate('7%'), 7)
+        self.assertEqual(prison.parse_card_rate('10%'), 10)
+        self.assertEqual(prison.parse_card_rate('12'), 12)
+
+        # B6: workshop_edit_button blocks truncated '全部加' (from '全部加速').
+        t_edit = prison.ResonancePrison.__new__(prison.ResonancePrison)
+        t_edit.device = SimpleNamespace(image=np.zeros((720, 1280, 3), dtype=np.uint8))
+        t_edit.appear = lambda btn, **kw: False
+        with patch.object(prison.WORKSHOP_ACTIONS, 'ocr', return_value=['', '车间编', '生产', '全部加']):
+            self.assertIsNone(t_edit.workshop_edit_button())
+
+        # B4: plant pre-stock still starts a small batch when storage < 50% and 亚麻 <= 15
+        # even if other long-running raw workshops reserve 350 planned_raw.
+        owned = {'棉花枕头', '纯棉布料', '法兰绒', '西服', '牛仔裤', '蕾丝花边'}
+        mat, tgt = choose_idle_raw_material(
+            'plant', owned_recipes=owned, known_stock={'亚麻': 11, '棉花': 80},
+            storage=(575, 1600), planned_raw=350,
+        )
+        self.assertEqual(mat, '亚麻')
+        self.assertGreaterEqual(tgt, 15)
+
+        # B9: urgently needed 120-unit raw procurement (e.g. 羊毛订单 120) succeeds when stock=10.
+        t_proc = prison.ResonancePrison.__new__(prison.ResonancePrison)
+        p_img = np.zeros((720, 1280, 3), dtype=np.uint8)
+        p_img[546:610, 764:824] = np.arange(60, dtype=np.uint8)[None, :, None]
+        t_proc.device = SimpleNamespace(image=p_img)
+        t_proc._material_needs = {'羊毛': 60}
+        t_proc._known_stock = {'羊毛': 10}
+        t_proc._procurement_name = Mock(return_value='羊毛')
+        t_proc._get_prison_state = Mock(return_value={})
+        with patch.object(prison.PROCURE_AMOUNT, 'ocr', return_value=['120']), \
+                patch.object(prison.PROCURE_COUNT, 'ocr', return_value=['60/100']):
+            self.assertTrue(t_proc.procurement_fits(892, (575, 1600), {}))
+            # Non-needed value procurement still respects the 120 ceiling.
+            t_proc._material_needs = {}
+            self.assertFalse(t_proc.procurement_fits(892, (575, 1600), {}))
+
+    def test_batch3_raw_reserve_excludes_working_fingerprints_and_switches_back(self):
+        import numpy as np
+        from module.resonance import assets, prison
+
+        # B1: fill_team_picker excludes fingerprints picked for working list so reserve never poaches them.
+        t = prison.ResonancePrison.__new__(prison.ResonancePrison)
+        t.device = SimpleNamespace(image=np.full((720, 1280, 3), 200, dtype=np.uint8))
+        clicked = []
+        t.device.click = lambda btn: clicked.append(btn.button)
+        t.loop = lambda **kw: [0, 1]
+        t.appear = lambda btn, **kw: btn is assets.PRISON_TEAM_CONFIRM
+        t.appear_then_click = lambda btn, **kw: True
+        picked_seq = iter(['2/7', '3/7'])
+        entries = [
+            {'trait': '消极', 'role': '', 'role_match': False, 'days': 5, 'hp': 91, 'area': (10, 10, 20, 20)},
+            {'trait': '叛逆', 'role': '', 'role_match': False, 'days': 92, 'hp': 62, 'area': (30, 10, 40, 20)},
+            {'trait': '暴戾', 'role': '', 'role_match': False, 'days': 18, 'hp': 72, 'area': (50, 10, 60, 20)},
+        ]
+        idx = {'i': 0}
+
+        def fake_read(*a, **kw):
+            if idx['i'] < len(entries):
+                e = entries[idx['i']]
+                idx['i'] += 1
+                return e
+            return None
+
+        with patch('module.resonance.prison.find_picker_rows', return_value=[85]), \
+                patch.object(t, '_read_picker_card', side_effect=fake_read), \
+                patch('module.resonance.prison.PICKED_TEAM.ocr', side_effect=lambda *a, **kw: next(picked_seq, '3/7')):
+            t.fill_team_picker(
+                3, raw=True, capacity=7,
+                exclude_fingerprints={('消极', 5, 91), ('叛逆', 92, 62)},
+            )
+        self.assertEqual(clicked, [(50, 10, 60, 20)])
+
+        # B1: _fill_raw_tab switches back from reserve tab even when inverted PRISON_RAW_TEAM_TAB template misses.
+        main_img = np.zeros((720, 1280, 3), dtype=np.uint8)
+        main_img[278:316, 540:880] = 240
+        backup_img = np.zeros((720, 1280, 3), dtype=np.uint8)
+        backup_img[278:316, 885:1225] = 240
+        t2 = prison.ResonancePrison.__new__(prison.ResonancePrison)
+        t2.device = SimpleNamespace(image=backup_img)
+        raw_clicks = []
+
+        def fake_raw_click(btn):
+            raw_clicks.append(btn.name)
+            if btn is assets.PRISON_RAW_TEAM_TAB:
+                t2.device.image = main_img
+
+        t2.device.click = fake_raw_click
+        t2.loop = lambda **kw: [0, 1]
+        t2.appear = lambda btn, **kw: btn is assets.PRISON_RAW
+        t2.appear_then_click = lambda btn, **kw: False
+        t2._fill_raw_tab(7, is_backup=True)
+        self.assertIn('PRISON_RAW_TEAM_TAB', raw_clicks)
+        self.assertFalse(t2._raw_backup_tab_selected(t2.device.image))
+
+    def test_batch3_start_batch_uses_fallback_recipes_and_filters_zero_targets(self):
+        import numpy as np
+        from module.resonance import assets, prison
+
+        # B8: all preferred recipes having target_out == 0 skip opening the workshop cleanly.
+        t_zero = prison.ResonancePrison.__new__(prison.ResonancePrison)
+        t_zero._recipe_targets = {'花呢': 0}
+        t_zero._graduate_mode = False
+        t_zero._idle_workshops = set()
+        t_zero.open_first_workshop = Mock(return_value=True)
+        self.assertFalse(t_zero.start_batch(['花呢'], staff=False, index=2))
+        t_zero.open_first_workshop.assert_not_called()
+        self.assertIn(2, t_zero._idle_workshops)
+
+        # B8: _observe_batch_stock guards against dropped leading digit (106 -> 06).
+        t_obs = prison.ResonancePrison.__new__(prison.ResonancePrison)
+        t_obs._known_stock = {'棉花': 106}
+        t_obs._get_prison_state = Mock(return_value={})
+        t_obs._save_prison_state = Mock()
+        t_obs._observe_batch_stock('纯棉布料', [(6, 22)])
+        self.assertEqual(t_obs._known_stock['棉花'], 106)
+
+        # B3: when select_recipe returns None on narrowed active_preferred, fallback_recipes is tried.
+        t_fb = prison.ResonancePrison.__new__(prison.ResonancePrison)
+        t_fb.device = SimpleNamespace(image=np.zeros((720, 1280, 3), dtype=np.uint8))
+        t_fb.config = SimpleNamespace(ResonancePrison_BatchDuration='short')
+        t_fb._graduate_mode = False
+        t_fb._recipe_targets = None
+        t_fb._known_stock = {}
+        t_fb._material_needs = {}
+        t_fb._abundant_materials = set()
+        t_fb._unbuildable_recipes = set()
+        t_fb._idle_workshops = set()
+        t_fb._planned_product = 0
+        t_fb._raw_power_reserve = 0
+        t_fb._get_prison_state = Mock(return_value={})
+        t_fb.open_first_workshop = Mock(return_value=True)
+        t_fb.handle_workshop_medical = Mock()
+        t_fb.workshop_collection_button = Mock(return_value=None)
+        t_fb._consume_prison_breakout = Mock()
+        t_fb.ui_page_appear = lambda page, **kw: page is prison.page_resonance_prison_production
+        t_fb.loop = lambda **kw: [0]
+        t_fb.appear = lambda btn, **kw: btn is assets.PRISON_PRODUCTION
+        t_fb.appear_then_click = Mock(return_value=True)
+        t_fb.wait_until_appear = Mock(return_value=True)
+        t_fb._selected_workers = Mock(return_value=(18, 18))
+        t_fb.choose_idle_workers = Mock(return_value=[Mock() for _ in range(18)])
+        t_fb._select_duration_tier = Mock(return_value=True)
+        t_fb._trim_selected_workers = Mock(return_value=True)
+        t_fb._mark_workshop_started = Mock()
+        t_fb._observe_batch_stock = Mock(return_value=None)
+        select_calls = []
+
+        def fake_select(pref):
+            select_calls.append(tuple(pref))
+            if pref == ('花呢',):
+                return None
+            return '法兰绒'
+
+        t_fb._select_batch_recipe = fake_select
+        verify_seq = iter([False, True, True, True, True])
+        t_fb.verify_batch = Mock(side_effect=lambda *a, **kw: next(verify_seq, True))
+        t_fb.batch_materials = Mock(return_value=[(10, 54)])
+        with patch.object(prison.PRODUCT_WAREHOUSE, 'ocr', return_value='100/1600'), \
+                patch.object(prison.OUTPUT, 'ocr', return_value='144'), \
+                patch.object(prison, '_read_power', return_value=(1000, 40000)), \
+                patch.object(prison.BATCH_POWER, 'ocr', return_value='100'):
+            self.assertTrue(t_fb.start_batch(['法兰绒', '花呢'], staff=False, index=0))
+        self.assertEqual(select_calls, [('法兰绒', '花呢'), ('花呢',), ('法兰绒',)])

@@ -424,20 +424,32 @@ def choose_idle_raw_material(category, owned_recipes=None, known_stock=None, sto
     """Pick `(material, target)` to pre-stock an idle raw room when storage & power have headroom."""
     if power_blocked or category not in RAW_ROOMS or not owned_recipes:
         return None, 0
-    if storage and len(storage) >= 2 and storage[1] > 0:
-        cap_limit = int(storage[1] * float(max_fill_ratio))
-        room_budget = cap_limit - int(storage[0]) - int(planned_raw or 0)
-        if room_budget < 15:
-            return None, 0
-        target = min(int(batch_target), room_budget)
-    else:
-        target = int(batch_target)
     pool = set(owned_recipes) & set(RECIPE_INPUTS)
     if not pool:
         return None, 0
     stock_map = dict(known_stock or {})
     recipe_raw = {r: resolve_raw_needs({r: 60}, ratios=ratios) for r in pool}
     stock_ceiling = raw_stock_limit(storage) if stock_ceiling is None else int(stock_ceiling)
+    if storage and len(storage) >= 2 and storage[1] > 0:
+        cap_limit = int(storage[1] * float(max_fill_ratio))
+        room_budget = cap_limit - int(storage[0]) - int(planned_raw or 0)
+        if room_budget < 15:
+            # 其它车间 8~10h 长单预留（planned_raw）可能把 55% 预算占满，
+            # 但当实际仓容仍有充裕空位（< 50%）且本车间有极低库存必需原料（<= 15）时，
+            # 放行一小批预屯，防止植物等原料车间连续空转数小时。
+            direct_room = cap_limit - int(storage[0])
+            has_low_stock = any(
+                int(stock_map.get(mat, 0) or 0) <= 15
+                and any(mat in reqs for reqs in recipe_raw.values())
+                for mat in RAW_ROOMS[category]
+            )
+            if has_low_stock and storage[0] < int(storage[1] * 0.50) and direct_room >= 30:
+                room_budget = min(30, direct_room)
+            else:
+                return None, 0
+        target = min(int(batch_target), room_budget)
+    else:
+        target = int(batch_target)
     best_mat, best_target = None, 0
     best_key = None
     for idx, mat in enumerate(RAW_ROOMS[category]):

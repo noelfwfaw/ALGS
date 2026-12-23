@@ -225,12 +225,16 @@ DURATION_DELAY_MINUTES = {'short': 125, 'medium': 245, 'long': 485}
 WORKSHOP_CRAFT_MINUTES = {'short': 120, 'medium': 240, 'long': 480}
 TRANSFER_ROUTE_CITIES = ('修格里城', '海角城', '荒原站', '淘金乐园', '维蒂林场', '岚心城', '黑月游乐城')
 TRAIT_NAMES = GOOD_TRAITS + BAD_TRAITS + ('懒惰',)
-TRAIT_CHAR_MAP = {
-    '细': '细致', '致': '细致', '热': '热情', '情': '热情', '幽': '幽默', '默': '幽默',
-    '孤': '孤僻', '僻': '孤僻', '懒': '懒惰', '惰': '懒惰', '暴': '暴戾', '戾': '暴戾',
-    '冲': '冲动', '动': '冲动', '胆': '胆小', '小': '胆小', '消': '消极', '极': '消极', '叛': '叛逆',
-    '逆': '叛逆', '执': '执拗', '拗': '执拗', '吃': '贪吃', '婪': '贪婪', '贪': '贪婪',
+BAD_TRAIT_CHAR_MAP = {
+    '懒': '懒惰', '惰': '懒惰',
+    '孤': '孤僻', '僻': '孤僻', '暴': '暴戾', '戾': '暴戾',
+    '冲': '冲动', '动': '冲动', '胆': '胆小', '小': '胆小', '消': '消极', '极': '消极',
+    '叛': '叛逆', '逆': '叛逆', '执': '执拗', '拗': '执拗', '吃': '贪吃', '婪': '贪婪', '贪': '贪婪',
 }
+GOOD_TRAIT_CHAR_MAP = {
+    '细': '细致', '致': '细致', '热': '热情', '情': '热情', '幽': '幽默', '默': '幽默',
+}
+TRAIT_CHAR_MAP = dict(GOOD_TRAIT_CHAR_MAP, **BAD_TRAIT_CHAR_MAP)
 
 
 def _ocr_first(result):
@@ -452,10 +456,28 @@ def parse_trait(text):
     for trait in TRAIT_NAMES:
         if trait in cleaned:
             return trait
+    # 实机中「懒惰/叛逆」偶发前缀错读为好词首字（如「幽惰」「热逆」「消惰」），
+    # 单字兜底必须先判懒惰，再判其它负面特征，最后才判正面特征，绝不放过懒惰/恶癖。
     for char in cleaned:
-        if char in TRAIT_CHAR_MAP:
-            return TRAIT_CHAR_MAP[char]
+        if char in ('懒', '惰'):
+            return '懒惰'
+    for char in cleaned:
+        if char in BAD_TRAIT_CHAR_MAP:
+            return BAD_TRAIT_CHAR_MAP[char]
+    for char in cleaned:
+        if char in GOOD_TRAIT_CHAR_MAP:
+            return GOOD_TRAIT_CHAR_MAP[char]
     return ''
+
+
+def parse_card_rate(text):
+    """Parse prisoner bonus percentage, correcting trailing `%` misread as `0` (e.g. `50` -> `5`)."""
+    raw = str(text or '').strip()
+    digits = re.sub(r'\D', '', raw)
+    val = prison_number(digits) or 0
+    if val >= 20 and val % 10 == 0 and '%' not in raw:
+        val //= 10
+    return val
 
 
 def parse_leader_job(text):
@@ -1580,24 +1602,36 @@ class ResonancePrison(ResonanceProfile):
     def _raw_backup_tab_selected(self, image):
         return float(image[278:316, 885:1225].mean()) > float(image[278:316, 540:880].mean()) + 20
 
-    def _fill_raw_tab(self, limit, is_backup=False):
+    def _fill_raw_tab(self, limit, is_backup=False, exclude_fingerprints=None):
         if getattr(self, '_picker_exhausted_raw', False):
-            return
+            return []
         target_tab = assets.PRISON_RAW_RESERVE_TAB if is_backup else assets.PRISON_RAW_TEAM_TAB
         if self._raw_backup_tab_selected(self.device.image) != is_backup:
             if hasattr(self, 'interval_timer'):
                 self.interval_clear(target_tab)
+            tab_retry = Timer(1.0)
             for _ in self.loop(skip_first=False, timeout=4):
                 if self._raw_backup_tab_selected(self.device.image) == is_backup:
                     break
-                self.appear_then_click(target_tab, offset=OFFSET, interval=1)
+                if self.appear_then_click(target_tab, offset=OFFSET, interval=1):
+                    tab_retry.reset()
+                elif tab_retry.reached() and self.appear(assets.PRISON_RAW, offset=OFFSET):
+                    # 原料页的「工作名单/候补名单」在反色选中态下模板分数会掉出 0.85，
+                    # 处于 PRISON_RAW 页时直接按按钮固定区域兜底点击并靠高亮均值核对切换。
+                    self.device.click(target_tab)
+                    tab_retry.reset()
             if self._raw_backup_tab_selected(self.device.image) != is_backup:
-                return
+                return []
+        picked_fps = []
         if self.appear_then_click(assets.PRISON_RAW_SELECT_TEAM, offset=OFFSET, interval=2):
             if (self.wait_until_appear(assets.PRISON_TEAM_CONFIRM, offset=OFFSET, timeout=7,
                                        skip_first_screenshot=False)
                     or self.appear(assets.PRISON_TEAM_SELECT, offset=OFFSET)):
-                filled = self.fill_team_picker(limit, raw=True, capacity=limit)
+                fill_kwargs = {'raw': True, 'capacity': limit}
+                if exclude_fingerprints:
+                    fill_kwargs['exclude_fingerprints'] = exclude_fingerprints
+                filled = self.fill_team_picker(limit, **fill_kwargs)
+                picked_fps = list(getattr(self, '_last_raw_picked_fingerprints', ()) or ())
                 if filled:
                     self.wait_until_appear(assets.PRISON_RAW, offset=OFFSET, timeout=6,
                                            skip_first_screenshot=False)
@@ -1615,10 +1649,18 @@ class ResonancePrison(ResonanceProfile):
         if is_backup and self.appear(assets.PRISON_RAW, offset=OFFSET) and self._raw_backup_tab_selected(self.device.image):
             if hasattr(self, 'interval_timer'):
                 self.interval_clear(assets.PRISON_RAW_TEAM_TAB)
+            tab_retry = Timer(1.0)
             for _ in self.loop(skip_first=False, timeout=3):
                 if not self._raw_backup_tab_selected(self.device.image):
                     break
-                self.appear_then_click(assets.PRISON_RAW_TEAM_TAB, offset=OFFSET, interval=1)
+                if self.appear_then_click(assets.PRISON_RAW_TEAM_TAB, offset=OFFSET, interval=1):
+                    tab_retry.reset()
+                elif tab_retry.reached() and self.appear(assets.PRISON_RAW, offset=OFFSET):
+                    # 候补名单激活时「工作名单」Tab 变为暗底白字，与亮底黑字模板反色，
+                    # 模板不匹配时直接点击工作名单按钮区域并由亮度差确认切回。
+                    self.device.click(assets.PRISON_RAW_TEAM_TAB)
+                    tab_retry.reset()
+        return picked_fps
 
     def stop_raw_workshop(self, category, material, reason=''):
         """Stop a running raw workshop via the red 终止 button and handle any confirmation."""
@@ -1841,12 +1883,21 @@ class ResonancePrison(ResonanceProfile):
                 desired_mat = choose_needed_raw_material(category, room_needs, stock, storage, eligible=eligible)
             if selected:
                 self._raw_workers_max = workers[1]
+                picked_main_fps = []
                 if staff and workers[0] < workers[1]:
-                    self._fill_raw_tab(workers[1], is_backup=False)
+                    picked_main_fps = self._fill_raw_tab(workers[1], is_backup=False) or []
                 if staff and backup_staff:
                     backup = prison_fraction(RAW_BACKUP_WORKERS.ocr(self.device.image))
                     if backup and backup[0] < backup[1]:
-                        self._fill_raw_tab(backup[1], is_backup=True)
+                        # 把刚选进工作名单的囚犯指纹传入候补选人以防立刻反挖；
+                        # 候补填完后再核对工作名单人数，若仍缺位再补满一次工作名单。
+                        self._fill_raw_tab(
+                            backup[1], is_backup=True,
+                            exclude_fingerprints=set(picked_main_fps) if picked_main_fps else None,
+                        )
+                        after_workers = _read_raw_workers(self.device.image, known_max=workers[1])
+                        if after_workers and after_workers[0] < workers[1]:
+                            self._fill_raw_tab(workers[1], is_backup=False)
                 if self.start_raw_batch(desired_mat):
                     last_speed = getattr(self, '_last_raw_speed', None) or _read_raw_speed(self.device.image)
                     last_hourly = raw_hourly_rate(last_speed)
@@ -2159,8 +2210,13 @@ class ResonancePrison(ResonanceProfile):
         )
         if name in RAW_MATERIALS:
             stock = getattr(self, '_known_stock', {})
-            if stock.get(name, 0) + amount > raw_stock_limit(storage):
-                return False
+            cur_stock = stock.get(name, 0)
+            limit = raw_stock_limit(storage)
+            # 120 份整单（如羊毛订单）当库存已有哪怕 1 份时，cur_stock + 120 > 120 会死锁；
+            # 若为当前刚需材料且现有库存偏低（< limit / 2），允许小幅超出单品上限放行一单。
+            if cur_stock + amount > limit:
+                if not (is_needed and cur_stock < max(30, limit // 2) and cur_stock + amount <= limit + 60):
+                    return False
         if amount > free_raw:
             return False
         if not is_needed and free_raw - amount < max(100, int(storage[1] * 0.15)):
@@ -2286,10 +2342,17 @@ class ResonancePrison(ResonanceProfile):
             if '解锁' not in row:
                 unlocked_slots = max(unlocked_slots, index + 1)
             row_clean = re.sub(r'[^\u4e00-\u9fffA-Za-z]', '', row)
-            if (len(row_clean) < 2
-                    or any(word in row for word in ('解锁', '调度中', '暂无', '订单调')) or ('调' in row and '中' in row)):
+            if (any(word in row for word in ('解锁', '调度中', '暂无', '订单调'))
+                    or ('调' in row and '中' in row)):
                 index += 1
                 continue
+            if len(row_clean) < 2:
+                # 偶发符号误读（如 '%' / '4/7'）：空/锁定的行下方右侧没有亮色订单条目文字或状态，
+                # 只在确认整块行卡片标准差偏低（确为空槽）时跳过；否则点选让左侧大字标题核验。
+                row_patch = image[y:y + 42, 1096:1254]
+                if float(row_patch.std()) < 18.0:
+                    index += 1
+                    continue
             if self.appear(assets.PRISON_DAILY, offset=OFFSET):
                 self.device.click(prison_button('PRISON_DAILY_ORDER', (1100, y + 7, 1254, y + 50)))
             self.wait_until_still((602, 164, 1049, 206), timeout=3, skip_first_screenshot=False)
@@ -3028,7 +3091,7 @@ class ResonancePrison(ResonanceProfile):
         if button is None:
             labels = [lbl.replace(' ', '') for lbl in self._workshop_action_labels()]
             has_idle = any(k in lbl for lbl in labels for k in ('编辑', '生产', '车编'))
-            has_active = any(k in lbl for lbl in labels for k in ('领', '取', '绒', '加速', '取消', '生产中', '速'))
+            has_active = any(k in lbl for lbl in labels for k in ('领', '取', '绒', '加速', '取消', '生产中', '速', '全部加'))
             if has_idle and not has_active:
                 self._mark_workshop_idle(index)
         if button and self.ui_page_appear(page_resonance_prison_workshop, offset=OFFSET):
@@ -3119,7 +3182,7 @@ class ResonancePrison(ResonanceProfile):
             )
         cid = CARD_ID.ocr([cv2.resize(card[174:198, 120:185], None, fx=2, fy=2)], direct_ocr=True)[0].strip()
         rate_text = CARD_RATE.ocr([cv2.resize(card[4:30, 28:72], None, fx=2, fy=2)], direct_ocr=True)[0]
-        rate = prison_number(re.sub(r'\D', '', rate_text)) or 0
+        rate = parse_card_rate(rate_text)
         key = cid or f'p{page_idx}_{row_y}_{col}'
         return {
             'id': cid,
@@ -3208,8 +3271,14 @@ class ResonancePrison(ResonanceProfile):
         return cards, readable
 
     def _picker_at_top(self):
-        gray = self.device.image[72:87, 35:210]
-        return gray[:9].mean() < 110 and gray[11:].mean() > 140
+        image = self.device.image
+        gray = image[72:87, 35:210]
+        if not (gray[:9].mean() < 110 and gray[11:].mean() > 140):
+            return False
+        # 中间页滑停时若某行卡顶恰好对齐 y≈83 也会通过单列亮暗检测，
+        # 同时核对相邻两列卡片顶部留白带（y=72:81 全暗），排除半截滚出的行。
+        gap = image[72:81, 242:417]
+        return float(gap.mean()) < 115.0
 
     def _scan_picker_candidates(self, role_char, used=(), target=None):
         """Only a readable scan from the top to a stationary bottom proves absence."""
@@ -3250,7 +3319,8 @@ class ResonancePrison(ResonanceProfile):
                 return moved is False
         return True
 
-    def fill_team_picker(self, limit, raw=False, role_char=None, capacity=None):
+    def fill_team_picker(self, limit, raw=False, role_char=None, capacity=None, exclude_fingerprints=None):
+        self._last_raw_picked_fingerprints = []
         image = self.device.image
         current = prison_fraction(PICKED_TEAM.ocr(image))
         if current is None or (capacity is not None and current[1] != capacity):
@@ -3261,6 +3331,8 @@ class ResonancePrison(ResonanceProfile):
         role_char = '' if raw else (role_char or '剪')
         selected = current[0]
         seen = set()
+        excluded_fps = set(exclude_fingerprints or ())
+        picked_fps = []
         member_idx = 0
         moved = True
         for page_idx in range(6):
@@ -3275,6 +3347,9 @@ class ResonancePrison(ResonanceProfile):
                     )
                     if entry is None:
                         continue
+                    fp = (entry['trait'], entry['days'], entry.get('hp', 0))
+                    if excluded_fps and fp in excluded_fps:
+                        continue
                     key = (entry['trait'], entry['role_match'], entry['days'], row_y, col, page_idx)
                     if key in seen:
                         continue
@@ -3284,9 +3359,9 @@ class ResonancePrison(ResonanceProfile):
                         'role_match': entry['role_match'],
                         'days': entry['days'],
                         'hp': entry.get('hp', 0),
-                        'payload': entry['area'],
+                        'payload': (entry['area'], fp),
                     })
-            for area in order_prisoner_candidates(candidates, raw=raw):
+            for area, fp in order_prisoner_candidates(candidates, raw=raw):
                 if count <= 0:
                     break
                 if self.appear(assets.PRISON_TEAM_SELECT, offset=OFFSET) or self.appear(
@@ -3299,6 +3374,7 @@ class ResonancePrison(ResonanceProfile):
                         if checked and checked[1] == current[1] and checked[0] == selected + 1:
                             count -= 1
                             selected += 1
+                            picked_fps.append(fp)
                             break
                     else:
                         if checked == (selected, current[1]):
@@ -3311,9 +3387,10 @@ class ResonancePrison(ResonanceProfile):
             moved = self._scroll_picker(team=True)
             if not moved:
                 break
-        if raw and count > 0 and moved is not None:
+        if raw and count > 0 and moved is not None and not excluded_fps:
             self._picker_exhausted_raw = True
             logger.info('未分配原料可用囚犯已耗尽，本轮后续原料车间跳过补人')
+        self._last_raw_picked_fingerprints = picked_fps
         if selected > current[0]:
             if hasattr(self, 'interval_timer'):
                 self.interval_clear(assets.PRISON_TEAM_CONFIRM)
@@ -3328,7 +3405,7 @@ class ResonancePrison(ResonanceProfile):
         image = self.device.image
         boxes = [(x, 671, x + 76, 710) for x in (905, 1000, 1095, 1190)]
         labels = WORKSHOP_ACTIONS.ocr([image[y0:y1, x0:x1] for x0, y0, x1, y1 in boxes], direct_ocr=True)
-        if any(key in label.replace(' ', '') for label in labels for key in ('领取', '取', '绒', '取消', '加速', '速')):
+        if any(key in label.replace(' ', '') for label in labels for key in ('领取', '取', '绒', '取消', '加速', '速', '全部加')):
             return None
         for label, (x, _, _, _) in zip(labels, boxes):
             cleaned = label.replace(' ', '')
@@ -3500,6 +3577,10 @@ class ResonancePrison(ResonanceProfile):
         need_set = (not top_leader) or (current_leader_cell is None)
         if not need_set and pref_job and top_leader != pref_job and grid[chosen].get('job') == pref_job:
             need_set = True
+        # 车间处于忙碌状态（含忙碌格且顶部已显示有效组长）时游戏禁止改设组长，
+        # 不再盲目点 16 次 PRISON_SET_LEADER。
+        if any(cell.get('busy') for cell in grid.values()) and top_leader:
+            return False
         if not need_set:
             return False
         r, c = chosen
@@ -3535,7 +3616,10 @@ class ResonancePrison(ResonanceProfile):
         )
 
     def _fill_workshop_seats(self, grid, kept, locked, target, role, leader_pref, opened):
-        remaining, _, complete, _ = self._scan_picker_candidates(role_char=role)
+        remaining, scan_scrolled, complete, scan_cards = self._scan_picker_candidates(role_char=role)
+        # 首次扫描结束时选人窗仍然开在 `opened` 座位上，保留当前页信息以免第一个目标
+        # 无谓重头再扫一遍 6 页候选列表。
+        open_scan = (scan_scrolled, scan_cards) if scan_scrolled is not None else None
         used = set()
         placed = 0
         blocked = set(locked)
@@ -3554,6 +3638,7 @@ class ResonancePrison(ResonanceProfile):
                 break
             row, col, candidate = next((a for a in assignments if a[:2] == opened), assignments[0])
             pos = (row, col)
+            reusing_open = (opened == pos and open_scan is not None)
             if opened is not None and opened != pos:
                 self.appear_then_click(assets.OP_BACK, offset=(20, 20), interval=1)
                 if not self.wait_until_appear(assets.PRISON_EDITOR, offset=OFFSET, timeout=4,
@@ -3563,7 +3648,21 @@ class ResonancePrison(ResonanceProfile):
                 complete = False
                 break
             opened = None
-            picked = self._pick_single_seat_candidate(candidate, role, remaining, used)
+            open_scan_arg = open_scan if reusing_open else None
+            open_scan = None
+            picked = None
+            if open_scan_arg is not None:
+                scan_page, cur_cards = open_scan_arg
+                # 仅在首次扫描翻过多页（scan_page > 0）且目标恰好就在当前停驻页时直接复用，
+                # 避免大列表无谓重头再扫 6 页；单页列表走原路径以保留实时刷新/容错语义。
+                direct = (
+                    next((c for c in cur_cards if _card_matches_candidate(c, candidate)), None)
+                    if scan_page > 0 else None
+                )
+                if direct is not None and self._confirm_single_seat(direct['area'], direct['button']):
+                    picked = direct
+            if picked is None:
+                picked = self._pick_single_seat_candidate(candidate, role, remaining, used)
             if not picked:
                 complete = False
                 # A partial pass cannot rule out a whole trait. Defer only this target.
@@ -3597,7 +3696,16 @@ class ResonancePrison(ResonanceProfile):
             if not remaining:
                 self._picker_exhausted_mfg = True
                 logger.info('未分配可用囚犯已耗尽（已派 %d），本轮后续车间跳过选人', placed)
-        return bool(placed), complete
+        # 180 满员触发 6 页扫描上限时，虽然不能断言“未分配囚犯已耗尽”（complete 仍保持 False），
+        # 但如果本车间所有工位均已有效填满且无残留违规，仍可视作“本车间编排完成”以写入当日缓存。
+        final_viol = grid_violations(grid)
+        arranged_ok = complete or (
+            scan_scrolled is not None
+            and len(grid) >= target
+            and not final_viol['lazy_cells']
+            and not final_viol['removable']
+        )
+        return bool(placed), arranged_ok
 
     def staff_and_arrange_workshop(self, target=18, workshop_role='剪'):
         if not self._open_workshop_editor():
@@ -3842,12 +3950,17 @@ class ResonancePrison(ResonanceProfile):
             if picked != '':
                 return picked
             if saw_locked or cand_count == 0:
-                if not scrolled_to_top and page_idx == 0 and _scroll_drawer('up'):
+                if not scrolled_to_top and page_idx == 0:
                     scrolled_to_top = True
-                    _scroll_drawer('up')
-                    picked2, _ = _scan_and_pick(complete_hint=True)
-                    if picked2 != '':
-                        return picked2
+                    rewound = False
+                    for _ in range(3):
+                        if not _scroll_drawer('up'):
+                            break
+                        rewound = True
+                    if rewound:
+                        picked2, _ = _scan_and_pick(complete_hint=True)
+                        if picked2 != '':
+                            return picked2
                 if saw_locked:
                     scanned_all_pages = True
                 break
@@ -3855,6 +3968,18 @@ class ResonancePrison(ResonanceProfile):
                 scanned_all_pages = True
                 break
             if not _scroll_drawer('down'):
+                # 抽屉打开时若已停在第 2 页末尾，向下滚不动且未触顶，向回滚到顶部再补扫一轮。
+                if not scrolled_to_top:
+                    scrolled_to_top = True
+                    rewound = False
+                    for _ in range(3):
+                        if not _scroll_drawer('up'):
+                            break
+                        rewound = True
+                    if rewound:
+                        picked2, _ = _scan_and_pick(complete_hint=True)
+                        if picked2 != '':
+                            return picked2
                 break
 
         if scanned_owned and getattr(self, '_prison_state', None) is not None:
@@ -3873,8 +3998,18 @@ class ResonancePrison(ResonanceProfile):
         inputs = RECIPE_INPUTS.get(recipe, ())
         if not inputs or len(inputs) != len(materials):
             return None
-        stock = {item: pair[0] for item, pair in zip(inputs, materials) if pair and pair[1] > 0}
         known = getattr(self, '_known_stock', None)
+        stock = {}
+        for item, pair in zip(inputs, materials):
+            if not pair or pair[1] <= 0:
+                continue
+            have = int(pair[0])
+            # 防 MATERIAL OCR 偶发丢首位数字（如 106/22 读成 06/22）把已知高位库存覆写为低值。
+            prev = known.get(item) if isinstance(known, dict) else None
+            if (isinstance(prev, int) and prev >= 100 and 0 < have < prev
+                    and str(prev).endswith(f'{have:02d}')):
+                continue
+            stock[item] = have
         if known is not None:
             known.update(stock)
         stock = {item: count for item, count in stock.items() if item in RAW_MATERIALS}
@@ -3976,6 +4111,14 @@ class ResonancePrison(ResonanceProfile):
             unbuildable = set()
             self._unbuildable_recipes = unbuildable
         filtered_pref = [name for name in preferred if name not in unbuildable]
+        if (getattr(self, '_recipe_targets', None) is not None
+                and not getattr(self, '_graduate_mode', False)):
+            wh_cached = getattr(self, '_product_warehouse', None)
+            nonzero_pref = [
+                name for name in filtered_pref
+                if self._target_output_for_recipe(name, warehouse=wh_cached) != 0
+            ]
+            filtered_pref = nonzero_pref
         if not filtered_pref:
             idle = getattr(self, '_idle_workshops', None)
             if idle is not None:
@@ -4064,6 +4207,11 @@ class ResonancePrison(ResonanceProfile):
                                 break
             selected = self._select_batch_recipe(tuple(active_preferred))
             if not selected:
+                if fallback_recipes:
+                    active_preferred = [name for name in fallback_recipes if name not in unbuildable]
+                    fallback_recipes = []
+                    using_fallback = True
+                    continue
                 chosen_recipe = None
                 break
             self._active_batch_recipe = selected
