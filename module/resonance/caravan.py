@@ -18,7 +18,8 @@ from module.resonance.fatigue import (
     REST_AREA_MAX_DRINKS, REST_AREA_MIN_FATIGUE, bento_min_fatigue, bento_slot_key,
     compute_fatigue_recovery_minutes, is_bento_done_for_slot, is_rest_area_done_today,
     is_silver_branch_exhausted_today,
-    mark_bento_done, mark_rest_area_done, nearest_rest_area_city, normalize_fatigue_item_mode, server_day_key,
+    mark_bento_done, mark_rest_area_done, nearest_rest_area_city,
+    next_fatigue_refresh_minutes, normalize_fatigue_item_mode, server_day_key,
 )
 from module.resonance.invest import ResonanceInvest
 from module.resonance.island_invest import CAPE_CITY
@@ -514,11 +515,20 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         return leg_atomic_fatigue_budget(drive, bp, rp)
 
     def _schedule_fatigue_wait(self, cur_fatigue, max_fatigue, needed_fatigue):
-        """Return to main screen and schedule NextRun based on 6 min/fatigue recovery."""
+        """Return to main screen and schedule NextRun based on 6 min/fatigue recovery, capped at next refresh."""
         record_live_fatigue(getattr(getattr(self, 'config', None), 'config_name', '') or 'default', cur_fatigue)
         wait_min = max(6, compute_fatigue_recovery_minutes(cur_fatigue, max_fatigue, needed_fatigue))
+        use_bento = bool(getattr(self.config, 'ResonanceTrade_UseBento', True))
+        refresh_min, refresh_at = next_fatigue_refresh_minutes(use_bento=use_bento)
         remaining = max(0, max_fatigue - cur_fatigue)
-        logger.info('琐呐跑商疲劳不足 (剩余 %d, 本趟预计需要 %d), 已排期 %d 分钟后继续', remaining, needed_fatigue, wait_min)
+        if wait_min > max(6, refresh_min):
+            logger.info(
+                '琐呐跑商疲劳不足 (剩余 %d, 本趟预计需要 %d), 原排期 %d 分钟跨过刷新点 %s，改为 %d 分钟后继续',
+                remaining, needed_fatigue, wait_min, refresh_at.strftime('%H:%M'), max(6, refresh_min),
+            )
+            wait_min = max(6, refresh_min)
+        else:
+            logger.info('琐呐跑商疲劳不足 (剩余 %d, 本趟预计需要 %d), 已排期 %d 分钟后继续', remaining, needed_fatigue, wait_min)
         self.ui_goto_main()
         self.config.task_delay(minute=wait_min)
 

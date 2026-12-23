@@ -303,6 +303,21 @@ def compute_fatigue_recovery_minutes(cur_fatigue, max_fatigue, needed_fatigue, b
     return shortfall * FATIGUE_RECOVERY_MIN_PER_POINT + buffer_minutes
 
 
+def next_fatigue_refresh_minutes(now=None, use_bento=True, margin_minutes=1):
+    """Return minutes until the next 05:00 reset (or 05:00/12:00/18:00 bento refresh)."""
+    current = now or datetime.now()
+    hours = (5, 12, 18) if use_bento else (5,)
+    candidates = []
+    for day_offset in (0, 1):
+        base = (current + timedelta(days=day_offset)).replace(minute=margin_minutes, second=0, microsecond=0)
+        for hour in hours:
+            dt = base.replace(hour=hour)
+            if dt > current:
+                candidates.append(dt)
+    target = min(candidates)
+    return max(1, int(math.ceil((target - current).total_seconds() / 60.0))), target
+
+
 class ResonanceFatigue(ResonanceProfile):
     """Controller for recovering fatigue via bento, rest area soda, and safe items."""
 

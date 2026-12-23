@@ -40,7 +40,7 @@ GARBAGE_COUNT_OCR = Ocr((775, 120, 840, 155), lang='cnocr', threshold=128,
                         alphabet='0123456789', name='GARBAGE_COUNT')
 PANEL_REWARD_OCR = Ocr((1100, 165, 1190, 197), lang='cnocr', threshold=128,
                        letter=(255, 200, 80), alphabet='0123456789', name='GARBAGE_REWARD')
-POPUP_REWARD_OCR = Ocr((640, 392, 702, 416), lang='cnocr', threshold=128,
+POPUP_REWARD_OCR = Ocr((620, 392, 706, 416), lang='cnocr', threshold=128,
                        alphabet='0123456789', name='GARBAGE_POPUP_REWARD')
 
 

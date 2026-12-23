@@ -1941,3 +1941,62 @@ class TestResonanceIsland(unittest.TestCase):
         task_on.run()
         task_on.goto_island_hub.assert_called_once_with()
         task_on.collect_own_island_garbage.assert_called_once_with()
+
+    def test_open_friend_from_friend_island_requires_visit_before_returning(self):
+        from module.resonance import assets
+        from module.resonance.island_friends import _open_friend_and_visit_first
+
+        # Repro 2026-12-23: already on a friend's island (ISLAND_FRIEND_CHECK visible),
+        # drawer flickers 1 frame right after clicking sort_tab; must NOT exit before visiting!
+        friend_screen = _make_friend_island()
+        drawer = _blank_with(
+            assets.ISLAND_FRIEND_CHECK, assets.ISLAND_FRIEND_LIST,
+            assets.ISLAND_FRIEND_SORT_CLEAN, assets.ISLAND_FRIEND_VISIT_0,
+        )
+        task = _new_island_task()
+        frames = [friend_screen, drawer, friend_screen, drawer, drawer, friend_screen]
+        idx = [0]
+
+        def screenshot():
+            if idx[0] < len(frames) - 1:
+                idx[0] += 1
+            task.device.image = frames[idx[0]]
+
+        task.device.image = frames[0]
+        task.device.screenshot.side_effect = screenshot
+        with patch('module.base.timer.time', side_effect=count(100, 0.4)), \
+                patch('module.resonance.island_friends.is_friend_sort_active', return_value=False), \
+                patch('module.resonance.island_friends.find_friend_list_clean_row', return_value=0), \
+                patch('module.resonance.island_friends.is_friend_list_row_current', return_value=False):
+            ok = _open_friend_and_visit_first(task, assets.ISLAND_FRIEND_SORT_CLEAN, require_clean=True)
+        self.assertTrue(ok)
+        clicked = [getattr(c[0][0], 'name', str(c[0][0])) for c in task.device.click.call_args_list]
+        self.assertIn('ISLAND_FRIEND_VISIT_0', clicked)
+
+    def test_arrest_waits_for_modal_animation_after_click_even_if_button_dims(self):
+        from module.resonance import assets
+        from module.resonance.arrest import handle_battle_arrest, new_arrest_state
+
+        ui = _new_island_task(friend_arrest=True)
+        win_arrest = _blank_with(assets.OP_WIN_ARREST)
+        win_plain = np.zeros((720, 1280, 3), dtype=np.uint8)
+        modal = _blank_with(assets.ARREST_MODAL, assets.ARREST_MAX)
+        state = new_arrest_state()
+
+        with patch('module.base.timer.time', side_effect=count(100, 0.25)):
+            ui.device.image = win_plain
+            # victory_settle already reached before arrest button appears
+            for _ in range(4):
+                ui.device.image = win_arrest
+                handle_battle_arrest(ui, state, True)
+                break
+            # Next 2 frames (0.25s, 0.50s): button temporarily gone while modal animates in
+            ui.device.image = win_plain
+            self.assertTrue(handle_battle_arrest(ui, state, True))
+            self.assertFalse(state['attempted'])
+            self.assertTrue(handle_battle_arrest(ui, state, True))
+            self.assertFalse(state['attempted'])
+            # Modal arrives at ~0.75s -> handled cleanly!
+            ui.device.image = modal
+            self.assertTrue(handle_battle_arrest(ui, state, True))
+            self.assertTrue(state['max_clicked'])

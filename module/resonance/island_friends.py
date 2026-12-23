@@ -243,8 +243,10 @@ def _open_friend_and_visit_first(ui, sort_tab, require_clean=False, skip_current
                 visit_timer.reset()
                 empty_timer.reset()
             continue
-        if sorted_done and ui.appear(assets.ISLAND_FRIEND_CHECK, offset=OFFSET):
+        if visited and sorted_done and ui.appear(assets.ISLAND_FRIEND_CHECK, offset=OFFSET):
             return selected_row if return_row else True
+        if sorted_done and not sort_settled and not sort_settle.reached():
+            continue
         if not visited and ui.appear_then_click(assets.ISLAND_FRIEND_TAB, offset=OFFSET, interval=2):
             continue
         if not visited and ui.appear_then_click(assets.ISLAND_FRIEND_TAB_VISIT, offset=OFFSET, interval=2):

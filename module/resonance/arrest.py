@@ -64,6 +64,10 @@ def handle_battle_arrest(ui, state, victory_ready):
         elif ui.appear_then_click(assets.OP_WIN_ARREST, offset=OFFSET, interval=1.5):
             state['open_clicks'] += 1
             state['open_timer'].reset()
+            state['victory_seen'] = True
+            state['victory_settle'].reset()
+        return True
+    if state['open_clicks'] > 0 and not state['open_timer'].reached():
         return True
     if not state['victory_seen']:
         state['victory_seen'] = True

@@ -2872,3 +2872,27 @@ class TestResonanceCaravan(unittest.TestCase):
         self.assertEqual(p_cfg['productUnlockStatus'], {'龙井茶': False})
         upd_mock.assert_called_once_with({'龙井茶': False})
         replan._travel_transit.assert_not_called()
+
+    def test_schedule_fatigue_wait_caps_at_next_reset_or_bento_slot(self):
+        from datetime import datetime
+        from module.resonance.caravan import ResonanceCaravan
+        from module.resonance.fatigue import next_fatigue_refresh_minutes
+
+        # 20:26 -> next 05:01 is 515m (prevents 944m wait to next-day 12:10 missing 05:00-12:00 bento)
+        mins, target = next_fatigue_refresh_minutes(datetime(2026, 12, 22, 20, 26, 44), use_bento=True)
+        self.assertEqual((target.hour, target.minute), (5, 1))
+        self.assertEqual(mins, 515)
+
+        # 09:00 with bento enabled -> caps at 12:01 (181m); without bento -> caps at next 05:01
+        mins_b, tgt_b = next_fatigue_refresh_minutes(datetime(2026, 12, 23, 9, 0, 0), use_bento=True)
+        self.assertEqual((tgt_b.hour, tgt_b.minute, mins_b), (12, 1, 181))
+        mins_nb, tgt_nb = next_fatigue_refresh_minutes(datetime(2026, 12, 23, 9, 0, 0), use_bento=False)
+        self.assertEqual((tgt_nb.hour, tgt_nb.minute, mins_nb), (5, 1, 1201))
+
+        task = ResonanceCaravan.__new__(ResonanceCaravan)
+        task.config = SimpleNamespace(config_name='TEST', ResonanceTrade_UseBento=True, task_delay=Mock())
+        task.ui_goto_main = Mock()
+        with patch('module.resonance.caravan.next_fatigue_refresh_minutes',
+                   return_value=(515, datetime(2026, 12, 23, 5, 1))):
+            task._schedule_fatigue_wait(870, 912, 199)
+        task.config.task_delay.assert_called_once_with(minute=515)
