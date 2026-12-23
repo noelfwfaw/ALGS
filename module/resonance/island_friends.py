@@ -12,6 +12,7 @@ from module.logger import logger
 from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
 from module.resonance.arrest import handle_battle_arrest, new_arrest_state
+from module.resonance.resonance_ui import _TransitFreezeGuard
 
 
 OFFSET = (5, 5)
@@ -260,13 +261,16 @@ def _wait_friend_battle(ui, arrest=False):
     defeated = False
     auto_off = Timer(0.5, count=2).start()
     auto_retry = Timer(4)
+    battle_freeze = _TransitFreezeGuard()
     arrest_state = new_arrest_state() if arrest else None
     for _ in ui.loop(timeout=240):
         if ui.handle_operation_defeat():
             started = defeated = True
+            battle_freeze.reset()
             ui.device.stuck_record_clear()
             continue
         if ui.handle_reward_popup():
+            battle_freeze.reset()
             continue
         if started and ui.appear(assets.ISLAND_FRIEND_CHECK, offset=OFFSET):
             return 'defeat' if defeated else True
@@ -275,18 +279,23 @@ def _wait_friend_battle(ui, arrest=False):
         victory_ready = ui.operation_victory_ready()
         if arrest_state and handle_battle_arrest(ui, arrest_state, victory_ready):
             started = True
+            battle_freeze.reset()
             continue
         if victory_ready:
             started = True
+            battle_freeze.reset()
             ui.handle_operation_victory()
             continue
         if ui.appear(assets.OP_TEAM, offset=OFFSET):
+            battle_freeze.reset()
             if ui.appear_then_click(assets.OP_TEAM_START, offset=OFFSET, interval=2):
                 started = True
             continue
         if ui.appear(assets.OP_PAUSE, offset=OFFSET):
             started = True
             ui.device.stuck_record_clear()
+            if battle_freeze.check(ui.device.image):
+                raise GameStuckError('Friend island monster battle screen frozen')
             if ui.image_color_count(assets.OP_PAUSE, (255, 255, 255), threshold=50, count=250):
                 if (
                     ui.appear(assets.OP_AUTO_OFF, offset=OFFSET, similarity=0.74)
@@ -296,7 +305,10 @@ def _wait_friend_battle(ui, arrest=False):
                         ui.device.click(assets.OP_AUTO_OFF)
                         auto_off.reset()
                         auto_retry.reset()
+                        battle_freeze.reset()
                     continue
+        else:
+            battle_freeze.reset()
         auto_off.reset()
     raise GameStuckError('Friend island monster battle timed out')
 

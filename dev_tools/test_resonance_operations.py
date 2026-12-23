@@ -360,3 +360,23 @@ class TestResonanceOperations(unittest.TestCase):
                 patch('module.base.timer.time', side_effect=count(100, 1.0)):
             task.wait_for_victory()
         self.assertEqual(mock_arrest.call_count, 3)
+
+    def test_wait_for_victory_raises_when_battle_screen_freezes(self):
+        from module.exception import GameStuckError
+        from module.resonance import assets
+        from module.resonance.operations import ResonanceOperations
+
+        frozen = np.full((720, 1280, 3), 42, dtype=np.uint8)
+        task = ResonanceOperations.__new__(ResonanceOperations)
+        task.device = Mock(image=frozen)
+        task.config = Mock(ResonanceOperations_ArrestPrisoners=False)
+        task.interval_timer = {}
+        task.handle_operation_defeat = Mock(return_value=False)
+        task.handle_reward_popup = Mock(return_value=False)
+        task.operation_victory_ready = Mock(return_value=False)
+        task.appear = Mock(side_effect=lambda btn, **kw: btn is assets.OP_PAUSE)
+        task.image_color_count = Mock(return_value=False)
+
+        with patch('module.base.timer.time', side_effect=count(100, 3.0)):
+            with self.assertRaisesRegex(GameStuckError, 'battle screen frozen'):
+                task.wait_for_victory()

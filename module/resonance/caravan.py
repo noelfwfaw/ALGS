@@ -27,8 +27,8 @@ from module.resonance.map_nav import MAP_COORDS_05X, WILDERNESS_CITY, canonical_
 from module.resonance.market import (
     MARKET_BASE_BUY_V, MARKET_BASE_SELL_V, MARKET_FILTER_THRESHOLDS, MARKET_GOOD_BUY_V, MARKET_GOOD_SELL_V,
     MARKET_OVERFLOW_FATIGUE, attach_market_history_percentile, build_market_status_record, build_scaled_prices,
-    clear_fatigue_snapshot, evaluate_market_gate, evaluate_market_quality, load_market_history, record_live_fatigue,
-    record_market_history, save_market_status, update_market_planned_leg,
+    clear_fatigue_snapshot, evaluate_market_gate, evaluate_market_quality, format_market_gate,
+    load_market_history, record_live_fatigue, record_market_history, save_market_status, update_market_planned_leg,
 )
 from module.resonance.page import page_main, page_resonance_fatigue, page_resonance_trade_buy
 from module.resonance.passenger import ResonancePassenger
@@ -412,8 +412,20 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         estimated = False
         if raw_profit is not None and current_city == WULIN_CITY:
             profit = int(round(raw_profit * WULIN_EXCHANGE_RATE))
-        if profit is None and state.get('expected_profit'):
-            profit = int(state['expected_profit'])
+        expected = int(state.get('expected_profit') or 0)
+        # 卖出利润 OCR 偶发丢位（如实收 2,250,623 读成 250,623）：当有正向预期利润
+        # 且读数正值不足预期的 25%（同时差额 >= 20 万）时，判定疑似丢位，改记预估值
+        # 并打 WARNING 保留原始 OCR 读数，防止账本少记数百万。
+        if (profit is not None and expected >= 200000 and 0 < profit < expected * 0.25
+                and expected - profit >= 200000):
+            logger.warning(
+                '跑商卖出利润 OCR 疑似丢位 (%+d vs 预计 %+d, %s -> %s)，改用预估值记账',
+                profit, expected, state.get('bought_city') or '未知', current_city,
+            )
+            profit = expected
+            estimated = True
+        if profit is None and expected:
+            profit = expected
             estimated = True
         from_city = state.get('bought_city') or ''
         config_name = getattr(self.config, 'config_name', '') or 'default'
@@ -715,6 +727,7 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
             save_market_status(config_name, build_market_status_record(mq, 'open', market_filter, fatigue=cur_fatigue))
             return True
         is_pct = (mq.get('eval_mode') == 'percentile' and mq.get('percentile') is not None)
+        is_eff = (mq.get('eval_mode') == 'cycle_efficiency')
         if passed:
             save_market_status(config_name, build_market_status_record(mq, 'pass', market_filter, fatigue=cur_fatigue))
             if is_pct:
@@ -723,6 +736,11 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
                     mq['percentile'], threshold, mq.get('excess_pct') or 0.0,
                     mq['live'], mq['base'], mq.get('history_count') or 0,
                 )
+            elif is_eff:
+                logger.info(
+                    '%s (指数=%.1f, 平价基准=%d, 样本=%d)，继续跑商',
+                    format_market_gate(mq, threshold), mq['index'], mq['base'], mq.get('history_count') or 0,
+                )
             else:
                 logger.info('当前行情指数 %.1f >= 门槛 %.0f (实时=%d, 平价基准=%d, 常规上限=%d)，继续跑商', mq['index'], threshold, mq['live'], mq['base'], mq['good'])
             return True
@@ -730,6 +748,8 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
             save_market_status(config_name, build_market_status_record(mq, 'overflow', market_filter, fatigue=cur_fatigue))
             if is_pct:
                 logger.info('当前历史分位 %.1f%% < 门槛 P%.0f，但当前疲劳 %d <= %d（防疲劳溢出），放行跑商', mq['percentile'], threshold, cur_fatigue, MARKET_OVERFLOW_FATIGUE)
+            elif is_eff:
+                logger.info('%s，但当前疲劳 %d <= %d（防疲劳溢出），放行跑商', format_market_gate(mq, threshold), cur_fatigue, MARKET_OVERFLOW_FATIGUE)
             else:
                 logger.info('当前行情指数 %.1f < 门槛 %.0f，但当前疲劳 %d <= %d（防疲劳溢出），放行跑商', mq['index'], threshold, cur_fatigue, MARKET_OVERFLOW_FATIGUE)
             return True
@@ -741,6 +761,11 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
                 '当前历史分位 %.1f%% < 门槛 P%.0f (超额=%+.1f%%, 实时=%d, 平价基准=%d, 样本=%d)，暂不跑商，%d 分钟后复查',
                 mq['percentile'], threshold, mq.get('excess_pct') or 0.0,
                 mq['live'], mq['base'], mq.get('history_count') or 0, delay_min,
+            )
+        elif is_eff:
+            logger.info(
+                '%s (指数=%.1f, 平价基准=%d, 样本=%d)，暂不跑商，%d 分钟后复查',
+                format_market_gate(mq, threshold), mq['index'], mq['base'], mq.get('history_count') or 0, delay_min,
             )
         else:
             logger.info('当前行情指数 %.1f < 门槛 %.0f (实时=%d, 平价基准=%d, 常规上限=%d)，暂不跑商，%d 分钟后复查', mq['index'], threshold, mq['live'], mq['base'], mq['good'], delay_min)
@@ -997,7 +1022,63 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         self.ui_goto_main()
         return bool(totals[1][0] and recruited)
 
-    def _resume_passenger_leg(self, city, trade_state, use_ramming, item_mode, use_bento, data, roles):
+    def _buy_recovered_passenger_cargo(self, origin, target, via, trade_state, data, player_cfg,
+                                       sort_by, bargain_pct, raise_pct, route_mode, market_filter):
+        """When passenger recruitment crashed before cargo buy at `origin`, buy planned cargo before departure."""
+        if not player_cfg or not data:
+            return False
+        try:
+            prices = fetch_prices(ttl=180, data=data)
+        except (RequestException, ValueError):
+            logger.warning('客运恢复买货时行情不可用，按空货发车')
+            return False
+        if not prices:
+            return False
+        totals = self.formation_overview()
+        self.ui_goto_main()
+        cargo = totals[2] if totals and len(totals) > 2 else None
+        available = max(0, cargo[1] - cargo[0]) if cargo else int(player_cfg.get('maxLot') or 0)
+        if available <= 0:
+            return False
+        fatigue = self._read_current_fatigue(player_cfg)
+        if fatigue is None:
+            return False
+        config_name = getattr(self.config, 'config_name', '') or 'default'
+        base_plan = {
+            'from_city': origin, 'to_city': target,
+            'leg': {'combinations': [], 'restock': 0, 'fatigue': 0, 'profit': 0},
+            'is_reposition': True, 'is_return': False, 'is_passenger': True,
+        }
+        plan = self._plan_passenger_cargo(
+            base_plan, prices, player_cfg, data, available, sort_by, route_mode, config_name,
+            market_filter, bargain_pct, raise_pct, fatigue, via,
+        )
+        if not plan['leg'].get('combinations'):
+            return False
+        buy_bargain, next_negotiate_sell, next_sell_raise = self._log_planned_leg(
+            plan, bargain_pct, raise_pct, False,
+        )
+        sell_r = next_sell_raise if next_sell_raise is not None else (raise_pct if next_negotiate_sell else 0)
+        drive = self._leg_drive_fatigue(plan, player_cfg, data, via)
+        buy_reserve = drive + safe_negotiation_budget(sell_r) + DRIVE_FATIGUE_BUFFER
+        self._last_buy_fatigue = None
+        city_products = [p['name'] for p in (data or {}).get('products_by_city', {}).get(origin, ())]
+        bought = self.buy_plan(
+            plan['leg'], restock_books=plan['leg']['restock'], bargain_target=buy_bargain,
+            reserve_fatigue=buy_reserve, reserve_books=self._restock_reserve_books(),
+            route_restock_books=_route_restock_books(plan), measure_fatigue=True,
+            city_products=city_products, check_locked_targets=(origin == WULIN_CITY),
+        )
+        if getattr(self, '_last_restock_owned', None) is not None:
+            self._on_restock_used()
+        if bought:
+            self._finish_bought_leg(origin, plan, trade_state, buy_bargain, next_negotiate_sell, sell_r,
+                                    route_mode, config_name, via_wilderness=via)
+            return True
+        return False
+
+    def _resume_passenger_leg(self, city, trade_state, use_ramming, item_mode, use_bento, data, roles,
+                              player_cfg=None, buy_opts=None):
         journal = self._passenger
         target, origin = journal.get('target'), journal.get('origin')
         if not target:
@@ -1035,6 +1116,12 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
             raise GameStuckError('Passenger recruitment was interrupted away from its origin')
         if not self._prepare_passenger_departure(trade_state):
             return (None if journal.get('target') else city), False
+        if not trade_state and city == origin and buy_opts is not None:
+            sort_by, bargain_pct, raise_pct, route_mode, market_filter = buy_opts
+            self._buy_recovered_passenger_cargo(
+                origin, target, via, trade_state, data, player_cfg,
+                sort_by, bargain_pct, raise_pct, route_mode, market_filter,
+            )
         if not trade_state:
             trade_state.update(bought_city=origin, target_city=target, via_wilderness=via, wilderness_done=False)
             self._persist_transit_state(trade_state)
@@ -1510,7 +1597,10 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         self._cape_island_invested = False
         if (self._passenger or {}).get('target'):
             current_city, _ = self._resume_passenger_leg(
-                current_city, state, use_ramming, item_mode, use_bento, data, player_cfg.get('roles', {}))
+                current_city, state, use_ramming, item_mode, use_bento, data, player_cfg.get('roles', {}),
+                player_cfg=player_cfg,
+                buy_opts=(sort_by, bargain_pct, raise_pct, route_mode, market_opts[0]),
+            )
             if current_city is None:
                 return
         pending_wilderness_stop = bool(state.get('via_wilderness')) and state.get('target_city') != WILDERNESS_CITY

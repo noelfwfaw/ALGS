@@ -2896,3 +2896,84 @@ class TestResonanceCaravan(unittest.TestCase):
                    return_value=(515, datetime(2026, 12, 23, 5, 1))):
             task._schedule_fatigue_wait(870, 912, 199)
         task.config.task_delay.assert_called_once_with(minute=515)
+
+    def test_sell_profit_drop_digit_falls_back_to_expected(self):
+        import numpy as np
+        from module.resonance.caravan import ResonanceCaravan
+
+        task = ResonanceCaravan.__new__(ResonanceCaravan)
+        task.config = SimpleNamespace(config_name='TEST')
+        task.sell_all = Mock(return_value=True)
+        task._last_sell_image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        state = {'bought_city': '武林源', 'target_city': '岚心城', 'expected_profit': 2731892, 'restock_used': 1}
+        # Dropped leading digit: 250,623 vs expected 2,731,892 -> fallback to expected (estimated=True)
+        with patch('module.resonance.caravan.read_sell_profit', return_value=250623), \
+                patch('module.resonance.caravan.record_trade_profit') as rec:
+            self.assertTrue(task._sell_and_record_profit('岚心城', state))
+        self.assertEqual(rec.call_args[0][1], 2731892)
+        self.assertTrue(rec.call_args[1]['estimated'])
+
+        # Legitimate normal profit (2,525,824 vs 2,907,918) -> recorded directly (estimated=False)
+        with patch('module.resonance.caravan.read_sell_profit', return_value=2525824), \
+                patch('module.resonance.caravan.record_trade_profit') as rec2:
+            self.assertTrue(task._sell_and_record_profit('岚心城', state))
+        self.assertEqual(rec2.call_args[0][1], 2525824)
+        self.assertFalse(rec2.call_args[1]['estimated'])
+
+    def test_passenger_recovery_at_origin_buys_cargo_before_departure(self):
+        from module.resonance.caravan import ResonanceCaravan
+
+        task = ResonanceCaravan.__new__(ResonanceCaravan)
+        task.config = SimpleNamespace(config_name='TEST', task_delay=Mock())
+        task._passenger = {'leg': 1, 'origin': '岚心城', 'target': '武林源', 'via': True, 'ready': False}
+        task.recruit_passengers = Mock(return_value=True)
+        task.formation_overview = Mock(return_value=((35000, 39060), (192, 192), (15, 955)))
+        task.save_passenger = Mock()
+        task.ui_goto_main = Mock()
+        task._read_current_fatigue = Mock(return_value=(100, 912))
+        task._plan_passenger_cargo = Mock(return_value={
+            'from_city': '岚心城', 'to_city': '武林源', 'is_passenger': True,
+            'passenger_upgraded': True, 'bargain_target': 20, 'raise_target': 20,
+            'leg': {'combinations': [{'name': '玉器', 'buy_lot': 200}], 'restock': 1, 'fatigue': 60, 'profit': 2408751},
+        })
+        task._log_planned_leg = Mock(return_value=(20, True, 20))
+        task._leg_drive_fatigue = Mock(return_value=60)
+        task._restock_reserve_books = Mock(return_value=0)
+        task.buy_plan = Mock(return_value=True)
+        task._persist_transit_state = Mock()
+        task._resume_pending_transit = Mock(return_value=('武林源', True))
+        task._verify_transit_arrival = Mock(return_value='武林源')
+        task._finish_passenger_leg = Mock()
+
+        state = {}
+        with patch('module.resonance.caravan.fetch_prices', return_value={'dummy': 1}):
+            city, drove = task._resume_passenger_leg(
+                '岚心城', state, False, 'none', False, {'products_by_city': {}}, {},
+                player_cfg={'roles': {}, 'maxLot': 955},
+                buy_opts=('profit_per_fatigue', 20, 20, 'smart_cycle', 'normal'),
+            )
+        self.assertEqual((city, drove), ('武林源', True))
+        task.buy_plan.assert_called_once()
+        self.assertEqual(state['expected_profit'], 2408751)
+        self.assertEqual(state['target_city'], '武林源')
+
+    def test_market_gate_cycle_efficiency_uses_format_market_gate(self):
+        from module.resonance.caravan import ResonanceCaravan
+
+        task = ResonanceCaravan.__new__(ResonanceCaravan)
+        task.config = SimpleNamespace(config_name='TEST', task_delay=Mock())
+        task._restock_reserve_books = Mock(return_value=0)
+        mq = {'sort_by': 'smart_cycle', 'eval_mode': 'cycle_efficiency', 'index': -12.0,
+              'live': 12345, 'base': 13000, 'good': 16000, 'history_count': 50}
+        with patch('module.resonance.caravan.load_smart_state', return_value={}), \
+                patch('module.resonance.caravan.evaluate_market_quality', return_value=mq), \
+                patch('module.resonance.caravan.record_market_history', return_value=[]), \
+                patch('module.resonance.caravan.attach_market_history_percentile'), \
+                patch('module.resonance.caravan.evaluate_market_gate', return_value=(True, 11719)), \
+                patch('module.resonance.caravan.save_market_status'), \
+                patch('module.resonance.caravan.logger') as mock_logger:
+            self.assertTrue(task._check_market_gate({}, {}, 'profit_per_fatigue', None, 200,
+                                                    'normal', True, 30, {}, route_mode='smart_cycle'))
+        logged = ' '.join(str(a) for call in mock_logger.info.call_args_list for a in call[0])
+        self.assertIn('每点折算疲劳预计赚 12,345', logged)
+        self.assertNotIn('当前行情指数 -12.0 >= 门槛 11719', logged)

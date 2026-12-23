@@ -83,6 +83,11 @@ class ResonanceMaterialPlanner(ResonanceOperations):
         for key, target in targets.items():
             owned = owned_count(progress, key)
             if not recheck and owned is not None and owned >= target:
+                cached_day = (progress.get('materials') or {}).get(key, {}).get('day', 'unknown')
+                logger.info(
+                    '素材刷取缓存命中: %s 已有 %d >= 目标 %d (采样日=%s)，跳过扫描',
+                    key, owned, target, cached_day,
+                )
                 continue
             if dispatch_day() != day:
                 break

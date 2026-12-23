@@ -14,7 +14,7 @@ from module.resonance.ocr import ResonanceOcr as Ocr
 from module.resonance import assets
 from module.resonance.clarity import handle_clarity_recovery, normalize_clarity_item_mode
 from module.resonance.page import page_resonance_prep, page_resonance_survey
-from module.resonance.resonance_ui import ResonanceUI
+from module.resonance.resonance_ui import ResonanceUI, _TransitFreezeGuard
 
 
 OFFSET = (5, 5)
@@ -256,10 +256,12 @@ class ResonancePreparation(ResonanceUI):
         """Start 开启自动讨伐 and return 'done', 'no_clarity', 'no_target', or 'defeat'."""
         self.interval_clear((assets.SURVEY_AUTO_START, assets.LOGIN_REWARD, assets.OP_NEXT))
         started, cancelled, clicks, refills = False, False, 0, 0
+        fought = False
         defeated = False
         no_start, finish_settle = Timer(6, count=3), Timer(6, count=3)
         cancel_settle, battle_panel_idle = Timer(2, count=2), Timer(6, count=3)
         auto_off, auto_retry = Timer(0.5, count=2).start(), Timer(4)
+        battle_freeze = _TransitFreezeGuard()
 
         def mark_active():
             finish_settle.reset()
@@ -269,9 +271,13 @@ class ResonancePreparation(ResonanceUI):
 
         for _ in self.loop(timeout=1200):
             if self.handle_operation_defeat():
+                battle_freeze.reset()
+                fought = True
                 defeated = mark_active()
                 continue
             if self.handle_reward_popup() or (not defeated and self.handle_operation_victory()):
+                battle_freeze.reset()
+                fought = True
                 started = mark_active()
                 continue
             if defeated:
@@ -284,18 +290,24 @@ class ResonancePreparation(ResonanceUI):
                 continue
             refill = self._handle_refill_modal()
             if refill == 'recovered':
+                battle_freeze.reset()
                 mark_active()
                 started, clicks = False, 0
                 continue
             if refill == 'cancelled':
+                battle_freeze.reset()
                 cancelled = mark_active()
                 started = True
                 cancel_settle.reset()
                 continue
             if self.appear(assets.OP_PAUSE, offset=OFFSET):
+                fought = True
                 started = mark_active()
+                if battle_freeze.check(self.device.image):
+                    raise GameStuckError('Resonance preparation battle screen frozen')
                 self._handle_auto_combat_toggle(auto_off, auto_retry)
                 continue
+            battle_freeze.reset()
             auto_off.reset()
 
             if self.ui_page_appear(page_resonance_survey, offset=OFFSET):
@@ -317,8 +329,11 @@ class ResonancePreparation(ResonanceUI):
                         return 'no_clarity'
                     if started:
                         if finish_settle.reached():
-                            logger.info('琐呐全域整备自动讨伐完成')
-                            return 'done'
+                            if fought:
+                                logger.info('琐呐全域整备自动讨伐完成')
+                                return 'done'
+                            logger.info('琐呐全域整备无可讨伐目标（未进入战斗），结束讨伐')
+                            return 'no_target'
                     elif clicks == 0 and self.appear_then_click(assets.SURVEY_AUTO_START, offset=OFFSET, interval=2):
                         clicks += 1
                         no_start.reset()

@@ -9,7 +9,7 @@ from module.resonance.arrest import handle_battle_arrest, new_arrest_state
 from module.resonance.clarity import handle_clarity_recovery
 from module.resonance.material_plan import planner_owns_siege
 from module.resonance.page import page_resonance_operation_detail, page_resonance_operations
-from module.resonance.resonance_ui import ResonanceUI
+from module.resonance.resonance_ui import ResonanceUI, _TransitFreezeGuard
 
 
 CATEGORY_TABS = {
@@ -177,11 +177,14 @@ class ResonanceOperations(ResonanceUI):
         defeated = False
         auto_off = Timer(0.5, count=2).start()
         auto_retry = Timer(4)
+        battle_freeze = _TransitFreezeGuard()
         for _ in self.loop(timeout=240):
             if self.handle_operation_defeat():
+                battle_freeze.reset()
                 defeated = True
                 continue
             if self.handle_reward_popup():
+                battle_freeze.reset()
                 continue
             if defeated:
                 if (self.ui_page_appear(page_resonance_operation_detail, offset=OFFSET)
@@ -196,6 +199,7 @@ class ResonanceOperations(ResonanceUI):
                     continue
             if arrest:
                 if handle_battle_arrest(self, arrest, victory_ready):
+                    battle_freeze.reset()
                     self.device.stuck_record_clear()
                     continue
                 if arrest['attempted'] and (
@@ -209,6 +213,8 @@ class ResonanceOperations(ResonanceUI):
                 return 'victory'
             if self.appear(assets.OP_PAUSE, offset=OFFSET):
                 self.device.stuck_record_clear()
+                if battle_freeze.check(self.device.image):
+                    raise GameStuckError('Resonance operation battle screen frozen')
                 if auto_confirmed:
                     continue
                 if self.image_color_count(assets.OP_PAUSE, (255, 255, 255), threshold=50, count=250):
@@ -224,6 +230,9 @@ class ResonanceOperations(ResonanceUI):
                             self.device.click(assets.OP_AUTO_OFF)
                             auto_off.reset()
                             auto_retry.reset()
+                            battle_freeze.reset()
                         continue
+            else:
+                battle_freeze.reset()
             auto_off.reset()
         raise GameStuckError('Resonance operation battle timed out')
