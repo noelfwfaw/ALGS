@@ -1,6 +1,7 @@
 """Offline unit tests for 雷索纳斯「冬之塔」logic, detectors, and task state loop."""
 
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import numpy as np
@@ -15,6 +16,67 @@ from module.resonance import winter_tower_logic as wt
 
 def _blank_frame(fill=20):
     return np.full((720, 1280, 3), fill, dtype=np.uint8)
+
+
+class TestWinterTowerScreenshots(unittest.TestCase):
+    # Lossless board-only crops. '?' marks occluded cells or ambiguous sprite edges.
+    boards = {
+        'fresh_batch3_end': '.....#+O .N##=#.# .#.#..-C .#.###=# .#...#.L .###.#.# ...#..@# #.B#f###',
+        '34_depth2':        '#.#...@S #.#-#### #...#... #.###.#. #.-.#... ###=#=#. #-..C.#A #O#####L',
+        '104_depth3_clean':  '###L.#X# AEE#+..# A#A#D#+# T#T+E#T# ######E# ++EC.#D# @b##+#+# S#N+KE+#',
+        '154_depth4_clean':  '###X#### #A#.T#+# #T#T+#+# #E#GG#E# #D#D##D# U.F.EKA+ #ET@E.E# #K#S.+.L',
+        '232_d5_live_now':   'S...#LAE #.E@#+E+ +TE###D# E#++..EF +#D##### E#..K+.X +#.N..-# T#+.#+T#',
+        '243_d6_now':        '.#.XAT## .#TGG?#L .#GGGG#@ .#TGG.#. ..#=##.. #=#.F#=# .....#.. ..CS....',
+        'live_d7':           'S#.L#TTT .#.##TAT @#.##AEA C#.###=# -#....-# .###=#.# .C...#-O .#######',
+        'live_end_12':       'A#+##### T#+EC..O A#D###.# ETE#...# ET##=#.# A#..f#.# #@.N##.# S..#L..#',
+        'live_end_11':       'T+TX#.L# +-.-#@#. GGG.#.#. GGG##.#. #=##..#. ...#=#.. ....F#=# S.C-....',
+        'live_end_17':       '###X#### #+#.T#+# #+#GG#A# #+#GG#+# #D#D##D# #.F-.K.# .K#@K#++ ++#S.#.L',
+        'live_d11':          '##O##### ......L# ##....## #+.##.#. ...f.... .##PT##. .U#..C#. ###@S.##',
+        'live_d12':          'S##+EA+# @N##.#+# .#TT+#E# ???????? .#.....# .#=#.#.# .-.#.-.# ###L.#O#',
+    }
+
+    @staticmethod
+    def frame(name):
+        crop = wt.load_image(str(Path(__file__).parent / 'fixtures' / 'resonance' / 'winter_tower' / (name + '.png')))
+        image = _blank_frame()
+        image[9:711, 294:986] = crop
+        return image
+
+    def test_board_cells(self):
+        kinds = dict(zip('@#.OXSLBbD=C-TAK+ENFfUGP', (
+            'player', 'wall', 'floor', 'portal_open', 'portal_closed', 'stairs', 'lever',
+            'bonfire_lit', 'bonfire_unlit', 'door', 'door_open', 'corpse', 'blood', 'chest',
+            'book', 'key', 'pickup', 'enemy', 'npc', 'fountain', 'dry_fountain', 'altar', 'boss', 'pit',
+        )))
+        for name, expected in self.boards.items():
+            with self.subTest(name=name):
+                grid, player = wt.classify_board(self.frame(name))
+                self.assertEqual(player, divmod(expected.replace(' ', '').index('@'), 8))
+                for r, row in enumerate(expected.split()):
+                    self.assertEqual(len(row), 8)
+                    for c, symbol in enumerate(row):
+                        if symbol != '?':
+                            self.assertEqual(grid[r][c], kinds[symbol], (name, r, c))
+
+    def test_portal_routes(self):
+        grid, pos = wt.classify_board(self.frame('fresh_batch3_end'))
+        self.assertEqual(wt.choose_next_board_target(grid, pos, 1, 1, {'done': {(7, 2)}}, {})[:2], (0, 6))
+        grid, pos = wt.classify_board(self.frame('diag_step_0_6'))
+        self.assertIn((0, 7), wt.find_reachable(grid, pos)[1])
+        grid, pos = wt.classify_board(self.frame('live_d7'))
+        self.assertNotIn((6, 7), wt.find_reachable(grid, pos)[1])
+        self.assertIn((6, 7), wt.find_reachable(grid, pos, extra_walkable={(3, 0), (6, 1)})[1])
+        grid, pos = wt.classify_board(self.frame('live_d11'))
+        self.assertIn((0, 2), wt.find_reachable(grid, pos)[1])
+
+    def test_entry_banner_and_challenge_menu(self):
+        task = wt_mod.ResonanceWinterTower.__new__(wt_mod.ResonanceWinterTower)
+        task.device = mock.Mock(image=self.frame('live_d12'))
+        self.assertEqual(task._step_board_explore({}), 'settling')
+        task.device.click.assert_not_called()
+        menu = wt.detect_floating_menu(self.frame('live_end_23'))
+        self.assertEqual(len(menu['rows']), 1)
+        self.assertTrue(635 < menu['rows'][0][0] < 810)
 
 
 class TestWinterTowerGraphAndStrategy(unittest.TestCase):
@@ -364,7 +426,7 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
 
     def test_corridor_tile_without_brickwork_not_added_to_walls(self):
         task = self._make_task()
-        img = _blank_frame(35)
+        img = _blank_frame(45)
         task.device.image = img
         grid = [['floor'] * 8 for _ in range(8)]
         grid[6][5] = 'player'

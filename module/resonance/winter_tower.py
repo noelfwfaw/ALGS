@@ -48,9 +48,13 @@ from module.resonance.winter_tower_logic import (
     detect_generic_pink_modal,
     enemy_hp_ratio,
     evaluate_equip_comparison,
+    find_adjacent_walkable,
     find_combat_item_row,
     find_free_training_row,
+    find_reachable,
     find_shop_buy_row,
+    find_shortest_nonwall_path,
+    find_walk_waypoint,
     find_winter_tower_tab,
     has_story_skip_button,
     inspect_forge_modal,
@@ -67,7 +71,6 @@ from module.resonance.winter_tower_logic import (
     read_slash_damage,
     scan_magic_cards,
     tile_box,
-    tile_has_wall_brick,
 )
 
 
@@ -90,6 +93,7 @@ def _new_floor_mem():
         'done': set(),
         'walls': set(),
         'walkable': set(),
+        'stairs': set(),
         'deferred_enemies': {},
         'locked_doors': set(),
         'fountains': set(),
@@ -553,22 +557,44 @@ class ResonanceWinterTower(ResonanceUI):
     def _step_board_explore(self, state):
         """Plan and execute the next board tile interaction on the active 8x8 floor."""
         img = self.device.image
+        # The depth banner covers row 3 while the HUD already shows the new floor.
+        if (img[310:369, 335:945].max(axis=2) < 40).mean() > 0.60:
+            state['still_frames'] = 0
+            return 'settling'
         cur_board = self._board_snapshot(img)
         prev_board = state.get('prev_board')
         state['prev_board'] = cur_board.copy()
         if prev_board is not None:
             diff = float(np.abs(cur_board.astype(np.int16) - prev_board.astype(np.int16)).mean())
             if diff > 1.8:
-                # Grimm or animations are still moving; wait for settle cleanly
+                # Animated bosses/flames (e.g. Depth 10 Flame Boss) flicker >1.8 even when Grimm is stationary.
+                # Wait briefly for walking; if Grimm's tile position stays unchanged, proceed!
+                waits = state.get('walk_waits', 0) + 1
+                state['walk_waits'] = waits
                 self.device.stuck_record_clear()
-                state['still_frames'] = 0
-                return 'walking'
+                if waits < 4:
+                    state['still_frames'] = 0
+                    return 'walking'
+                _, cur_p = classify_board(img)
+                if cur_p is None or cur_p != state.get('last_walk_pos'):
+                    state['last_walk_pos'] = cur_p
+                    if waits < 14:
+                        state['still_frames'] = 0
+                        return 'walking'
+                state['still_frames'] = 2
+            else:
+                state['walk_waits'] = 0
+                state['last_walk_pos'] = None
         state['still_frames'] = state.get('still_frames', 0) + 1
         if state['still_frames'] < 2:
             return 'settling'
+        state['walk_waits'] = 0
+        state['last_walk_pos'] = None
 
         hud = read_hud_stats(img)
         state['last_hp_ratio'] = hud['hp_ratio']
+        if hud.get('soul') is not None:
+            state['last_soul'] = hud['soul']
         state['pending_fight'] = None
         depth = hud['depth'] or state['current_depth']
         if depth is not None:
@@ -577,6 +603,7 @@ class ResonanceWinterTower(ResonanceUI):
                             depth, hud['hp'], hud['max_hp'], hud['atk'], hud['def'], hud['soul'], hud['obs_soul'])
                 state['current_depth'] = depth
                 state['pending_target'] = None
+                state['last_player_pos'] = None
                 state['stall'].reset()
                 if state['deepest_depth'] is None or depth > state['deepest_depth']:
                     state['deepest_depth'] = depth
@@ -587,6 +614,9 @@ class ResonanceWinterTower(ResonanceUI):
         key_sig = (hud['keys']['bronze'], hud['keys']['blood'], hud['keys']['master'])
         if state.get('last_keys') is not None and key_sig != state['last_keys']:
             if sum(key_sig) > sum(state['last_keys']):
+                for lp in list(fmem['locked_doors']):
+                    fmem['attempts'].pop(lp, None)
+                    fmem['done'].discard(lp)
                 fmem['locked_doors'].clear()
         state['last_keys'] = key_sig
 
@@ -597,40 +627,102 @@ class ResonanceWinterTower(ResonanceUI):
         grid, player_pos = classify_board(img)
         if player_pos is None:
             return 'no_player'
-        # Every tile Grimm has stood on is guaranteed walkable (prevents trapping behind open doors/blood)
+        state['last_player_pos'] = player_pos
+        # Every tile Grimm has stood on is guaranteed walkable; remember stairs so glow never tricks us back down
         fmem['walkable'].add(player_pos)
+        for r in range(8):
+            for c in range(8):
+                if grid[r][c] == 'fountain':
+                    fmem['fountains'].add((r, c))
+                elif grid[r][c] == 'dry_fountain':
+                    fmem['fountains'].discard((r, c))
+                elif grid[r][c] == 'stairs':
+                    fmem['stairs'].add((r, c))
 
         # Reconcile outcome of previous board tap once Grimm settled without opening a menu
         pend = state['pending_target']
         if pend is not None:
             pr, pc, preason, prev_pos = pend
+            # If the game's pathfinder walked Grimm across an unrecorded prop (e.g. fountain/chest), learn it as walkable
+            if prev_pos is not None and player_pos != prev_pos:
+                walk_now, _ = find_reachable(grid, player_pos, extra_walkable=fmem['walkable'] | fmem['fountains'], extra_blocked=fmem['walls'])
+                if prev_pos not in walk_now:
+                    mid_path = find_shortest_nonwall_path(grid, prev_pos, player_pos, fmem['walls'])
+                    if mid_path:
+                        for mp in mid_path:
+                            if mp in fmem['done'] and grid[mp[0]][mp[1]] in ('corpse', 'chest', 'entity'):
+                                fmem['walkable'].add(mp)
             enc = read_encounter_info(img)
-            if enc.get('is_depleted'):
+            enc_text = enc.get('text', '')
+            enc_fresh = bool(enc_text) and not (
+                player_pos == prev_pos
+                and enc_text == state.get('last_enc_text')
+                and (pr, pc) != state.get('last_enc_pos')
+            )
+            if enc_text and (enc_text != state.get('last_enc_text') or (pr, pc) == state.get('last_enc_pos')):
+                state['last_enc_text'] = enc_text
+                state['last_enc_pos'] = (pr, pc)
+            is_adj = abs(pr - player_pos[0]) + abs(pc - player_pos[1]) <= 1
+            if preason in ('approach_target', 'escape_prop') and player_pos == prev_pos:
+                tries = fmem['attempts'].get((pr, pc), 0) + 1
+                fmem['attempts'][(pr, pc)] = tries
+                if preason == 'approach_target' and tries >= 2 and grid[pr][pc] != 'floor':
+                    fmem['walkable'].discard((pr, pc))
+            elif enc_fresh and enc.get('is_depleted'):
                 fmem['done'].add((pr, pc))
-                if player_pos == (pr, pc) or any(k in enc.get('text', '') for k in ('尸', '空了', '已经空', '己经空')):
+                if player_pos == (pr, pc) or (
+                    is_adj
+                    and grid[pr][pc] != 'wall'
+                    and any(k in enc_text for k in ('血痕', '血迹', '泉水', '干枯'))
+                ):
                     fmem['walkable'].add((pr, pc))
-            elif enc.get('is_enemy') and (pr, pc) != player_pos:
+            elif enc_fresh and enc.get('is_locked') and player_pos == prev_pos:
+                keys = hud['keys']
+                missing_key = (
+                    ('古铜' in enc_text and keys['bronze'] <= 0)
+                    or ('染血' in enc_text and keys['blood'] <= 0)
+                    or ('万能' in enc_text and keys['master'] <= 0)
+                    or is_adj
+                )
+                if missing_key:
+                    fmem['locked_doors'].add((pr, pc))
+                    fmem['attempts'].pop((pr, pc), None)
+                else:
+                    fmem['attempts'][(pr, pc)] = fmem['attempts'].get((pr, pc), 0) + 1
+            elif enc_fresh and is_adj and grid[pr][pc] != 'wall' and any(k in enc_text for k in ('血痕', '血迹')) and player_pos == prev_pos:
+                # Already-investigated bloodstain decal: no menu opens, tile is walkable floor
+                fmem['done'].add((pr, pc))
+                fmem['walkable'].add((pr, pc))
+            elif enc_fresh and enc.get('is_enemy') and (pr, pc) != player_pos:
                 fmem['deferred_enemies'][(pr, pc)] = {
                     'hp': enc['hp'], 'atk': enc['atk'], 'def': enc['def'],
                 }
             elif player_pos == (pr, pc):
-                if grid[pr][pc] == 'entity':
-                    fmem['walkable'].add((pr, pc))
-                fmem['done'].add((pr, pc))
+                if preason != 'approach_target':
+                    fmem['done'].add((pr, pc))
             elif player_pos == prev_pos:
-                tries = fmem['attempts'].get((pr, pc), 0) + 1
-                fmem['attempts'][(pr, pc)] = tries
-                if tries >= 2:
-                    fmem['done'].add((pr, pc))
-                    # Only block BFS traversal when the tile actually has wall brickwork (never wall off corridors)
-                    if preason not in ('portal_advance', 'portal_climb') and tile_has_wall_brick(img, pr, pc):
-                        fmem['walls'].add((pr, pc))
+                if preason == 'approach_target':
+                    fmem['attempts'][(pr, pc)] = fmem['attempts'].get((pr, pc), 0) + 1
+                else:
+                    tries = fmem['attempts'].get((pr, pc), 0) + 1
+                    fmem['attempts'][(pr, pc)] = tries
+                    is_brick = grid[pr][pc] == 'wall'
+                    if preason in ('fight_boss_or_gatekeeper', 'fight_safe_deferred', 'pull_lever'):
+                        limit = 4
+                    else:
+                        limit = 2 if is_brick else 3
+                    if tries >= limit:
+                        fmem['done'].add((pr, pc))
+                        # Only block BFS traversal when the tile actually has wall brickwork (never wall off corridors)
+                        if preason not in ('portal_advance', 'portal_climb', 'fight_boss_or_gatekeeper', 'fight_safe_deferred') and is_brick:
+                            fmem['walls'].add((pr, pc))
             else:
-                # Moved closer or picked up along the way; mark if still entity after 2 tries
-                tries = fmem['attempts'].get((pr, pc), 0) + 1
-                fmem['attempts'][(pr, pc)] = tries
-                if tries >= 3:
-                    fmem['done'].add((pr, pc))
+                # Moved closer or picked up along the way; mark if still entity after 3 tries
+                if preason != 'approach_target':
+                    tries = fmem['attempts'].get((pr, pc), 0) + 1
+                    fmem['attempts'][(pr, pc)] = tries
+                    if tries >= 4:
+                        fmem['done'].add((pr, pc))
             state['pending_target'] = None
 
         # Trigger Depth 5 Mabel Forge detour once we hold 沃帕尔之刃/剑 and enough souls (2871) for 勇剑沃帕尔 UR
@@ -662,6 +754,7 @@ class ResonanceWinterTower(ResonanceUI):
         target = choose_next_board_target(
             grid, player_pos, depth, state['deepest_depth'], fmem, hud,
             warp_target_depth=warp_target,
+            frontier_deaths=state['frontier_deaths'],
         )
         if target is None:
             # Depth 4 boss room bronze-key gate: backtrack to Depth 1 shop to buy a 古铜钥匙 (25魂)
@@ -679,9 +772,9 @@ class ResonanceWinterTower(ResonanceUI):
                     warp_target_depth=1,
                 )
         if target is None:
-            # Wait one confirmation cycle in case a delayed inspect/loot modal is fading in
+            # Wait confirmation cycles so delayed inspect/loot modals or board toast banners fade out
             state['no_target_streak'] = state.get('no_target_streak', 0) + 1
-            if state['no_target_streak'] < 2:
+            if state['no_target_streak'] < 5:
                 state['still_frames'] = 0
                 return 'confirm_done'
             logger.info('冬之塔深度 %s 无更多可达目标，结算本次进度', depth)
@@ -696,6 +789,32 @@ class ResonanceWinterTower(ResonanceUI):
             self.device.click(_box_button(BAG_ITEMS_BTN_BOX, 'WT_BAG_ITEMS'))  # alas-lint: allow - guarded by WINTER_TOWER_BACK
             state['still_frames'] = 0
             return 'bag_heal'
+
+        # For distant targets (>4 steps) or non-adjacent interactables, relay via <=4-step floor waypoints / adjacent tile
+        extra_walk = fmem['walkable'] | fmem['fountains']
+        need_approach = (
+            reason in ('fight_boss_or_gatekeeper', 'fight_safe_deferred', 'fountain_heal', 'fountain_heal_boss', 'pull_lever', 'bonfire_light', 'bonfire_warp')
+            or (reason == 'explore_entity' and fmem['attempts'].get((tr, tc), 0) >= 1)
+        )
+        hop = None
+        if need_approach and abs(tr - player_pos[0]) + abs(tc - player_pos[1]) > 1:
+            adj = find_adjacent_walkable(grid, player_pos, (tr, tc), extra_walk, fmem['walls'])
+            if adj is not None and adj != player_pos:
+                wp = find_walk_waypoint(grid, player_pos, adj, extra_walk, fmem['walls'], max_steps=4)
+                hop = wp if (wp is not None and fmem['attempts'].get(wp, 0) < 2) else adj
+        else:
+            wp = find_walk_waypoint(grid, player_pos, (tr, tc), extra_walk, fmem['walls'], max_steps=4)
+            if wp is not None and wp != player_pos:
+                hop = wp
+        if hop is not None and hop != player_pos and fmem['attempts'].get(hop, 0) < 2:
+            logger.info('冬之塔深度 %s 格林%s -> 靠近(%d,%d) 以交互(%d,%d) [%s]',
+                        depth, player_pos, hop[0], hop[1], tr, tc, reason)
+            self.device.click_record_clear()
+            self.device.click(_box_button(tile_box(hop[0], hop[1]), f'WT_TILE_{hop[0]}_{hop[1]}'))  # alas-lint: allow - guarded by WINTER_TOWER_BACK and classify_board
+            state['pending_target'] = (hop[0], hop[1], 'approach_target', player_pos)
+            state['still_frames'] = 0
+            state['stall'].reset()
+            return 'tapped'
 
         logger.info('冬之塔深度 %s 格林%s -> 目标(%d,%d) [%s]', depth, player_pos, tr, tc, reason)
         self.device.click_record_clear()

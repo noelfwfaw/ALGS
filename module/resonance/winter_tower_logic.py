@@ -210,15 +210,60 @@ def find_winter_tower_tab(image, threshold=0.78):
     return int(x1 + max_loc[0] + tpl.shape[1] // 2), int(y1 + max_loc[1] + tpl.shape[0] // 2)
 
 
+# Each atlas row holds square RGB samples of one kind, padded with black cells.
+_TILE_KINDS = (
+    'wall', 'door_open', 'door', 'corpse', 'blood', 'chest', 'book', 'key',
+    'pickup', 'enemy', 'npc', 'fountain', 'dry_fountain', 'stairs', 'lever',
+    'portal_open', 'portal_closed', 'bonfire_lit', 'bonfire_unlit', 'pit', 'altar', 'boss', 'floor',
+)
+WALKABLE = {'floor', 'player', 'bonfire_lit', 'door_open', 'blood', 'dry_fountain', 'pit'}
+INTERACTIVE = {'entity', 'chest', 'book', 'key', 'pickup', 'npc', 'enemy', 'boss', 'door', 'corpse', 'altar'}
+
+
+def _tile_samples():
+    atlas = load_image(assets.TEMPLATE_WT_TILES.file)
+    size = atlas.shape[0] // len(_TILE_KINDS)
+    rows = atlas.reshape(len(_TILE_KINDS), size, -1, size, 3).transpose(0, 2, 1, 3, 4)
+    kinds, cols = np.nonzero(rows.any(axis=(2, 3, 4)))
+    refs = rows[kinds, cols].reshape(len(kinds), -1)
+    return refs, _normalize_tiles(refs), kinds, size
+
+
+def _normalize_tiles(tiles):
+    centered = tiles.astype(np.float32)
+    centered -= centered.mean(axis=1, keepdims=True)
+    return centered / np.maximum(np.linalg.norm(centered, axis=1, keepdims=True), 1)
+
+
+def _match_tiles(tiles, samples):
+    refs, normalized, kinds, size = samples
+    small = np.array([cv2.resize(tile, (size, size), interpolation=cv2.INTER_AREA) for tile in tiles])
+    pixels = small.reshape(len(tiles), -1)
+    scores = cv2.gemm(_normalize_tiles(pixels), normalized, 1, None, 0, flags=cv2.GEMM_2_T)
+    for tile, row in zip(pixels, scores):
+        idx = row.argmax()
+        kind = _TILE_KINDS[kinds[idx]]
+        error = cv2.norm(tile, refs[idx], cv2.NORM_L2) / math.sqrt(tile.size)
+        if kind == 'floor':
+            yield kind if error < 10 else None
+        elif kind == 'wall':
+            yield kind if row[idx] >= 0.70 and error < 32 else None
+        else:
+            yield kind if row[idx] >= 0.65 and error < 42 else None
+
+
 def load_board_templates():
     """Load and cache tile templates used for 8x8 dungeon board classification."""
     global _BOARD_TEMPLATES
     if _BOARD_TEMPLATES is None:
+        grimm_right = load_image(assets.TEMPLATE_WT_GRIMM_RIGHT.file)
         _BOARD_TEMPLATES = {
+            'samples': _tile_samples(),
             'grimm': [
                 load_image(assets.TEMPLATE_WT_GRIMM_BACK.file),
                 load_image(assets.TEMPLATE_WT_GRIMM_FRONT.file),
-                load_image(assets.TEMPLATE_WT_GRIMM_RIGHT.file),
+                grimm_right,
+                cv2.flip(grimm_right, 1),
                 load_image(assets.TEMPLATE_WT_GRIMM_UP.file),
                 load_image(assets.TEMPLATE_WT_GRIMM_SOUTH.file),
             ],
@@ -268,7 +313,7 @@ def _tile_wall_or_floor(full):
         (rv >= 35) & (rv <= 105) & (gv >= 28) & (gv <= 90)
         & (bv >= 25) & (bv <= 75) & (rv >= bv)
     )
-    if float(tan.mean()) >= 0.32 and float((tan | dark_wall).mean()) >= 0.54:
+    if float(tan.mean()) >= 0.32 and float((tan | dark_wall).mean()) >= 0.54 and rc_diff < 32.0:
         return 'wall'
 
     # 2. Gray stone bricks (Depth 6-10)
@@ -276,7 +321,7 @@ def _tile_wall_or_floor(full):
         (rv >= 64) & (rv <= 165) & (gv >= 64) & (gv <= 165) & (bv >= 72) & (bv <= 178)
         & (np.abs(rv - gv) <= 18) & (bv - rv >= -4) & (bv - rv <= 26)
     )
-    if float(gray_stone.mean()) >= 0.50 and float(ring_m.mean()) >= 72.0 and std < 38.0 and rc_diff < 26.0:
+    if float(gray_stone.mean()) >= 0.52 and float(ring_m.mean()) >= 58.0 and grad >= 4.0 and 14.0 <= std < 40.0 and rc_diff < 38.0:
         return 'wall'
 
     # 3. Teal stone bricks (Depth 16-20)
@@ -284,7 +329,7 @@ def _tile_wall_or_floor(full):
         (rv >= 36) & (rv <= 115) & (gv >= 52) & (gv <= 135) & (bv >= 66) & (bv <= 155)
         & (bv >= gv) & (gv >= rv + 4) & (bv - rv >= 14)
     )
-    if float(teal_stone.mean()) >= 0.45 and float(ring_m[2]) >= 66.0 and std < 35.0 and rc_diff < 26.0:
+    if float(teal_stone.mean()) >= 0.45 and float(ring_m[2]) >= 66.0 and grad >= 4.8 and std < 35.0 and rc_diff < 26.0:
         return 'wall'
 
     # 4. Dark crimson cavern craggy rock (Depth 21-25)
@@ -295,16 +340,26 @@ def _tile_wall_or_floor(full):
     if float(rock.mean()) >= 0.44 and grad >= 5.0 and std < 34.0 and rc_diff < 22.0:
         return 'wall'
 
+    # 4b. Green Library bookshelves (Depth 11-15: dense horizontal shelves & colorful spines filling center too)
+    if grad >= 7.5 and 13.0 <= std < 28.0 and float(ctr.std()) >= 13.0 and rc_diff < 12.0 and ctr_m[0] >= ctr_m[1] + 5.0 and ctr_m[1] < ctr_m[2] and ctr_m[0] < 95.0:
+        return 'wall'
+
     # 5. Floors: slate/blood (Depth 1-10, 16-20), green library (11-15), crimson web (21-25), uniform hall (26-27)
     cr, cg, cb = ctr[:, :, 0], ctr[:, :, 1], ctr[:, :, 2]
     c_slate = (
         (cr >= 16) & (cr <= 82) & (cg >= 18) & (cg <= 84)
         & (cb >= 24) & (cb <= 100) & (np.abs(cr - cb) <= 26)
     )
-    c_blood = (cr >= 50) & (cr <= 170) & (cg <= 36) & (cb <= 44) & (cr - cg >= 25)
+    c_blood = (cr >= 36) & (cr <= 230) & (cg <= 72) & (cb <= 88) & (cr - cg >= 16) & (cr >= cb)
     if float((~(c_slate | c_blood)).mean()) < 0.045:
         return 'floor'
     if std < 18.0 and grad < 3.0 and rc_diff < 10.0 and (ctr_m[1] > ctr_m[0] + 6) and (ctr_m[1] > ctr_m[2] + 4):
+        return 'floor'
+    c_green_carpet = (gv >= 45) & (gv <= 128) & (gv > rv + 4) & (gv >= bv - 4)
+    # Teleport sparks raise the gradient on otherwise plain carpet.
+    if float(c_green_carpet.mean()) >= 0.60 and std < 18 and rc_diff < 12:
+        return 'floor'
+    if float(c_green_carpet.mean()) >= 0.48 and grad < 4.8 and rc_diff < 16.0:
         return 'floor'
     c_crimson = (cr >= 18) & (cr <= 82) & (cg <= 24) & (cb >= 8) & (cb <= 48) & (cr - cg >= 12)
     if float(c_crimson.mean()) >= 0.80 and std < 24.0 and rc_diff < 12.0:
@@ -314,57 +369,28 @@ def _tile_wall_or_floor(full):
     return 'entity'
 
 
-def tile_has_wall_brick(image, r, c):
-    """Return True if tile `(r, c)` has enough wall brickwork/rock texture across any dungeon biome."""
-    tf = tile_crop(image, r, c, pad=4).astype(np.int16)
-    rv, gv, bv = tf[:, :, 0], tf[:, :, 1], tf[:, :, 2]
-    tan = (
-        (rv - bv >= 12) & (rv >= 55) & (rv <= 210)
-        & (gv >= 45) & (gv <= 185) & (rv - gv <= 38) & (gv - bv >= 5)
-    )
-    if float(tan.mean()) >= 0.16:
-        return True
-    gray_stone = (
-        (rv >= 64) & (rv <= 165) & (gv >= 64) & (gv <= 165) & (bv >= 72) & (bv <= 178)
-        & (np.abs(rv - gv) <= 18) & (bv - rv >= -4) & (bv - rv <= 26)
-    )
-    teal_stone = (
-        (rv >= 36) & (rv <= 115) & (gv >= 52) & (gv <= 135) & (bv >= 66) & (bv <= 155)
-        & (bv >= gv) & (gv >= rv + 4) & (bv - rv >= 14)
-    )
-    rock = (
-        (rv >= 46) & (rv <= 125) & (gv >= 26) & (gv <= 88) & (bv >= 40) & (bv <= 120)
-        & (rv - gv >= 8) & (bv - gv >= 6) & (np.abs(rv - bv) <= 28)
-    )
-    return float(gray_stone.mean()) >= 0.28 or float(teal_stone.mean()) >= 0.25 or float(rock.mean()) >= 0.30
-
-
 def classify_board(image, templates=None):
-    """Classify all 64 board tiles into semantic kinds and return `(grid, player_pos)`.
-
-    Kinds:
-      `'player'`, `'wall'`, `'floor'`, `'stairs'`, `'portal_open'`,
-      `'portal_closed'`, `'lever'`, `'bonfire_lit'`, `'bonfire_unlit'`, `'entity'`.
-    """
+    """Read the fixed 8x8 board, leaving unmatched objects for guarded inspection."""
     tpls = templates if templates is not None else load_board_templates()
-    inner_tiles = [[tile_crop(image, r, c, pad=10) for c in range(GRID_SIZE)] for r in range(GRID_SIZE)]
+    tiles = [tile_crop(image, r, c) for r in range(GRID_SIZE) for c in range(GRID_SIZE)]
+    matches = list(_match_tiles(tiles, tpls['samples']))
 
     best_pos = None
     best_score = -1.0
     for r in range(GRID_SIZE):
         for c in range(GRID_SIZE):
-            crop = inner_tiles[r][c]
+            crop = tiles[r * GRID_SIZE + c][6:-6, 6:-6]
             c16 = crop.astype(np.int16)
             # Grimm's cobalt blue cape + silver knight helmet prevent false hits on yellow/red wisps
             blue = float(((c16[:, :, 2] > 90) & (c16[:, :, 2] - c16[:, :, 0] > 18) & (c16[:, :, 2] - c16[:, :, 1] > 5)).mean())
             silver = float(((c16[:, :, 0] > 140) & (c16[:, :, 1] > 145) & (c16[:, :, 2] > 155)).mean())
-            if blue < 0.06 or silver < 0.10:
+            if blue < 0.08 or silver < 0.12:
                 continue
             score = max(_tile_sim(crop, t) for t in tpls['grimm'])
             if score > best_score:
                 best_score = score
                 best_pos = (r, c)
-    player_pos = best_pos if best_score > 0.30 else None
+    player_pos = best_pos if best_score > 0.35 else None
 
     grid = []
     for r in range(GRID_SIZE):
@@ -373,18 +399,29 @@ def classify_board(image, templates=None):
             if (r, c) == player_pos:
                 row.append('player')
                 continue
-            inner = inner_tiles[r][c]
-            full = tile_crop(image, r, c, pad=4)
+            full = tiles[r * GRID_SIZE + c]
+            inner = full[6:-6, 6:-6]
+            kind = matches[r * GRID_SIZE + c]
+            if kind is not None and kind not in ('portal_open', 'portal_closed'):
+                row.append(kind)
+                continue
 
-            if _tile_sim(inner, tpls['stairs']) > 0.65:
+            if _tile_sim(inner, tpls['stairs']) > 0.62:
                 row.append('stairs')
                 continue
             closed_sim = _tile_sim(full, tpls['portal_closed'])
-            if closed_sim > 0.62:
+            if closed_sim > 0.62 and kind != 'portal_open':
                 row.append('portal_closed')
                 continue
-            if max(_tile_sim(full, t) for t in tpls['portal_open']) > 0.44:
+            open_sims = [_tile_sim(full, t) for t in tpls['portal_open']]
+            p_ctr = full[14:-14, 14:-14].astype(np.int16)
+            b_vortex = float(((p_ctr[:, :, 2] > 120) & (p_ctr[:, :, 2] - p_ctr[:, :, 0] > 45) & (p_ctr[:, :, 1] < 135)).mean())
+            has_glow = b_vortex >= 0.06 or float((p_ctr.max(axis=2) > 150).mean()) >= 0.04
+            if has_glow and (kind == 'portal_open' or max(open_sims) > 0.44 or (open_sims[0] > 0.20 and b_vortex >= 0.10) or (max(open_sims) > 0.16 and b_vortex >= 0.14)):
                 row.append('portal_open')
+                continue
+            if kind in ('portal_open', 'portal_closed') or (not has_glow and max(open_sims) > 0.44):
+                row.append('portal_closed')
                 continue
             if max(_tile_sim(inner, t) for t in tpls['lever']) > 0.58:
                 row.append('lever')
@@ -409,7 +446,6 @@ def find_reachable(grid, start, extra_walkable=None, extra_blocked=None):
     """
     if start is None:
         return {}, {}
-    walkable_kinds = {'floor', 'player', 'bonfire_lit', 'portal_open'}
     extra_walk = set(extra_walkable or ())
     extra_blk = set(extra_blocked or ())
 
@@ -425,14 +461,110 @@ def find_reachable(grid, start, extra_walkable=None, extra_blocked=None):
                 continue
             pos = (nr, nc)
             kind = grid[nr][nc]
-            if pos in extra_blk or kind == 'wall':
+            if pos in extra_blk or (kind == 'wall' and pos not in extra_walk):
                 continue
             if pos not in touch_dist or d + 1 < touch_dist[pos]:
                 touch_dist[pos] = d + 1
-            if pos not in walk_dist and (kind in walkable_kinds or pos in extra_walk):
+            if pos not in walk_dist and (kind in WALKABLE or pos in extra_walk):
                 walk_dist[pos] = d + 1
                 q.append(pos)
     return walk_dist, touch_dist
+
+
+def find_shortest_nonwall_path(grid, start, goal, extra_blocked=None):
+    """Return shortest 4-neighbor non-wall path from `start` to `goal` (excluding endpoints), or None."""
+    if start is None or goal is None or start == goal:
+        return None
+    blk = set(extra_blocked or ())
+    q = deque([start])
+    parent = {start: None}
+    while q:
+        r, c = q.popleft()
+        if (r, c) == goal:
+            path = []
+            cur = parent[goal]
+            while cur is not None and cur != start:
+                path.append(cur)
+                cur = parent[cur]
+            path.reverse()
+            return path
+        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            nr, nc = r + dr, c + dc
+            if not (0 <= nr < GRID_SIZE and 0 <= nc < GRID_SIZE):
+                continue
+            pos = (nr, nc)
+            if pos in parent or pos in blk or grid[nr][nc] == 'wall':
+                continue
+            parent[pos] = (r, c)
+            q.append(pos)
+    return None
+
+
+def find_walk_waypoint(grid, start, goal, extra_walkable=None, extra_blocked=None, max_steps=4):
+    """Return an intermediate walkable tile (<= `max_steps` away) on the shortest path from `start` to `goal`, or None."""
+    if start is None or goal is None or start == goal:
+        return None
+    extra_walk = set(extra_walkable or ())
+    extra_blk = set(extra_blocked or ())
+    q = deque([start])
+    parent = {start: None}
+    while q:
+        r, c = q.popleft()
+        if (r, c) == goal:
+            path = []
+            cur = goal
+            while cur is not None and cur != start:
+                path.append(cur)
+                cur = parent[cur]
+            path.reverse()
+            if len(path) <= max_steps:
+                return None
+            # Prefer a plain floor tile within max_steps so we don't accidentally select a decal/prop mid-walk
+            limit = min(max_steps - 1, len(path) - 2)
+            for idx in range(limit, -1, -1):
+                pr, pc = path[idx]
+                if grid[pr][pc] == 'floor':
+                    return (pr, pc)
+            return path[limit]
+        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            nr, nc = r + dr, c + dc
+            if not (0 <= nr < GRID_SIZE and 0 <= nc < GRID_SIZE):
+                continue
+            pos = (nr, nc)
+            if pos in parent or pos in extra_blk:
+                continue
+            kind = grid[nr][nc]
+            if pos == goal or kind in WALKABLE or pos in extra_walk:
+                parent[pos] = (r, c)
+                q.append(pos)
+    return None
+
+
+def find_adjacent_walkable(grid, start, target, extra_walkable=None, extra_blocked=None):
+    """Return the closest walkable tile adjacent to `target` from `start` (or doorway 1 tile behind a multi-tile boss), or None."""
+    if start is None or target is None:
+        return None
+    walk_dist, _ = find_reachable(grid, start, extra_walkable=extra_walkable, extra_blocked=extra_blocked)
+    tr, tc = target
+    best = None
+    for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        nb = (tr + dr, tc + dc)
+        if nb in walk_dist:
+            if best is None or walk_dist[nb] < walk_dist[best]:
+                best = nb
+    if best is not None:
+        return best
+    # Multi-tile boss fallback: walk to the closest walkable tile adjacent to a bordering non-wall entity of `target`
+    for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        mr, mc = tr + dr, tc + dc
+        if not (0 <= mr < GRID_SIZE and 0 <= mc < GRID_SIZE) or grid[mr][mc] not in ('entity', 'boss'):
+            continue
+        for dr2, dc2 in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            nb = (mr + dr2, mc + dc2)
+            if nb in walk_dist:
+                if best is None or walk_dist[nb] < walk_dist[best]:
+                    best = nb
+    return best
 
 
 def detect_floating_menu(image):
@@ -1197,7 +1329,7 @@ def decide_floating_menu_action(
     return ('leave', leave_idx)
 
 
-def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, hud, warp_target_depth=None):
+def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, hud, warp_target_depth=None, frontier_deaths=0):
     """Select the highest-priority reachable tile `(r, c, reason)` on the 8x8 board, or None.
 
     `floor_mem` tracks per-floor state:
@@ -1213,20 +1345,36 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
     done = floor_mem.get('done', set())
     walls = floor_mem.get('walls', set())
     walkable = floor_mem.get('walkable', set())
+    stairs_mem = floor_mem.get('stairs', set())
     deferred = floor_mem.get('deferred_enemies', {})
     locked = floor_mem.get('locked_doors', set())
     fountains = floor_mem.get('fountains', set())
 
-    _, touch = find_reachable(grid, player_pos, extra_walkable=walkable, extra_blocked=walls)
+    walk_dist, touch = find_reachable(grid, player_pos, extra_walkable=walkable | fountains, extra_blocked=walls)
     if not touch:
         return None
+    # Multi-tile bosses (2x3 / 3x3): if an edge tile (e.g. legs/wings) failed clicks without being a brick wall,
+    # expose adjacent entity tiles directly behind it (e.g. the boss's clickable center body)
+    extra_boss_touch = {}
+    for (er, ec), ed in touch.items():
+        if grid[er][ec] in ('entity', 'boss') and (er, ec) in done and (er, ec) not in walls and (er, ec) not in locked:
+            for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                nr, nc = er + dr, ec + dc
+                if 0 <= nr < GRID_SIZE and 0 <= nc < GRID_SIZE and grid[nr][nc] in ('entity', 'boss'):
+                    np_pos = (nr, nc)
+                    if np_pos not in touch and np_pos not in walls:
+                        if np_pos not in extra_boss_touch or ed + 1 < extra_boss_touch[np_pos]:
+                            extra_boss_touch[np_pos] = ed + 1
+    if extra_boss_touch:
+        touch = dict(touch)
+        touch.update(extra_boss_touch)
 
     def dist(pos):
         return touch.get(pos, 999)
 
     # 0. Deliberate bonfire warp back (e.g. Depth 5 Mabel forge for 勇剑沃帕尔 UR or Depth 1 bronze key)
     if warp_target_depth is not None and depth is not None and depth != warp_target_depth:
-        bonfires = [p for p in touch if grid[p[0]][p[1]] == 'bonfire_lit' and p not in done]
+        bonfires = [p for p in touch if grid[p[0]][p[1]] == 'bonfire_lit']
         if bonfires:
             p = min(bonfires, key=dist)
             return (p[0], p[1], 'bonfire_warp')
@@ -1234,18 +1382,26 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
             return (player_pos[0], player_pos[1], 'bonfire_warp_underfoot')
         # If no lit bonfire on this floor (e.g. Depth 4), step back via stairs to reach Depth 3's bonfire
         if warp_target_depth < depth:
-            stairs = [p for p in touch if grid[p[0]][p[1]] == 'stairs' and p not in done]
+            stairs = [p for p in touch if grid[p[0]][p[1]] == 'stairs' or p in stairs_mem]
             if stairs:
                 p = min(stairs, key=dist)
                 return (p[0], p[1], 'stairs_backtrack')
 
     # 1. Fast climb back after respawn or completed detour (`depth < deepest_depth`)
-    if warp_target_depth is None and depth is not None and deepest_depth is not None and depth < deepest_depth:
+    # If we just died on the frontier floor (`depth == deepest_depth - 1` and `frontier_deaths >= 1`),
+    # finish clearing uncleared rooms/equipment on this floor before rematching!
+    skip_fast_climb = (
+        frontier_deaths >= 1
+        and depth is not None
+        and deepest_depth is not None
+        and depth == deepest_depth - 1
+    )
+    if warp_target_depth is None and not skip_fast_climb and depth is not None and deepest_depth is not None and depth < deepest_depth:
         bonfires = [p for p in touch if grid[p[0]][p[1]] == 'bonfire_lit' and p not in done]
         if bonfires:
             p = min(bonfires, key=dist)
             return (p[0], p[1], 'bonfire_warp')
-        portals = [p for p in touch if grid[p[0]][p[1]] == 'portal_open' and p not in done]
+        portals = [p for p in touch if grid[p[0]][p[1]] == 'portal_open']
         if portals:
             p = min(portals, key=dist)
             return (p[0], p[1], 'portal_climb')
@@ -1259,17 +1415,25 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
         p = min(unlit, key=dist)
         return (p[0], p[1], 'bonfire_light')
 
+    # 2b. On resume/respawn next to an already-lit bonfire not yet checked this session, warp straight to deepest bonfire
+    if warp_target_depth is None:
+        lit_bf = [p for p in touch if grid[p[0]][p[1]] == 'bonfire_lit' and p not in done]
+        if lit_bf:
+            p = min(lit_bf, key=dist)
+            return (p[0], p[1], 'bonfire_warp')
+
     # 3. Unvisited reachable entities (free pickups, keys, wisps, chests, books, corpses, doors, enemies)
     entities = [
         p for p in touch
-        if grid[p[0]][p[1]] == 'entity'
+        if grid[p[0]][p[1]] in INTERACTIVE
         and p not in done
+        and p not in stairs_mem
         and p not in deferred
         and p not in locked
         and p not in fountains
     ]
     if entities:
-        p = min(entities, key=dist)
+        p = min(entities, key=lambda pos: (grid[pos[0]][pos[1]] not in ('key', 'pickup', 'book'), dist(pos)))
         return (p[0], p[1], 'explore_entity')
 
     # 4. Pull lever to unlock portal
@@ -1285,25 +1449,32 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
             p = min(avail_f, key=dist)
             return (p[0], p[1], 'fountain_heal')
 
-    # 6. Deferred enemies that are NOW safe (after stat pickups / gear / heal)
+    # 6. Deferred enemies that are NOW safe/winnable (clear side-room guards before leaving via open portal)
     reach_def = []
+    p_hp_cur = hud.get('hp') or int((hud.get('hp_ratio') or 1.0) * 300)
     for pos, stats in deferred.items():
-        if pos in touch and pos not in done and grid[pos[0]][pos[1]] == 'entity':
+        if pos in touch and pos not in done and grid[pos[0]][pos[1]] in ('entity', 'enemy', 'boss'):
             est = estimate_combat_outcome(
                 hud.get('atk'), hud.get('def'),
-                hud.get('hp') or int((hud.get('hp_ratio') or 1.0) * 300),
+                p_hp_cur,
                 stats['hp'], stats['atk'], stats['def'],
                 orb_count=hud.get('orbs', 0),
             )
-            reach_def.append((est['est_hp_loss'], est['safe'], est['winnable'], dist(pos), pos))
+            clear_ok = est['safe'] or (
+                est['winnable']
+                and est['est_hp_loss'] < p_hp_cur * 0.72
+                and est['turns'] <= 24
+                and hud.get('hp_ratio', 1.0) >= 0.65
+            )
+            reach_def.append((est['est_hp_loss'], clear_ok, est['winnable'], dist(pos), pos))
     safe_def = [item for item in reach_def if item[1]]
     if safe_def:
         safe_def.sort(key=lambda x: (x[0], x[3]))
         pos = safe_def[0][4]
         return (pos[0], pos[1], 'fight_safe_deferred')
 
-    # 7. Open portal -> advance to Depth N+1!
-    portals = [p for p in touch if grid[p[0]][p[1]] == 'portal_open' and p not in done]
+    # 7. Open portal -> advance to Depth N+1! (Never skip an open portal even if tapped while closed)
+    portals = [p for p in touch if grid[p[0]][p[1]] == 'portal_open']
     if portals:
         p = min(portals, key=dist)
         return (p[0], p[1], 'portal_advance')
@@ -1318,5 +1489,26 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
         reach_def.sort(key=lambda x: (x[0], x[3]))
         pos = reach_def[0][4]
         return (pos[0], pos[1], 'fight_boss_or_gatekeeper')
+
+    # 9. Escape across a walkable non-wall prop (e.g. opened/sealed chest, looted corpse, or fountain in a 1-wide corridor)
+    # when Grimm stands behind it and an open floor tile lies immediately on the other side
+    attempts = floor_mem.get('attempts', {})
+    escape_cands = []
+    for (er, ec), ed in touch.items():
+        if grid[er][ec] in ('entity', 'corpse', 'chest') and (er, ec) in (done | locked) and (er, ec) not in walls:
+            for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                for step in (1, 2):
+                    nr, nc = er + dr * step, ec + dc * step
+                    if 0 <= nr < GRID_SIZE and 0 <= nc < GRID_SIZE:
+                        np_pos = (nr, nc)
+                        if grid[nr][nc] == 'wall' or np_pos in walls:
+                            break
+                        if grid[nr][nc] == 'floor' and np_pos not in walk_dist and attempts.get(np_pos, 0) < 1:
+                            escape_cands.append((ed + step, np_pos))
+                            break
+    if escape_cands:
+        escape_cands.sort()
+        pos = escape_cands[0][1]
+        return (pos[0], pos[1], 'escape_prop')
 
     return None

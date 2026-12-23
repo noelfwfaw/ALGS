@@ -565,6 +565,7 @@ TEMPLATE_WT_PORTAL_BOSS = Template(file={'resonance': './assets/resonance/resona
 TEMPLATE_WT_PORTAL_BOSS2 = Template(file={'resonance': './assets/resonance/resonance/TEMPLATE_WT_PORTAL_BOSS2.png'})
 TEMPLATE_WT_PORTAL_CLOSED = Template(file={'resonance': './assets/resonance/resonance/TEMPLATE_WT_PORTAL_CLOSED.png'})
 TEMPLATE_WT_STAIRS = Template(file={'resonance': './assets/resonance/resonance/TEMPLATE_WT_STAIRS.png'})
+TEMPLATE_WT_TILES = Template(file={'resonance': './assets/resonance/resonance/TEMPLATE_WT_TILES.png'})
 TERMINAL_CHECK = Button(area={'resonance': (700, 34, 885, 72)}, color={'resonance': (109, 109, 108)}, button={'resonance': (700, 34, 885, 72)}, file={'resonance': './assets/resonance/resonance/TERMINAL_CHECK.png'})
 TERMINAL_DISPATCH_ENTRY = Button(area={'resonance': (1035, 38, 1185, 68)}, color={'resonance': (109, 156, 249)}, button={'resonance': (1035, 38, 1185, 68)}, file={'resonance': './assets/resonance/resonance/TERMINAL_DISPATCH_ENTRY.png'})
 TRADE_BARGAIN = Button(area={'resonance': (1112, 446, 1185, 479)}, color={'resonance': (221, 116, 0)}, button={'resonance': (1115, 448, 1238, 478)}, file={'resonance': './assets/resonance/resonance/TRADE_BARGAIN.png'})
