@@ -108,6 +108,8 @@ def _new_combat_ctx():
         'try_defend': False,
         'defended_once': False,
         'selected_card': None,
+        'last_hp_ratio': 1.0,
+        'last_enemy_hp_ratio': 1.0,
         'turn_count': 0,
     }
 
@@ -325,11 +327,13 @@ class ResonanceWinterTower(ResonanceUI):
         """Inspect castable spells inside `魔法宝典`, verify damage vs Slash, and cast or close."""
         img = self.device.image
         cctx = state['combat']
-        hp_r = player_hp_ratio(img)
+        # Magic Codex dims the HUD panels; use the live ratios cached on the combat turn before opening
+        hp_r = cctx.get('last_hp_ratio', state.get('last_hp_ratio', 1.0))
+        enemy_r = cctx.get('last_enemy_hp_ratio', 1.0)
         cards = scan_magic_cards(img)
         orbs = cctx.get('last_orbs', 1)
         just_broke = cctx.get('just_broke', False)
-        tough = enemy_hp_ratio(img) > 0.35 or cctx['turn_count'] >= 4
+        tough = enemy_r > 0.35 or cctx['turn_count'] >= 4
 
         selected = cctx.get('selected_card')
         if selected is not None:
@@ -366,6 +370,11 @@ class ResonanceWinterTower(ResonanceUI):
         self.device.stuck_record_clear()
 
         hp_r = player_hp_ratio(img)
+        enemy_r = enemy_hp_ratio(img)
+        state['last_hp_ratio'] = hp_r
+        state['pending_fight'] = None
+        cctx['last_hp_ratio'] = hp_r
+        cctx['last_enemy_hp_ratio'] = enemy_r
         hp_cur = ocr_int(img[250:282, 166:220])
         orbs = count_orbs(img)
         cctx['last_orbs'] = orbs
@@ -380,7 +389,7 @@ class ResonanceWinterTower(ResonanceUI):
             return
 
         low_hp = hp_r < 0.34 or (hp_cur is not None and hp_cur < 110)
-        if low_hp and enemy_hp_ratio(img) > 0.14 and not cctx['items_checked_empty']:
+        if low_hp and enemy_r > 0.14 and not cctx['items_checked_empty']:
             logger.info('冬之塔战斗 T%d: HP=%s (%.0f%%)，打开战斗道具回血', cctx['turn_count'], hp_cur, hp_r * 100)
             cctx['want_watch'] = False
             self.device.click(_box_button(COMBAT_ITEMS_BOX, 'WT_COMBAT_ITEMS'))  # alas-lint: allow - guarded by combat_state == 'ready'
@@ -405,7 +414,7 @@ class ResonanceWinterTower(ResonanceUI):
                 cctx['just_broke']
                 or hp_r < 0.65
                 or orbs >= 6
-                or enemy_hp_ratio(img) > 0.45
+                or enemy_r > 0.45
             )
         )
         if want_magic:
@@ -436,6 +445,7 @@ class ResonanceWinterTower(ResonanceUI):
         options = read_floating_menu_options(img, menu)
         encounter = read_encounter_info(img)
         hud = read_hud_stats(img)
+        state['last_hp_ratio'] = hud['hp_ratio']
         depth = hud['depth'] or state['current_depth']
         if depth is not None:
             state['current_depth'] = depth
@@ -469,6 +479,7 @@ class ResonanceWinterTower(ResonanceUI):
             want_forge=want_forge,
             want_shop=want_shop,
             allow_free_train=allow_free_train,
+            force_fountain=(pend_reason == 'fountain_heal_boss'),
         )
         logger.info('冬之塔菜单 %s -> %s[%d] (pos=%s, reason=%s)', options, action, idx, pend_pos, pend_reason)
 
@@ -499,6 +510,8 @@ class ResonanceWinterTower(ResonanceUI):
                 elif any(k in chosen_text for k in ('战斗', '挑战')):
                     fmem['deferred_enemies'].pop(pend_pos, None)
                     state['combat'] = _new_combat_ctx()
+                    state['combat']['last_hp_ratio'] = hud['hp_ratio']
+                    state['pending_fight'] = (pend_pos, pend_reason)
                 elif '研修' in chosen_text:
                     state['free_train_checked'].add(depth or 0)
                     fmem['done'].add(pend_pos)
@@ -535,6 +548,8 @@ class ResonanceWinterTower(ResonanceUI):
             return 'settling'
 
         hud = read_hud_stats(img)
+        state['last_hp_ratio'] = hud['hp_ratio']
+        state['pending_fight'] = None
         depth = hud['depth'] or state['current_depth']
         if depth is not None:
             if state['current_depth'] != depth:
@@ -686,6 +701,8 @@ class ResonanceWinterTower(ResonanceUI):
             'bronze_shop_tried': False,
             'combat': _new_combat_ctx(),
             'pending_target': None,
+            'pending_fight': None,
+            'last_hp_ratio': 1.0,
             'prev_board': None,
             'still_frames': 0,
             'last_keys': None,
@@ -734,11 +751,15 @@ class ResonanceWinterTower(ResonanceUI):
                 return 'done'
 
             if self.appear(assets.WINTER_TOWER_BOSS_WARN, offset=OFFSET):
-                pend = state['pending_target']
-                allow_boss = (pend is not None and pend[2] == 'fight_boss_or_gatekeeper') or player_hp_ratio(img) >= 0.72
+                # Boss warning dims the HUD, so never rely on dimmed player_hp_ratio(img).
+                # If _handle_floating_menu already approved clicking 战斗 (`pending_fight`), confirm it!
+                pf = state.get('pending_fight')
+                state['pending_fight'] = None
+                allow_boss = pf is not None or state.get('last_hp_ratio', 0.0) >= 0.72
                 if allow_boss:
                     logger.info('冬之塔确认挑战强敌/首领')
                     state['combat'] = _new_combat_ctx()
+                    state['combat']['last_hp_ratio'] = state.get('last_hp_ratio', 1.0)
                     self.device.click(assets.WINTER_TOWER_BOSS_WARN)
                 else:
                     logger.info('冬之塔暂缓挑战强敌，先探索其他区域')
@@ -752,7 +773,7 @@ class ResonanceWinterTower(ResonanceUI):
                 if not cctx['items_checked_empty']:
                     cctx['want_watch'] = False
                     self.device.click(_box_button(LETHAL_ITEM_BOX, 'WT_LETHAL_ITEMS'))
-                elif not cctx['defended_once'] and enemy_hp_ratio(img) > 0.14:
+                elif not cctx['defended_once'] and cctx.get('last_enemy_hp_ratio', 1.0) > 0.14:
                     cctx['try_defend'] = True
                     self.device.click(_box_button(LETHAL_CANCEL_BOX, 'WT_LETHAL_CANCEL'))
                 else:
@@ -783,7 +804,7 @@ class ResonanceWinterTower(ResonanceUI):
             state['spell_card_picked'] = False
 
             if self.appear(assets.WINTER_TOWER_ALTAR_MODAL, offset=OFFSET):
-                if player_hp_ratio(img) >= 0.72:
+                if state.get('last_hp_ratio', 0.0) >= 0.72:
                     logger.info('冬之塔盲愚的献祭台: HP充足，确认献祭换取永久属性')
                     self.device.click(_box_button(ALTAR_CONFIRM_BOX, 'WT_ALTAR_CONFIRM'))
                 else:

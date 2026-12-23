@@ -160,10 +160,15 @@ class TestWinterTowerGraphAndStrategy(unittest.TestCase):
         # 4. Open portal advances (never down-stairs at (0, 0))
         self.assertEqual(wt.choose_next_board_target(grid, (0, 1), 5, 5, fmem, hud), (3, 3, 'portal_advance'))
 
-        # 5. Blocked portal -> challenge easiest deferred boss/gatekeeper
+        # 5. Blocked portal -> top up at fountain if < 85% HP, else challenge easiest deferred boss/gatekeeper
         grid[3][3] = 'portal_closed'
         grid[0][4] = 'entity'
         fmem['deferred_enemies'][(0, 4)] = {'hp': 1800, 'atk': 82, 'def': 38}
+        fmem['fountains'].add((2, 1))
+        self.assertEqual(
+            wt.choose_next_board_target(grid, (0, 1), 5, 5, fmem, dict(hud, hp=270, hp_ratio=0.75)),
+            (2, 1, 'fountain_heal_boss'),
+        )
         self.assertEqual(wt.choose_next_board_target(grid, (0, 1), 5, 5, fmem, hud), (0, 4, 'fight_boss_or_gatekeeper'))
 
         # 6. Respawn climb-back (`depth < deepest_depth`): prefers lit bonfire warp or open portal
@@ -377,6 +382,30 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertEqual(hud['depth'], 6)
         self.assertGreater(hud['hp_ratio'], 0.70)
         self.assertGreater(hud['hp'], 270)
+
+    def test_boss_warn_sets_pending_fight_and_never_loops_on_dimmed_modal(self):
+        task = self._make_task()
+        state = {
+            'current_depth': 6,
+            'deepest_depth': 6,
+            'frontier_deaths': 0,
+            'floors': {6: wt_mod._new_floor_mem()},
+            'combat': wt_mod._new_combat_ctx(),
+            'pending_target': (3, 3, 'fight_boss_or_gatekeeper', (4, 3)),
+            'pending_fight': None,
+            'last_hp_ratio': 0.71,
+        }
+        menu = {'x1': 660, 'y1': 260, 'x2': 800, 'y2': 355, 'rows': [(730, 289), (730, 333)], 'row_h': 44.0}
+        boss_enc = {'is_enemy': True, 'name': '???', 'hp': 3000, 'atk': 110, 'def': 43}
+        hud = {'depth': 6, 'hp': 277, 'hp_ratio': 0.71, 'atk': 100, 'def': 67, 'soul': 384, 'orbs': 3, 'keys': {}}
+        with mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['战斗', '离开']), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value=boss_enc), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud):
+            task._handle_floating_menu(state, menu)
+        # Menu clicked 战斗 and recorded pending_fight so dimmed WINTER_TOWER_BOSS_WARN confirms it
+        self.assertIsNone(state['pending_target'])
+        self.assertEqual(state['pending_fight'], ((3, 3), 'fight_boss_or_gatekeeper'))
+        self.assertAlmostEqual(state['last_hp_ratio'], 0.71)
 
     def test_config_and_i18n_wiring(self):
         import json

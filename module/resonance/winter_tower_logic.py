@@ -1088,6 +1088,7 @@ def is_deferred_endgame_boss(encounter, hud, depth):
 def decide_floating_menu_action(
     options, encounter, hud, depth, deepest_depth, allow_risky=False,
     warp_target_depth=None, want_forge=False, want_shop=False, allow_free_train=True,
+    force_fountain=False,
 ):
     """Choose `(action_kind, row_idx)` for an open board floating menu.
 
@@ -1138,10 +1139,10 @@ def decide_floating_menu_action(
                 return ('click', i)
             return ('leave', leave_idx)
 
-    # 3. Fountain: heal when HP < 72% and we have >= 40 souls (or free green fountain)
+    # 3. Fountain: heal when HP < 72% (or pre-boss heal) and we have >= 40 souls
     for i, opt in enumerate(options):
         if '泉水' in opt:
-            if hud.get('hp_ratio', 1.0) < 0.72 and (hud.get('soul') or 0) >= 40:
+            if (force_fountain or hud.get('hp_ratio', 1.0) < 0.72) and (hud.get('soul') or 0) >= 40:
                 return ('click', i)
             return ('leave', leave_idx)
 
@@ -1287,8 +1288,13 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
         p = min(portals, key=dist)
         return (p[0], p[1], 'portal_advance')
 
-    # 8. Portal is blocked (e.g. Boss or strong gatekeeper) -> challenge easiest remaining deferred enemy
+    # 8. Portal is blocked (e.g. Boss or strong gatekeeper) -> top up at fountain first if < 85% HP, then challenge
     if reach_def:
+        if (hud.get('hp_ratio', 1.0) < 0.85) and (hud.get('soul') or 0) >= 40:
+            avail_f = [p for p in fountains if p in touch and p not in done]
+            if avail_f:
+                p = min(avail_f, key=dist)
+                return (p[0], p[1], 'fountain_heal_boss')
         reach_def.sort(key=lambda x: (x[0], x[3]))
         pos = reach_def[0][4]
         return (pos[0], pos[1], 'fight_boss_or_gatekeeper')
