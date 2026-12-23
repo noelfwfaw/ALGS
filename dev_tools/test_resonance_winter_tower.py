@@ -278,6 +278,38 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertIn((2, 2), fmem['deferred_enemies'])
         self.assertNotIn((2, 2), fmem['done'])
 
+    def test_corridor_tile_without_brickwork_not_added_to_walls(self):
+        task = self._make_task()
+        img = _blank_frame(35)
+        task.device.image = img
+        grid = [['floor'] * 8 for _ in range(8)]
+        grid[6][5] = 'player'
+        grid[3][3] = 'entity'
+        state = {
+            'current_depth': 5,
+            'deepest_depth': 5,
+            'frontier_deaths': 0,
+            'floors': {5: wt_mod._new_floor_mem()},
+            'pending_target': (3, 3, 'explore_entity', (6, 5)),
+            'prev_board': img[int(wt.BOARD_Y0):wt.BOARD_Y1, int(wt.BOARD_X0):wt.BOARD_X1].copy(),
+            'still_frames': 2,
+            'last_keys': (1, 1, 2),
+            'want_bag_heal': False,
+            'bag_heal_empty': False,
+            'stall': wt_mod.Timer(90).start(),
+        }
+        state['floors'][5]['attempts'][(3, 3)] = 1
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value={
+            'depth': 5, 'hp': 200, 'max_hp': 360, 'hp_ratio': 0.55,
+            'atk': 87, 'def': 59, 'soul': 195, 'obs_soul': 15, 'orbs': 3,
+            'keys': {'bronze': 1, 'blood': 1, 'master': 2},
+        }), mock.patch.object(wt_mod, 'classify_board', return_value=(grid, (6, 5))), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={}):
+            task._step_board_explore(state)
+        fmem = state['floors'][5]
+        self.assertIn((3, 3), fmem['done'])
+        self.assertNotIn((3, 3), fmem['walls'])
+
     def test_config_and_i18n_wiring(self):
         import json
         from algs import AlGS

@@ -62,6 +62,7 @@ from module.resonance.winter_tower_logic import (
     scan_magic_cards,
     should_equip_comparison,
     tile_box,
+    tile_has_wall_brick,
 )
 
 
@@ -428,6 +429,10 @@ class ResonanceWinterTower(ResonanceUI):
             cx, cy = menu['rows'][idx]
             self.device.click(_point_button(cx, cy, f'WT_MENU_ROW_{idx}'))  # alas-lint: allow - guarded by detect_floating_menu
         state['pending_target'] = None
+        # Chest sparkle and lore inspect modals can take ~1.5s to pop up; wait before next board tap
+        if action == 'click' and any(k in chosen_text for k in ('打开宝箱', '调查', '搜刮', '阅读')):
+            return 1.8
+        return 1.0
 
     def _board_snapshot(self, image):
         return image[int(BOARD_Y0):BOARD_Y1, int(BOARD_X0):BOARD_X1]
@@ -499,9 +504,9 @@ class ResonanceWinterTower(ResonanceUI):
                 tries = fmem['attempts'].get((pr, pc), 0) + 1
                 fmem['attempts'][(pr, pc)] = tries
                 if tries >= 2:
-                    if preason in ('portal_advance', 'portal_climb'):
-                        fmem['done'].add((pr, pc))
-                    else:
+                    fmem['done'].add((pr, pc))
+                    # Only block BFS traversal when the tile actually has wall brickwork (never wall off corridors)
+                    if preason not in ('portal_advance', 'portal_climb') and tile_has_wall_brick(img, pr, pc):
                         fmem['walls'].add((pr, pc))
             else:
                 # Moved closer or picked up along the way; mark if still entity after 2 tries
@@ -705,6 +710,7 @@ class ResonanceWinterTower(ResonanceUI):
                 continue
 
             if detect_bottom_dialog(img):
+                state['pending_target'] = None
                 if has_story_skip_button(img):
                     logger.info('冬之塔剧情对话: 点击跳过剧情')
                     self.device.click_record_clear()
@@ -723,6 +729,8 @@ class ResonanceWinterTower(ResonanceUI):
 
             modal = detect_generic_pink_modal(img)
             if modal is not None:
+                # A delayed modal (e.g. lore inspect or chest drop) interrupts any in-flight board tap
+                state['pending_target'] = None
                 title = read_modal_title(img, modal)
                 logger.info('冬之塔弹窗: %s', title)
                 lx, ly = modal['left_btn_xy']
@@ -769,8 +777,8 @@ class ResonanceWinterTower(ResonanceUI):
             # 5. Board floating action menu
             menu = detect_floating_menu(img)
             if menu is not None:
-                self._handle_floating_menu(state, menu)
-                state['action'] = Timer(1.0).start()
+                wait_s = self._handle_floating_menu(state, menu)
+                state['action'] = Timer(wait_s).start()
                 state['stall'].reset()
                 continue
 

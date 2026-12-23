@@ -212,6 +212,17 @@ def _tile_sim(crop, tpl):
     return float(cv2.matchTemplate(resized, tpl, cv2.TM_CCOEFF_NORMED)[0, 0])
 
 
+def tile_has_wall_brick(image, r, c):
+    """Return True if tile `(r, c)` has enough tan brickwork to be an edge/corner wall piece."""
+    tf = tile_crop(image, r, c, pad=4).astype(np.int16)
+    rv, gv, bv = tf[:, :, 0], tf[:, :, 1], tf[:, :, 2]
+    tan = (
+        (rv - bv >= 12) & (rv >= 55) & (rv <= 210)
+        & (gv >= 45) & (gv <= 185) & (rv - gv <= 38) & (gv - bv >= 5)
+    )
+    return float(tan.mean()) >= 0.16
+
+
 def classify_board(image, templates=None):
     """Classify all 64 board tiles into semantic kinds and return `(grid, player_pos)`.
 
@@ -264,7 +275,7 @@ def classify_board(image, templates=None):
                 continue
             lit_sim = _tile_sim(inner, tpls['bonfire_lit'])
             unlit_sim = _tile_sim(inner, tpls['bonfire_unlit'])
-            if max(lit_sim, unlit_sim) > 0.66:
+            if lit_sim > 0.58 or unlit_sim > 0.66:
                 row.append('bonfire_lit' if lit_sim >= unlit_sim else 'bonfire_unlit')
                 continue
 
