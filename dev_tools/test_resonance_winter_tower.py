@@ -348,9 +348,33 @@ class TestWinterTowerGraphAndStrategy(unittest.TestCase):
     def test_bag_use_requires_healing_item_and_button(self):
         img = _blank_frame(0)
         with mock.patch.object(wt, 'ocr_text_lines', side_effect=['星屑泉水×2', '使用']):
-            self.assertEqual(wt.bag_heal_button(img), (844, 180, 926, 218))
+            self.assertEqual(wt.read_bag_heal(img), ((844, 180, 926, 218), 2))
         with mock.patch.object(wt, 'ocr_text_lines', side_effect=['星屑泉水×1', '', '星涡宝匣×3']):
-            self.assertIsNone(wt.bag_heal_button(img))
+            self.assertEqual(wt.read_bag_heal(img), (None, 0))
+
+    def test_depth_six_dragon_requires_verified_potions(self):
+        hud = {'depth': 6, 'hp': 360, 'max_hp': 360, 'hp_ratio': 1.0, 'atk': 100, 'def': 62}
+        dragon = {'name': '飞 龙海尔凯', 'hp': 3000, 'atk': 110, 'def': 43, 'is_enemy': True}
+        grid = [['wall'] * 8 for _ in range(8)]
+        grid[0][:2] = ['player', 'boss']
+        mem = wt_mod._new_floor_mem()
+        mem['deferred_enemies'][(0, 1)] = dragon
+
+        def plan():
+            return wt.choose_next_board_target(grid, (0, 0), 6, 6, mem, hud)
+
+        self.assertEqual(wt.estimate_encounter(hud, dragon)['est_hp_loss'], 528)
+        self.assertEqual(plan(), (0, 0, 'check_bag'))
+        for stock in (0, 1):
+            hud.update(bag_stock=stock)
+            self.assertIsNone(plan())
+        hud.update(bag_stock=2)
+        self.assertEqual(plan(), (0, 1, 'fight_boss_or_gatekeeper'))
+        self.assertEqual(wt.decide_floating_menu_action(['战斗', '离开'], dragon, hud, 6, 6, True), ('click', 0))
+        self.assertEqual(wt.decide_floating_menu_action(['接受挑战'], dragon, hud, 6, 6, True), ('leave', -1))
+        self.assertFalse(wt.estimate_encounter(hud, dict(dragon, name='其他'))['winnable'])
+        hud.update(depth=12)
+        self.assertFalse(wt.estimate_encounter(hud, dragon)['winnable'])
 
     def test_reserve_forge_cost_for_optional_purchases(self):
         state = dict(has_vorpal=True)

@@ -475,14 +475,16 @@ def find_reachable(grid, start, extra_walkable=None, extra_blocked=None):
     return walk_dist, touch_dist
 
 
-def bag_heal_button(image):
+def read_bag_heal(image):
+    """Return a verified healing button and the number of regular potions."""
     for box in BAG_USE_BOXES:
         _, y1, _, y2 = box
         cy = (y1 + y2) // 2
         item = ocr_text_lines(image[cy - 32:cy + 3, 385:555], scale=3, stretch=True)
         if '星屑泉水' in item and '使用' in ocr_text_lines(image[cy - 15:cy + 18, 851:917], scale=3, stretch=True):
-            return box
-    return None
+            count = re.fullmatch(r'星屑泉水\s*[×xX]\s*([1-9]\d?)', item)
+            return box, int(count.group(1)) if count else 0
+    return None, 0
 
 
 def key_requirement(text):
@@ -1038,7 +1040,7 @@ def read_encounter_info(image):
     return info
 
 
-def estimate_combat_outcome(player_atk, player_def, player_hp, enemy_hp, enemy_atk, enemy_def, orb_count=0):
+def estimate_combat_outcome(player_atk, player_def, player_hp, enemy_hp, enemy_atk, enemy_def, orb_count=0, hits_per_cycle=2):
     """Estimate Magic Tower turns and HP cost against an enemy.
 
     Accounts conservatively for basic Slash damage, enemy defense, and Break/orb burst.
@@ -1059,7 +1061,7 @@ def estimate_combat_outcome(player_atk, player_def, player_hp, enemy_hp, enemy_a
     turns = int(math.ceil(effective_e_hp / float(my_dmg)))
     # Depth 6 replay: Break on turns 3, 7, 11... Never credit a future Break retroactively.
     cycles, tail = divmod(turns - 1, 4)
-    enemy_hits = 2 * cycles + min(tail, 2)
+    enemy_hits = hits_per_cycle * cycles + min(tail, hits_per_cycle)
     est_loss = enemy_hits * enemy_dmg
     return {
         'turns': turns,
@@ -1072,10 +1074,26 @@ def estimate_combat_outcome(player_atk, player_def, player_hp, enemy_hp, enemy_a
 
 
 def estimate_encounter(hud, enemy):
-    return estimate_combat_outcome(
+    # The Depth 6 dragon replay shows one hit per four turns, with heals on turns 22 and 30.
+    dragon = (hud.get('depth') == 6 and '海尔凯' in (enemy.get('name') or '')
+              and (enemy.get('hp'), enemy.get('atk'), enemy.get('def')) == (3000, 110, 43))
+    est = estimate_combat_outcome(
         hud.get('atk'), hud.get('def'), hud.get('hp'),
-        enemy.get('hp'), enemy.get('atk'), enemy.get('def'), hud.get('orbs'),
+        enemy.get('hp'), enemy.get('atk'), enemy.get('def'), 0 if dragon else hud.get('orbs'),
+        hits_per_cycle=1 if dragon else 2,
     )
+    if not est or not dragon or est['winnable'] or est['turns'] > 44:
+        return est
+    # Credit at most the two observed 30% heals, only for the verified build or stronger.
+    maximum = hud.get('max_hp') or 0
+    if maximum >= 360 and hud['atk'] >= 100 and hud['def'] >= 62 and hud['hp'] <= maximum:
+        heal = maximum * 30 // 100
+        stock = hud.get('bag_stock')
+        if stock is None:
+            est['check_bag'] = est['est_hp_loss'] < (maximum + 2 * heal) * 0.95
+        else:
+            est['winnable'] = est['est_hp_loss'] < (hud['hp'] + min(stock, 2) * heal) * 0.95
+    return est
 
 
 def combat_state(image):
@@ -1540,7 +1558,7 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
 
     # Compare known guards on the same HUD. Never treat an unreadable or lethal fight as a fallback.
     safe, risky = [], []
-    heal_first = False
+    heal_first = check_bag = False
     for pos, enemy in deferred.items():
         if pos not in touch or pos in done or grid[pos[0]][pos[1]] not in ('entity', 'enemy', 'boss'):
             continue
@@ -1555,7 +1573,9 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
             if progress or loot or not portals:
                 safe.append(cost)
         elif not enemy.get('single_row'):
-            if est['winnable'] and (not frontier_deaths or hud.get('hp_ratio', 1) >= 0.80):
+            if est.get('check_bag'):
+                check_bag = True
+            elif est['winnable'] and (not frontier_deaths or hud.get('hp_ratio', 1) >= 0.80):
                 risky.append(cost)
             elif hud.get('max_hp') and estimate_encounter(dict(hud, hp=hud['max_hp']), enemy)['winnable']:
                 heal_first = True
@@ -1569,6 +1589,8 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
         p = max(unknown, key=lambda pos: (unlocks(pos), grid[pos[0]][pos[1]] != 'boss', -dist(pos)))
         return (*p, 'explore_entity')
 
+    if check_bag and not risky:
+        return (*player_pos, 'check_bag')
     if (heal_first and hud.get('hp_ratio', 1) < 1) or (risky and hud.get('hp_ratio', 1) < 0.85):
         prices = floor_mem.get('fountain_prices', {})
         avail = [(prices.get(p, 20), dist(p), p) for p in fountains if p in touch and p not in done

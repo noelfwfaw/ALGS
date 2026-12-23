@@ -36,7 +36,6 @@ from module.resonance.winter_tower_logic import (
     STORY_SKIP_BOX,
     VORPAL_FORGE_SOUL_TARGET,
     WALKABLE,
-    bag_heal_button,
     choose_next_board_target,
     choose_spell_card,
     classify_board,
@@ -66,6 +65,7 @@ from module.resonance.winter_tower_logic import (
     ocr_int,
     pick_best_magic_card,
     player_hp_ratio,
+    read_bag_heal,
     read_encounter_info,
     read_floating_menu_options,
     read_hud_stats,
@@ -491,6 +491,7 @@ class ResonanceWinterTower(ResonanceUI):
         pend = state['pending_target']
         pend_pos = (pend[0], pend[1]) if pend else None
         pend_reason = pend[2] if pend else ''
+        hud['bag_stock'] = state.get('bag_stock')
         allow_risky = pend_reason == 'fight_boss_or_gatekeeper'
         if state['frontier_deaths'] >= 1 and pend_reason == 'fight_boss_or_gatekeeper' and hud.get('hp_ratio', 1.0) < 0.80:
             allow_risky = False
@@ -592,6 +593,7 @@ class ResonanceWinterTower(ResonanceUI):
 
     def _clear_post_combat_area(self, state):
         """Recheck the combat target. Changed neighbouring sprites are reconciled by update_floor_tiles."""
+        state.pop('bag_stock', None)
         fmem = state['floors'].get(state.get('current_depth'))
         pos = state.pop('last_fight_pos', None)
         if fmem is None or pos is None:
@@ -679,6 +681,7 @@ class ResonanceWinterTower(ResonanceUI):
             state['current_depth'] = depth
             state['pending_target'] = None
             state['last_player_pos'] = None
+            state.pop('bag_stock', None)
             state['last_enc_text'] = None
             state['last_enc_pos'] = None
             if state['deepest_depth'] is None or depth > state['deepest_depth']:
@@ -791,6 +794,7 @@ class ResonanceWinterTower(ResonanceUI):
         before = state.pop('bag_heal_before', None)
         if before is not None and hud['hp_ratio'] <= before:
             state['bag_heal_empty'] = True
+        hud['bag_stock'] = state.get('bag_stock')
         hud['bag_heal_empty'] = state.get('bag_heal_empty', False)
         target = choose_next_board_target(
             grid, player_pos, depth, state['deepest_depth'], fmem, hud,
@@ -832,11 +836,14 @@ class ResonanceWinterTower(ResonanceUI):
         state['no_target_streak'] = 0
 
         tr, tc, reason = target
-        # Before challenging a risky boss/gatekeeper at low HP, try drinking 星屑泉水 from bag
-        if reason in ('fight_boss_or_gatekeeper', 'bag_heal') and hud['hp_ratio'] < 0.72 and not hud['bag_heal_empty']:
-            logger.info('冬之塔挑战强敌前 HP=%.0f%%，打开道具栏尝试回血', hud['hp_ratio'] * 100)
-            state['want_bag_heal'] = True
-            state['bag_heal_before'] = hud['hp_ratio']
+        need_heal = (reason in ('fight_boss_or_gatekeeper', 'bag_heal')
+                     and hud['hp_ratio'] < 0.72 and not hud['bag_heal_empty'])
+        if reason == 'check_bag' or need_heal:
+            logger.info('冬之塔挑战强敌前检查泉水库存，HP=%.0f%%', hud['hp_ratio'] * 100)
+            state['want_bag_heal'] = need_heal
+            state['bag_stock'] = 0
+            if need_heal:
+                state['bag_heal_before'] = hud['hp_ratio']
             self.device.click(_box_button(BAG_ITEMS_BTN_BOX, 'WT_BAG_ITEMS'))  # alas-lint: allow - guarded by WINTER_TOWER_BACK
             state['still_frames'] = 0
             return 'bag_heal'
@@ -1003,12 +1010,13 @@ class ResonanceWinterTower(ResonanceUI):
                 continue
 
             if self.appear(assets.WINTER_TOWER_ITEMS_MODAL, offset=OFFSET):
+                use_btn, state['bag_stock'] = read_bag_heal(img)
                 if state['want_bag_heal'] and state.get('last_hp_ratio', 1.0) < 0.75:
-                    use_btn = bag_heal_button(img)
                     if use_btn:
                         logger.info('冬之塔行囊道具: 使用星屑泉水回复生命')
                         self.device.click(_box_button(use_btn, 'WT_BAG_USE'))
                         state['want_bag_heal'] = False
+                        state.pop('bag_stock', None)
                         state['action'] = Timer(1.0).start()
                         state['stall'].reset()
                         continue
