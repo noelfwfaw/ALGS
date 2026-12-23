@@ -7678,3 +7678,33 @@ class TestResonancePrison(unittest.TestCase):
 
         # 3. Single-char OCR '小' maps to '胆小'
         self.assertEqual(prison.parse_trait('小'), '胆小')
+
+    def test_select_recipe_does_not_overwrite_fabric_with_garment_substring(self):
+        import numpy as np
+        from module.resonance import assets, prison
+
+        # Repro 2026-12-23: when '花呢上衣' is removed from preferred, scanning
+        # card '花呢上衣剪裁法' after '花呢织造法' must NOT overwrite recipes['花呢']!
+        image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        for col in (2, 3):
+            x, y = 24 + 179 * col, 189 + 173 * 2
+            image[y + 4:y + 17, x + 6:x + 75] = 200
+        clicked = []
+        task = prison.ResonancePrison.__new__(prison.ResonancePrison)
+        task.device = SimpleNamespace(
+            image=image,
+            click=lambda btn: clicked.append(btn.button),
+            screenshot=lambda: None,
+        )
+        task._prison_state = None
+        task.appear = lambda btn, **kw: btn in (assets.PRISON_FOLD, assets.PRISON_EXPAND)
+        task.interval_clear = lambda *a, **kw: None
+        task.loop = lambda **kw: [0]
+
+        with patch.object(assets.TEMPLATE_PRISON_RECIPE_LOCK, 'match_result', return_value=(0.1, None)), \
+                patch.object(prison.RECIPE_LABELS, 'ocr', return_value=['花呢织造法', '花呢上衣剪裁法']):
+            chosen = task.select_recipe(('花呢', '法兰绒'))
+
+        self.assertEqual(chosen, '花呢')
+        # Col 2 (花呢织造法): x = 24 + 179*2 = 382 -> click box x1 = 418 (NOT col 3 x1 = 597!)
+        self.assertEqual(clicked, [(382 + 36, 535 + 34, 382 + 114, 535 + 108)])

@@ -3808,7 +3808,7 @@ class ResonancePrison(ResonanceProfile):
                     known_name = match_recipe_label(text, ALL_KNOWN_RECIPES)
                     if known_name:
                         scanned_owned.add(known_name)
-                    name = match_recipe_label(text, preferred)
+                    name = known_name if known_name in preferred else None
                     if name:
                         recipes[name] = prison_button('PRISON_RECIPE', (x + 36, y + 34, x + 114, y + 108))
             button = next((recipes[name] for name in preferred if name in recipes), None)
