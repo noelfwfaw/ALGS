@@ -183,10 +183,16 @@ def main(argv):
     targets = argv[1:] or [os.path.join('module', d) for d in os.listdir('module')
                            if os.path.isfile(os.path.join('module', d, 'assets.py'))]
 
-    buttons = {}
-    containers = {}
-    parsed = []
+    # Collect buttons per target game namespace so a coordinate-only button in
+    # one game (e.g. `lostsword/task.py`'s `TASK_TAB_DAILY`) never shadows a
+    # template-backed asset of the same name in another game (`browndust`).
+    all_nameless = set()
+    failed = 0
+    problems = []
     for target in targets:
+        buttons = {}
+        containers = {}
+        parsed = []
         for path in iter_py_files(target):
             try:
                 tree = ast.parse(io.open(path, encoding='utf-8').read(), filename=path)
@@ -195,18 +201,20 @@ def main(argv):
                 continue
             parsed.append((path, tree))
             collect_buttons(tree, buttons, containers)
+        all_nameless.update(name for name, has_file in buttons.items() if not has_file)
+        for path, _ in parsed:
+            for lineno, message in scan_file(path, buttons, containers):
+                problems.append((path, lineno, message))
+                failed += 1
 
-    nameless = sorted(name for name, has_file in buttons.items() if not has_file)
+    nameless = sorted(all_nameless)
     print(f'Buttons without a template: {len(nameless)}')
     for name in nameless:
         print(f'      {name}')
 
-    failed = 0
     print('\nAppearance checks on them:')
-    for path, _ in parsed:
-        for lineno, message in scan_file(path, buttons, containers):
-            print(f'FAIL  {path}:{lineno} {message}')
-            failed += 1
+    for path, lineno, message in problems:
+        print(f'FAIL  {path}:{lineno} {message}')
     if failed == 0:
         print('OK    every appear*/match* call resolves to a button with a template')
 
