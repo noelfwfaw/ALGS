@@ -443,7 +443,7 @@ def detect_floating_menu(image):
     board = image[:, int(BOARD_X0):BOARD_X1].astype(np.int16)
     pink = (board[:, :, 0] > 120) & ((board[:, :, 0] - board[:, :, 1]) > 45) & (board[:, :, 2] > 65)
     cand = []
-    for y in range(20, 705):
+    for y in range(12, 719):
         row = pink[y]
         if int(row.sum()) < 85:
             continue
@@ -469,15 +469,15 @@ def detect_floating_menu(image):
         for j in range(len(cand) - 1, i, -1):
             y2, s2, e2 = cand[j]
             h = y2 - y1
-            if 75 <= h <= 340 and abs(s1 - s2) <= 20 and abs(e1 - e2) <= 20:
+            if 45 <= h <= 340 and abs(s1 - s2) <= 24 and abs(e1 - e2) <= 24:
                 x1 = int(BOARD_X0) + s1
                 x2 = int(BOARD_X0) + e1
                 interior = image[y1 + 10:y2 - 10, x1 + 10:x2 - 10]
-                if interior.size == 0 or float(interior.mean()) >= 75.0:
+                if interior.size == 0 or float(interior.mean()) >= 115.0:
                     continue
-                # Each menu row is ~44px tall inside ~8px top/bottom padding
-                inner_h = max(40, h - 16)
-                n_rows = max(2, min(6, int(round(inner_h / 44.0))))
+                # Each menu row is ~44px tall inside ~8px top/bottom padding (supports 1-row `接受挑战` menus!)
+                inner_h = max(32, h - 16)
+                n_rows = max(1, min(6, int(round(inner_h / 44.0))))
                 row_h = inner_h / float(n_rows)
                 cx = (x1 + x2) // 2
                 rows = [(cx, int(round(y1 + 8 + (k + 0.5) * row_h))) for k in range(n_rows)]
@@ -1108,9 +1108,9 @@ def decide_floating_menu_action(
     """
     if not options:
         return ('leave', -1)
-    leave_idx = len(options) - 1
+    leave_idx = -1
     for i, opt in enumerate(options):
-        if '离开' in opt or '取消' in opt:
+        if '离开' in opt or '高开' in opt or '取消' in opt:
             leave_idx = i
 
     # 1. Bonfire warp: warp to requested target (e.g. Depth 5 Mabel forge / Depth 1 key shop) or deeper floors
@@ -1136,9 +1136,11 @@ def decide_floating_menu_action(
             fight_idx = i
             break
     # Fallback when CnOcr drops `战斗` on row 0 (`['', '离开']`) while encounter card shows an enemy
-    if fight_idx is None and encounter and encounter.get('is_enemy') and leave_idx != 0:
+    if fight_idx is None and encounter and encounter.get('is_enemy') and leave_idx > 0:
         fight_idx = 0
     if fight_idx is not None:
+        if leave_idx < 0 and (not encounter or not encounter.get('is_enemy')):
+            return ('leave', -1)
         if is_deferred_endgame_boss(encounter, hud, depth):
             return ('leave', leave_idx)
         if encounter and encounter.get('is_enemy'):
@@ -1147,7 +1149,7 @@ def decide_floating_menu_action(
                 encounter['hp'], encounter['atk'], encounter['def'],
                 orb_count=hud.get('orbs', 0),
             )
-            if est['safe'] or (allow_risky and (est['winnable'] or (hud.get('hp_ratio', 1.0) >= 0.65))):
+            if est['safe'] or (leave_idx > 0 and allow_risky and (est['winnable'] or hud.get('hp_ratio', 1.0) >= 0.40 or est['enemy_dmg'] <= 30)):
                 return ('click', fight_idx)
             return ('leave', leave_idx)
         # Enemy stats unread: fight only if HP healthy or risky allowed
@@ -1192,9 +1194,6 @@ def decide_floating_menu_action(
         if any(k in opt for k in good_keywords):
             return ('click', i)
 
-    # Default: if top option is not 离开, click it
-    if leave_idx != 0:
-        return ('click', 0)
     return ('leave', leave_idx)
 
 

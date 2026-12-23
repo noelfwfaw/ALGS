@@ -308,6 +308,24 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         task.device.click.assert_called_once_with(assets.WINTER_TOWER_MAGIC_MODAL)
         self.assertEqual(state['combat']['last_no_spell_orbs'], 3)
 
+    def test_refused_challenge_cannot_be_forced_by_retries(self):
+        task = self._make_task()
+        state = dict(current_depth=12, deepest_depth=12, frontier_deaths=1, floors={},
+                     pending_target=(6, 5, 'approach_target', (6, 6)), last_player_pos=(6, 6),
+                     pending_fight=((6, 5), 'fight_safe_deferred'))
+        menu = dict(x1=650, y1=640, x2=800, y2=700, rows=[(725, 669)])
+        hud = dict(depth=12, hp_ratio=1.0, soul=0)
+        for options in (['接受挑战'], [''], ['未知'], ['接受挑战', '未识别']):
+            self.assertEqual(wt.decide_floating_menu_action(options, {}, hud, 12, 12, True), ('leave', -1))
+        with mock.patch.object(wt_mod, 'read_floating_menu_options', side_effect=[['接受挑战'], ['拾取'], ['接受挑战']]), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={}), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud):
+            for _ in range(2):
+                self.assertIsNotNone(task._handle_floating_menu(state, menu))
+            self.assertIsNone(task._handle_floating_menu(state, menu))
+            self.assertIsNone(state['pending_fight'])
+        self.assertEqual([call[0][0].name for call in task.device.click.call_args_list], ['WT_MENU_DISMISS'] * 2)
+
     def test_deferred_enemy_not_marked_done_when_ocr_misses(self):
         task = self._make_task()
         state = {
@@ -329,7 +347,7 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
 
     def test_combat_zero_slash_checks_watch_then_defends(self):
         task = self._make_task()
-        state = {'combat': wt_mod._new_combat_ctx()}
+        state = {'combat': wt_mod._new_combat_ctx(), 'deepest_depth': 6}
         with mock.patch.object(wt_mod, 'player_hp_ratio', return_value=0.80), \
              mock.patch.object(wt_mod, 'ocr_int', return_value=500), \
              mock.patch.object(wt_mod, 'count_orbs', return_value=4), \
@@ -364,7 +382,7 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             'bag_heal_empty': False,
             'stall': wt_mod.Timer(90).start(),
         }
-        state['floors'][5]['attempts'][(3, 3)] = 1
+        state['floors'][5]['attempts'][(3, 3)] = 2
         with mock.patch.object(wt_mod, 'read_hud_stats', return_value={
             'depth': 5, 'hp': 200, 'max_hp': 360, 'hp_ratio': 0.55,
             'atk': 87, 'def': 59, 'soul': 195, 'obs_soul': 15, 'orbs': 3,
@@ -413,11 +431,11 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
 
     def test_combat_turn_ignores_dropped_hp_digit_when_bar_is_high(self):
         task = self._make_task()
-        state = {'combat': wt_mod._new_combat_ctx(), 'last_hp_ratio': 0.78, 'pending_fight': None}
+        state = {'combat': wt_mod._new_combat_ctx(), 'last_hp_ratio': 0.78, 'pending_fight': None, 'deepest_depth': 6}
         # HP bar is 78% full, OCR misreads 277 as 27 vs 390 max -> must NOT open combat items on T1!
         with mock.patch.object(wt_mod, 'player_hp_ratio', return_value=0.78), \
              mock.patch.object(wt_mod, 'enemy_hp_ratio', return_value=0.95), \
-             mock.patch.object(wt_mod, 'ocr_int', side_effect=[27, 390]), \
+             mock.patch.object(wt_mod, 'ocr_int', side_effect=lambda crop: {42: 6, 32: 27, 28: 390}[crop.shape[0]]), \
              mock.patch.object(wt_mod, 'count_orbs', return_value=0), \
              mock.patch.object(wt_mod, 'read_slash_damage', return_value=80), \
              mock.patch.object(wt_mod, 'is_break_active', return_value=False):

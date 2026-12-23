@@ -485,6 +485,10 @@ class ResonanceWinterTower(ResonanceUI):
             allow_free_train=allow_free_train,
             force_fountain=(pend_reason == 'fountain_heal_boss'),
         )
+        if state.get('menu_dismiss_tries'):
+            action, idx = 'leave', -1
+        if action == 'leave':
+            state['pending_fight'] = None
         logger.info('冬之塔菜单 %s -> %s[%d] (pos=%s, reason=%s)', options, action, idx, pend_pos, pend_reason)
 
         top_text = options[0] if options else ''
@@ -523,8 +527,20 @@ class ResonanceWinterTower(ResonanceUI):
                     fmem['done'].add(pend_pos)
 
         if 0 <= idx < len(menu['rows']):
+            state['menu_dismiss_tries'] = 0
             cx, cy = menu['rows'][idx]
             self.device.click(_point_button(cx, cy, f'WT_MENU_ROW_{idx}'))  # alas-lint: allow - guarded by detect_floating_menu
+        else:
+            # Never turn a rejected or unreadable menu into a confirmed action.
+            tries = state.get('menu_dismiss_tries', 0)
+            pos = state.get('last_player_pos') or classify_board(img)[1]
+            if tries >= 2 or pos is None:
+                return None
+            box = tile_box(*pos)
+            if not (box[2] < menu['x1'] or box[0] > menu['x2'] or box[3] < menu['y1'] or box[1] > menu['y2']):
+                return None
+            state['menu_dismiss_tries'] = tries + 1
+            self.device.click(_box_button(box, 'WT_MENU_DISMISS'))  # alas-lint: allow - guarded by detect_floating_menu
         state['pending_target'] = None
         # Chest sparkle and lore inspect modals can take ~1.5s to pop up; wait before next board tap
         if action == 'click' and any(k in chosen_text for k in ('打开宝箱', '调查', '搜刮', '阅读', '兑换')):
@@ -759,8 +775,7 @@ class ResonanceWinterTower(ResonanceUI):
                 # If _handle_floating_menu already approved clicking 战斗 (`pending_fight`), confirm it!
                 pf = state.get('pending_fight')
                 state['pending_fight'] = None
-                allow_boss = pf is not None or state.get('last_hp_ratio', 0.0) >= 0.72
-                if allow_boss:
+                if pf is not None:
                     logger.info('冬之塔确认挑战强敌/首领')
                     state['combat'] = _new_combat_ctx()
                     state['combat']['last_hp_ratio'] = state.get('last_hp_ratio', 1.0)
@@ -1007,9 +1022,14 @@ class ResonanceWinterTower(ResonanceUI):
             menu = detect_floating_menu(img)
             if menu is not None:
                 wait_s = self._handle_floating_menu(state, menu)
+                if wait_s is None:
+                    logger.warning('冬之塔无法安全关闭菜单，停止本轮探索')
+                    return 'stalled'
                 state['action'] = Timer(wait_s).start()
                 state['stall'].reset()
                 continue
+
+            state['menu_dismiss_tries'] = 0
 
             # 6. Board exploration
             if self.appear(assets.WINTER_TOWER_BACK, offset=OFFSET):
