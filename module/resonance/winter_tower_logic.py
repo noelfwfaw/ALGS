@@ -1342,7 +1342,7 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
     """
     if player_pos is None:
         return None
-    done = floor_mem.get('done', set())
+    done = floor_mem.get('done', set()) | floor_mem.get('skipped', set())
     walls = floor_mem.get('walls', set())
     walkable = floor_mem.get('walkable', set())
     stairs_mem = floor_mem.get('stairs', set())

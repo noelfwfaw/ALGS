@@ -36,6 +36,7 @@ from module.resonance.winter_tower_logic import (
     SPELL_CARDS,
     STORY_SKIP_BOX,
     VORPAL_FORGE_SOUL_TARGET,
+    WALKABLE,
     choose_next_board_target,
     choose_spell_card,
     classify_board,
@@ -98,6 +99,8 @@ def _new_floor_mem():
         'locked_doors': set(),
         'fountains': set(),
         'attempts': {},
+        'taps': {},
+        'skipped': set(),
     }
 
 
@@ -450,6 +453,9 @@ class ResonanceWinterTower(ResonanceUI):
     def _handle_floating_menu(self, state, menu):
         """Parse and act on a board floating action menu, updating floor memory."""
         img = self.device.image
+        state['menu_tries'] = state.get('menu_tries', 0) + 1
+        if state['menu_tries'] > 3:
+            return None
         options = read_floating_menu_options(img, menu)
         encounter = read_encounter_info(img)
         hud = read_hud_stats(img)
@@ -489,20 +495,24 @@ class ResonanceWinterTower(ResonanceUI):
             allow_free_train=allow_free_train,
             force_fountain=(pend_reason == 'fountain_heal_boss'),
         )
-        if state.get('menu_dismiss_tries'):
+        if state.get('menu_dismiss_tries') or (state.get('menu_refused') and action == 'click'):
             action, idx = 'leave', -1
         if action == 'leave':
+            state['menu_refused'] = True
             state['pending_fight'] = None
         logger.info('冬之塔菜单 %s -> %s[%d] (pos=%s, reason=%s)', options, action, idx, pend_pos, pend_reason)
 
         top_text = options[0] if options else ''
         chosen_text = options[idx] if 0 <= idx < len(options) else ''
         if pend_pos is not None:
+            fmem['attempts'].pop(pend_pos, None)
             if action == 'leave':
                 if any('战斗' in o or '挑战' in o for o in options) or encounter.get('is_enemy'):
                     if is_deferred_endgame_boss(encounter, hud, depth):
                         logger.info('冬之塔跳过前期不可击杀隐藏Boss: %s', encounter.get('name'))
                         fmem['done'].add(pend_pos)
+                        fmem['walls'].add(pend_pos)
+                        fmem['walkable'].discard(pend_pos)
                     else:
                         # Always defer living enemies (even if encounter OCR missed a digit), never mark done!
                         fmem['deferred_enemies'][pend_pos] = {
@@ -512,18 +522,30 @@ class ResonanceWinterTower(ResonanceUI):
                         }
                 elif any('泉水' in o for o in options):
                     fmem['fountains'].add(pend_pos)
+                    fmem['walkable'].add(pend_pos)
+                elif any(k in top_text for k in ('返回', '上一层', '阶梯')) or encounter.get('is_stairs'):
+                    fmem['stairs'].add(pend_pos)
+                    fmem['done'].add(pend_pos)
+                elif '需要' in top_text:
+                    if '白兔' in top_text:
+                        fmem['done'].add(pend_pos)
+                    else:
+                        fmem['locked_doors'].add(pend_pos)
                 elif '开门' in top_text or '打开宝箱' in top_text:
                     fmem['locked_doors'].add(pend_pos)
                 else:
                     fmem['done'].add(pend_pos)
             else:
-                if any(k in chosen_text for k in ('拉下', '铜柄', '搜刮', '拾取', '阅读', '点燃', '调查', '兑换', '破坏', '喝')):
+                if any(k in chosen_text for k in ('拾取', '开门', '破坏', '搜刮', '调查', '阅读', '点燃', '打开宝箱')):
+                    state['inspect_after_menu'] = (depth, pend_pos)
+                elif any(k in chosen_text for k in ('拉下', '铜柄', '兑换', '交换', '给予', '交谈', '喝')):
                     fmem['done'].add(pend_pos)
                 elif any(k in chosen_text for k in ('战斗', '挑战')) or (idx == 0 and encounter.get('is_enemy')):
                     fmem['deferred_enemies'].pop(pend_pos, None)
                     state['combat'] = _new_combat_ctx()
                     state['combat']['last_hp_ratio'] = hud['hp_ratio']
                     state['pending_fight'] = (pend_pos, pend_reason)
+                    state['last_fight_pos'] = pend_pos
                 elif '研修' in chosen_text:
                     state['free_train_checked'].add(depth or 0)
                     fmem['done'].add(pend_pos)
@@ -546,10 +568,42 @@ class ResonanceWinterTower(ResonanceUI):
             state['menu_dismiss_tries'] = tries + 1
             self.device.click(_box_button(box, 'WT_MENU_DISMISS'))  # alas-lint: allow - guarded by detect_floating_menu
         state['pending_target'] = None
-        # Chest sparkle and lore inspect modals can take ~1.5s to pop up; wait before next board tap
+        # Chest sparkle, key-float, and lore inspect modals can take ~2.5s to finish; wait before next board tap
         if action == 'click' and any(k in chosen_text for k in ('打开宝箱', '调查', '搜刮', '阅读', '兑换')):
-            return 1.8
+            return 2.5
         return 1.0
+
+    def _clear_post_combat_area(self, state):
+        """Clear stale done/wall/attempt marks around a defeated enemy (handles 3x3 boss drops)."""
+        depth = state.get('current_depth') or 0
+        fmem = state['floors'].get(depth)
+        pos = state.get('last_fight_pos')
+        if fmem is None or pos is None:
+            return
+        fmem['taps'].clear()
+        fr, fc = pos
+        for dr in range(-2, 3):
+            for dc in range(-2, 3):
+                p = (fr + dr, fc + dc)
+                fmem['done'].discard(p)
+                fmem['skipped'].discard(p)
+                fmem['walls'].discard(p)
+                fmem['attempts'].pop(p, None)
+
+    def _tap_board(self, state, fmem, player, target, reason):
+        # Count the physical move even when the planner alternates reasons or walks A-B-A.
+        key = (player, target)
+        taps = fmem['taps']
+        if taps.get(key, 0) >= 3 or state['stall'].reached():
+            logger.warning('冬之塔深度 %s 重复移动无进展 %s -> %s [%s]', state['current_depth'], player, target, reason)
+            return 'stalled'
+        taps[key] = taps.get(key, 0) + 1
+        r, c = target
+        logger.info('冬之塔深度 %s 格林%s -> 目标(%d,%d) [%s]', state['current_depth'], player, r, c, reason)
+        self.device.click(_box_button(tile_box(r, c), f'WT_TILE_{r}_{c}'))  # alas-lint: allow - guarded by WINTER_TOWER_BACK and classify_board
+        state['pending_target'] = (r, c, reason, player)
+        state['still_frames'] = 0
+        return 'tapped'
 
     def _board_snapshot(self, image):
         return image[int(BOARD_Y0):BOARD_Y1, int(BOARD_X0):BOARD_X1]
@@ -618,6 +672,9 @@ class ResonanceWinterTower(ResonanceUI):
                     fmem['attempts'].pop(lp, None)
                     fmem['done'].discard(lp)
                 fmem['locked_doors'].clear()
+                fmem['taps'].clear()
+                fmem['skipped'].clear()
+                state['stall'].reset()
         state['last_keys'] = key_sig
 
         if state['frontier_deaths'] >= MAX_FRONTIER_DEATHS:
@@ -627,7 +684,22 @@ class ResonanceWinterTower(ResonanceUI):
         grid, player_pos = classify_board(img)
         if player_pos is None:
             return 'no_player'
+        if player_pos != state.get('last_player_pos'):
+            state['stall'].reset()
+            state['no_target_streak'] = 0
         state['last_player_pos'] = player_pos
+        inspect = state.pop('inspect_after_menu', None)
+        if inspect and inspect[0] == depth:
+            pos = inspect[1]
+            kind = grid[pos[0]][pos[1]]
+            if kind in WALKABLE:
+                fmem['walkable'].add(pos)
+                fmem['done'].add(pos)
+                fmem['taps'].clear()
+                state['stall'].reset()
+            elif kind in ('chest', 'corpse', 'book', 'entity'):
+                # The sprite can persist after looting. Do not assume the tile is walkable.
+                fmem['skipped'].add(pos)
         # Every tile Grimm has stood on is guaranteed walkable; remember stairs so glow never tricks us back down
         fmem['walkable'].add(player_pos)
         for r in range(8):
@@ -701,28 +773,11 @@ class ResonanceWinterTower(ResonanceUI):
                 if preason != 'approach_target':
                     fmem['done'].add((pr, pc))
             elif player_pos == prev_pos:
-                if preason == 'approach_target':
-                    fmem['attempts'][(pr, pc)] = fmem['attempts'].get((pr, pc), 0) + 1
-                else:
-                    tries = fmem['attempts'].get((pr, pc), 0) + 1
-                    fmem['attempts'][(pr, pc)] = tries
-                    is_brick = grid[pr][pc] == 'wall'
-                    if preason in ('fight_boss_or_gatekeeper', 'fight_safe_deferred', 'pull_lever'):
-                        limit = 4
-                    else:
-                        limit = 2 if is_brick else 3
-                    if tries >= limit:
-                        fmem['done'].add((pr, pc))
-                        # Only block BFS traversal when the tile actually has wall brickwork (never wall off corridors)
-                        if preason not in ('portal_advance', 'portal_climb', 'fight_boss_or_gatekeeper', 'fight_safe_deferred') and is_brick:
-                            fmem['walls'].add((pr, pc))
-            else:
-                # Moved closer or picked up along the way; mark if still entity after 3 tries
-                if preason != 'approach_target':
-                    tries = fmem['attempts'].get((pr, pc), 0) + 1
-                    fmem['attempts'][(pr, pc)] = tries
-                    if tries >= 4:
-                        fmem['done'].add((pr, pc))
+                pos = (pr, pc)
+                tries = fmem['attempts'].get(pos, 0) + 1
+                fmem['attempts'][pos] = tries
+                if tries >= 3:
+                    fmem['skipped'].add(pos)
             state['pending_target'] = None
 
         # Trigger Depth 5 Mabel Forge detour once we hold 沃帕尔之刃/剑 and enough souls (2871) for 勇剑沃帕尔 UR
@@ -741,15 +796,8 @@ class ResonanceWinterTower(ResonanceUI):
         if warp_target is not None and depth == warp_target:
             npc_pos = state.setdefault('npc_pos', {}).get(depth, (6, 3) if depth == 5 else (1, 5))
             fmem['done'].discard(npc_pos)
-            tr, tc = npc_pos
             reason = 'mabel_forge_detour' if depth == 5 else 'bronze_key_shop_detour'
-            logger.info('冬之塔深度 %s 格林%s -> NPC(%d,%d) [%s]', depth, player_pos, tr, tc, reason)
-            self.device.click_record_clear()
-            self.device.click(_box_button(tile_box(tr, tc), f'WT_TILE_{tr}_{tc}'))  # alas-lint: allow - guarded by WINTER_TOWER_BACK and classify_board
-            state['pending_target'] = (tr, tc, reason, player_pos)
-            state['still_frames'] = 0
-            state['stall'].reset()
-            return 'tapped'
+            return self._tap_board(state, fmem, player_pos, npc_pos, reason)
 
         target = choose_next_board_target(
             grid, player_pos, depth, state['deepest_depth'], fmem, hud,
@@ -777,6 +825,9 @@ class ResonanceWinterTower(ResonanceUI):
             if state['no_target_streak'] < 5:
                 state['still_frames'] = 0
                 return 'confirm_done'
+            if any('portal_open' in row for row in grid) or fmem['skipped']:
+                logger.warning('冬之塔深度 %s 仍有出口或未确认目标，暂停并重试', depth)
+                return 'stalled'
             logger.info('冬之塔深度 %s 无更多可达目标，结算本次进度', depth)
             return 'done'
         state['no_target_streak'] = 0
@@ -807,22 +858,8 @@ class ResonanceWinterTower(ResonanceUI):
             if wp is not None and wp != player_pos:
                 hop = wp
         if hop is not None and hop != player_pos and fmem['attempts'].get(hop, 0) < 2:
-            logger.info('冬之塔深度 %s 格林%s -> 靠近(%d,%d) 以交互(%d,%d) [%s]',
-                        depth, player_pos, hop[0], hop[1], tr, tc, reason)
-            self.device.click_record_clear()
-            self.device.click(_box_button(tile_box(hop[0], hop[1]), f'WT_TILE_{hop[0]}_{hop[1]}'))  # alas-lint: allow - guarded by WINTER_TOWER_BACK and classify_board
-            state['pending_target'] = (hop[0], hop[1], 'approach_target', player_pos)
-            state['still_frames'] = 0
-            state['stall'].reset()
-            return 'tapped'
-
-        logger.info('冬之塔深度 %s 格林%s -> 目标(%d,%d) [%s]', depth, player_pos, tr, tc, reason)
-        self.device.click_record_clear()
-        self.device.click(_box_button(tile_box(tr, tc), f'WT_TILE_{tr}_{tc}'))  # alas-lint: allow - guarded by WINTER_TOWER_BACK and classify_board
-        state['pending_target'] = (tr, tc, reason, player_pos)
-        state['still_frames'] = 0
-        state['stall'].reset()
-        return 'tapped'
+            return self._tap_board(state, fmem, player_pos, hop, 'approach_target')
+        return self._tap_board(state, fmem, player_pos, (tr, tc), reason)
 
     def _run_tower_loop(self):
         """Drive the Winter Tower dungeon state loop until completion, power wall, or clarity wait."""
@@ -839,8 +876,10 @@ class ResonanceWinterTower(ResonanceUI):
             'want_bronze_shop': False,
             'bronze_shop_tried': False,
             'combat': _new_combat_ctx(),
+            'was_in_combat': False,
             'pending_target': None,
             'pending_fight': None,
+            'last_fight_pos': None,
             'last_hp_ratio': 1.0,
             'prev_board': None,
             'still_frames': 0,
@@ -1126,15 +1165,27 @@ class ResonanceWinterTower(ResonanceUI):
             # 4. Active combat loop
             cst = combat_state(img)
             if cst == 'animating':
+                state['was_in_combat'] = True
                 self.device.stuck_record_clear()
                 state['stall'].reset()
                 state['prev_board'] = None
                 continue
             if cst == 'ready':
+                state['was_in_combat'] = True
                 self._handle_combat_turn(state)
                 state['action'] = Timer(1.1).start()
                 state['stall'].reset()
                 state['prev_board'] = None
+                continue
+
+            # Right after combat ends, wait briefly for boss death animation / delayed loot popup
+            if state.get('was_in_combat'):
+                state['was_in_combat'] = False
+                self._clear_post_combat_area(state)
+                state['pending_target'] = None
+                state['prev_board'] = None
+                state['still_frames'] = 0
+                state['action'] = Timer(2.2).start()
                 continue
 
             # 5. Board floating action menu
@@ -1145,10 +1196,11 @@ class ResonanceWinterTower(ResonanceUI):
                     logger.warning('冬之塔无法安全关闭菜单，停止本轮探索')
                     return 'stalled'
                 state['action'] = Timer(wait_s).start()
-                state['stall'].reset()
                 continue
 
             state['menu_dismiss_tries'] = 0
+            state['menu_refused'] = False
+            state['menu_tries'] = 0
 
             # 6. Board exploration
             if self.appear(assets.WINTER_TOWER_BACK, offset=OFFSET):
@@ -1157,8 +1209,8 @@ class ResonanceWinterTower(ResonanceUI):
                     state['action'] = Timer(1.0).start()
                     continue
                 step = self._step_board_explore(state)
-                if step == 'done':
-                    return 'done'
+                if step in ('done', 'stalled'):
+                    return step
                 if step in ('tapped', 'bag_heal', 'no_player', 'confirm_done'):
                     state['action'] = Timer(0.8).start()
                 if state['stall'].reached():

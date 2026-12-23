@@ -424,6 +424,71 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             task._handle_combat_turn(state)
             self.assertEqual(task.device.click.call_args[0][0].name, 'WT_COMBAT_DEFEND')
 
+    def test_stuck_portal_clicks_are_bounded_even_with_fresh_ocr(self):
+        task = self._make_task()
+        task.device.image = TestWinterTowerScreenshots.frame('diag_step_0_6')
+        fmem = wt_mod._new_floor_mem()
+        fmem['done'].update({(1, 1), (2, 7), (7, 2), (4, 7)})
+        state = dict(current_depth=1, deepest_depth=1, frontier_deaths=0, floors={1: fmem},
+                     pending_target=None, stall=mock.Mock(), last_player_pos=(0, 6))
+        state['stall'].reached.return_value = False
+        hud = dict(depth=1, hp_ratio=1.0, soul=0, keys=dict(bronze=0, blood=0, master=0))
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={'text': '传送门'}):
+            for expected in ('tapped', 'tapped', 'tapped', 'stalled'):
+                state['still_frames'] = 2
+                self.assertEqual(task._step_board_explore(state), expected)
+        self.assertEqual([call[0][0].name for call in task.device.click.call_args_list], ['WT_TILE_0_7'] * 3)
+        state['stall'].reset.assert_not_called()
+        self.assertNotIn((0, 7), fmem['done'])
+
+    def test_alternating_waypoints_share_the_same_retry_budget(self):
+        task = self._make_task()
+        state = dict(current_depth=7, stall=wt_mod.Timer(90).start())
+        fmem = wt_mod._new_floor_mem()
+        a, b = (2, 0), (4, 0)
+        for _ in range(3):
+            self.assertEqual(task._tap_board(state, fmem, a, b, 'escape_prop'), 'tapped')
+            self.assertEqual(task._tap_board(state, fmem, b, a, 'approach_target'), 'tapped')
+        self.assertEqual(task._tap_board(state, fmem, a, b, 'explore_entity'), 'stalled')
+        self.assertEqual(task.device.click.call_count, 6)
+        self.assertNotIn(b, fmem['walls'])
+
+    def test_corpse_corridor_and_unreachable_exit(self):
+        task = self._make_task()
+        task.device.image = TestWinterTowerScreenshots.frame('live_d7')
+        fmem = wt_mod._new_floor_mem()
+        fmem['skipped'].add((3, 0))
+        state = dict(current_depth=7, deepest_depth=7, frontier_deaths=0, floors={7: fmem},
+                     pending_target=None, stall=wt_mod.Timer(90).start(), still_frames=2)
+        hud = dict(depth=7, hp_ratio=1.0, soul=0, keys=dict(bronze=0, blood=0, master=0))
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud):
+            self.assertEqual(task._step_board_explore(state), 'tapped')
+            self.assertEqual(state['pending_target'][:3], (5, 0, 'escape_prop'))
+            fmem['attempts'][(5, 0)] = 1
+            state.update(pending_target=None, still_frames=2, no_target_streak=4)
+            self.assertEqual(task._step_board_explore(state), 'stalled')
+            self.assertEqual(task.device.click.call_count, 1)
+
+    def test_door_must_open_before_it_is_walkable(self):
+        task = self._make_task()
+        fmem = wt_mod._new_floor_mem()
+        state = dict(current_depth=3, deepest_depth=3, frontier_deaths=0, floors={3: fmem},
+                     pending_target=(5, 6, 'explore_entity', (5, 7)), stall=wt_mod.Timer(90).start())
+        hud = dict(depth=3, hp_ratio=1.0, soul=0, keys=dict(bronze=1, blood=1, master=1))
+        menu = dict(rows=[(640, 225), (640, 270)])
+        with mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['开门', '离开']), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={}), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud):
+            task._handle_floating_menu(state, menu)
+            self.assertNotIn((5, 6), fmem['walkable'])
+            self.assertNotIn((5, 6), fmem['done'])
+            task.device.image = TestWinterTowerScreenshots.frame('104_depth3_clean')
+            state['still_frames'] = 2
+            task._step_board_explore(state)
+            self.assertNotIn((5, 6), fmem['walkable'])
+            self.assertNotIn((5, 6), fmem['done'])
+
     def test_corridor_tile_without_brickwork_not_added_to_walls(self):
         task = self._make_task()
         img = _blank_frame(45)
@@ -453,7 +518,8 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
              mock.patch.object(wt_mod, 'read_encounter_info', return_value={}):
             task._step_board_explore(state)
         fmem = state['floors'][5]
-        self.assertIn((3, 3), fmem['done'])
+        self.assertNotIn((3, 3), fmem['done'])
+        self.assertIn((3, 3), fmem['skipped'])
         self.assertNotIn((3, 3), fmem['walls'])
         self.assertIn((6, 5), fmem['walkable'])
 
