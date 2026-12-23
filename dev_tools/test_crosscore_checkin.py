@@ -157,6 +157,17 @@ class CrosscoreSignInTest(unittest.TestCase):
         ui.device.click.assert_called_once_with(assets.SIGN_ANNIV_CLAIM)
         ui.handle_sub_page.assert_not_called()
 
+    def test_handle_lobby_popup_handles_sign_in_for_base_and_other_tasks(self):
+        from module.crosscore import assets
+
+        ui = _new_ui()
+        ui.device.image = load_image(DAILY)
+        ui.handle_announcement_popup = Mock(return_value=False)
+        ui.handle_recharge_popup = Mock(return_value=False)
+        ui.wait_until_appear = Mock(return_value=True)
+        self.assertTrue(ui.handle_lobby_popup())
+        ui.device.click.assert_called_once_with(assets.E_4_2)
+
     def test_mail_enter_handles_sign_in_popup_before_opening_mailbox(self):
         from module.crosscore.mail import CrosscoreMail
 

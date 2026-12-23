@@ -367,16 +367,21 @@ class CrosscoreEvent(CrosscoreUI):
             in: 购买弹窗
             out: 兑换站点 / 购买弹窗
         """
+        claimed = False
         for _ in self.loop(timeout=timeout):
             if self.event_close_no_currency():
                 return False
             if self.handle_item_popup():
+                claimed = True
                 continue
+            if claimed:
+                return True
             if self.appear(E_5_1, offset=(20, 20)):
                 logger.info('Purchase done, dismiss 获得物品')
                 self.device.click_record_clear()
                 self.device.click(EXERCISE_RESULT_CLICK)
-                self.wait_until_disappear(E_5_1, offset=(20, 20), timeout=5)
+                if not self.wait_until_disappear(E_5_1, offset=(20, 20), timeout=2):
+                    self.handle_item_popup()
                 return True
         logger.warning('Purchase result did not show up')
         return False

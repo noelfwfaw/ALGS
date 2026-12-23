@@ -174,17 +174,17 @@ class CrosscoreUI(UI):
 
             # End
             if self.ui_page_appear(page_main):
-                if self.handle_lobby_popup():
-                    continue
                 if self.handle_item_popup():
+                    continue
+                if self.handle_lobby_popup():
                     continue
                 logger.info('Game is at page_main')
                 return True
 
-            # Popup over the lobby
-            if self.handle_lobby_popup():
-                continue
+            # Popup over the lobby (item reward first so sign-in rewards close before next tab)
             if self.handle_item_popup():
+                continue
+            if self.handle_lobby_popup():
                 continue
 
             # Sign-in page (每日签到 / 周年签到), only on the first login of the day
@@ -269,6 +269,8 @@ class CrosscoreUI(UI):
         if self.handle_announcement_popup():
             return True
         if self.handle_recharge_popup():
+            return True
+        if self.handle_sign_in():
             return True
 
         return False

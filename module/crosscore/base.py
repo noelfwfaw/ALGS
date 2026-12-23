@@ -224,7 +224,15 @@ class CrosscoreBase(CrosscoreUI):
                 if not self.wait_until_appear(E_5_1, offset=(20, 20), timeout=5, settle=2):
                     logger.warning('The claim did not raise a reward popup')
                     continue
-                self.handle_item_popup()
+                # E_5_2 (confirm) may fade in 1-2 frames after E_5_1; keep
+                # closing until E_5_1 is gone and the base page is back.
+                for _ in self.loop(timeout=8):
+                    if self.handle_item_popup():
+                        continue
+                    if self.appear(E_5_1, offset=(20, 20)):
+                        continue
+                    if self.appear(BASE_CLAIM, offset=(20, 20)) or self.appear(BASE_STAFF, offset=(20, 20)):
+                        break
             else:
                 logger.info('No base material to collect')
                 return

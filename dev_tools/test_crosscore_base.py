@@ -154,6 +154,43 @@ class TestStaffEntry(unittest.TestCase):
         self.assertFalse(base.staff_enter())
         self.assertEqual(base.device.click.call_count, 3)
 
+    def test_base_claim_waits_for_delayed_item_popup_confirm_before_next_bubble(self):
+        from module.crosscore.assets import BASE_CLAIM
+
+        base = _make_base()
+        # Two bubbles: first claim's E_5_2 arrives on the 2nd poll frame.
+        popup_open = [False]
+        bubbles = [2]
+
+        def fake_appear(button, **kw):
+            if button is E_5_1:
+                return popup_open[0]
+            if button is BASE_CLAIM:
+                return (not popup_open[0]) and bubbles[0] > 0
+            if button is BASE_STAFF:
+                return not popup_open[0]
+            return False
+
+        def fake_click(button):
+            if button is BASE_CLAIM:
+                bubbles[0] -= 1
+                popup_open[0] = True
+
+        item_results = iter([False, True, True])
+
+        def fake_item_popup():
+            res = next(item_results, False)
+            if res:
+                popup_open[0] = False
+            return res
+
+        base.appear.side_effect = fake_appear
+        base.device.click.side_effect = fake_click
+        base.handle_item_popup.side_effect = fake_item_popup
+
+        base.base_claim()
+        self.assertEqual([c[0][0] for c in base.device.click.call_args_list], [BASE_CLAIM, BASE_CLAIM])
+
 
 class TestCrosscoreBaseOrders(unittest.TestCase):
     def test_order_build_points_matches_yellow_rare_card(self):
