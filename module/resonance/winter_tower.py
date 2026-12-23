@@ -22,13 +22,12 @@ from module.resonance.winter_tower_logic import (
     BOSS_WARN_CANCEL_BOX,
     BOTTOM_DIALOG_TAP_BOX,
     COMBAT_BREAK_BOX,
-    COMBAT_DODGE_BOX,
+    COMBAT_DEFEND_BOX,
     COMBAT_ITEMS_BOX,
-    COMBAT_ITEM_LEAVE_BOX,
-    COMBAT_ITEM_USE_BOX,
     COMBAT_MAGIC_BOX,
     COMBAT_SLASH_BOX,
     EQUIP_KEEP_BOX,
+    FORGE_BTN_BOX,
     LETHAL_CANCEL_BOX,
     LETHAL_ITEM_BOX,
     MAGIC_CAST_BOX,
@@ -36,10 +35,10 @@ from module.resonance.winter_tower_logic import (
     SETTINGS_RESTART_BOX,
     SPELL_CARDS,
     STORY_SKIP_BOX,
+    VORPAL_FORGE_SOUL_TARGET,
     choose_next_board_target,
     choose_spell_card,
     classify_board,
-    combat_item_use_ready,
     combat_state,
     count_orbs,
     decide_floating_menu_action,
@@ -48,9 +47,16 @@ from module.resonance.winter_tower_logic import (
     detect_floating_menu,
     detect_generic_pink_modal,
     enemy_hp_ratio,
+    evaluate_equip_comparison,
+    find_combat_item_row,
+    find_free_training_row,
+    find_shop_buy_row,
     find_winter_tower_tab,
     has_story_skip_button,
+    inspect_forge_modal,
     is_break_active,
+    is_deferred_endgame_boss,
+    ocr_int,
     pick_best_magic_card,
     player_hp_ratio,
     read_encounter_info,
@@ -60,7 +66,6 @@ from module.resonance.winter_tower_logic import (
     read_modal_title,
     read_slash_damage,
     scan_magic_cards,
-    should_equip_comparison,
     tile_box,
     tile_has_wall_brick,
 )
@@ -68,10 +73,8 @@ from module.resonance.winter_tower_logic import (
 
 OFFSET = (5, 5)
 CLARITY_COST_NEW_RUN = 50
-MAX_FRONTIER_DEATHS = 3
-SHOP_BUY_X1 = 910
-SHOP_BUY_X2 = 1090
-SHOP_ROW_YS = (252, 376, 500)
+# First death keeps all souls; second death deducts souls, so cap at 2 frontier deaths
+MAX_FRONTIER_DEATHS = 2
 
 
 def _box_button(box, name):
@@ -98,9 +101,12 @@ def _new_combat_ctx():
     return {
         'last_no_spell_orbs': -1,
         'items_checked_empty': False,
+        'watch_checked_empty': False,
+        'want_watch': False,
         'slash_dmg': None,
-        'try_dodge': False,
-        'dodged_once': False,
+        'just_broke': False,
+        'try_defend': False,
+        'defended_once': False,
         'selected_card': None,
         'turn_count': 0,
     }
@@ -289,17 +295,31 @@ class ResonanceWinterTower(ResonanceUI):
                 continue
         raise GameStuckError('Resonance Winter Tower did not return to event hub')
 
-    def _click_shop_affordable(self, image):
-        """Click the first bright crimson `购买`/`学习` button in an NPC shop modal if present."""
-        for cy in SHOP_ROW_YS:
-            roi = image[cy - 16:cy + 16, SHOP_BUY_X1:SHOP_BUY_X2]
-            r = float(roi[:, :, 0].mean())
-            g = float(roi[:, :, 1].mean())
-            if r > 110.0 and (r - g) > 42.0:
-                cx = (SHOP_BUY_X1 + SHOP_BUY_X2) // 2
-                self.device.click(_point_button(cx, cy, 'WT_SHOP_BUY'))  # alas-lint: allow - caller verified shop modal & bright crimson button
-                return True
-        return False
+    def _track_equipped_weapon(self, state, weapon_name):
+        if '勇剑' in weapon_name:
+            state['has_vorpal'] = True
+            state['vorpal_ur'] = True
+            state['want_forge_depth5'] = False
+        elif '沃帕尔' in weapon_name:
+            state['has_vorpal'] = True
+
+    def _handle_equip_compare(self, state, img, modal=None):
+        """Apply Defense+Basic-Attack rules on `装备比较` and record Vorpal weapon milestones."""
+        equip, l_name, r_name = evaluate_equip_comparison(img, modal=modal)
+        self._track_equipped_weapon(state, l_name)
+        if equip:
+            self._track_equipped_weapon(state, r_name)
+            logger.info('冬之塔装备比较: %s -> %s (换上新装)', l_name or '?', r_name or '?')
+            if modal is not None:
+                self.device.click(_point_button(*modal['left_btn_xy'], name='WT_EQUIP_NEW'))  # alas-lint: allow - guarded by caller modal check
+            else:
+                self.device.click(assets.WINTER_TOWER_EQUIP_COMPARE)  # alas-lint: allow - guarded by WINTER_TOWER_EQUIP_COMPARE in caller
+        else:
+            logger.info('冬之塔装备比较: 保留 %s (拒绝 %s)', l_name or '?', r_name or '?')
+            if modal is not None:
+                self.device.click(_point_button(*modal['right_btn_xy'], name='WT_EQUIP_KEEP'))  # alas-lint: allow - guarded by caller modal check
+            else:
+                self.device.click(_box_button(EQUIP_KEEP_BOX, 'WT_EQUIP_KEEP'))  # alas-lint: allow - guarded by WINTER_TOWER_EQUIP_COMPARE in caller
 
     def _handle_magic_modal(self, state):
         """Inspect castable spells inside `魔法宝典`, verify damage vs Slash, and cast or close."""
@@ -308,6 +328,7 @@ class ResonanceWinterTower(ResonanceUI):
         hp_r = player_hp_ratio(img)
         cards = scan_magic_cards(img)
         orbs = cctx.get('last_orbs', 1)
+        just_broke = cctx.get('just_broke', False)
         tough = enemy_hp_ratio(img) > 0.35 or cctx['turn_count'] >= 4
 
         selected = cctx.get('selected_card')
@@ -317,25 +338,27 @@ class ResonanceWinterTower(ResonanceUI):
             slash_dmg = cctx.get('slash_dmg')
             is_utility = selected['heal'] > 5 or selected['shield'] > 30 or selected['thumbs'] > 50
             cctx['selected_card'] = None
-            if (not is_utility) and magic_dmg is not None and slash_dmg is not None and magic_dmg < int(slash_dmg * 1.05):
+            if (not is_utility) and (not just_broke) and magic_dmg is not None and slash_dmg is not None and slash_dmg > 0 and magic_dmg < int(slash_dmg * 1.05):
                 logger.info('冬之塔法术预览伤害 %d 低于普攻 %d（抗性），改用普攻', magic_dmg, slash_dmg)
                 cctx['last_no_spell_orbs'] = orbs
                 self.device.click(assets.WINTER_TOWER_MAGIC_MODAL)  # alas-lint: allow - guarded by WINTER_TOWER_MAGIC_MODAL in caller
                 return
             self.device.click(_box_button(MAGIC_CAST_BOX, 'WT_MAGIC_CAST'))  # alas-lint: allow - guarded by WINTER_TOWER_MAGIC_MODAL
             cctx['last_no_spell_orbs'] = -1
+            cctx['just_broke'] = False
             return
 
-        pick = pick_best_magic_card(cards, hp_ratio=hp_r, enemy_is_tough=tough, orb_count=orbs)
+        pick = pick_best_magic_card(cards, hp_ratio=hp_r, enemy_is_tough=tough, orb_count=orbs, just_broke=just_broke)
         if pick is None:
             cctx['last_no_spell_orbs'] = orbs
+            cctx['just_broke'] = False
             self.device.click(assets.WINTER_TOWER_MAGIC_MODAL)  # alas-lint: allow - guarded by WINTER_TOWER_MAGIC_MODAL in caller
             return
         cctx['selected_card'] = pick
         self.device.click(_point_button(pick['cx'], pick['cy'], f"WT_SPELL_{pick['row']}_{pick['col']}"))  # alas-lint: allow - guarded by WINTER_TOWER_MAGIC_MODAL
 
     def _handle_combat_turn(self, state):
-        """Execute one ready combat turn: Break > critical item > smart magic > dodge/slash."""
+        """Execute one ready combat turn: Break > critical heal > 0-dmg Defend/Watch > 1.5x Break magic > Defend/Slash."""
         img = self.device.image
         cctx = state['combat']
         cctx['turn_count'] += 1
@@ -343,39 +366,69 @@ class ResonanceWinterTower(ResonanceUI):
         self.device.stuck_record_clear()
 
         hp_r = player_hp_ratio(img)
+        hp_cur = ocr_int(img[250:282, 166:220])
         orbs = count_orbs(img)
         cctx['last_orbs'] = orbs
         slash = read_slash_damage(img)
-        if slash is not None and slash > 0:
+        if slash is not None:
             cctx['slash_dmg'] = slash
 
         if is_break_active(img):
             logger.info('冬之塔战斗 T%d: 触发金色击溃', cctx['turn_count'])
+            cctx['just_broke'] = True
             self.device.click(_box_button(COMBAT_BREAK_BOX, 'WT_COMBAT_BREAK'))  # alas-lint: allow - guarded by combat_state == 'ready'
             return
 
-        if hp_r < 0.36 and enemy_hp_ratio(img) > 0.16 and not cctx['items_checked_empty']:
-            logger.info('冬之塔战斗 T%d: HP=%.0f%%，尝试使用战斗道具回血', cctx['turn_count'], hp_r * 100)
+        low_hp = hp_r < 0.34 or (hp_cur is not None and hp_cur < 110)
+        if low_hp and enemy_hp_ratio(img) > 0.14 and not cctx['items_checked_empty']:
+            logger.info('冬之塔战斗 T%d: HP=%s (%.0f%%)，打开战斗道具回血', cctx['turn_count'], hp_cur, hp_r * 100)
+            cctx['want_watch'] = False
             self.device.click(_box_button(COMBAT_ITEMS_BOX, 'WT_COMBAT_ITEMS'))  # alas-lint: allow - guarded by combat_state == 'ready'
+            return
+
+        # Mirror-shield / invulnerable bosses (e.g. Depth 22 古王): Slash deals 0 while Break is on cooldown
+        if slash == 0:
+            if not cctx['watch_checked_empty']:
+                cctx['want_watch'] = True
+                logger.info('冬之塔战斗 T%d: 斩击伤害为0，检查兔子的怀表重置击溃', cctx['turn_count'])
+                self.device.click(_box_button(COMBAT_ITEMS_BOX, 'WT_COMBAT_ITEMS'))  # alas-lint: allow - guarded by combat_state == 'ready'
+                return
+            logger.info('冬之塔战斗 T%d: 斩击伤害为0且击溃冷却中，主动防御减伤', cctx['turn_count'])
+            cctx['just_broke'] = False
+            self.device.click(_box_button(COMBAT_DEFEND_BOX, 'WT_COMBAT_DEFEND'))  # alas-lint: allow - guarded by combat_state == 'ready'
             return
 
         want_magic = (
             orbs > 0
             and orbs != cctx['last_no_spell_orbs']
-            and (hp_r < 0.68 or orbs >= 4 or cctx['turn_count'] <= 2 or enemy_hp_ratio(img) > 0.45)
+            and (
+                cctx['just_broke']
+                or hp_r < 0.65
+                or orbs >= 6
+                or enemy_hp_ratio(img) > 0.45
+            )
         )
         if want_magic:
             self.device.click(_box_button(COMBAT_MAGIC_BOX, 'WT_COMBAT_MAGIC'))  # alas-lint: allow - guarded by combat_state == 'ready'
             return
 
-        if cctx.get('try_dodge'):
-            cctx['try_dodge'] = False
-            cctx['dodged_once'] = True
-            logger.info('冬之塔战斗 T%d: 致命风险尝试回避', cctx['turn_count'])
-            self.device.click(_box_button(COMBAT_DODGE_BOX, 'WT_COMBAT_DODGE'))  # alas-lint: allow - guarded by combat_state == 'ready'
+        if cctx.get('try_defend'):
+            cctx['try_defend'] = False
+            cctx['defended_once'] = True
+            cctx['just_broke'] = False
+            logger.info('冬之塔战斗 T%d: 致命风险改用主动防御减伤', cctx['turn_count'])
+            self.device.click(_box_button(COMBAT_DEFEND_BOX, 'WT_COMBAT_DEFEND'))  # alas-lint: allow - guarded by combat_state == 'ready'
             return
 
+        cctx['just_broke'] = False
         self.device.click(_box_button(COMBAT_SLASH_BOX, 'WT_COMBAT_SLASH'))  # alas-lint: allow - guarded by combat_state == 'ready'
+
+    def _active_warp_target(self, state):
+        if state.get('want_forge_depth5'):
+            return 5
+        if state.get('want_bronze_shop'):
+            return 1
+        return None
 
     def _handle_floating_menu(self, state, menu):
         """Parse and act on a board floating action menu, updating floor memory."""
@@ -393,9 +446,29 @@ class ResonanceWinterTower(ResonanceUI):
         pend_pos = (pend[0], pend[1]) if pend else None
         pend_reason = pend[2] if pend else ''
         allow_risky = pend_reason in ('fight_boss_or_gatekeeper', 'fight_safe_deferred')
+        if state['frontier_deaths'] >= 1 and pend_reason == 'fight_boss_or_gatekeeper' and hud.get('hp_ratio', 1.0) < 0.80:
+            allow_risky = False
+
+        # Track NPC position dynamically for later Forge (Depth 5) or Bronze Key (Depth 1) detours
+        is_npc_menu = any(k in opt for opt in options for k in ('交谈', '研修', '购买', '锻造'))
+        if is_npc_menu and pend_pos is not None and depth is not None:
+            state.setdefault('npc_pos', {})[depth] = pend_pos
+
+        soul = hud.get('soul') or 0
+        want_forge = bool(state.get('want_forge_depth5') and depth == 5)
+        want_shop = bool(
+            (state.get('want_bronze_shop') and depth == 1)
+            or (depth == 5 and (state.get('vorpal_ur') or soul >= VORPAL_FORGE_SOUL_TARGET + 400) and soul >= 90)
+        )
+        allow_free_train = (depth or 0) not in state.setdefault('free_train_checked', set())
 
         action, idx = decide_floating_menu_action(
-            options, encounter, hud, depth, state['deepest_depth'], allow_risky=allow_risky
+            options, encounter, hud, depth, state['deepest_depth'],
+            allow_risky=allow_risky,
+            warp_target_depth=self._active_warp_target(state),
+            want_forge=want_forge,
+            want_shop=want_shop,
+            allow_free_train=allow_free_train,
         )
         logger.info('冬之塔菜单 %s -> %s[%d] (pos=%s, reason=%s)', options, action, idx, pend_pos, pend_reason)
 
@@ -404,12 +477,16 @@ class ResonanceWinterTower(ResonanceUI):
         if pend_pos is not None:
             if action == 'leave':
                 if any('战斗' in o or '挑战' in o for o in options):
-                    # Always defer living enemies (even if encounter OCR missed a digit), never mark done!
-                    fmem['deferred_enemies'][pend_pos] = {
-                        'hp': encounter.get('hp') or 400,
-                        'atk': encounter.get('atk') or 70,
-                        'def': encounter.get('def') or 20,
-                    }
+                    if is_deferred_endgame_boss(encounter, hud, depth):
+                        logger.info('冬之塔跳过前期不可击杀隐藏Boss: %s', encounter.get('name'))
+                        fmem['done'].add(pend_pos)
+                    else:
+                        # Always defer living enemies (even if encounter OCR missed a digit), never mark done!
+                        fmem['deferred_enemies'][pend_pos] = {
+                            'hp': encounter.get('hp') or 400,
+                            'atk': encounter.get('atk') or 70,
+                            'def': encounter.get('def') or 20,
+                        }
                 elif any('泉水' in o for o in options):
                     fmem['fountains'].add(pend_pos)
                 elif '开门' in top_text or '打开宝箱' in top_text:
@@ -417,12 +494,15 @@ class ResonanceWinterTower(ResonanceUI):
                 else:
                     fmem['done'].add(pend_pos)
             else:
-                if any(k in chosen_text for k in ('拉下', '铜柄', '搜刮', '拾取', '阅读', '点燃', '调查')):
+                if any(k in chosen_text for k in ('拉下', '铜柄', '搜刮', '拾取', '阅读', '点燃', '调查', '兑换', '破坏', '喝')):
                     fmem['done'].add(pend_pos)
                 elif any(k in chosen_text for k in ('战斗', '挑战')):
                     fmem['deferred_enemies'].pop(pend_pos, None)
                     state['combat'] = _new_combat_ctx()
-                elif '购买' in chosen_text or '研修' in chosen_text:
+                elif '研修' in chosen_text:
+                    state['free_train_checked'].add(depth or 0)
+                    fmem['done'].add(pend_pos)
+                elif '购买' in chosen_text or '锻造' in chosen_text:
                     fmem['done'].add(pend_pos)
 
         if 0 <= idx < len(menu['rows']):
@@ -430,7 +510,7 @@ class ResonanceWinterTower(ResonanceUI):
             self.device.click(_point_button(cx, cy, f'WT_MENU_ROW_{idx}'))  # alas-lint: allow - guarded by detect_floating_menu
         state['pending_target'] = None
         # Chest sparkle and lore inspect modals can take ~1.5s to pop up; wait before next board tap
-        if action == 'click' and any(k in chosen_text for k in ('打开宝箱', '调查', '搜刮', '阅读')):
+        if action == 'click' and any(k in chosen_text for k in ('打开宝箱', '调查', '搜刮', '阅读', '兑换')):
             return 1.8
         return 1.0
 
@@ -482,6 +562,8 @@ class ResonanceWinterTower(ResonanceUI):
         grid, player_pos = classify_board(img)
         if player_pos is None:
             return 'no_player'
+        # Every tile Grimm has stood on is guaranteed walkable (prevents trapping behind open doors/blood)
+        fmem['walkable'].add(player_pos)
 
         # Reconcile outcome of previous board tap once Grimm settled without opening a menu
         pend = state['pending_target']
@@ -516,10 +598,60 @@ class ResonanceWinterTower(ResonanceUI):
                     fmem['done'].add((pr, pc))
             state['pending_target'] = None
 
-        target = choose_next_board_target(grid, player_pos, depth, state['deepest_depth'], fmem, hud)
+        # Trigger Depth 5 Mabel Forge detour once we hold 沃帕尔之刃/剑 and enough souls (2871) for 勇剑沃帕尔 UR
+        if (
+            state.get('has_vorpal')
+            and not state.get('vorpal_ur')
+            and not state.get('want_forge_depth5')
+            and (hud.get('soul') or 0) >= VORPAL_FORGE_SOUL_TARGET
+            and (depth or 0) >= 6
+        ):
+            logger.info('冬之塔魂数 %d 足够锻造勇剑沃帕尔 UR，折返深度 5 找梅贝尔锻造', hud['soul'])
+            state['want_forge_depth5'] = True
+
+        # If currently on the detour destination floor, walk directly to the target NPC
+        warp_target = self._active_warp_target(state)
+        if warp_target is not None and depth == warp_target:
+            npc_pos = state.setdefault('npc_pos', {}).get(depth, (6, 3) if depth == 5 else (1, 5))
+            fmem['done'].discard(npc_pos)
+            tr, tc = npc_pos
+            reason = 'mabel_forge_detour' if depth == 5 else 'bronze_key_shop_detour'
+            logger.info('冬之塔深度 %s 格林%s -> NPC(%d,%d) [%s]', depth, player_pos, tr, tc, reason)
+            self.device.click_record_clear()
+            self.device.click(_box_button(tile_box(tr, tc), f'WT_TILE_{tr}_{tc}'))  # alas-lint: allow - guarded by WINTER_TOWER_BACK and classify_board
+            state['pending_target'] = (tr, tc, reason, player_pos)
+            state['still_frames'] = 0
+            state['stall'].reset()
+            return 'tapped'
+
+        target = choose_next_board_target(
+            grid, player_pos, depth, state['deepest_depth'], fmem, hud,
+            warp_target_depth=warp_target,
+        )
         if target is None:
+            # Depth 4 boss room bronze-key gate: backtrack to Depth 1 shop to buy a 古铜钥匙 (25魂)
+            if (
+                fmem['locked_doors']
+                and hud['keys']['bronze'] == 0
+                and (hud.get('soul') or 0) >= 25
+                and not state.get('bronze_shop_tried')
+                and (depth or 0) >= 2
+            ):
+                logger.info('冬之塔深度 %s 缺少古铜钥匙，回深度 1 商店购买', depth)
+                state['want_bronze_shop'] = True
+                target = choose_next_board_target(
+                    grid, player_pos, depth, state['deepest_depth'], fmem, hud,
+                    warp_target_depth=1,
+                )
+        if target is None:
+            # Wait one confirmation cycle in case a delayed inspect/loot modal is fading in
+            state['no_target_streak'] = state.get('no_target_streak', 0) + 1
+            if state['no_target_streak'] < 2:
+                state['still_frames'] = 0
+                return 'confirm_done'
             logger.info('冬之塔深度 %s 无更多可达目标，结算本次进度', depth)
             return 'done'
+        state['no_target_streak'] = 0
 
         tr, tc, reason = target
         # Before challenging a risky boss/gatekeeper at low HP, try drinking 星屑泉水 from bag
@@ -545,6 +677,13 @@ class ResonanceWinterTower(ResonanceUI):
             'deepest_depth': None,
             'frontier_deaths': 0,
             'floors': {},
+            'npc_pos': {1: (1, 5), 5: (6, 3)},
+            'free_train_checked': set(),
+            'has_vorpal': False,
+            'vorpal_ur': False,
+            'want_forge_depth5': False,
+            'want_bronze_shop': False,
+            'bronze_shop_tried': False,
             'combat': _new_combat_ctx(),
             'pending_target': None,
             'prev_board': None,
@@ -553,7 +692,8 @@ class ResonanceWinterTower(ResonanceUI):
             'want_bag_heal': False,
             'bag_heal_empty': False,
             'spell_card_picked': False,
-            'shop_bought': False,
+            'empty_modal_waits': 0,
+            'no_target_streak': 0,
             'stall': Timer(90).start(),
             'action': Timer(0.6),
         }
@@ -610,9 +750,10 @@ class ResonanceWinterTower(ResonanceUI):
             if self.appear(assets.WINTER_TOWER_LETHAL_WARN, offset=OFFSET):
                 cctx = state['combat']
                 if not cctx['items_checked_empty']:
+                    cctx['want_watch'] = False
                     self.device.click(_box_button(LETHAL_ITEM_BOX, 'WT_LETHAL_ITEMS'))
-                elif not cctx['dodged_once'] and enemy_hp_ratio(img) > 0.18:
-                    cctx['try_dodge'] = True
+                elif not cctx['defended_once'] and enemy_hp_ratio(img) > 0.14:
+                    cctx['try_defend'] = True
                     self.device.click(_box_button(LETHAL_CANCEL_BOX, 'WT_LETHAL_CANCEL'))
                 else:
                     self.device.click(assets.WINTER_TOWER_LETHAL_WARN)
@@ -621,12 +762,7 @@ class ResonanceWinterTower(ResonanceUI):
                 continue
 
             if self.appear(assets.WINTER_TOWER_EQUIP_COMPARE, offset=OFFSET):
-                if should_equip_comparison(img):
-                    logger.info('冬之塔装备比较: 新装备更优，换上新装')
-                    self.device.click(assets.WINTER_TOWER_EQUIP_COMPARE)
-                else:
-                    logger.info('冬之塔装备比较: 保留原装')
-                    self.device.click(_box_button(EQUIP_KEEP_BOX, 'WT_EQUIP_KEEP'))
+                self._handle_equip_compare(state, img)
                 state['action'] = Timer(1.2).start()
                 state['stall'].reset()
                 continue
@@ -700,11 +836,24 @@ class ResonanceWinterTower(ResonanceUI):
             # 3. Combat items popup (check BEFORE bottom dialog!), bottom dialogs, and generic pink modals
             ci_modal = detect_combat_items_modal(img)
             if ci_modal is not None:
-                if combat_item_use_ready(img, ci_modal) and player_hp_ratio(img) < 0.50:
-                    self.device.click(_point_button(*ci_modal['use_xy'], name='WT_COMBAT_ITEM_USE'))  # alas-lint: allow - guarded by detect_combat_items_modal
+                cctx = state['combat']
+                if cctx.get('want_watch'):
+                    row_xy = find_combat_item_row(img, ci_modal, ('怀表', '兔子'))
+                    cctx['want_watch'] = False
+                    if row_xy is not None:
+                        logger.info('冬之塔战斗道具: 使用兔子的怀表重置击溃冷却')
+                        self.device.click(_point_button(*row_xy, name='WT_COMBAT_ITEM_WATCH'))  # alas-lint: allow - guarded by detect_combat_items_modal
+                    else:
+                        cctx['watch_checked_empty'] = True
+                        self.device.click(_point_button(*ci_modal['leave_xy'], name='WT_COMBAT_ITEM_LEAVE'))  # alas-lint: allow - guarded by detect_combat_items_modal
                 else:
-                    state['combat']['items_checked_empty'] = True
-                    self.device.click(_point_button(*ci_modal['leave_xy'], name='WT_COMBAT_ITEM_LEAVE'))  # alas-lint: allow - guarded by detect_combat_items_modal
+                    row_xy = find_combat_item_row(img, ci_modal, ('星屑', '泉水', '恢复', '回复'))
+                    if row_xy is not None and player_hp_ratio(img) < 0.55:
+                        logger.info('冬之塔战斗道具: 使用星屑泉水回复生命')
+                        self.device.click(_point_button(*row_xy, name='WT_COMBAT_ITEM_HEAL'))  # alas-lint: allow - guarded by detect_combat_items_modal
+                    else:
+                        cctx['items_checked_empty'] = True
+                        self.device.click(_point_button(*ci_modal['leave_xy'], name='WT_COMBAT_ITEM_LEAVE'))  # alas-lint: allow - guarded by detect_combat_items_modal
                 state['action'] = Timer(1.3).start()
                 state['stall'].reset()
                 continue
@@ -732,11 +881,70 @@ class ResonanceWinterTower(ResonanceUI):
                 # A delayed modal (e.g. lore inspect or chest drop) interrupts any in-flight board tap
                 state['pending_target'] = None
                 title = read_modal_title(img, modal)
+                # Wait briefly if modal is mid-fade (empty title) so Equip Compare / Forge renders cleanly
+                if not title and state['empty_modal_waits'] < 2:
+                    state['empty_modal_waits'] += 1
+                    state['action'] = Timer(0.5).start()
+                    continue
+                state['empty_modal_waits'] = 0
                 logger.info('冬之塔弹窗: %s', title)
                 lx, ly = modal['left_btn_xy']
                 left_roi = img[max(0, ly - 16):min(720, ly + 16), max(0, lx - 55):min(1280, lx + 55)]
                 has_left_btn = left_roi.size > 0 and float(left_roi.max()) > 130.0 and float(left_roi.mean()) > 32.0
-                if title.startswith('获得') and has_left_btn:
+                if '装备比较' in title:
+                    self._handle_equip_compare(state, img, modal=modal)
+                elif '锻造成功' in title:
+                    cx = (modal['x1'] + modal['x2']) // 2
+                    cy = modal['y2'] - 38
+                    self.device.click(_point_button(cx, cy, name='WT_FORGE_SUCCESS_OK'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                elif '锻造' in title:
+                    finfo = inspect_forge_modal(img)
+                    self._track_equipped_weapon(state, finfo['weapon'])
+                    if finfo['is_vorpal_target'] and finfo['can_forge']:
+                        logger.info('冬之塔梅贝尔锻造: 强化 %s', finfo['weapon'])
+                        self.device.click(_box_button(FORGE_BTN_BOX, 'WT_FORGE_ENHANCE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                    else:
+                        if finfo['is_vorpal_ur']:
+                            logger.info('冬之塔梅贝尔锻造完成: 已进化为 %s', finfo['weapon'])
+                        state['want_forge_depth5'] = False
+                        self.device.click(_point_button(*modal['right_btn_xy'], name='WT_FORGE_LEAVE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                elif '研修' in title:
+                    state['free_train_checked'].add(state['current_depth'] or 0)
+                    free_xy = find_free_training_row(img)
+                    if free_xy is not None:
+                        logger.info('冬之塔魔法研修: 免费学习 0 魂法术')
+                        self.device.click(_point_button(*free_xy, name='WT_TRAIN_FREE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                    else:
+                        self.device.click(_point_button(*modal['right_btn_xy'], name='WT_TRAIN_LEAVE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                elif '购买' in title:
+                    hud_now = read_hud_stats(img)
+                    soul_now = hud_now.get('soul') or 0
+                    targets = ()
+                    if state.get('want_bronze_shop') or (
+                        state.get('current_depth') == 1
+                        and hud_now['keys']['bronze'] == 0
+                        and soul_now >= 25
+                        and not state.get('bronze_shop_tried')
+                    ):
+                        targets = ('古铜', '铜钥匙')
+                    elif state.get('vorpal_ur') or soul_now >= VORPAL_FORGE_SOUL_TARGET + 400:
+                        targets = ('生命上限', '提升生命')
+                    hit = find_shop_buy_row(img, targets) if targets else None
+                    if hit is not None:
+                        logger.info('冬之塔商店购买: %s', hit[2])
+                        if '铜' in hit[2]:
+                            state['want_bronze_shop'] = False
+                            state['bronze_shop_tried'] = True
+                        self.device.click(_point_button(hit[0], hit[1], name='WT_SHOP_BUY'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                    else:
+                        if state.get('want_bronze_shop'):
+                            state['want_bronze_shop'] = False
+                            state['bronze_shop_tried'] = True
+                        self.device.click(_point_button(*modal['right_btn_xy'], name='WT_SHOP_LEAVE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                elif '选择难度' in title:
+                    logger.info('冬之塔选择难度: 使用当前选中难度开始')
+                    self.device.click(_point_button(*modal['right_btn_xy'], name='WT_DIFFICULTY_START'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                elif title.startswith('获得') and has_left_btn:
                     self.device.click(_point_button(lx, ly, name='WT_EQUIP_NOW'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                 elif any(k in title for k in ('通关', '胜利', '结局')):
                     self.device.click(_point_button(*modal['right_btn_xy'], name='WT_VICTORY_OK'))  # alas-lint: allow - guarded by detect_generic_pink_modal
@@ -747,18 +955,12 @@ class ResonanceWinterTower(ResonanceUI):
                         state['frontier_deaths'] = 0
                     else:
                         return 'done'
-                elif ('购买' in title or '研修' in title) and not state['shop_bought']:
-                    if self._click_shop_affordable(img):
-                        state['shop_bought'] = True
-                    else:
-                        self.device.click(_point_button(*modal['right_btn_xy'], name='WT_SHOP_LEAVE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                 else:
-                    state['shop_bought'] = False
                     self.device.click(_point_button(*modal['right_btn_xy'], name='WT_MODAL_CLOSE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                 state['action'] = Timer(1.0).start()
                 state['stall'].reset()
                 continue
-            state['shop_bought'] = False
+            state['empty_modal_waits'] = 0
 
             # 4. Active combat loop
             cst = combat_state(img)
@@ -791,7 +993,7 @@ class ResonanceWinterTower(ResonanceUI):
                 step = self._step_board_explore(state)
                 if step == 'done':
                     return 'done'
-                if step in ('tapped', 'bag_heal', 'no_player'):
+                if step in ('tapped', 'bag_heal', 'no_player', 'confirm_done'):
                     state['action'] = Timer(0.8).start()
                 if state['stall'].reached():
                     return 'stalled'

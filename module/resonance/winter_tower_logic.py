@@ -50,9 +50,41 @@ COMBAT_ITEM_USE_BOX = (905, 344, 966, 384)
 COMBAT_ITEM_LEAVE_BOX = (854, 438, 994, 474)
 BAG_ITEMS_BTN_BOX = (208, 370, 262, 396)
 BAG_FIRST_USE_BOX = (844, 180, 926, 218)
+FORGE_BTN_BOX = (940, 258, 1094, 298)
+VORPAL_FORGE_SOUL_TARGET = 2871
 SPELL_CARDS = ((148, 175, 466, 545), (480, 175, 798, 545), (812, 175, 1130, 545))
 SETTINGS_GEAR_BOX = (1218, 44, 1254, 78)
 SETTINGS_RESTART_BOX = (646, 616, 892, 668)
+
+# Defense + Basic Attack (防御普攻流) equipment preference tiers
+_PROTECTED_BIS_NAMES = ('夜空', '神秘', '终焉')
+_WEAPON_BUILD_TIERS = (
+    ('勇剑', 100),
+    ('沃帕尔之剑', 95),
+    ('沃帕尔', 90),
+    ('飞龙', 75),
+    ('猎杀魔兽', 70),
+    ('兽锯', 65),
+    ('骑士王', 60),
+    ('骑士', 55),
+    ('魔术师', 20),
+    ('万象', 20),
+    ('法杖', 20),
+    ('魔杖', 20),
+    ('断剑', 15),
+)
+_SHIELD_BUILD_TIERS = (
+    ('尼禄', 100),
+    ('怠惰', 85),
+    ('大盾', 85),
+    ('莉耶芙', 65),
+    ('玩偶', 65),
+    ('圆盾', 25),
+    ('铁制', 25),
+    ('霰弹', 10),
+    ('火枪', 10),
+    ('铳', 10),
+)
 
 # Lazy-initialized OCR readers
 _TEXT_OCR = None
@@ -212,15 +244,99 @@ def _tile_sim(crop, tpl):
     return float(cv2.matchTemplate(resized, tpl, cv2.TM_CCOEFF_NORMED)[0, 0])
 
 
+def _tile_wall_or_floor(full):
+    """Classify a non-special board tile into `'wall'`, `'floor'`, or `'entity'` across all biomes."""
+    tf = full.astype(np.int16)
+    rv, gv, bv = tf[:, :, 0], tf[:, :, 1], tf[:, :, 2]
+    gray = tf.mean(axis=2).astype(np.float32)
+    std = float(tf.std())
+    grad = float(np.abs(np.diff(gray, axis=1)).mean() + np.abs(np.diff(gray, axis=0)).mean())
+
+    mask = np.ones(tf.shape[:2], dtype=bool)
+    mask[14:-14, 14:-14] = False
+    ring_m = tf[mask].mean(axis=0)
+    ctr = tf[14:-14, 14:-14]
+    ctr_m = ctr.mean(axis=(0, 1))
+    rc_diff = float(np.abs(ctr_m - ring_m).max())
+
+    # 1. Tan sandstone bricks (Depth 1-5)
+    tan = (
+        (rv - bv >= 12) & (rv >= 55) & (rv <= 210)
+        & (gv >= 45) & (gv <= 185) & (rv - gv <= 38) & (gv - bv >= 5)
+    )
+    dark_wall = (
+        (rv >= 35) & (rv <= 105) & (gv >= 28) & (gv <= 90)
+        & (bv >= 25) & (bv <= 75) & (rv >= bv)
+    )
+    if float(tan.mean()) >= 0.32 and float((tan | dark_wall).mean()) >= 0.54:
+        return 'wall'
+
+    # 2. Gray stone bricks (Depth 6-10)
+    gray_stone = (
+        (rv >= 64) & (rv <= 165) & (gv >= 64) & (gv <= 165) & (bv >= 72) & (bv <= 178)
+        & (np.abs(rv - gv) <= 18) & (bv - rv >= -4) & (bv - rv <= 26)
+    )
+    if float(gray_stone.mean()) >= 0.50 and float(ring_m.mean()) >= 72.0 and std < 38.0 and rc_diff < 26.0:
+        return 'wall'
+
+    # 3. Teal stone bricks (Depth 16-20)
+    teal_stone = (
+        (rv >= 36) & (rv <= 115) & (gv >= 52) & (gv <= 135) & (bv >= 66) & (bv <= 155)
+        & (bv >= gv) & (gv >= rv + 4) & (bv - rv >= 14)
+    )
+    if float(teal_stone.mean()) >= 0.45 and float(ring_m[2]) >= 66.0 and std < 35.0 and rc_diff < 26.0:
+        return 'wall'
+
+    # 4. Dark crimson cavern craggy rock (Depth 21-25)
+    rock = (
+        (rv >= 46) & (rv <= 125) & (gv >= 26) & (gv <= 88) & (bv >= 40) & (bv <= 120)
+        & (rv - gv >= 8) & (bv - gv >= 6) & (np.abs(rv - bv) <= 28)
+    )
+    if float(rock.mean()) >= 0.44 and grad >= 5.0 and std < 34.0 and rc_diff < 22.0:
+        return 'wall'
+
+    # 5. Floors: slate/blood (Depth 1-10, 16-20), green library (11-15), crimson web (21-25), uniform hall (26-27)
+    cr, cg, cb = ctr[:, :, 0], ctr[:, :, 1], ctr[:, :, 2]
+    c_slate = (
+        (cr >= 16) & (cr <= 82) & (cg >= 18) & (cg <= 84)
+        & (cb >= 24) & (cb <= 100) & (np.abs(cr - cb) <= 26)
+    )
+    c_blood = (cr >= 50) & (cr <= 170) & (cg <= 36) & (cb <= 44) & (cr - cg >= 25)
+    if float((~(c_slate | c_blood)).mean()) < 0.045:
+        return 'floor'
+    if std < 18.0 and grad < 3.0 and rc_diff < 10.0 and (ctr_m[1] > ctr_m[0] + 6) and (ctr_m[1] > ctr_m[2] + 4):
+        return 'floor'
+    c_crimson = (cr >= 18) & (cr <= 82) & (cg <= 24) & (cb >= 8) & (cb <= 48) & (cr - cg >= 12)
+    if float(c_crimson.mean()) >= 0.80 and std < 24.0 and rc_diff < 12.0:
+        return 'floor'
+    if std < 14.0 and grad < 2.2 and rc_diff < 6.5:
+        return 'floor'
+    return 'entity'
+
+
 def tile_has_wall_brick(image, r, c):
-    """Return True if tile `(r, c)` has enough tan brickwork to be an edge/corner wall piece."""
+    """Return True if tile `(r, c)` has enough wall brickwork/rock texture across any dungeon biome."""
     tf = tile_crop(image, r, c, pad=4).astype(np.int16)
     rv, gv, bv = tf[:, :, 0], tf[:, :, 1], tf[:, :, 2]
     tan = (
         (rv - bv >= 12) & (rv >= 55) & (rv <= 210)
         & (gv >= 45) & (gv <= 185) & (rv - gv <= 38) & (gv - bv >= 5)
     )
-    return float(tan.mean()) >= 0.16
+    if float(tan.mean()) >= 0.16:
+        return True
+    gray_stone = (
+        (rv >= 64) & (rv <= 165) & (gv >= 64) & (gv <= 165) & (bv >= 72) & (bv <= 178)
+        & (np.abs(rv - gv) <= 18) & (bv - rv >= -4) & (bv - rv <= 26)
+    )
+    teal_stone = (
+        (rv >= 36) & (rv <= 115) & (gv >= 52) & (gv <= 135) & (bv >= 66) & (bv <= 155)
+        & (bv >= gv) & (gv >= rv + 4) & (bv - rv >= 14)
+    )
+    rock = (
+        (rv >= 46) & (rv <= 125) & (gv >= 26) & (gv <= 88) & (bv >= 40) & (bv <= 120)
+        & (rv - gv >= 8) & (bv - gv >= 6) & (np.abs(rv - bv) <= 28)
+    )
+    return float(gray_stone.mean()) >= 0.28 or float(teal_stone.mean()) >= 0.25 or float(rock.mean()) >= 0.30
 
 
 def classify_board(image, templates=None):
@@ -279,31 +395,7 @@ def classify_board(image, templates=None):
                 row.append('bonfire_lit' if lit_sim >= unlit_sim else 'bonfire_unlit')
                 continue
 
-            tf = full.astype(np.int16)
-            rv, gv, bv = tf[:, :, 0], tf[:, :, 1], tf[:, :, 2]
-            tan = (
-                (rv - bv >= 12) & (rv >= 55) & (rv <= 210)
-                & (gv >= 45) & (gv <= 185) & (rv - gv <= 38) & (gv - bv >= 5)
-            )
-            dark_wall = (
-                (rv >= 35) & (rv <= 105) & (gv >= 28) & (gv <= 90)
-                & (bv >= 25) & (bv <= 75) & (rv >= bv)
-            )
-            if float(tan.mean()) >= 0.32 and float((tan | dark_wall).mean()) >= 0.54:
-                row.append('wall')
-                continue
-
-            ctr = tf[14:-14, 14:-14]
-            cr, cg, cb = ctr[:, :, 0], ctr[:, :, 1], ctr[:, :, 2]
-            c_slate = (
-                (cr >= 16) & (cr <= 82) & (cg >= 18) & (cg <= 84)
-                & (cb >= 24) & (cb <= 100) & (np.abs(cr - cb) <= 26)
-            )
-            c_blood = (cr >= 50) & (cr <= 170) & (cg <= 36) & (cb <= 44) & (cr - cg >= 25)
-            if float((~(c_slate | c_blood)).mean()) >= 0.045:
-                row.append('entity')
-            else:
-                row.append('floor')
+            row.append(_tile_wall_or_floor(full))
         grid.append(row)
     return grid, player_pos
 
@@ -465,6 +557,86 @@ def combat_item_use_ready(image, modal=None):
     return float(btn[:, :, 0].mean()) > 70.0
 
 
+def find_combat_item_row(image, modal, keywords):
+    """Find an active item row matching `keywords` inside the combat `道具` modal, returning `(cx, cy)` or None."""
+    if modal is None:
+        return None
+    y1 = modal['y1']
+    y2 = modal['y2']
+    for k in range(3):
+        ry = y1 + 88 + k * 124
+        if ry + 50 >= y2 - 55:
+            break
+        btn_cy = y1 + 135 + k * 124
+        btn = image[max(0, btn_cy - 18):min(720, btn_cy + 18), 908:964]
+        if btn.size == 0 or float(btn[:, :, 0].mean()) <= 70.0:
+            continue
+        name = ocr_text_lines(image[ry:ry + 34, 365:680], scale=2, stretch=True)
+        if any(kw in name for kw in keywords):
+            return (936, btn_cy)
+    return None
+
+
+def _find_crimson_modal_buttons(image, x1=945, x2=1088, y_min=175, y_max=555):
+    """Return vertical centers `cy` of bright crimson action buttons inside an NPC modal."""
+    roi = image[y_min:y_max, x1:x2].astype(np.int16)
+    # Match crimson button body while tolerating bright white button text across the middle row
+    crimson = ((roi[:, :, 0] > 110) & ((roi[:, :, 0] - roi[:, :, 1]) > 42)).mean(axis=1) > 0.35
+    ys = np.where(crimson)[0]
+    if len(ys) == 0:
+        return []
+    bands = []
+    cur_s = cur_e = int(ys[0])
+    for y in ys[1:]:
+        yi = int(y)
+        if yi - cur_e <= 24:
+            cur_e = yi
+        else:
+            if cur_e - cur_s >= 18:
+                bands.append(y_min + (cur_s + cur_e) // 2)
+            cur_s = cur_e = yi
+    if cur_e - cur_s >= 18:
+        bands.append(y_min + (cur_s + cur_e) // 2)
+    return bands
+
+
+def find_free_training_row(image):
+    """In `魔法研修`, return `(cx, cy)` of a FREE (`消耗 0 魂` / `免费学习`) spell row, or None."""
+    for cy in _find_crimson_modal_buttons(image):
+        btn_txt = ocr_text_lines(image[max(0, cy - 20):min(720, cy + 20), 940:1095], scale=2, stretch=True)
+        if '免费' in btn_txt:
+            return (1017, cy)
+        cost_crop = image[max(0, cy - 52):max(1, cy - 20), 920:1095]
+        cost_val = ocr_int(cost_crop, scale=2, stretch=True)
+        if cost_val == 0:
+            return (1017, cy)
+    return None
+
+
+def find_shop_buy_row(image, target_keywords):
+    """In `购买道具`, return `(cx, cy, name)` for the first crimson row whose title matches `target_keywords`."""
+    for cy in _find_crimson_modal_buttons(image):
+        name = ocr_text_lines(image[max(0, cy - 62):max(1, cy - 24), 515:820], scale=2, stretch=True)
+        if any(kw in name for kw in target_keywords):
+            return (1017, cy, name)
+    return None
+
+
+def inspect_forge_modal(image):
+    """Inspect Mabel's `梅贝尔·锻造` modal for equipped weapon name and forge button readiness."""
+    weapon = ocr_text_lines(image[208:242, 520:820], scale=2, stretch=True)
+    btn = image[FORGE_BTN_BOX[1] + 4:FORGE_BTN_BOX[3] - 4, FORGE_BTN_BOX[0] + 10:FORGE_BTN_BOX[2] - 10]
+    can_forge = float(btn[:, :, 0].mean()) > 110.0 and float(btn[:, :, 0].mean() - btn[:, :, 1].mean()) > 42.0
+    is_vorpal_ur = '勇剑' in weapon or ('沃帕尔' in weapon and 'UR' in weapon.upper())
+    is_vorpal_target = ('沃帕尔' in weapon) and not is_vorpal_ur
+    return {
+        'weapon': weapon,
+        'can_forge': can_forge,
+        'is_vorpal_target': is_vorpal_target,
+        'is_vorpal_ur': is_vorpal_ur,
+    }
+
+
 def detect_generic_pink_modal(image):
     """Detect a centered pink-bordered modal covering the board (loot, diary, spell learned, shop).
 
@@ -522,12 +694,19 @@ def player_hp_ratio(image):
 
 def read_hud_stats(image):
     """Read depth, HP, ATK, DEF, Soul, Observer Soul, and key counts from the Winter Tower HUD."""
-    hp_ratio = player_hp_ratio(image)
-    depth = ocr_int(image[34:68, 1052:1120])
+    bar_ratio = player_hp_ratio(image)
+    hp_ratio = bar_ratio
+    depth = ocr_int(image[30:72, 1040:1150])
     hp_cur = ocr_int(image[250:282, 166:220])
     hp_max = ocr_int(image[254:282, 224:268])
     if hp_cur is not None and hp_max is not None and hp_max > 0:
-        hp_ratio = min(1.0, max(0.0, hp_cur / float(hp_max)))
+        ocr_ratio = min(1.0, max(0.0, hp_cur / float(hp_max)))
+        # Guard against single-digit OCR drops (e.g. 277 -> 27) using the pixel HP bar
+        if bar_ratio > 0.05 and abs(ocr_ratio - bar_ratio) > 0.20:
+            hp_ratio = bar_ratio
+            hp_cur = int(round(bar_ratio * hp_max))
+        else:
+            hp_ratio = ocr_ratio
     atk = ocr_int(image[316:344, 34:92])
     defense = ocr_int(image[316:344, 96:152])
     soul = ocr_int(image[316:344, 206:266])
@@ -697,14 +876,23 @@ def is_break_active(image):
 
 
 def count_orbs(image):
-    """Count occupied elemental orb slots in the right-panel 2x5 orb grid."""
-    y_base = 275 if combat_state(image) is not None else 464
+    """Count occupied elemental orb slots across the full 5x5 right-panel orb grid (up to 25)."""
+    in_combat = combat_state(image) is not None
+    y_base = 274.0 if in_combat else 460.0
+    y_step = 36.2 if in_combat else 45.2
+    cell_h = 26 if in_combat else 32
     cnt = 0
-    for r in range(2):
+    for r in range(5):
+        y1 = int(round(y_base + r * y_step)) + 3
+        y2 = min(720, y1 + cell_h)
         for c in range(5):
-            y1 = y_base + r * 44
-            x1 = 1022 + c * 45
-            if float(image[y1:y1 + 36, x1:x1 + 36].mean()) > 48.0:
+            x1 = 1022 + c * 45 + 3
+            cell = image[y1:y2, x1:x1 + 30]
+            if cell.size == 0:
+                continue
+            mean_val = float(cell.mean())
+            sat = float((cell.max(axis=2).astype(np.int16) - cell.min(axis=2).astype(np.int16)).mean())
+            if mean_val > 45.0 and sat > 14.0:
                 cnt += 1
     return cnt
 
@@ -717,9 +905,9 @@ def enemy_hp_ratio(image):
 
 
 def read_slash_damage(image):
-    """Read previewed Slash damage `伤害 N` on the `斩击` button, or None."""
+    """Read previewed Slash damage `伤害 N` on the `斩击` button (including `0`), or None."""
     val = ocr_int(image[540:559, 1072:1114])
-    return val if (val is not None and 1 <= val <= 4000) else None
+    return val if (val is not None and 0 <= val <= 9999) else None
 
 
 def read_magic_damage(image):
@@ -756,7 +944,7 @@ def scan_magic_cards(image):
     return cards
 
 
-def pick_best_magic_card(cards, hp_ratio, enemy_is_tough=False, orb_count=1):
+def pick_best_magic_card(cards, hp_ratio, enemy_is_tough=False, orb_count=1, just_broke=False):
     """Rank available spell cards and return the best candidate dict or None."""
     if not cards:
         return None
@@ -764,7 +952,7 @@ def pick_best_magic_card(cards, hp_ratio, enemy_is_tough=False, orb_count=1):
     for card in cards:
         score = 0
         if card['thumbs'] > 50:
-            score += 90
+            score += 200 if just_broke else 95
         if card['heal'] > 5:
             if hp_ratio < 0.68:
                 score += 120 + (20 if card['atk'] > 10 or card['combo'] else 0)
@@ -773,43 +961,88 @@ def pick_best_magic_card(cards, hp_ratio, enemy_is_tough=False, orb_count=1):
         if card['shield'] > 30:
             score += 65 if (enemy_is_tough or hp_ratio < 0.6) else 25
         if card['atk'] > 10:
-            score += 30
-        if card['combo'] and (enemy_is_tough or orb_count >= 4):
-            score += 35
+            score += 55 if just_broke else 30
+        if card['combo'] and (just_broke or enemy_is_tough or orb_count >= 5):
+            score += 55 if just_broke else 35
         # Slight tie-break toward combo / lower rows
         score += card['row'] * 2 + card['col']
         scored.append((score, card))
     scored.sort(key=lambda pair: pair[0], reverse=True)
     best_score, best_card = scored[0]
-    # Require a meaningful reason if orb bag isn't full and enemy isn't tough
-    if best_score < 20 and orb_count < 5 and not enemy_is_tough:
+    # Outside a 1.5x Break window, conserve orbs unless we have a strong spell or a filling orb bag
+    if not just_broke and best_score < 25 and orb_count < 6 and not enemy_is_tough:
         return None
     return best_card
 
 
-def should_equip_comparison(image):
-    """Decide whether to click `换上新装` vs `保留原装` on the `装备比较` modal.
+def _tier_lookup(name, table):
+    for key, rank in table:
+        if key in name:
+            return rank
+    return None
 
-    Reads the green (`▲ +N`) and red (`▼ -N`) diff pills on the right card.
+
+def evaluate_equip_comparison(image, modal=None):
+    """Evaluate `装备比较` using Defense+Basic-Attack build rules, then green/red diff pills.
+
+    Returns `(equip_new, left_name, right_name)`.
     """
-    # Right card diff pill area: x=890..1040, y=220..380
-    roi = image[220:380, 890:1040].astype(np.int16)
+    m = modal if modal is not None else detect_generic_pink_modal(image)
+    y1 = m['y1'] if m is not None else 30
+    left_hdr = ocr_text_lines(image[y1 + 70:y1 + 110, 420:580], scale=2, stretch=True).upper()
+    right_hdr = ocr_text_lines(image[y1 + 70:y1 + 110, 840:1000], scale=2, stretch=True).upper()
+    left_name = ocr_text_lines(image[y1 + 130:y1 + 168, 320:580], scale=2, stretch=True)
+    right_name = ocr_text_lines(image[y1 + 130:y1 + 168, 740:1000], scale=2, stretch=True)
+
+    # 1. Protected inherited / endgame UR BiS pieces (`夜空的神秘`, `终焉之戒`) are never replaced
+    if any(k in left_name for k in _PROTECTED_BIS_NAMES):
+        return (False, left_name, right_name)
+    if any(k in right_name for k in _PROTECTED_BIS_NAMES):
+        return (True, left_name, right_name)
+
+    # 2. Explicit Defense+Basic-Attack weapon & shield tier progression
+    is_weapon = '武器' in left_hdr or '武器' in right_hdr
+    is_shield = '盾' in left_hdr or '盾' in right_hdr
+    if is_weapon:
+        l_tier = _tier_lookup(left_name, _WEAPON_BUILD_TIERS)
+        r_tier = _tier_lookup(right_name, _WEAPON_BUILD_TIERS)
+        if l_tier is not None and r_tier is not None and l_tier != r_tier:
+            return (r_tier > l_tier, left_name, right_name)
+        if l_tier is not None and l_tier >= 90 and 'UR' not in right_hdr:
+            return (False, left_name, right_name)
+        if r_tier is not None and r_tier >= 90:
+            return (True, left_name, right_name)
+    elif is_shield:
+        l_tier = _tier_lookup(left_name, _SHIELD_BUILD_TIERS)
+        r_tier = _tier_lookup(right_name, _SHIELD_BUILD_TIERS)
+        if l_tier is not None and r_tier is not None and l_tier != r_tier:
+            return (r_tier > l_tier, left_name, right_name)
+        # Never swap a defensive shield to a gun/shotgun that strips defense reduction
+        if r_tier is not None and r_tier <= 10:
+            return (False, left_name, right_name)
+        if l_tier is not None and l_tier >= 85 and 'UR' not in right_hdr:
+            return (False, left_name, right_name)
+
+    # 3. Fallback: read green (`▲ +N`) and red (`▼ -N`) diff pills + rarity tie-breaker
+    roi = image[y1 + 190:min(720, y1 + 350), 890:1040].astype(np.int16)
     rv, gv, bv = roi[:, :, 0], roi[:, :, 1], roi[:, :, 2]
     green_px = int(((gv > 110) & (gv - rv > 30) & (gv - bv > 10)).sum())
     red_px = int(((rv > 130) & (rv - gv > 45) & (rv - bv > 45)).sum())
     if green_px > red_px + 80:
-        return True
+        return (True, left_name, right_name)
     if red_px > green_px + 80:
-        return False
-    # Tie-breaker: compare star/rarity text (`UR > SSR > SR > R > N`) on left vs right headers
+        return (False, left_name, right_name)
     rarity_rank = {'UR': 5, 'SSR': 4, 'SR': 3, 'R': 2, 'N': 1}
-    left_hdr = ocr_text_lines(image[104:146, 360:610], scale=2).upper()
-    right_hdr = ocr_text_lines(image[104:146, 780:1020], scale=2).upper()
     l_rank = max((v for k, v in rarity_rank.items() if k in left_hdr), default=0)
     r_rank = max((v for k, v in rarity_rank.items() if k in right_hdr), default=0)
     if r_rank != l_rank:
-        return r_rank > l_rank
-    return green_px >= red_px
+        return (r_rank > l_rank, left_name, right_name)
+    return (green_px >= red_px, left_name, right_name)
+
+
+def should_equip_comparison(image, modal=None):
+    """Decide whether to click `换上新装` vs `保留原装` on the `装备比较` modal."""
+    return evaluate_equip_comparison(image, modal=modal)[0]
 
 
 def choose_spell_card(image):
@@ -836,7 +1069,26 @@ def choose_spell_card(image):
     return best_idx
 
 
-def decide_floating_menu_action(options, encounter, hud, depth, deepest_depth, allow_risky=False):
+def is_deferred_endgame_boss(encounter, hud, depth):
+    """Return True for optional endgame traps like Depth 7's `剧作家·洛德` before endgame stats."""
+    if not encounter:
+        return False
+    name = encounter.get('name', '') or ''
+    e_hp = encounter.get('hp') or 0
+    p_def = hud.get('def') or 0
+    p_atk = hud.get('atk') or 0
+    if any(k in name for k in ('剧作家', '洛德')):
+        return p_def < 210 or p_atk < 320 or (depth or 0) < 20
+    # Generic hidden-room trap guard: 35k+ HP enemy encountered on early floors (< Depth 20)
+    if e_hp >= 35000 and (depth or 0) < 20 and p_def < 210:
+        return True
+    return False
+
+
+def decide_floating_menu_action(
+    options, encounter, hud, depth, deepest_depth, allow_risky=False,
+    warp_target_depth=None, want_forge=False, want_shop=False, allow_free_train=True,
+):
     """Choose `(action_kind, row_idx)` for an open board floating menu.
 
     `action_kind`: `'click'` (click `row_idx`) or `'leave'` (click leave / dismiss).
@@ -848,7 +1100,12 @@ def decide_floating_menu_action(options, encounter, hud, depth, deepest_depth, a
         if '离开' in opt or '取消' in opt:
             leave_idx = i
 
-    # 1. Bonfire warp: ONLY warp forward to deeper floors (`target > depth`)
+    # 1. Bonfire warp: warp to requested target (e.g. Depth 5 Mabel forge / Depth 1 key shop) or deeper floors
+    if warp_target_depth is not None and depth is not None and warp_target_depth != depth:
+        for i, opt in enumerate(options):
+            m = re.search(r'传送.*?(\d+)', opt)
+            if m and int(m.group(1)) == warp_target_depth:
+                return ('click', i)
     best_warp = None
     for i, opt in enumerate(options):
         m = re.search(r'传送.*?(\d+)', opt)
@@ -862,9 +1119,11 @@ def decide_floating_menu_action(options, encounter, hud, depth, deepest_depth, a
     if any('传送' in opt for opt in options):
         return ('leave', leave_idx)
 
-    # 2. Combat menu: verify combat safety mathematically
+    # 2. Combat menu: refuse early hidden endgame bosses (剧作家·洛德), verify combat safety mathematically
     for i, opt in enumerate(options):
         if '战斗' in opt or '挑战' in opt:
+            if is_deferred_endgame_boss(encounter, hud, depth):
+                return ('leave', leave_idx)
             if encounter and encounter.get('is_enemy'):
                 est = estimate_combat_outcome(
                     hud.get('atk'), hud.get('def'), hud.get('hp') or int((hud.get('hp_ratio') or 1.0) * 300),
@@ -879,18 +1138,26 @@ def decide_floating_menu_action(options, encounter, hud, depth, deepest_depth, a
                 return ('click', i)
             return ('leave', leave_idx)
 
-    # 3. Fountain: heal when HP < 72% and we have >= 40 souls
+    # 3. Fountain: heal when HP < 72% and we have >= 40 souls (or free green fountain)
     for i, opt in enumerate(options):
         if '泉水' in opt:
             if hud.get('hp_ratio', 1.0) < 0.72 and (hud.get('soul') or 0) >= 40:
                 return ('click', i)
             return ('leave', leave_idx)
 
-    # 4. NPC menus (`交谈 / 魔法研修 / 购买道具 / 锻造 / 离开`): don't waste turns talking
+    # 4. NPC menus (`交谈 / 魔法研修 / 购买道具 / 锻造 / 离开`): save souls for Vorpal UR!
     if any(k in opt for opt in options for k in ('交谈', '研修', '购买', '锻造')):
-        if (hud.get('soul') or 0) >= 60:
+        if want_forge:
             for i, opt in enumerate(options):
-                if '购买' in opt or '研修' in opt:
+                if '锻造' in opt:
+                    return ('click', i)
+        if want_shop:
+            for i, opt in enumerate(options):
+                if '购买' in opt:
+                    return ('click', i)
+        if allow_free_train:
+            for i, opt in enumerate(options):
+                if '研修' in opt:
                     return ('click', i)
         return ('leave', leave_idx)
 
@@ -903,7 +1170,7 @@ def decide_floating_menu_action(options, encounter, hud, depth, deepest_depth, a
         return ('click', 0)
 
     # 6. Always-good top actions: lever, bonfire light, loot corpse, read book/diary, pick up doll, inspect altar
-    good_keywords = ('拉下', '铜柄', '点燃', '搜刮', '阅读', '拾取', '调查', '进入', '查看', '开启', '献祭')
+    good_keywords = ('拉下', '铜柄', '点燃', '搜刮', '阅读', '拾取', '调查', '进入', '查看', '开启', '献祭', '兑换', '破坏', '喝')
     for i, opt in enumerate(options):
         if any(k in opt for k in good_keywords):
             return ('click', i)
@@ -914,7 +1181,7 @@ def decide_floating_menu_action(options, encounter, hud, depth, deepest_depth, a
     return ('leave', leave_idx)
 
 
-def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, hud):
+def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, hud, warp_target_depth=None):
     """Select the highest-priority reachable tile `(r, c, reason)` on the 8x8 board, or None.
 
     `floor_mem` tracks per-floor state:
@@ -941,8 +1208,21 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
     def dist(pos):
         return touch.get(pos, 999)
 
-    # 1. Fast climb back after respawn (`depth < deepest_depth`)
-    if depth is not None and deepest_depth is not None and depth < deepest_depth:
+    # 0. Deliberate bonfire warp back (e.g. Depth 5 Mabel forge for 勇剑沃帕尔 UR or Depth 1 bronze key)
+    if warp_target_depth is not None and depth is not None and depth != warp_target_depth:
+        bonfires = [p for p in touch if grid[p[0]][p[1]] == 'bonfire_lit' and p not in done]
+        if bonfires:
+            p = min(bonfires, key=dist)
+            return (p[0], p[1], 'bonfire_warp')
+        # If no lit bonfire on this floor (e.g. Depth 4), step back via stairs to reach Depth 3's bonfire
+        if warp_target_depth < depth:
+            stairs = [p for p in touch if grid[p[0]][p[1]] == 'stairs' and p not in done]
+            if stairs:
+                p = min(stairs, key=dist)
+                return (p[0], p[1], 'stairs_backtrack')
+
+    # 1. Fast climb back after respawn or completed detour (`depth < deepest_depth`)
+    if warp_target_depth is None and depth is not None and deepest_depth is not None and depth < deepest_depth:
         bonfires = [p for p in touch if grid[p[0]][p[1]] == 'bonfire_lit' and p not in done]
         if bonfires:
             p = min(bonfires, key=dist)

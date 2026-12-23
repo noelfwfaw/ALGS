@@ -97,10 +97,45 @@ class TestWinterTowerGraphAndStrategy(unittest.TestCase):
         self.assertEqual(wt.decide_floating_menu_action(['开门·消耗古铜钥匙1', '离开'], {}, hud, 4, 4), ('leave', 1))
         self.assertEqual(wt.decide_floating_menu_action(['打开宝箱·消耗万能钥匙1', '离开'], {}, hud, 4, 4), ('click', 0))
 
-        # Angel & Mabel NPC menus: buy/train when rich, leave when poor (even if 交谈 OCR has noise)
+        # Angel & Mabel NPC menus: conserve souls unless forge/shop/free-train requested
         npc_opts = ['交i谈', '魔法研修', '购买道', '锻造', '离开']
-        self.assertEqual(wt.decide_floating_menu_action(npc_opts, {}, hud, 5, 5), ('click', 1))
-        self.assertEqual(wt.decide_floating_menu_action(npc_opts, {}, dict(hud, soul=20), 5, 5), ('leave', 4))
+        self.assertEqual(wt.decide_floating_menu_action(npc_opts, {}, hud, 5, 5, allow_free_train=True), ('click', 1))
+        self.assertEqual(wt.decide_floating_menu_action(npc_opts, {}, hud, 5, 5, allow_free_train=False), ('leave', 4))
+        self.assertEqual(wt.decide_floating_menu_action(npc_opts, {}, hud, 5, 5, want_forge=True), ('click', 3))
+        self.assertEqual(wt.decide_floating_menu_action(npc_opts, {}, hud, 1, 5, want_shop=True), ('click', 2))
+
+        # Bonfire warp supports deliberate warp_target_depth (e.g. Depth 5 forge or Depth 1 key shop)
+        self.assertEqual(wt.decide_floating_menu_action(['传送至深度1', '传送至深度5', '离开'], {}, hud, 16, 16, warp_target_depth=5), ('click', 1))
+        self.assertEqual(wt.decide_floating_menu_action(['传送至深度1', '离开'], {}, hud, 3, 4, warp_target_depth=1), ('click', 0))
+
+        # Hidden early endgame boss (剧作家·洛德 on Depth 7) is refused even with allow_risky=True
+        lord_enc = {'is_enemy': True, 'name': '剧作家·洛德', 'hp': 46000, 'atk': 256, 'def': 60}
+        self.assertEqual(wt.decide_floating_menu_action(['战斗', '离开'], lord_enc, hud, 7, 7, allow_risky=True), ('leave', 1))
+        endgame_hud = dict(hud, atk=396, hp=700)
+        endgame_hud['def'] = 234
+        self.assertEqual(wt.decide_floating_menu_action(['战斗', '离开'], lord_enc, endgame_hud, 25, 25, allow_risky=True), ('click', 0))
+
+    def test_defense_basic_attack_gear_progression(self):
+        img = _blank_frame(30)
+        # 1. Never replace UR 夜空的神秘 even if new helm shows green pills
+        img_green = _blank_frame(30)
+        img_green[240:265, 920:1010] = (40, 165, 80)
+        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['头盔UR', '头盔SSR', '夜空的神秘', '深海骑士的头盔']):
+            self.assertFalse(wt.should_equip_comparison(img_green))
+
+        # 2. Equip 沃帕尔之刃 over 飞龙剑 even when raw ATK/DEF pills are red
+        img_red = _blank_frame(30)
+        img_red[240:265, 920:1010] = (180, 50, 55)
+        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['武器SR', '武器SR', '飞龙剑', '沃帕尔之刃']):
+            self.assertTrue(wt.should_equip_comparison(img_red))
+
+        # 3. Never swap 怠惰的大盾 to 杀人鬼霰弹铳 (gun strips defense reduction)
+        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['盾SR', '盾SSR', '怠惰的大盾', '杀人鬼霰弹铳']):
+            self.assertFalse(wt.should_equip_comparison(img_green))
+
+        # 4. Equip 猎兽锯 over 魔术师之杖 (basic-attack build > staff)
+        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['武器R', '武器R', '魔术师之杖', '猎兽锯']):
+            self.assertTrue(wt.should_equip_comparison(img))
 
     def test_choose_next_board_target_priorities(self):
         grid = [['floor'] * 8 for _ in range(8)]
@@ -157,26 +192,30 @@ class TestWinterTowerVisionDetectors(unittest.TestCase):
 
     def test_count_orbs_in_and_out_of_combat(self):
         img = _blank_frame(26)
-        # Out of combat: slots at y=464..500
-        img[464:500, 1022:1058] = (90, 90, 90)
-        img[464:500, 1067:1103] = (90, 90, 90)
-        self.assertEqual(wt.count_orbs(img), 2)
+        # Out of combat: 5x5 grid with colored orbs (high mean + color saturation)
+        img[464:496, 1025:1055] = (180, 70, 50)
+        img[464:496, 1070:1100] = (60, 140, 210)
+        img[644:676, 1205:1235] = (200, 160, 40)  # Row 4, Col 4 (25th slot)
+        self.assertEqual(wt.count_orbs(img), 3)
 
-        # In combat: slots at y=275..311
+        # In combat: 5x5 grid starts at y=274 with step 36.2
         img[625:668, 1020:1120] = (156, 76, 84)
-        img[275:311, 1022:1058] = (95, 95, 95)
-        self.assertEqual(wt.count_orbs(img), 1)
+        img[277:303, 1025:1055] = (180, 70, 50)
+        img[422:448, 1205:1235] = (60, 140, 210)  # Row 4, Col 4 in combat
+        self.assertEqual(wt.count_orbs(img), 2)
 
     def test_should_equip_comparison_pills(self):
         img = _blank_frame(30)
         # Green upgrade pill on right card -> True
         img[240:265, 920:1010] = (40, 165, 80)
-        self.assertTrue(wt.should_equip_comparison(img))
+        with mock.patch.object(wt, 'ocr_text_lines', return_value=''):
+            self.assertTrue(wt.should_equip_comparison(img))
 
         # Red downgrade pill on right card -> False
         img2 = _blank_frame(30)
         img2[240:265, 920:1010] = (180, 50, 55)
-        self.assertFalse(wt.should_equip_comparison(img2))
+        with mock.patch.object(wt, 'ocr_text_lines', return_value=''):
+            self.assertFalse(wt.should_equip_comparison(img2))
 
     def test_floating_menu_and_bottom_dialog_and_combat_items(self):
         img = _blank_frame(30)
@@ -265,6 +304,7 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         state = {
             'current_depth': 5,
             'deepest_depth': 5,
+            'frontier_deaths': 0,
             'floors': {},
             'combat': wt_mod._new_combat_ctx(),
             'pending_target': (2, 2, 'explore_entity', (2, 1)),
@@ -277,6 +317,23 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         fmem = state['floors'][5]
         self.assertIn((2, 2), fmem['deferred_enemies'])
         self.assertNotIn((2, 2), fmem['done'])
+
+    def test_combat_zero_slash_checks_watch_then_defends(self):
+        task = self._make_task()
+        state = {'combat': wt_mod._new_combat_ctx()}
+        with mock.patch.object(wt_mod, 'player_hp_ratio', return_value=0.80), \
+             mock.patch.object(wt_mod, 'ocr_int', return_value=500), \
+             mock.patch.object(wt_mod, 'count_orbs', return_value=4), \
+             mock.patch.object(wt_mod, 'read_slash_damage', return_value=0), \
+             mock.patch.object(wt_mod, 'is_break_active', return_value=False), \
+             mock.patch.object(wt_mod, 'enemy_hp_ratio', return_value=0.50):
+            task._handle_combat_turn(state)
+            self.assertTrue(state['combat']['want_watch'])
+            self.assertEqual(task.device.click.call_args[0][0].name, 'WT_COMBAT_ITEMS')
+            state['combat']['watch_checked_empty'] = True
+            state['combat']['want_watch'] = False
+            task._handle_combat_turn(state)
+            self.assertEqual(task.device.click.call_args[0][0].name, 'WT_COMBAT_DEFEND')
 
     def test_corridor_tile_without_brickwork_not_added_to_walls(self):
         task = self._make_task()
@@ -309,6 +366,17 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         fmem = state['floors'][5]
         self.assertIn((3, 3), fmem['done'])
         self.assertNotIn((3, 3), fmem['walls'])
+        self.assertIn((6, 5), fmem['walkable'])
+
+    def test_hp_ocr_digit_drop_falls_back_to_bar_ratio(self):
+        img = _blank_frame(20)
+        # Fill 75% of HP bar (x=34..256 -> width 222, 75% = 166px) with bright crimson
+        img[284:294, 34:200] = (220, 60, 70)
+        with mock.patch.object(wt, 'ocr_int', side_effect=[6, 27, 390, 100, 67, 384, 52, 0, 1, 3]):
+            hud = wt.read_hud_stats(img)
+        self.assertEqual(hud['depth'], 6)
+        self.assertGreater(hud['hp_ratio'], 0.70)
+        self.assertGreater(hud['hp'], 270)
 
     def test_config_and_i18n_wiring(self):
         import json
