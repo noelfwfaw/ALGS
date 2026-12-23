@@ -550,6 +550,21 @@ TEMPLATE_SHOP_MODAL_TICKET = Template(file={'resonance': './assets/resonance/res
 TEMPLATE_SURVEY_BIRCH = Template(file={'resonance': './assets/resonance/resonance/TEMPLATE_SURVEY_BIRCH.png'})
 TEMPLATE_TERMINAL_BIZ_TAB = Template(file={'resonance': './assets/resonance/resonance/TEMPLATE_TERMINAL_BIZ_TAB.png'})
 TEMPLATE_VB_LOCK_CLICK = Template(file={'resonance': './assets/resonance/resonance/TEMPLATE_VB_LOCK_CLICK.png'})
+TEMPLATE_WINTER_TOWER_TAB = Template(file={'resonance': './assets/resonance/resonance/TEMPLATE_WINTER_TOWER_TAB.png'})
+TEMPLATE_WT_BONFIRE_LIT = Template(file={'resonance': './assets/resonance/resonance/TEMPLATE_WT_BONFIRE_LIT.png'})
+TEMPLATE_WT_BONFIRE_UNLIT = Template(file={'resonance': './assets/resonance/resonance/TEMPLATE_WT_BONFIRE_UNLIT.png'})
+TEMPLATE_WT_GRIMM_BACK = Template(file={'resonance': './assets/resonance/resonance/TEMPLATE_WT_GRIMM_BACK.png'})
+TEMPLATE_WT_GRIMM_FRONT = Template(file={'resonance': './assets/resonance/resonance/TEMPLATE_WT_GRIMM_FRONT.png'})
+TEMPLATE_WT_GRIMM_RIGHT = Template(file={'resonance': './assets/resonance/resonance/TEMPLATE_WT_GRIMM_RIGHT.png'})
+TEMPLATE_WT_GRIMM_SOUTH = Template(file={'resonance': './assets/resonance/resonance/TEMPLATE_WT_GRIMM_SOUTH.png'})
+TEMPLATE_WT_GRIMM_UP = Template(file={'resonance': './assets/resonance/resonance/TEMPLATE_WT_GRIMM_UP.png'})
+TEMPLATE_WT_LEVER_L = Template(file={'resonance': './assets/resonance/resonance/TEMPLATE_WT_LEVER_L.png'})
+TEMPLATE_WT_LEVER_R = Template(file={'resonance': './assets/resonance/resonance/TEMPLATE_WT_LEVER_R.png'})
+TEMPLATE_WT_PORTAL_BLUE = Template(file={'resonance': './assets/resonance/resonance/TEMPLATE_WT_PORTAL_BLUE.png'})
+TEMPLATE_WT_PORTAL_BOSS = Template(file={'resonance': './assets/resonance/resonance/TEMPLATE_WT_PORTAL_BOSS.png'})
+TEMPLATE_WT_PORTAL_BOSS2 = Template(file={'resonance': './assets/resonance/resonance/TEMPLATE_WT_PORTAL_BOSS2.png'})
+TEMPLATE_WT_PORTAL_CLOSED = Template(file={'resonance': './assets/resonance/resonance/TEMPLATE_WT_PORTAL_CLOSED.png'})
+TEMPLATE_WT_STAIRS = Template(file={'resonance': './assets/resonance/resonance/TEMPLATE_WT_STAIRS.png'})
 TERMINAL_CHECK = Button(area={'resonance': (700, 34, 885, 72)}, color={'resonance': (109, 109, 108)}, button={'resonance': (700, 34, 885, 72)}, file={'resonance': './assets/resonance/resonance/TERMINAL_CHECK.png'})
 TERMINAL_DISPATCH_ENTRY = Button(area={'resonance': (1035, 38, 1185, 68)}, color={'resonance': (109, 156, 249)}, button={'resonance': (1035, 38, 1185, 68)}, file={'resonance': './assets/resonance/resonance/TERMINAL_DISPATCH_ENTRY.png'})
 TRADE_BARGAIN = Button(area={'resonance': (1112, 446, 1185, 479)}, color={'resonance': (221, 116, 0)}, button={'resonance': (1115, 448, 1238, 478)}, file={'resonance': './assets/resonance/resonance/TRADE_BARGAIN.png'})
@@ -600,6 +615,19 @@ VB_CHAR_SELECT = Button(area={'resonance': (555, 66, 725, 96)}, color={'resonanc
 VB_COURT_EXIT = Button(area={'resonance': (52, 32, 130, 78)}, color={'resonance': (136, 194, 230)}, button={'resonance': (52, 32, 130, 78)}, file={'resonance': './assets/resonance/resonance/VB_COURT_EXIT.png'})
 VB_MODE_MATCH = Button(area={'resonance': (800, 465, 1140, 550)}, color={'resonance': (175, 213, 238)}, button={'resonance': (800, 465, 1140, 550)}, file={'resonance': './assets/resonance/resonance/VB_MODE_MATCH.png'})
 VB_TIMING_MISS = Button(area={'resonance': (605, 548, 675, 574)}, color={'resonance': (176, 187, 195)}, button={'resonance': (605, 548, 675, 574)}, file={'resonance': './assets/resonance/resonance/VB_TIMING_MISS.png'})
+WINTER_TOWER_ALTAR_MODAL = Button(area={'resonance': (296, 166, 500, 204)}, color={'resonance': (82, 68, 69)}, button={'resonance': (830, 522, 974, 558)}, file={'resonance': './assets/resonance/resonance/WINTER_TOWER_ALTAR_MODAL.png'})
+WINTER_TOWER_BACK = Button(area={'resonance': (22, 26, 148, 66)}, color={'resonance': (65, 42, 67)}, button={'resonance': (22, 26, 62, 66)}, file={'resonance': './assets/resonance/resonance/WINTER_TOWER_BACK.png'})
+WINTER_TOWER_BOSS_WARN = Button(area={'resonance': (378, 342, 756, 376)}, color={'resonance': (82, 31, 36)}, button={'resonance': (748, 392, 896, 428)}, file={'resonance': './assets/resonance/resonance/WINTER_TOWER_BOSS_WARN.png'})
+WINTER_TOWER_DEATH_MODAL = Button(area={'resonance': (362, 206, 512, 244)}, color={'resonance': (74, 59, 61)}, button={'resonance': (764, 474, 910, 510)}, file={'resonance': './assets/resonance/resonance/WINTER_TOWER_DEATH_MODAL.png'})
+WINTER_TOWER_EQUIP_COMPARE = Button(area={'resonance': (222, 46, 348, 82)}, color={'resonance': (85, 71, 72)}, button={'resonance': (744, 634, 890, 668)}, file={'resonance': './assets/resonance/resonance/WINTER_TOWER_EQUIP_COMPARE.png'})
+WINTER_TOWER_HUB_CHECK = Button(area={'resonance': (895, 548, 1110, 588)}, color={'resonance': (88, 84, 84)}, button={'resonance': (895, 535, 1110, 610)}, file={'resonance': './assets/resonance/resonance/WINTER_TOWER_HUB_CHECK.png'})
+WINTER_TOWER_ITEMS_MODAL = Button(area={'resonance': (312, 44, 474, 80)}, color={'resonance': (87, 73, 74)}, button={'resonance': (924, 48, 952, 74)}, file={'resonance': './assets/resonance/resonance/WINTER_TOWER_ITEMS_MODAL.png'})
+WINTER_TOWER_LETHAL_WARN = Button(area={'resonance': (362, 300, 628, 336)}, color={'resonance': (78, 64, 66)}, button={'resonance': (762, 386, 910, 422)}, file={'resonance': './assets/resonance/resonance/WINTER_TOWER_LETHAL_WARN.png'})
+WINTER_TOWER_LOADING = Button(area={'resonance': (555, 296, 728, 326)}, color={'resonance': (60, 45, 49)}, button={'resonance': (555, 296, 728, 326)}, file={'resonance': './assets/resonance/resonance/WINTER_TOWER_LOADING.png'})
+WINTER_TOWER_MAGIC_MODAL = Button(area={'resonance': (28, 52, 162, 92)}, color={'resonance': (80, 66, 67)}, button={'resonance': (1210, 56, 1238, 86)}, file={'resonance': './assets/resonance/resonance/WINTER_TOWER_MAGIC_MODAL.png'})
+WINTER_TOWER_RESTART_MODAL = Button(area={'resonance': (364, 270, 552, 308)}, color={'resonance': (86, 72, 73)}, button={'resonance': (764, 408, 912, 444)}, file={'resonance': './assets/resonance/resonance/WINTER_TOWER_RESTART_MODAL.png'})
+WINTER_TOWER_SETTINGS_MODAL = Button(area={'resonance': (384, 616, 628, 668)}, color={'resonance': (48, 24, 27)}, button={'resonance': (384, 616, 628, 668)}, file={'resonance': './assets/resonance/resonance/WINTER_TOWER_SETTINGS_MODAL.png'})
+WINTER_TOWER_SPELL_CHOOSE = Button(area={'resonance': (144, 124, 316, 162)}, color={'resonance': (77, 62, 64)}, button={'resonance': (984, 558, 1128, 596)}, file={'resonance': './assets/resonance/resonance/WINTER_TOWER_SPELL_CHOOSE.png'})
 WORLD_MAP_CHECK = Button(area={'resonance': (340, 20, 425, 55)}, color={'resonance': (83, 81, 80)}, button={'resonance': (340, 20, 425, 55)}, file={'resonance': './assets/resonance/resonance/WORLD_MAP_CHECK.png'})
 
 from module.resonance.asset_overrides import (
@@ -637,4 +665,5 @@ from module.resonance.asset_overrides import (
     VB_ITEM_USE,
     VB_REWARD_PLUS,
     VB_TRAINING_END,
+    WINTER_TOWER_SETTLE_CONFIRM,
 )

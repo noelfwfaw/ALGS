@@ -347,6 +347,10 @@ class GeneratedConfig:
     ResonanceBookMaze_ArrestPrisoners = False
     ResonanceBookMaze_UseClarityItem = 'none'  # none, lollipop, lollipop_gum, all
 
+    # Group `ResonanceWinterTower`
+    ResonanceWinterTower_UseClarityItem = 'none'  # none, lollipop, lollipop_gum, all
+    ResonanceWinterTower_RestartNewRun = False
+
     # Group `ResonanceDeepDive`
     ResonanceDeepDive_TargetPoints = 2400
     ResonanceDeepDive_IgnorePoints = False

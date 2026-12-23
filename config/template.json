@@ -1516,6 +1516,23 @@
       "Storage": {}
     }
   },
+  "ResonanceWinterTower": {
+    "Scheduler": {
+      "Enable": false,
+      "NextRun": "2020-01-01 00:00:00",
+      "Command": "ResonanceWinterTower",
+      "SuccessInterval": 0,
+      "FailureInterval": 120,
+      "ServerUpdate": "05:00, 18:00"
+    },
+    "ResonanceWinterTower": {
+      "UseClarityItem": "none",
+      "RestartNewRun": false
+    },
+    "Storage": {
+      "Storage": {}
+    }
+  },
   "ResonanceDeepDive": {
     "Scheduler": {
       "Enable": false,

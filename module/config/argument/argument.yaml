@@ -869,6 +869,13 @@ ResonanceBookMaze:
     value: none
     option: [ none, lollipop, lollipop_gum, all ]
 
+ResonanceWinterTower:
+  UseClarityItem:
+    type: select
+    value: none
+    option: [ none, lollipop, lollipop_gum, all ]
+  RestartNewRun: false
+
 ResonanceDeepDive:
   TargetPoints:
     value: 2400

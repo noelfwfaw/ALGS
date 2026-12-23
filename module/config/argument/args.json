@@ -6089,6 +6089,67 @@
       }
     }
   },
+  "ResonanceWinterTower": {
+    "Scheduler": {
+      "Enable": {
+        "type": "checkbox",
+        "value": false,
+        "option": [
+          true,
+          false
+        ]
+      },
+      "NextRun": {
+        "type": "datetime",
+        "value": "2020-01-01 00:00:00",
+        "validate": "datetime"
+      },
+      "Command": {
+        "type": "input",
+        "value": "ResonanceWinterTower",
+        "display": "hide"
+      },
+      "SuccessInterval": {
+        "type": "input",
+        "value": 0,
+        "display": "hide"
+      },
+      "FailureInterval": {
+        "type": "input",
+        "value": 120,
+        "display": "hide"
+      },
+      "ServerUpdate": {
+        "type": "input",
+        "value": "05:00, 18:00",
+        "display": "hide"
+      }
+    },
+    "ResonanceWinterTower": {
+      "UseClarityItem": {
+        "type": "select",
+        "value": "none",
+        "option": [
+          "none",
+          "lollipop",
+          "lollipop_gum",
+          "all"
+        ]
+      },
+      "RestartNewRun": {
+        "type": "checkbox",
+        "value": false
+      }
+    },
+    "Storage": {
+      "Storage": {
+        "type": "storage",
+        "value": {},
+        "valuetype": "ignore",
+        "display": "disabled"
+      }
+    }
+  },
   "ResonanceDeepDive": {
     "Scheduler": {
       "Enable": {

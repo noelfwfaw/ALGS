@@ -308,6 +308,9 @@ Resonance:
     ResonanceBookMaze:
       - Scheduler
       - ResonanceBookMaze
+    ResonanceWinterTower:
+      - Scheduler
+      - ResonanceWinterTower
     ResonanceDeepDive:
       - Scheduler
       - ResonanceDeepDive

@@ -410,6 +410,10 @@
       "name": "Resonance Book Maze",
       "help": "Daily run of the limited-time Book Maze roguelike: pick the free entrance, prioritize the middle path, handle cards, events and battles until completion."
     },
+    "ResonanceWinterTower": {
+      "name": "Resonance Winter Tower",
+      "help": "Play the limited-time Winter Tower dungeon minigame: plan 8x8 Magic Tower exploration, collect wisps/gear/spells, use Break and elemental spells smartly, climb floors, and bank Observer Souls."
+    },
     "ResonanceDeepDive": {
       "name": "Resonance Unbewusstes Diver",
       "help": "Import the selected formation and repeat dives to reach the weekly point target. Points reset Monday at 05:00 China time."
@@ -2469,6 +2473,24 @@
       "lollipop": "Lollipop only",
       "lollipop_gum": "Lollipop + Gum",
       "all": "Lollipop + Gum + Candy"
+    }
+  },
+  "ResonanceWinterTower": {
+    "_info": {
+      "name": "Winter Tower Settings",
+      "help": "Configure Clarity recovery when starting a new Winter Tower run (50 Clarity) and whether to auto-restart after clearing; never buys from the Flow of Souls shop."
+    },
+    "UseClarityItem": {
+      "name": "Use Clarity Recovery Items",
+      "help": "Choose whether to use Lollipop (+40), Gum (+60), or Candy (+180) without spending Prism when starting a new run; otherwise exit and wait for recovery.",
+      "none": "Do not use items",
+      "lollipop": "Lollipop only",
+      "lollipop_gum": "Lollipop + Gum",
+      "all": "Lollipop + Gum + Candy"
+    },
+    "RestartNewRun": {
+      "name": "Auto-restart after clear",
+      "help": "When disabled, only resumes the current saved run without spending 50 Clarity to overwrite progress; when enabled, starts a new run upon clearing."
     }
   },
   "ResonanceDeepDive": {

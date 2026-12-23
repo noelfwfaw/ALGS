@@ -429,11 +429,19 @@ GROUPS = {
                 'name': '琐呐书林迷津',
                 'help': '每日进入限时肉鸽活动「书林迷津」，选择免费入场门并优先沿中间路线自动选卡、处理事件与战斗直至巡游通关。',
             },
+            'ResonanceWinterTower': {
+                'name': '琐呐冬之塔',
+                'help': '进入限时地牢活动「冬之塔」，按魔塔收益规划 8×8 棋盘探索、拾取魂与装备、识破敌方蓄力/防御触发击溃与克制法术，自动推进楼层并结算观测者之魂。',
+            },
         },
         'zh-TW': {
             'ResonanceBookMaze': {
                 'name': '瑣吶書林迷津',
                 'help': '每日進入限時肉鴿活動「書林迷津」，選擇免費入場門並優先沿中間路線自動選卡、處理事件與戰鬥直至巡遊通關。',
+            },
+            'ResonanceWinterTower': {
+                'name': '瑣吶冬之塔',
+                'help': '進入限時地牢活動「冬之塔」，依魔塔收益規劃 8×8 棋盤探索、拾取魂與裝備、識破敵方蓄力/防禦觸發擊潰與剋制法術，自動推進樓層並結算觀測者之魂。',
             },
         },
         'en-US': {
@@ -441,11 +449,19 @@ GROUPS = {
                 'name': 'Resonance Book Maze',
                 'help': 'Daily run of the limited-time Book Maze roguelike: pick the free entrance, prioritize the middle path, handle cards, events and battles until completion.',
             },
+            'ResonanceWinterTower': {
+                'name': 'Resonance Winter Tower',
+                'help': 'Play the limited-time Winter Tower dungeon minigame: plan 8x8 Magic Tower exploration, collect wisps/gear/spells, use Break and elemental spells smartly, climb floors, and bank Observer Souls.',
+            },
         },
         'ja-JP': {
             'ResonanceBookMaze': {
                 'name': 'レゾナンス書林迷津',
                 'help': '期間限定ローグライク「書林迷津」に毎日挑戦し、無料ゲートから中央ルート優先でカード・イベント・戦闘を処理してクリアします。',
+            },
+            'ResonanceWinterTower': {
+                'name': 'レゾナンス冬之塔',
+                'help': '期間限定ダンジョン「冬之塔」に挑戦し、8×8盤面の探索・装備比較・ブレイクと弱点魔法を活用した戦闘で階層を進め、観測者の魂を回収します。',
             },
         },
     },
@@ -830,6 +846,80 @@ GROUPS = {
                 'lollipop': 'キャンディのみ使用',
                 'lollipop_gum': 'キャンディ + ガム',
                 'all': 'キャンディ + ガム + ジャンプ糖',
+            },
+        },
+    },
+    'ResonanceWinterTower': {
+        'zh-CN': {
+            '_info': {
+                'name': '冬之塔设置',
+                'help': '配置限时地牢活动「冬之塔」的新局体力恢复策略与通关后是否自动重开；默认免费续接当前进度并在退出时结算观测者之魂，不自动在魂之汇流商店消费。',
+            },
+            'UseClarityItem': {
+                'name': '使用道具恢复澄明度',
+                'help': '开启新棋局需要 50 点澄明度，不足时可按档位使用恢复道具（绝不消耗桦石）；不使用或道具不足时自动退出并按恢复时间排期。',
+                'none': '不使用恢复道具',
+                'lollipop': '仅使用仙人掌能量棒棒糖',
+                'lollipop_gum': '棒棒糖 + 仙人掌跳跳卷',
+                'all': '棒棒糖 + 跳跳卷 + 能量跳糖',
+            },
+            'RestartNewRun': {
+                'name': '通关后自动重开新棋局',
+                'help': '关闭时只续接并推进当前棋局，绝不主动花费 50 澄明度覆盖进度；开启后在通关结算时自动重开下一局以持续刷取观测者之魂。',
+            },
+        },
+        'zh-TW': {
+            '_info': {
+                'name': '冬之塔設定',
+                'help': '配置限時地牢活動「冬之塔」的新局體力恢復策略與通關後是否自動重開；預設免費續接當前進度並在退出時結算觀測者之魂，不自動在魂之匯流商店消費。',
+            },
+            'UseClarityItem': {
+                'name': '使用道具恢復澄明度',
+                'help': '開啟新棋局需要 50 點澄明度，不足時可依檔位使用恢復道具（絕不消耗樺石）；不使用或道具不足時自動退出並依恢復時間排期。',
+                'none': '不使用恢復道具',
+                'lollipop': '僅使用仙人掌能量棒棒糖',
+                'lollipop_gum': '棒棒糖 + 仙人掌跳跳卷',
+                'all': '棒棒糖 + 跳跳卷 + 能量跳糖',
+            },
+            'RestartNewRun': {
+                'name': '通關後自動重開新棋局',
+                'help': '關閉時只續接並推進當前棋局，絕不主動花費 50 澄明度覆蓋進度；開啟後在通關結算時自動重開下一局以持續刷取觀測者之魂。',
+            },
+        },
+        'en-US': {
+            '_info': {
+                'name': 'Winter Tower Settings',
+                'help': 'Configure Clarity recovery when starting a new Winter Tower run (50 Clarity) and whether to auto-restart after clearing; never buys from the Flow of Souls shop.',
+            },
+            'UseClarityItem': {
+                'name': 'Use Clarity Recovery Items',
+                'help': 'Choose whether to use Lollipop (+40), Gum (+60), or Candy (+180) without spending Prism when starting a new run; otherwise exit and wait for recovery.',
+                'none': 'Do not use items',
+                'lollipop': 'Lollipop only',
+                'lollipop_gum': 'Lollipop + Gum',
+                'all': 'Lollipop + Gum + Candy',
+            },
+            'RestartNewRun': {
+                'name': 'Auto-restart after clear',
+                'help': 'When disabled, only resumes the current saved run without spending 50 Clarity to overwrite progress; when enabled, starts a new run upon clearing.',
+            },
+        },
+        'ja-JP': {
+            '_info': {
+                'name': '冬之塔設定',
+                'help': '期間限定ダンジョン「冬之塔」の新規開始時の澄明度回復設定とクリア後の自動再開を設定します。イベントショップでの自動交換は行いません。',
+            },
+            'UseClarityItem': {
+                'name': 'アイテムで澄明度を回復',
+                'help': '新規開始に必要な澄明度50が不足した際、使用しない／キャンディ(+40)／ガム(+60)／全種(+180、樺石は未使用)から選択します。',
+                'none': 'アイテムを使用しない',
+                'lollipop': 'キャンディのみ使用',
+                'lollipop_gum': 'キャンディ + ガム',
+                'all': 'キャンディ + ガム + ジャンプ糖',
+            },
+            'RestartNewRun': {
+                'name': 'クリア後に自動で再挑戦',
+                'help': 'オフの場合は保存済み進行を無料継続し、澄明度50を消費して上書きしません。オンにするとクリア後に自動で次の周回を開始します。',
             },
         },
     },

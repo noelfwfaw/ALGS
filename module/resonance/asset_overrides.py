@@ -73,3 +73,6 @@ VB_ITEM_USE = Button(area={'resonance': (895, 535, 1020, 570)}, color={'resonanc
 VB_REWARD_PLUS = Button(area={'resonance': (1072, 585, 1092, 605)}, color={'resonance': (219, 235, 243)}, button={'resonance': (1076, 589, 1088, 601)}, file={'resonance': './assets/resonance/resonance/VB_REWARD_PLUS.png'})
 
 VB_TRAINING_END = Button(area={'resonance': (880, 600, 1038, 642)}, color={'resonance': (231, 163, 196)}, button={'resonance': (880, 600, 1038, 642)}, file={'resonance': './assets/resonance/resonance/VB_TRAINING_END.png'})
+
+# Intersects both +0 (y=450..488) and +N (y=464..502) settlement button positions.
+WINTER_TOWER_SETTLE_CONFIRM = Button(area={'resonance': (560, 234, 720, 274)}, color={'resonance': (65, 46, 40)}, button={'resonance': (544, 464, 736, 488)}, file={'resonance': './assets/resonance/resonance/WINTER_TOWER_SETTLE_CONFIRM.png'})

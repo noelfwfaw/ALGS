@@ -1,0 +1,1005 @@
+"""Offline vision, board graph, combat, and decision logic for 雷索纳斯「冬之塔」."""
+
+from collections import deque
+import math
+import re
+
+import cv2
+import numpy as np
+
+from module.base.utils import load_image
+from module.ocr.ocr import Ocr as CnOcr
+from module.resonance import assets
+from module.resonance.ocr import ResonanceOcr
+
+
+# 8x8 dungeon board geometry on 1280x720
+BOARD_X0 = 294.0
+BOARD_Y0 = 9.0
+BOARD_X1 = 986
+BOARD_Y1 = 710
+TILE_W = 86.5
+TILE_H = 87.75
+GRID_SIZE = 8
+
+SIDEBAR_ROI = (20, 115, 210, 550)
+
+# Combat button coordinates (1280x720)
+COMBAT_SLASH_BOX = (1022, 514, 1106, 556)
+COMBAT_BREAK_BOX = (1146, 514, 1230, 556)
+COMBAT_MAGIC_BOX = (1022, 572, 1106, 610)
+COMBAT_ITEMS_BOX = (1146, 572, 1230, 610)
+COMBAT_DEFEND_BOX = (1022, 628, 1106, 668)
+COMBAT_DODGE_BOX = (1146, 628, 1230, 668)
+
+# Magic Codex modal layout
+MAGIC_CAST_BOX = (1095, 618, 1220, 656)
+MAGIC_CLOSE_BOX = (1210, 56, 1238, 86)
+MAGIC_CARD_COLS = ((40, 340), (348, 648))
+MAGIC_CARD_ROWS = ((172, 246), (254, 326), (334, 406), (414, 486), (494, 566))
+
+# Modal buttons
+BOTTOM_DIALOG_TAP_BOX = (560, 595, 720, 650)
+STORY_SKIP_BOX = (1134, 502, 1244, 536)
+EQUIP_KEEP_BOX = (908, 634, 1044, 668)
+ALTAR_CONFIRM_BOX = (674, 522, 814, 558)
+BOSS_WARN_CANCEL_BOX = (590, 392, 730, 428)
+LETHAL_CANCEL_BOX = (452, 386, 588, 422)
+LETHAL_ITEM_BOX = (608, 386, 744, 422)
+COMBAT_ITEM_USE_BOX = (905, 344, 966, 384)
+COMBAT_ITEM_LEAVE_BOX = (854, 438, 994, 474)
+BAG_ITEMS_BTN_BOX = (208, 370, 262, 396)
+BAG_FIRST_USE_BOX = (844, 180, 926, 218)
+SPELL_CARDS = ((148, 175, 466, 545), (480, 175, 798, 545), (812, 175, 1130, 545))
+SETTINGS_GEAR_BOX = (1218, 44, 1254, 78)
+SETTINGS_RESTART_BOX = (646, 616, 892, 668)
+
+# Lazy-initialized OCR readers
+_TEXT_OCR = None
+_DIGIT_OCR = None
+_BOARD_TEMPLATES = None
+
+
+def _get_text_ocr():
+    global _TEXT_OCR
+    if _TEXT_OCR is None:
+        _TEXT_OCR = CnOcr([], lang='cnocr', threshold=128, name='WinterTowerText')
+    return _TEXT_OCR
+
+
+def _get_digit_ocr():
+    global _DIGIT_OCR
+    if _DIGIT_OCR is None:
+        _DIGIT_OCR = ResonanceOcr([], lang='cnocr', threshold=128, alphabet='0123456789/%+', name='WinterTowerDigit')
+    return _DIGIT_OCR
+
+
+def _split_text_lines(box_img, thr=80, min_h=6, max_h=34):
+    """Split a bright-on-dark UI box into horizontal `(y1, y2)` text-line slices."""
+    if box_img is None or box_img.size == 0:
+        return []
+    gray = box_img.max(axis=2)
+    row_has = (gray > thr).sum(axis=1) >= 4
+    lines = []
+    in_line = False
+    start = 0
+    for y, flag in enumerate(row_has):
+        if flag and not in_line:
+            start = y
+            in_line = True
+        elif not flag and in_line:
+            if min_h <= (y - start) <= max_h:
+                lines.append((max(0, start - 2), min(box_img.shape[0], y + 2)))
+            in_line = False
+    if in_line and min_h <= (len(row_has) - start) <= max_h:
+        lines.append((max(0, start - 2), box_img.shape[0]))
+    return lines
+
+
+def _stretch_gray_rgb(crop, floor_val=42.0):
+    sg = crop.max(axis=2)
+    span = max(40.0, float(sg.max()) - floor_val)
+    stretched = np.clip((sg.astype(np.float32) - floor_val) * (255.0 / span), 0, 255).astype(np.uint8)
+    return np.stack([stretched, stretched, stretched], axis=2)
+
+
+def ocr_text_lines(crop, scale=2, stretch=False):
+    """Run cnocr on a cropped region (auto-splitting multi-line text) and return clean text."""
+    if crop is None or crop.size == 0:
+        return ''
+    h, w = crop.shape[:2]
+    if h < 4 or w < 4:
+        return ''
+    spans = _split_text_lines(crop, thr=78, min_h=6, max_h=36) if h > 42 else [(0, h)]
+    imgs = []
+    for y1, y2 in spans:
+        sub = crop[y1:y2, :]
+        if stretch:
+            sub = _stretch_gray_rgb(sub)
+        if scale > 1:
+            sub = cv2.resize(sub, (sub.shape[1] * scale, sub.shape[0] * scale), interpolation=cv2.INTER_CUBIC)
+        imgs.append(sub)
+    if not imgs:
+        return ''
+    raw = _get_text_ocr().ocr(imgs, direct_ocr=True)
+    if isinstance(raw, list):
+        return ' '.join(str(x).strip() for x in raw if str(x).strip())
+    return str(raw or '').strip()
+
+
+def ocr_int(crop, scale=2, stretch=False):
+    """Read the first non-negative integer from a bright-on-dark HUD crop."""
+    if crop is None or crop.size == 0:
+        return None
+    h, w = crop.shape[:2]
+    if h < 4 or w < 4:
+        return None
+    sub = _stretch_gray_rgb(crop) if stretch else crop
+    if scale > 1:
+        sub = cv2.resize(sub, (sub.shape[1] * scale, sub.shape[0] * scale), interpolation=cv2.INTER_CUBIC)
+    raw = _get_digit_ocr().ocr([sub], direct_ocr=True)
+    text = raw[0] if isinstance(raw, list) and raw else str(raw or '')
+    nums = re.findall(r'\d+', text)
+    return int(nums[0]) if nums else None
+
+
+def tile_center(r, c):
+    """Return `(x, y)` center pixel of board tile `(r, c)`."""
+    return int(round(BOARD_X0 + (c + 0.5) * TILE_W)), int(round(BOARD_Y0 + (r + 0.5) * TILE_H))
+
+
+def tile_box(r, c, pad=18):
+    """Return clickable `(x1, y1, x2, y2)` box inside board tile `(r, c)`."""
+    cx, cy = tile_center(r, c)
+    half = max(6, int(min(TILE_W, TILE_H) / 2) - pad)
+    return (cx - half, cy - half, cx + half, cy + half)
+
+
+def tile_crop(image, r, c, pad=4):
+    """Extract RGB crop of board tile `(r, c)`."""
+    x1 = int(round(BOARD_X0 + c * TILE_W)) + pad
+    y1 = int(round(BOARD_Y0 + r * TILE_H)) + pad
+    x2 = int(round(BOARD_X0 + c * TILE_W)) + 87 - pad
+    y2 = int(round(BOARD_Y0 + r * TILE_H)) + 88 - pad
+    return image[y1:y2, x1:x2]
+
+
+def find_winter_tower_tab(image, threshold=0.78):
+    """Locate 冬之塔 in the Activity Center left sidebar and return `(cx, cy)` or None."""
+    x1, y1, x2, y2 = SIDEBAR_ROI
+    roi = image[y1:y2, x1:x2]
+    tpl = load_image(assets.TEMPLATE_WINTER_TOWER_TAB.file)
+    if roi.shape[0] < tpl.shape[0] or roi.shape[1] < tpl.shape[1]:
+        return None
+    res = cv2.matchTemplate(roi, tpl, cv2.TM_CCOEFF_NORMED)
+    _, max_val, _, max_loc = cv2.minMaxLoc(res)
+    if max_val < threshold:
+        return None
+    return int(x1 + max_loc[0] + tpl.shape[1] // 2), int(y1 + max_loc[1] + tpl.shape[0] // 2)
+
+
+def load_board_templates():
+    """Load and cache tile templates used for 8x8 dungeon board classification."""
+    global _BOARD_TEMPLATES
+    if _BOARD_TEMPLATES is None:
+        _BOARD_TEMPLATES = {
+            'grimm': [
+                load_image(assets.TEMPLATE_WT_GRIMM_BACK.file),
+                load_image(assets.TEMPLATE_WT_GRIMM_FRONT.file),
+                load_image(assets.TEMPLATE_WT_GRIMM_RIGHT.file),
+                load_image(assets.TEMPLATE_WT_GRIMM_UP.file),
+                load_image(assets.TEMPLATE_WT_GRIMM_SOUTH.file),
+            ],
+            'stairs': load_image(assets.TEMPLATE_WT_STAIRS.file),
+            'portal_open': [
+                load_image(assets.TEMPLATE_WT_PORTAL_BLUE.file),
+                load_image(assets.TEMPLATE_WT_PORTAL_BOSS.file),
+                load_image(assets.TEMPLATE_WT_PORTAL_BOSS2.file),
+            ],
+            'portal_closed': load_image(assets.TEMPLATE_WT_PORTAL_CLOSED.file),
+            'lever': [
+                load_image(assets.TEMPLATE_WT_LEVER_L.file),
+                load_image(assets.TEMPLATE_WT_LEVER_R.file),
+            ],
+            'bonfire_lit': load_image(assets.TEMPLATE_WT_BONFIRE_LIT.file),
+            'bonfire_unlit': load_image(assets.TEMPLATE_WT_BONFIRE_UNLIT.file),
+        }
+    return _BOARD_TEMPLATES
+
+
+def _tile_sim(crop, tpl):
+    resized = cv2.resize(crop, (tpl.shape[1], tpl.shape[0]))
+    return float(cv2.matchTemplate(resized, tpl, cv2.TM_CCOEFF_NORMED)[0, 0])
+
+
+def classify_board(image, templates=None):
+    """Classify all 64 board tiles into semantic kinds and return `(grid, player_pos)`.
+
+    Kinds:
+      `'player'`, `'wall'`, `'floor'`, `'stairs'`, `'portal_open'`,
+      `'portal_closed'`, `'lever'`, `'bonfire_lit'`, `'bonfire_unlit'`, `'entity'`.
+    """
+    tpls = templates if templates is not None else load_board_templates()
+    inner_tiles = [[tile_crop(image, r, c, pad=10) for c in range(GRID_SIZE)] for r in range(GRID_SIZE)]
+
+    best_pos = None
+    best_score = -1.0
+    for r in range(GRID_SIZE):
+        for c in range(GRID_SIZE):
+            crop = inner_tiles[r][c]
+            c16 = crop.astype(np.int16)
+            # Grimm's cobalt blue cape + silver knight helmet prevent false hits on yellow/red wisps
+            blue = float(((c16[:, :, 2] > 90) & (c16[:, :, 2] - c16[:, :, 0] > 18) & (c16[:, :, 2] - c16[:, :, 1] > 5)).mean())
+            silver = float(((c16[:, :, 0] > 140) & (c16[:, :, 1] > 145) & (c16[:, :, 2] > 155)).mean())
+            if blue < 0.06 or silver < 0.10:
+                continue
+            score = max(_tile_sim(crop, t) for t in tpls['grimm'])
+            if score > best_score:
+                best_score = score
+                best_pos = (r, c)
+    player_pos = best_pos if best_score > 0.30 else None
+
+    grid = []
+    for r in range(GRID_SIZE):
+        row = []
+        for c in range(GRID_SIZE):
+            if (r, c) == player_pos:
+                row.append('player')
+                continue
+            inner = inner_tiles[r][c]
+            full = tile_crop(image, r, c, pad=4)
+
+            if _tile_sim(inner, tpls['stairs']) > 0.65:
+                row.append('stairs')
+                continue
+            closed_sim = _tile_sim(full, tpls['portal_closed'])
+            if closed_sim > 0.62:
+                row.append('portal_closed')
+                continue
+            if max(_tile_sim(full, t) for t in tpls['portal_open']) > 0.44:
+                row.append('portal_open')
+                continue
+            if max(_tile_sim(inner, t) for t in tpls['lever']) > 0.58:
+                row.append('lever')
+                continue
+            lit_sim = _tile_sim(inner, tpls['bonfire_lit'])
+            unlit_sim = _tile_sim(inner, tpls['bonfire_unlit'])
+            if max(lit_sim, unlit_sim) > 0.66:
+                row.append('bonfire_lit' if lit_sim >= unlit_sim else 'bonfire_unlit')
+                continue
+
+            tf = full.astype(np.int16)
+            rv, gv, bv = tf[:, :, 0], tf[:, :, 1], tf[:, :, 2]
+            tan = (
+                (rv - bv >= 12) & (rv >= 55) & (rv <= 210)
+                & (gv >= 45) & (gv <= 185) & (rv - gv <= 38) & (gv - bv >= 5)
+            )
+            dark_wall = (
+                (rv >= 35) & (rv <= 105) & (gv >= 28) & (gv <= 90)
+                & (bv >= 25) & (bv <= 75) & (rv >= bv)
+            )
+            if float(tan.mean()) >= 0.32 and float((tan | dark_wall).mean()) >= 0.54:
+                row.append('wall')
+                continue
+
+            ctr = tf[14:-14, 14:-14]
+            cr, cg, cb = ctr[:, :, 0], ctr[:, :, 1], ctr[:, :, 2]
+            c_slate = (
+                (cr >= 16) & (cr <= 82) & (cg >= 18) & (cg <= 84)
+                & (cb >= 24) & (cb <= 100) & (np.abs(cr - cb) <= 26)
+            )
+            c_blood = (cr >= 50) & (cr <= 170) & (cg <= 36) & (cb <= 44) & (cr - cg >= 25)
+            if float((~(c_slate | c_blood)).mean()) >= 0.045:
+                row.append('entity')
+            else:
+                row.append('floor')
+        grid.append(row)
+    return grid, player_pos
+
+
+def find_reachable(grid, start, extra_walkable=None, extra_blocked=None):
+    """Run 4-neighbor BFS from `start` on the 8x8 grid.
+
+    Returns `(walk_dist, touch_dist)`:
+      - `walk_dist`: dict of `(r, c) -> steps` for tiles Grimm can stand on.
+      - `touch_dist`: dict of `(r, c) -> steps` for tiles Grimm can reach or stand adjacent to.
+    """
+    if start is None:
+        return {}, {}
+    walkable_kinds = {'floor', 'player', 'bonfire_lit', 'portal_open'}
+    extra_walk = set(extra_walkable or ())
+    extra_blk = set(extra_blocked or ())
+
+    walk_dist = {start: 0}
+    touch_dist = {start: 0}
+    q = deque([start])
+    while q:
+        r, c = q.popleft()
+        d = walk_dist[(r, c)]
+        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            nr, nc = r + dr, c + dc
+            if not (0 <= nr < GRID_SIZE and 0 <= nc < GRID_SIZE):
+                continue
+            pos = (nr, nc)
+            kind = grid[nr][nc]
+            if pos in extra_blk or kind == 'wall':
+                continue
+            if pos not in touch_dist or d + 1 < touch_dist[pos]:
+                touch_dist[pos] = d + 1
+            if pos not in walk_dist and (kind in walkable_kinds or pos in extra_walk):
+                walk_dist[pos] = d + 1
+                q.append(pos)
+    return walk_dist, touch_dist
+
+
+def detect_floating_menu(image):
+    """Detect a pink-bordered floating action menu on the board.
+
+    Returns dict `{x1, y1, x2, y2, rows: [(cx, cy), ...]}` or None.
+    """
+    board = image[:, int(BOARD_X0):BOARD_X1].astype(np.int16)
+    pink = (board[:, :, 0] > 120) & ((board[:, :, 0] - board[:, :, 1]) > 45) & (board[:, :, 2] > 65)
+    cand = []
+    for y in range(20, 705):
+        row = pink[y]
+        if int(row.sum()) < 85:
+            continue
+        xs = np.where(row)[0]
+        best_s = best_e = int(xs[0])
+        cur_s = cur_e = int(xs[0])
+        for x in xs[1:]:
+            xi = int(x)
+            if xi - cur_e <= 8:
+                cur_e = xi
+            else:
+                if cur_e - cur_s > best_e - best_s:
+                    best_s, best_e = cur_s, cur_e
+                cur_s = cur_e = xi
+        if cur_e - cur_s > best_e - best_s:
+            best_s, best_e = cur_s, cur_e
+        if best_e - best_s >= 115:
+            cand.append((y, best_s, best_e))
+    if len(cand) < 2:
+        return None
+    for i in range(len(cand)):
+        y1, s1, e1 = cand[i]
+        for j in range(len(cand) - 1, i, -1):
+            y2, s2, e2 = cand[j]
+            h = y2 - y1
+            if 75 <= h <= 340 and abs(s1 - s2) <= 20 and abs(e1 - e2) <= 20:
+                x1 = int(BOARD_X0) + s1
+                x2 = int(BOARD_X0) + e1
+                interior = image[y1 + 10:y2 - 10, x1 + 10:x2 - 10]
+                if interior.size == 0 or float(interior.mean()) >= 75.0:
+                    continue
+                # Each menu row is ~44px tall inside ~8px top/bottom padding
+                inner_h = max(40, h - 16)
+                n_rows = max(2, min(6, int(round(inner_h / 44.0))))
+                row_h = inner_h / float(n_rows)
+                cx = (x1 + x2) // 2
+                rows = [(cx, int(round(y1 + 8 + (k + 0.5) * row_h))) for k in range(n_rows)]
+                return {
+                    'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2,
+                    'rows': rows,
+                    'row_h': row_h,
+                }
+    return None
+
+
+def read_floating_menu_options(image, menu):
+    """OCR each row text inside a detected floating menu."""
+    if not menu:
+        return []
+    out = []
+    half_h = max(14, int(menu['row_h'] / 2) - 4)
+    x1 = min(menu['x2'] - 10, menu['x1'] + 12)
+    x2 = max(x1 + 10, menu['x2'] - 12)
+    for _, cy in menu['rows']:
+        y1 = max(menu['y1'] + 4, cy - half_h)
+        y2 = min(menu['y2'] - 4, cy + half_h)
+        out.append(ocr_text_lines(image[y1:y2, x1:x2], scale=2, stretch=True))
+    return out
+
+
+def detect_bottom_dialog(image):
+    """Detect full-width bottom story/flavor dialog box (`y=548..558` spanning `x=30..1250`)."""
+    # Require pink border on BOTH left & right outer margins so centered modals (`x=265..1005`) never match
+    left = image[546:560, 40:180].astype(np.int16)
+    right = image[546:560, 1100:1240].astype(np.int16)
+    p_left = int(((left[:, :, 0] > 140) & ((left[:, :, 0] - left[:, :, 1]) > 50) & (left[:, :, 2] > 80)).sum())
+    p_right = int(((right[:, :, 0] > 140) & ((right[:, :, 0] - right[:, :, 1]) > 50) & (right[:, :, 2] > 80)).sum())
+    return p_left > 140 and p_right > 140
+
+
+def has_story_skip_button(image):
+    """Detect the pink-bordered `跳过剧情` button above the bottom dialog box on CG cutscenes."""
+    top = image[494:504, 1124:1254].astype(np.int16)
+    pink = int(((top[:, :, 0] > 130) & ((top[:, :, 0] - top[:, :, 1]) > 45) & (top[:, :, 2] > 70)).sum())
+    return pink >= 120
+
+
+def detect_combat_items_modal(image):
+    """Detect the in-combat `道具` popup (any height: 1, 2, or 3+ items) and return dynamic coordinates.
+
+    Returns dict `{y1, y2, use_xy, leave_xy}` or None.
+    """
+    if combat_state(image) is None:
+        return None
+    band = image[110:610, 268:1002].astype(np.int16)
+    pink = (band[:, :, 0] > 130) & ((band[:, :, 0] - band[:, :, 1]) > 45) & (band[:, :, 2] > 70)
+    ys = np.where(pink.sum(axis=1) >= 480)[0]
+    if len(ys) < 2:
+        return None
+    y1 = 110 + int(ys[0])
+    y2 = 110 + int(ys[-1])
+    if not (190 <= (y2 - y1) <= 460):
+        return None
+    if float(image[y1 + 20:y2 - 20, 300:960].mean()) >= 52.0:
+        return None
+    return {
+        'y1': y1,
+        'y2': y2,
+        'use_xy': (936, y1 + 135),
+        'leave_xy': (924, y2 - 34),
+    }
+
+
+def combat_item_use_ready(image, modal=None):
+    """Return True if the first item row inside the combat `道具` modal has an active `使用` button."""
+    if modal is not None:
+        cx, cy = modal['use_xy']
+        btn = image[cy - 18:cy + 18, cx - 28:cx + 28]
+    else:
+        btn = image[344:384, 905:966]
+    return float(btn[:, :, 0].mean()) > 70.0
+
+
+def detect_generic_pink_modal(image):
+    """Detect a centered pink-bordered modal covering the board (loot, diary, spell learned, shop).
+
+    Returns `{x1, y1, x2, y2, close_xy, right_btn_xy, left_btn_xy}` or None.
+    Requires the background board edges outside the modal to be dimmed so normal boards never trigger.
+    """
+    # Check that left/right HUD panels are dimmed (modals darken the full screen!)
+    hud_brightness = float(image[35:60, 72:145].mean())
+    if hud_brightness > 46.0:
+        return None
+    full = image[25:695, 80:1200].astype(np.int16)
+    pink = (full[:, :, 0] > 130) & ((full[:, :, 0] - full[:, :, 1]) > 45) & (full[:, :, 2] > 70)
+    row_counts = pink.sum(axis=1)
+    ys = np.where(row_counts >= 260)[0]
+    if len(ys) < 2:
+        return None
+    y1 = 25 + int(ys[0])
+    y2 = 25 + int(ys[-1])
+    if y2 - y1 < 130:
+        return None
+    xs = np.where(pink[ys[0]:ys[-1] + 1].sum(axis=0) >= 6)[0]
+    if len(xs) < 200:
+        return None
+    x1 = 80 + int(xs[0])
+    x2 = 80 + int(xs[-1])
+    if x2 - x1 < 280:
+        return None
+    return {
+        'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2,
+        'close_xy': (x2 - 28, y1 + 36),
+        'right_btn_xy': (x2 - 90, y2 - 38),
+        'left_btn_xy': (x2 - 248, y2 - 38),
+    }
+
+
+def read_modal_title(image, modal):
+    """Read title text from top-left header of a detected pink modal."""
+    x1 = modal['x1'] + 16
+    y1 = modal['y1'] + 12
+    x2 = min(modal['x2'] - 50, modal['x1'] + 420)
+    y2 = min(modal['y2'] - 20, modal['y1'] + 62)
+    return ocr_text_lines(image[y1:y2, x1:x2], scale=2)
+
+
+def player_hp_ratio(image):
+    """Measure Grimm's HP bar fill ratio `[0.0, 1.0]` directly from left-panel pixels."""
+    best = 0.0
+    for y in range(280, 300):
+        row = image[y, 34:256].astype(np.int16)
+        frac = float(((row[:, 0] > 170) & (row[:, 1] < 150) & (row[:, 0] - row[:, 1] > 40)).mean())
+        if frac > best:
+            best = frac
+    return best
+
+
+def read_hud_stats(image):
+    """Read depth, HP, ATK, DEF, Soul, Observer Soul, and key counts from the Winter Tower HUD."""
+    hp_ratio = player_hp_ratio(image)
+    depth = ocr_int(image[34:68, 1052:1120])
+    hp_cur = ocr_int(image[250:282, 166:220])
+    hp_max = ocr_int(image[254:282, 224:268])
+    if hp_cur is not None and hp_max is not None and hp_max > 0:
+        hp_ratio = min(1.0, max(0.0, hp_cur / float(hp_max)))
+    atk = ocr_int(image[316:344, 34:92])
+    defense = ocr_int(image[316:344, 96:152])
+    soul = ocr_int(image[316:344, 206:266])
+    obs_soul = ocr_int(image[34:66, 232:284])
+    key_bronze = ocr_int(image[414:442, 68:106])
+    key_blood = ocr_int(image[414:442, 146:184])
+    key_master = ocr_int(image[414:442, 224:266])
+    return {
+        'depth': depth,
+        'hp': hp_cur,
+        'max_hp': hp_max,
+        'hp_ratio': hp_ratio,
+        'atk': atk,
+        'def': defense,
+        'soul': soul,
+        'obs_soul': obs_soul,
+        'orbs': count_orbs(image),
+        'keys': {
+            'bronze': key_bronze or 0,
+            'blood': key_blood or 0,
+            'master': key_master or 0,
+        },
+    }
+
+
+def _find_x_segments(sub):
+    m = (
+        (sub[:, :, 0] > 110) & (sub[:, :, 1] > 105) & (sub[:, :, 2] > 105)
+        & (np.abs(sub[:, :, 0].astype(np.int16) - sub[:, :, 2].astype(np.int16)) < 45)
+    )
+    xs = np.where(m.sum(axis=0) >= 2)[0]
+    if len(xs) == 0:
+        return []
+    segs = []
+    cs = ce = int(xs[0])
+    for x in xs[1:]:
+        xi = int(x)
+        if xi - ce <= 10:
+            ce = xi
+        else:
+            if ce - cs >= 4:
+                segs.append((max(0, cs - 3), min(sub.shape[1], ce + 4)))
+            cs = ce = xi
+    if ce - cs >= 4:
+        segs.append((max(0, cs - 3), min(sub.shape[1], ce + 4)))
+    return segs
+
+
+def read_encounter_info(image):
+    """Parse the right-panel `棋盘上的相遇` card (exact enemy HP/ATK/DEF and state flags)."""
+    box = image[215:365, 1012:1246]
+    spans = _split_text_lines(box, thr=75, min_h=6, max_h=28)
+    lines = []
+    for y1, y2 in spans:
+        txt = ocr_text_lines(box[y1:y2, :], scale=3, stretch=True)
+        if txt:
+            lines.append(txt)
+    full = ' '.join(lines)
+    info = {
+        'text': full,
+        'name': lines[0] if lines else '',
+        'hp': None,
+        'atk': None,
+        'def': None,
+        'is_enemy': False,
+        'is_depleted': False,
+        'is_portal': False,
+        'is_stairs': False,
+    }
+
+    # Exact structural enemy stat row: 3 segments (`生命 H`, `攻击 A`, `防御`) + next centered row (`D`)
+    for idx, (y1, y2) in enumerate(spans):
+        sub = box[y1:y2, :]
+        segs = _find_x_segments(sub)
+        if len(segs) == 3 and segs[0][1] - segs[0][0] >= 40 and segs[1][1] - segs[1][0] >= 40 and segs[2][1] - segs[2][0] <= 48:
+            # Skip the 2 Chinese label chars (~34px) on seg 0 (`生命`) and seg 1 (`攻击`)
+            hp_x1 = min(segs[0][1] - 8, segs[0][0] + 34)
+            atk_x1 = min(segs[1][1] - 8, segs[1][0] + 34)
+            hp_val = ocr_int(sub[:, hp_x1:segs[0][1]], scale=3, stretch=True)
+            atk_val = ocr_int(sub[:, atk_x1:segs[1][1]], scale=3, stretch=True)
+            def_val = 0
+            if idx + 1 < len(spans):
+                ny1, ny2 = spans[idx + 1]
+                nsub = box[ny1:ny2, :]
+                nsegs = _find_x_segments(nsub)
+                if len(nsegs) == 1 and nsegs[0][1] - nsegs[0][0] <= 45:
+                    d = ocr_int(nsub[:, nsegs[0][0]:nsegs[0][1]], scale=3, stretch=True)
+                    if d is not None:
+                        def_val = d
+            if hp_val is not None and atk_val is not None and hp_val >= 10:
+                info['hp'] = hp_val
+                info['atk'] = atk_val
+                info['def'] = def_val
+                info['is_enemy'] = True
+                break
+
+    if not info['is_enemy']:
+        m_hp = re.search(r'生命\D{0,3}(\d+)', full)
+        if m_hp:
+            hp_val = int(m_hp.group(1))
+            m_atk = re.search(r'(?:攻击|击)\D{0,3}(\d+)', full)
+            m_def = re.search(r'(?:防御|防卸)\D{0,4}(\d+)', full)
+            if hp_val >= 10:
+                info['hp'] = hp_val
+                info['atk'] = int(m_atk.group(1)) if m_atk else 60
+                info['def'] = int(m_def.group(1)) if m_def else 15
+                info['is_enemy'] = True
+
+    if any(k in full for k in ('干枯', '不再接', '闭合', '已搜刮', '已拉下', '空空如也')):
+        info['is_depleted'] = True
+    if '传送门' in full or '通往深度' in full:
+        info['is_portal'] = True
+    if '阶梯' in full or '返回深度' in full:
+        info['is_stairs'] = True
+    return info
+
+
+def estimate_combat_outcome(player_atk, player_def, player_hp, enemy_hp, enemy_atk, enemy_def, orb_count=0):
+    """Estimate Magic Tower turns and HP cost against an enemy.
+
+    Accounts conservatively for basic Slash damage, enemy defense, and Break/orb burst.
+    """
+    p_atk = max(1, int(player_atk or 50))
+    p_def = max(0, int(player_def or 30))
+    p_hp = max(1, int(player_hp or 300))
+    e_hp = max(1, int(enemy_hp))
+    e_atk = max(0, int(enemy_atk))
+    e_def = max(0, int(enemy_def or 0))
+
+    base_diff = max(1, p_atk - e_def)
+    # Effective damage per turn accounts for crit/weapon passive and 1.5x Break follow-up
+    my_dmg = max(1, int(round(base_diff * 1.25)))
+    enemy_dmg = max(0, e_atk - p_def)
+    # Orbs add roughly +1.1 * my_dmg bonus burst/heal value each (up to 4 orbs worth)
+    effective_e_hp = max(1, e_hp - min(int(orb_count or 0), 4) * int(my_dmg * 1.1))
+    turns = int(math.ceil(effective_e_hp / float(my_dmg)))
+    # In multi-turn fights, each Break cancels both the telegraphed turn AND the staggered follow-up turn
+    enemy_hits = max(0, turns - 1)
+    if enemy_hits >= 6:
+        enemy_hits = int(round(enemy_hits * 0.58))
+    est_loss = enemy_hits * enemy_dmg
+    return {
+        'turns': turns,
+        'my_dmg': my_dmg,
+        'enemy_dmg': enemy_dmg,
+        'est_hp_loss': est_loss,
+        'safe': est_loss < p_hp * 0.55 and turns <= 18,
+        'winnable': est_loss < p_hp * 0.95 and turns <= 32,
+    }
+
+
+def combat_state(image):
+    """Detect Winter Tower combat right panel state: `'ready'`, `'animating'`, or None."""
+    btn = image[625:668, 1020:1120]
+    r = float(btn[:, :, 0].mean())
+    g = float(btn[:, :, 1].mean())
+    if r > 130 and (r - g) > 55:
+        return 'ready'
+    if r > 85 and (r - g) > 25:
+        return 'animating'
+    return None
+
+
+def is_break_active(image):
+    """Detect golden-highlighted `击溃` button border (`防御·可击溃` / `蓄力·可打断`)."""
+    return float(image[505:512, 1135:1245, 0].mean()) > 110.0
+
+
+def count_orbs(image):
+    """Count occupied elemental orb slots in the right-panel 2x5 orb grid."""
+    y_base = 275 if combat_state(image) is not None else 464
+    cnt = 0
+    for r in range(2):
+        for c in range(5):
+            y1 = y_base + r * 44
+            x1 = 1022 + c * 45
+            if float(image[y1:y1 + 36, x1:x1 + 36].mean()) > 48.0:
+                cnt += 1
+    return cnt
+
+
+def enemy_hp_ratio(image):
+    """Measure current enemy HP bar fill ratio `[0.0, 1.0]` inside combat right panel."""
+    bar = image[171:177, 1018:1242].astype(np.int16)
+    filled = ((bar[:, :, 0] > 165) & (bar[:, :, 0] - bar[:, :, 1] > 35)).mean()
+    return float(filled)
+
+
+def read_slash_damage(image):
+    """Read previewed Slash damage `伤害 N` on the `斩击` button, or None."""
+    val = ocr_int(image[540:559, 1072:1114])
+    return val if (val is not None and 1 <= val <= 4000) else None
+
+
+def read_magic_damage(image):
+    """Read previewed Spell damage `伤害 N` at bottom-right of `魔法宝典`, or None."""
+    return ocr_int(image[624:652, 1012:1078])
+
+
+def scan_magic_cards(image):
+    """Scan castable spell cards in `魔法宝典 -> 当前可用` tab for semantic badges."""
+    cards = []
+    for ri, (y1, y2) in enumerate(MAGIC_CARD_ROWS):
+        for ci, (x1, x2) in enumerate(MAGIC_CARD_COLS):
+            edge = image[y1:y1 + 4, x1 + 10:x2 - 10]
+            if float(edge[:, :, 0].mean()) < 60.0:
+                continue
+            badge = image[y1 + 8:y2 - 8, x2 - 42:x2 - 6]
+            rv, gv, bv = badge[:, :, 0], badge[:, :, 1], badge[:, :, 2]
+            thumbs = int(((rv > 190) & (gv > 150) & (bv < 80)).sum())
+            heal = int(((rv < 100) & (gv > 180) & (bv < 140)).sum())
+            shield = int(((rv < 100) & (gv > 110) & (bv > 170)).sum())
+            atk = int(((rv > 190) & (gv < 90) & (bv < 90)).sum())
+            # Multi-orb combo spells have a reddish/pink arrow between orb icons in bottom-left
+            orbs_strip = image[y2 - 28:y2 - 8, x1 + 32:x1 + 120]
+            combo = int(((orbs_strip[:, :, 0] > 110) & (orbs_strip[:, :, 2] > 70)).sum()) > 120
+            cards.append({
+                'row': ri, 'col': ci,
+                'cx': (x1 + x2) // 2, 'cy': (y1 + y2) // 2,
+                'thumbs': thumbs,
+                'heal': heal,
+                'shield': shield,
+                'atk': atk,
+                'combo': combo,
+            })
+    return cards
+
+
+def pick_best_magic_card(cards, hp_ratio, enemy_is_tough=False, orb_count=1):
+    """Rank available spell cards and return the best candidate dict or None."""
+    if not cards:
+        return None
+    scored = []
+    for card in cards:
+        score = 0
+        if card['thumbs'] > 50:
+            score += 90
+        if card['heal'] > 5:
+            if hp_ratio < 0.68:
+                score += 120 + (20 if card['atk'] > 10 or card['combo'] else 0)
+            elif hp_ratio < 0.85:
+                score += 40
+        if card['shield'] > 30:
+            score += 65 if (enemy_is_tough or hp_ratio < 0.6) else 25
+        if card['atk'] > 10:
+            score += 30
+        if card['combo'] and (enemy_is_tough or orb_count >= 4):
+            score += 35
+        # Slight tie-break toward combo / lower rows
+        score += card['row'] * 2 + card['col']
+        scored.append((score, card))
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    best_score, best_card = scored[0]
+    # Require a meaningful reason if orb bag isn't full and enemy isn't tough
+    if best_score < 20 and orb_count < 5 and not enemy_is_tough:
+        return None
+    return best_card
+
+
+def should_equip_comparison(image):
+    """Decide whether to click `换上新装` vs `保留原装` on the `装备比较` modal.
+
+    Reads the green (`▲ +N`) and red (`▼ -N`) diff pills on the right card.
+    """
+    # Right card diff pill area: x=890..1040, y=220..380
+    roi = image[220:380, 890:1040].astype(np.int16)
+    rv, gv, bv = roi[:, :, 0], roi[:, :, 1], roi[:, :, 2]
+    green_px = int(((gv > 110) & (gv - rv > 30) & (gv - bv > 10)).sum())
+    red_px = int(((rv > 130) & (rv - gv > 45) & (rv - bv > 45)).sum())
+    if green_px > red_px + 80:
+        return True
+    if red_px > green_px + 80:
+        return False
+    # Tie-breaker: compare star/rarity text (`UR > SSR > SR > R > N`) on left vs right headers
+    rarity_rank = {'UR': 5, 'SSR': 4, 'SR': 3, 'R': 2, 'N': 1}
+    left_hdr = ocr_text_lines(image[104:146, 360:610], scale=2).upper()
+    right_hdr = ocr_text_lines(image[104:146, 780:1020], scale=2).upper()
+    l_rank = max((v for k, v in rarity_rank.items() if k in left_hdr), default=0)
+    r_rank = max((v for k, v in rarity_rank.items() if k in right_hdr), default=0)
+    if r_rank != l_rank:
+        return r_rank > l_rank
+    return green_px >= red_px
+
+
+def choose_spell_card(image):
+    """Choose best card index (`0..2`) in the 3-choice `选择1种法术` modal."""
+    best_idx = 0
+    best_score = -1.0
+    for idx, (x1, y1, x2, y2) in enumerate(SPELL_CARDS):
+        txt = ocr_text_lines(image[y1 + 78:y2 - 12, x1 + 10:x2 - 10], scale=2, stretch=False)
+        score = 0.0
+        if '回复' in txt or '生命' in txt:
+            score += 350.0
+        if '无视' in txt:
+            score += 220.0
+        if '降低' in txt or '减伤' in txt or '护盾' in txt:
+            score += 180.0
+        if '燃烧' in txt or '出血' in txt or '提高' in txt:
+            score += 120.0
+        pcts = [float(p) for p in re.findall(r'(\d+(?:\.\d+)?)\s*%', txt)]
+        if pcts:
+            score += max(pcts) * 0.5
+        if score > best_score:
+            best_score = score
+            best_idx = idx
+    return best_idx
+
+
+def decide_floating_menu_action(options, encounter, hud, depth, deepest_depth, allow_risky=False):
+    """Choose `(action_kind, row_idx)` for an open board floating menu.
+
+    `action_kind`: `'click'` (click `row_idx`) or `'leave'` (click leave / dismiss).
+    """
+    if not options:
+        return ('leave', -1)
+    leave_idx = len(options) - 1
+    for i, opt in enumerate(options):
+        if '离开' in opt or '取消' in opt:
+            leave_idx = i
+
+    # 1. Bonfire warp: ONLY warp forward to deeper floors (`target > depth`)
+    best_warp = None
+    for i, opt in enumerate(options):
+        m = re.search(r'传送.*?(\d+)', opt)
+        if m:
+            target_d = int(m.group(1))
+            if depth is not None and target_d > depth:
+                if best_warp is None or target_d > best_warp[0]:
+                    best_warp = (target_d, i)
+    if best_warp is not None:
+        return ('click', best_warp[1])
+    if any('传送' in opt for opt in options):
+        return ('leave', leave_idx)
+
+    # 2. Combat menu: verify combat safety mathematically
+    for i, opt in enumerate(options):
+        if '战斗' in opt or '挑战' in opt:
+            if encounter and encounter.get('is_enemy'):
+                est = estimate_combat_outcome(
+                    hud.get('atk'), hud.get('def'), hud.get('hp') or int((hud.get('hp_ratio') or 1.0) * 300),
+                    encounter['hp'], encounter['atk'], encounter['def'],
+                    orb_count=hud.get('orbs', 0),
+                )
+                if est['safe'] or (allow_risky and (est['winnable'] or (hud.get('hp_ratio', 1.0) >= 0.65))):
+                    return ('click', i)
+                return ('leave', leave_idx)
+            # Enemy stats unread: fight only if HP healthy or risky allowed
+            if allow_risky or hud.get('hp_ratio', 1.0) >= 0.55:
+                return ('click', i)
+            return ('leave', leave_idx)
+
+    # 3. Fountain: heal when HP < 72% and we have >= 40 souls
+    for i, opt in enumerate(options):
+        if '泉水' in opt:
+            if hud.get('hp_ratio', 1.0) < 0.72 and (hud.get('soul') or 0) >= 40:
+                return ('click', i)
+            return ('leave', leave_idx)
+
+    # 4. NPC menus (`交谈 / 魔法研修 / 购买道具 / 锻造 / 离开`): don't waste turns talking
+    if any(k in opt for opt in options for k in ('交谈', '研修', '购买', '锻造')):
+        if (hud.get('soul') or 0) >= 60:
+            for i, opt in enumerate(options):
+                if '购买' in opt or '研修' in opt:
+                    return ('click', i)
+        return ('leave', leave_idx)
+
+    # 5. Locked door / sealed chest without required key
+    top = options[0]
+    keys = hud.get('keys') or {}
+    if '开门' in top or '打开宝箱' in top:
+        if ('古铜' in top and keys.get('bronze', 0) <= 0) or ('染血' in top and keys.get('blood', 0) <= 0) or ('万能' in top and keys.get('master', 0) <= 0):
+            return ('leave', leave_idx)
+        return ('click', 0)
+
+    # 6. Always-good top actions: lever, bonfire light, loot corpse, read book/diary, pick up doll, inspect altar
+    good_keywords = ('拉下', '铜柄', '点燃', '搜刮', '阅读', '拾取', '调查', '进入', '查看', '开启', '献祭')
+    for i, opt in enumerate(options):
+        if any(k in opt for k in good_keywords):
+            return ('click', i)
+
+    # Default: if top option is not 离开, click it
+    if leave_idx != 0:
+        return ('click', 0)
+    return ('leave', leave_idx)
+
+
+def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, hud):
+    """Select the highest-priority reachable tile `(r, c, reason)` on the 8x8 board, or None.
+
+    `floor_mem` tracks per-floor state:
+      - `done`: set of `(r, c)` already interacted / depleted / looted
+      - `walls`: set of `(r, c)` confirmed impassable
+      - `walkable`: set of `(r, c)` confirmed walkable (e.g. looted corpse)
+      - `deferred_enemies`: dict `(r, c) -> {'hp', 'atk', 'def'}`
+      - `locked_doors`: set of `(r, c)` waiting for keys
+      - `fountains`: set of `(r, c)` usable fountains
+    """
+    if player_pos is None:
+        return None
+    done = floor_mem.get('done', set())
+    walls = floor_mem.get('walls', set())
+    walkable = floor_mem.get('walkable', set())
+    deferred = floor_mem.get('deferred_enemies', {})
+    locked = floor_mem.get('locked_doors', set())
+    fountains = floor_mem.get('fountains', set())
+
+    _, touch = find_reachable(grid, player_pos, extra_walkable=walkable, extra_blocked=walls)
+    if not touch:
+        return None
+
+    def dist(pos):
+        return touch.get(pos, 999)
+
+    # 1. Fast climb back after respawn (`depth < deepest_depth`)
+    if depth is not None and deepest_depth is not None and depth < deepest_depth:
+        bonfires = [p for p in touch if grid[p[0]][p[1]] == 'bonfire_lit' and p not in done]
+        if bonfires:
+            p = min(bonfires, key=dist)
+            return (p[0], p[1], 'bonfire_warp')
+        portals = [p for p in touch if grid[p[0]][p[1]] == 'portal_open' and p not in done]
+        if portals:
+            p = min(portals, key=dist)
+            return (p[0], p[1], 'portal_climb')
+
+    # 2. Always light unlit bonfires immediately (+20% HP + warp checkpoint)
+    unlit = [p for p in touch if grid[p[0]][p[1]] == 'bonfire_unlit' and p not in done]
+    if unlit:
+        p = min(unlit, key=dist)
+        return (p[0], p[1], 'bonfire_light')
+
+    # 3. Unvisited reachable entities (free pickups, keys, wisps, chests, books, corpses, doors, enemies)
+    entities = [
+        p for p in touch
+        if grid[p[0]][p[1]] == 'entity'
+        and p not in done
+        and p not in deferred
+        and p not in locked
+        and p not in fountains
+    ]
+    if entities:
+        p = min(entities, key=dist)
+        return (p[0], p[1], 'explore_entity')
+
+    # 4. Pull lever to unlock portal
+    levers = [p for p in touch if grid[p[0]][p[1]] == 'lever' and p not in done]
+    if levers:
+        p = min(levers, key=dist)
+        return (p[0], p[1], 'pull_lever')
+
+    # 5. Heal at known fountain if HP < 70% and soul >= 40
+    if (hud.get('hp_ratio', 1.0) < 0.70) and (hud.get('soul') or 0) >= 40:
+        avail_f = [p for p in fountains if p in touch and p not in done]
+        if avail_f:
+            p = min(avail_f, key=dist)
+            return (p[0], p[1], 'fountain_heal')
+
+    # 6. Deferred enemies that are NOW safe (after stat pickups / gear / heal)
+    reach_def = []
+    for pos, stats in deferred.items():
+        if pos in touch and pos not in done and grid[pos[0]][pos[1]] == 'entity':
+            est = estimate_combat_outcome(
+                hud.get('atk'), hud.get('def'),
+                hud.get('hp') or int((hud.get('hp_ratio') or 1.0) * 300),
+                stats['hp'], stats['atk'], stats['def'],
+                orb_count=hud.get('orbs', 0),
+            )
+            reach_def.append((est['est_hp_loss'], est['safe'], est['winnable'], dist(pos), pos))
+    safe_def = [item for item in reach_def if item[1]]
+    if safe_def:
+        safe_def.sort(key=lambda x: (x[0], x[3]))
+        pos = safe_def[0][4]
+        return (pos[0], pos[1], 'fight_safe_deferred')
+
+    # 7. Open portal -> advance to Depth N+1!
+    portals = [p for p in touch if grid[p[0]][p[1]] == 'portal_open' and p not in done]
+    if portals:
+        p = min(portals, key=dist)
+        return (p[0], p[1], 'portal_advance')
+
+    # 8. Portal is blocked (e.g. Boss or strong gatekeeper) -> challenge easiest remaining deferred enemy
+    if reach_def:
+        reach_def.sort(key=lambda x: (x[0], x[3]))
+        pos = reach_def[0][4]
+        return (pos[0], pos[1], 'fight_boss_or_gatekeeper')
+
+    return None
