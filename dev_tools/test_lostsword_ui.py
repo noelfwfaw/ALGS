@@ -143,5 +143,45 @@ class LostswordRewardPopupTest(unittest.TestCase):
         self.task.device.click_record_clear.assert_not_called()
 
 
+class LostswordSessionAndFriendTest(unittest.TestCase):
+    def test_session_claim_skips_scheduled_task_and_pass(self):
+        ui = LostswordUI.__new__(LostswordUI)
+        ui.device = Mock()
+        ui.config = MagicMock()
+        ui.config.data = {
+            'LostswordTask': {'LostswordTask': {'Claim': True}, 'Scheduler': {'Enable': True}},
+            'LostswordPass': {'Scheduler': {'Enable': True}},
+        }
+        with patch('module.lostsword.task.LostswordTask') as task_cls, \
+                patch('module.lostsword.battle_pass.LostswordBattlePass') as pass_cls:
+            self.assertTrue(ui.handle_session_claim())
+            task_cls.assert_not_called()
+            pass_cls.assert_not_called()
+
+        # When neither task is scheduled, session claim runs both backups.
+        ui.config.data['LostswordTask']['Scheduler']['Enable'] = False
+        ui.config.data['LostswordPass']['Scheduler']['Enable'] = False
+        with patch('module.lostsword.task.LostswordTask') as task_cls, \
+                patch('module.lostsword.battle_pass.LostswordBattlePass') as pass_cls:
+            self.assertTrue(ui.handle_session_claim())
+            task_cls.return_value.task_claim.assert_called_once_with()
+            pass_cls.return_value.pass_claim.assert_called_once_with()
+
+    def test_friend_claim_stops_after_first_reward_popup(self):
+        from module.lostsword.friend import LostswordFriend
+
+        friend = LostswordFriend.__new__(LostswordFriend)
+        friend.device = Mock()
+        friend.interval_clear = Mock()
+        friend.appear_then_click = Mock(return_value=True)
+        friend.wait_until_appear = Mock(return_value=True)
+        friend.handle_reward_popup = Mock(return_value=True)
+        friend.ui_ensure = Mock()
+        friend.wait_until_still = Mock()
+
+        self.assertEqual(friend.friend_claim_all(), 1)
+        self.assertEqual(friend.appear_then_click.call_count, 1)
+
+
 if __name__ == '__main__':
     unittest.main()

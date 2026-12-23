@@ -69,10 +69,10 @@ class LostswordFriend(LostswordUI):
                     logger.warning('Friend reward popup did not close')
                     break
                 claimed += 1
-                # The popup is dismissed on the friend page, but the list can
-                # repaint while it fades; re-ensure before the next click.
+                # 一键收发单次即完成全部赠送与领取，弹窗关闭并回到好友页后直接收尾，
+                # 避免无条件再点第 2 次白等 6s 超时警告。
                 self.ui_ensure(page_friend)
-                continue
+                break
 
             # No popup means either nothing was left or the click was lost.
             # Wait for the page to settle and try once more; the second click is

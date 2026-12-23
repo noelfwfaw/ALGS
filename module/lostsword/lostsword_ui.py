@@ -309,25 +309,29 @@ class LostswordUI(BattleNav, LobbyHide, EventPassPopup, OfferPopup, SignIn, UI):
         from module.lostsword.battle_pass import LostswordBattlePass
         from module.lostsword.task import LostswordTask
 
-        try:
-            LostswordTask(config=self.config, device=self.device).task_claim()
-        except Exception as e:
-            logger.warning(f'Daily task claim failed, ignored: {e}')
-            return False
+        # 与 HazeworldUI.handle_session_claim() 一致：排期已启用 LostswordTask /
+        # LostswordPass 时，本轮队列已自带专属槽位，收尾不再重复进入这两个面板
+        # （避免刚跑完 1s 原样重跑并刷 5 条超时警告）。
+        ok = True
+        if deep_get(self.config.data, 'LostswordTask.Scheduler.Enable', default=False):
+            logger.info('LostswordTask is scheduled, session claim skips daily tasks')
+        else:
+            try:
+                LostswordTask(config=self.config, device=self.device).task_claim()
+            except Exception as e:
+                logger.warning(f'Daily task claim failed, ignored: {e}')
+                ok = False
 
-        # The battle pass is bundled for the same reason: its rewards are ready
-        # the moment the day turns over, and waiting for a task slot of its own
-        # means missing them whenever the queue is cut short. It also has a slot
-        # of its own (`LostswordPass`), added 2026-11-14: this hook only runs for
-        # the game that is on screen when the whole queue drains, and lostsword
-        # is followed by browndust/hazeworld tasks every day, so the pass was
-        # never claimed at all while it relied on the hook alone.
-        try:
-            LostswordBattlePass(config=self.config, device=self.device).pass_claim()
-        except Exception as e:
-            logger.warning(f'Battle pass claim failed, ignored: {e}')
+        if deep_get(self.config.data, 'LostswordPass.Scheduler.Enable', default=False):
+            logger.info('LostswordPass is scheduled, session claim skips the battle pass')
+        else:
+            try:
+                LostswordBattlePass(config=self.config, device=self.device).pass_claim()
+            except Exception as e:
+                logger.warning(f'Battle pass claim failed, ignored: {e}')
+                ok = False
 
-        return True
+        return ok
 
     def ui_additional(self):
         """

@@ -13,15 +13,18 @@ Each one is pushed until the same stage comes back twice - that is the stage the
 team cannot pass, and the difficulty is done.
 """
 
+import re
+
+from module.base.button import Button
 from module.base.timer import Timer
 from module.exception import GameStuckError
 from module.logger import logger
-from module.lostsword.utils import read_text
 from module.lostsword.assets import (MAIN_BTN_SELECT, MAIN_BTN_SKIP,
                                      MAIN_BTN_START, MAIN_DEFEAT)
 from module.lostsword.utils import match
 from module.lostsword.lostsword_ui import (MAIN_DEFEAT_BACK, LostswordUI,
                                           page_main)
+from module.ocr.ocr import Ocr
 
 # The three difficulty tabs across the top of the map, left to right.
 MAIN_DIFFICULTIES = (('普通', (99, 50)), ('困难', (235, 50)), ('地狱', (371, 53)))
@@ -30,6 +33,24 @@ MAIN_SELECT_POINT = (1046, 654)
 MAIN_START_POINT = (1044, 662)
 # "Stage 39-2" under the enemy panel; it tells whether the push moved on.
 MAIN_STAGE_AREA = (1090, 190, 1240, 220)
+MAIN_STAGE_OCR_BUTTON = Button(  # alas-lint: allow - pure OCR crop region, never matched or clicked
+    area=MAIN_STAGE_AREA, color=(0, 0, 0), button=MAIN_STAGE_AREA, name='MAIN_STAGE'
+)
+
+
+def parse_stage_label(text):
+    """Extract a `chapter-stage` label such as `39-2`; ignore dash/noise OCR."""
+    matched = re.search(r'(\d+)\s*-\s*(\d+)', str(text or ''))
+    if not matched:
+        return ''
+    return f'{int(matched.group(1))}-{int(matched.group(2))}'
+
+
+def read_stage_label(image):
+    """OCR the stage number from `MAIN_STAGE_AREA`, returning `''` when unreadable."""
+    ocr = Ocr(MAIN_STAGE_OCR_BUTTON, lang='cnocr', letter=(255, 255, 255),
+              threshold=128, alphabet='0123456789-', name='MAIN_STAGE')
+    return parse_stage_label(ocr.ocr(image))
 # Winning auto-advances through stages until DEFEAT or chapter end, so one
 # wait covers an entire push streak rather than a single stage.
 MAIN_FIGHT_TIMEOUT = 3600
@@ -216,11 +237,11 @@ class LostswordMain(LostswordUI):
         for _ in range(MAIN_MAX_STAGES):
             if not self.on_stage_page():
                 break
-            stage = read_text(self.device.image, MAIN_STAGE_AREA)
+            stage = read_stage_label(self.device.image)
             if stage and stage == last:
                 logger.info(f'{name}: cannot pass {stage}, moving on')
                 break
-            last = stage
+            last = stage or None
 
             if not self.main_sortie(timeout=10):
                 logger.warning(f'{name}: the sortie page did not open')

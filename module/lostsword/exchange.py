@@ -58,7 +58,7 @@ EXCHANGE_ROWS = (
     {'row': 0, 'name': (156, 188), 'strip': (378, 412), 'tap': 285},
     {'row': 1, 'name': (444, 476), 'strip': (666, 700), 'tap': 573},
 )
-EXCHANGE_SAFE_LEFT = 295
+EXCHANGE_SAFE_LEFT = 280
 EXCHANGE_SAFE_RIGHT = 1278
 EXCHANGE_MIN_CARD_W = 235
 EXCHANGE_MAX_CARD_W = 295
@@ -70,6 +70,7 @@ EXCHANGE_DIALOG_COST_AREA = (790, 524, 1030, 560)
 EXCHANGE_MOVED_DIFF = 2.0
 EXCHANGE_MAX_PAGES = 8
 EXCHANGE_STEP_PX = 592
+EXCHANGE_NUDGE_PX = 296
 
 EXCHANGE_OCR_LETTER = (235, 230, 220)
 EXCHANGE_OCR_THRESHOLD = 128
@@ -498,8 +499,24 @@ class LostswordExchange:
             live, position = locate()
             if live is not None:
                 return live, current_page if position is None else position
-        if target['page'] == current_page:
+        def nudge_for_clipped():
+            # 反向拖回目标页或买完前一张卡后，贴边卡片可能压在安全区边界外
+            # （x1 < EXCHANGE_SAFE_LEFT 或 x2 > EXCHANGE_SAFE_RIGHT），按 1 列宽
+            # 轻拨左右各探一次把它拉进可见区，避免误报 left the shelf 丢目标。
+            moved_left = self.exchange_drag_shelf(-EXCHANGE_NUDGE_PX)
+            if moved_left:
+                found, pos = locate()
+                if found is not None:
+                    return found, current_page if pos is None else pos
+            right_step = EXCHANGE_NUDGE_PX * 2 if moved_left else EXCHANGE_NUDGE_PX
+            if self.exchange_drag_shelf(right_step):
+                found, pos = locate()
+                if found is not None:
+                    return found, current_page if pos is None else pos
             return None, current_page
+
+        if target['page'] == current_page:
+            return nudge_for_clipped()
 
         step = -EXCHANGE_STEP_PX if target['page'] < current_page else EXCHANGE_STEP_PX
         for _ in range(EXCHANGE_MAX_PAGES):
@@ -517,7 +534,7 @@ class LostswordExchange:
                     return None, position
                 current_page = position
             if current_page == target['page']:
-                break
+                return nudge_for_clipped()
         return None, current_page
 
     @staticmethod

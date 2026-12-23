@@ -11,7 +11,8 @@ from module.config.server import set_server
 set_server('lostsword')
 
 from module.exception import GameStuckError
-from module.lostsword.main_story import MAIN_FIGHT_TIMEOUT, LostswordMain
+from module.lostsword.main_story import (MAIN_FIGHT_TIMEOUT, LostswordMain,
+                                         parse_stage_label)
 
 
 class LostswordMainTest(unittest.TestCase):
@@ -23,6 +24,13 @@ class LostswordMainTest(unittest.TestCase):
         )
         task.loop = lambda: iter([0])
         return task
+
+    def test_parse_stage_label_rejects_dashes_and_parses_numbers(self):
+        self.assertEqual(parse_stage_label('———'), '')
+        self.assertEqual(parse_stage_label('---'), '')
+        self.assertEqual(parse_stage_label(''), '')
+        self.assertEqual(parse_stage_label('Stage 39-2'), '39-2')
+        self.assertEqual(parse_stage_label('41 - 05'), '41-5')
 
     def test_timeout_raises_stuck_instead_of_faking_defeat(self):
         self.assertGreaterEqual(MAIN_FIGHT_TIMEOUT, 3600)

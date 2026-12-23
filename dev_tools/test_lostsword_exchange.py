@@ -836,6 +836,24 @@ class TestLostswordExchange(unittest.TestCase):
         self.assertEqual(page, 0)
         ex.exchange_drag_shelf.assert_not_called()
 
+    def test_seek_card_nudges_to_recover_edge_clipped_target(self):
+        """When arriving at target['page'] clips the card off the left edge, a half-step nudge finds it."""
+        ex = _make_exchange()
+        target = _card('褪色的宝石箱10个', 1)
+        target['page'] = 0
+        pages = [_page('领主召唤券', '褪色的宝石箱10个'), _page('初级经验书')]
+        ex.exchange_scan_screen = MagicMock(side_effect=[
+            [_card('初级经验书', 0)],
+            [_card('领主召唤券', 0)],
+            [target, _card('领主召唤券', 0)],
+        ])
+        ex.exchange_drag_shelf = MagicMock(return_value=True)
+
+        live, page = ex.exchange_seek_card(target, pages, 1)
+        self.assertIs(live, target)
+        self.assertEqual(page, 0)
+        self.assertEqual([c[0][0] for c in ex.exchange_drag_shelf.call_args_list], [-592, -296])
+
 
 class TestLostswordExchangeShelfDrift(unittest.TestCase):
     """
