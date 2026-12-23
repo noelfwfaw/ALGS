@@ -163,6 +163,47 @@ class TestWinterTowerGraphAndStrategy(unittest.TestCase):
         geared = wt.estimate_combat_outcome(78, 40, 360, 1500, 68, 31, orb_count=4)
         self.assertTrue(geared['winnable'])
 
+    def test_damage_never_drops_as_enemy_hp_increases(self):
+        losses = [wt.estimate_combat_outcome(80, 50, 360, hp, 82, 40)['est_hp_loss']
+                  for hp in range(1, 1501, 50)]
+        self.assertEqual(losses, sorted(losses))
+        self.assertEqual(losses[:5], [0, 32, 64, 64, 64])
+
+    def test_risky_menu_still_requires_complete_and_survivable_stats(self):
+        hud = dict(atk=175, hp=450, hp_ratio=1.0, orbs=4)
+        hud['def'] = 121
+        boss = {'is_enemy': True, 'hp': 8150, 'atk': 140, 'def': 71}
+        for enemy in (boss, {}, dict(boss, hp=10, atk=None), dict(boss, **{'def': None})):
+            for options, leave in ((['接受挑战'], -1), (['战斗', '离开'], 1)):
+                self.assertEqual(wt.decide_floating_menu_action(options, enemy, hud, 12, 12, True),
+                                 ('leave', leave))
+        self.assertIsNone(wt.estimate_encounter(dict(hud, hp=None), boss))
+
+    def test_guard_unlocks_and_survival(self):
+        grid = [['wall'] * 8 for _ in range(8)]
+        grid[0][:5] = ['enemy', 'player', 'floor', 'enemy', 'lever']
+        mem = wt_mod._new_floor_mem()
+        hud = {'hp': 360, 'atk': 80, 'def': 50, 'hp_ratio': 1}
+        weak = {'hp': 100, 'atk': 55, 'def': 40}
+        far = dict(weak, atk=80)
+        mem['deferred_enemies'] = {(0, 0): weak, (0, 3): far}
+
+        def plan():
+            return wt.choose_next_board_target(grid, (0, 1), 6, 6, mem, hud)
+
+        self.assertEqual(plan(), (0, 3, 'fight_safe_deferred'))
+        self.assertEqual(grid[0][3], 'enemy')
+        grid[0][4] = 'wall'
+        self.assertEqual(plan(), (0, 0, 'fight_safe_deferred'))
+        grid[1][1] = 'portal_open'
+        self.assertEqual(plan(), (1, 1, 'portal_advance'))
+        grid[1][1] = 'wall'
+        far.update(hp=10000)
+        weak.update(atk=None)
+        self.assertIsNone(plan())
+        far.update(hp=1000, single_row=True)
+        self.assertIsNone(plan())
+
     def test_pick_best_magic_card_priority(self):
         cards = [
             {'row': 0, 'col': 0, 'cx': 190, 'cy': 209, 'thumbs': 300, 'heal': 0, 'shield': 0, 'atk': 0, 'combo': False},
@@ -228,6 +269,8 @@ class TestWinterTowerGraphAndStrategy(unittest.TestCase):
         self.assertEqual(wt.decide_floating_menu_action(['战斗', '离开'], lord_enc, hud, 7, 7, allow_risky=True), ('leave', 1))
         endgame_hud = dict(hud, atk=396, hp=700)
         endgame_hud['def'] = 234
+        self.assertEqual(wt.decide_floating_menu_action(['战斗', '离开'], lord_enc, endgame_hud, 25, 25, True), ('leave', 1))
+        endgame_hud.update(atk=720, hp=1200, orbs=4)
         self.assertEqual(wt.decide_floating_menu_action(['战斗', '离开'], lord_enc, endgame_hud, 25, 25, allow_risky=True), ('click', 0))
 
     def test_defense_basic_attack_gear_progression(self):
@@ -278,10 +321,10 @@ class TestWinterTowerGraphAndStrategy(unittest.TestCase):
         # 5. Blocked portal -> top up at fountain if < 85% HP, else challenge easiest deferred boss/gatekeeper
         grid[3][3] = 'portal_closed'
         grid[0][4] = 'entity'
-        fmem['deferred_enemies'][(0, 4)] = {'hp': 1800, 'atk': 82, 'def': 38}
+        fmem['deferred_enemies'][(0, 4)] = {'hp': 1000, 'atk': 82, 'def': 38}
         fmem['fountains'].add((2, 1))
         self.assertEqual(
-            wt.choose_next_board_target(grid, (0, 1), 5, 5, fmem, dict(hud, hp=270, hp_ratio=0.75)),
+            wt.choose_next_board_target(grid, (0, 1), 5, 5, fmem, dict(hud, hp=270, max_hp=360, hp_ratio=0.75)),
             (2, 1, 'fountain_heal_boss'),
         )
         self.assertEqual(wt.choose_next_board_target(grid, (0, 1), 5, 5, fmem, hud), (0, 4, 'fight_boss_or_gatekeeper'))
@@ -597,7 +640,7 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             'last_hp_ratio': 0.71,
         }
         menu = {'x1': 660, 'y1': 260, 'x2': 800, 'y2': 355, 'rows': [(730, 289), (730, 333)], 'row_h': 44.0}
-        boss_enc = {'is_enemy': True, 'name': '???', 'hp': 3000, 'atk': 110, 'def': 43}
+        boss_enc = {'is_enemy': True, 'name': '???', 'hp': 950, 'atk': 110, 'def': 43}
         hud = {'depth': 6, 'hp': 277, 'hp_ratio': 0.71, 'atk': 100, 'def': 67, 'soul': 384, 'orbs': 3, 'keys': {}}
         with mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['战斗', '离开']), \
              mock.patch.object(wt_mod, 'read_encounter_info', return_value=boss_enc), \

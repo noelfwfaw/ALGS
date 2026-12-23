@@ -932,37 +932,41 @@ def read_encounter_info(image):
         'def': None,
         'is_enemy': False,
         'is_depleted': False,
+        'is_locked': False,
         'is_portal': False,
         'is_stairs': False,
     }
 
-    # Exact structural enemy stat row: 3 segments (`生命 H`, `攻击 A`, `防御`) + next centered row (`D`)
-    for idx, (y1, y2) in enumerate(spans):
+    # The defence label wraps onto the second row for wide HP/ATK values.
+    for idx, (y1, y2) in enumerate(spans[:-1]):
         sub = box[y1:y2, :]
         segs = _find_x_segments(sub)
-        if len(segs) == 3 and segs[0][1] - segs[0][0] >= 40 and segs[1][1] - segs[1][0] >= 40 and segs[2][1] - segs[2][0] <= 48:
-            # Skip the 2 Chinese label chars (~34px) on seg 0 (`生命`) and seg 1 (`攻击`)
-            hp_x1 = min(segs[0][1] - 8, segs[0][0] + 34)
-            atk_x1 = min(segs[1][1] - 8, segs[1][0] + 34)
-            hp_val = ocr_int(sub[:, hp_x1:segs[0][1]], scale=3, stretch=True)
-            atk_val = ocr_int(sub[:, atk_x1:segs[1][1]], scale=3, stretch=True)
-            def_val = 0
-            if idx + 1 < len(spans):
-                ny1, ny2 = spans[idx + 1]
-                nsub = box[ny1:ny2, :]
-                nsegs = _find_x_segments(nsub)
-                if len(nsegs) == 1 and nsegs[0][1] - nsegs[0][0] <= 45:
-                    d = ocr_int(nsub[:, nsegs[0][0]:nsegs[0][1]], scale=3, stretch=True)
-                    if d is not None:
-                        def_val = d
-            if hp_val is not None and atk_val is not None and hp_val >= 10:
-                info['hp'] = hp_val
-                info['atk'] = atk_val
-                info['def'] = def_val
-                info['is_enemy'] = True
-                break
+        if len(segs) not in (2, 3) or any(end - start < 40 for start, end in segs[:2]):
+            continue
+        if len(segs) == 3 and segs[2][1] - segs[2][0] > 48:
+            continue
+        if len(segs) == 2 and not any(k in full for k in ('生命', '攻击', '击')):
+            continue
+        ny1, ny2 = spans[idx + 1]
+        nsub = box[ny1:ny2, :]
+        nsegs = _find_x_segments(nsub)
+        if len(nsegs) != 1:
+            continue
+        start, end = nsegs[0]
+        if len(segs) == 2:
+            if not 38 <= end - start <= 95:
+                continue
+            start = min(end - 8, start + 34)
+        elif end - start > 45:
+            continue
+        hp, atk = [ocr_int(sub[:, min(x2 - 8, x1 + 34):x2], scale=3, stretch=True)
+                   for x1, x2 in segs[:2]]
+        defense = ocr_int(nsub[:, start:end], scale=3, stretch=True)
+        if hp is not None and hp >= 10 and atk is not None and defense is not None:
+            info.update({'hp': hp, 'atk': atk, 'def': defense, 'is_enemy': True})
+            break
 
-    if not info['is_enemy']:
+    if not info['is_enemy'] and '回复' not in full and any(k in full for k in ('攻击', '防御', '防卸')):
         m_hp = re.search(r'生命\D{0,3}(\d+)', full)
         if m_hp:
             hp_val = int(m_hp.group(1))
@@ -970,8 +974,8 @@ def read_encounter_info(image):
             m_def = re.search(r'(?:防御|防卸)\D{0,4}(\d+)', full)
             if hp_val >= 10:
                 info['hp'] = hp_val
-                info['atk'] = int(m_atk.group(1)) if m_atk else 60
-                info['def'] = int(m_def.group(1)) if m_def else 15
+                info['atk'] = int(m_atk.group(1)) if m_atk else None
+                info['def'] = int(m_def.group(1)) if m_def else None
                 info['is_enemy'] = True
 
     if any(k in full for k in ('干枯', '不再接', '闭合', '已搜刮', '已拉下', '空空如也', '已经空', '己经空', '空了')):
@@ -988,12 +992,12 @@ def estimate_combat_outcome(player_atk, player_def, player_hp, enemy_hp, enemy_a
 
     Accounts conservatively for basic Slash damage, enemy defense, and Break/orb burst.
     """
-    p_atk = max(1, int(player_atk or 50))
-    p_def = max(0, int(player_def or 30))
-    p_hp = max(1, int(player_hp or 300))
-    e_hp = max(1, int(enemy_hp))
-    e_atk = max(0, int(enemy_atk))
-    e_def = max(0, int(enemy_def or 0))
+    if None in (player_atk, player_def, player_hp, enemy_hp, enemy_atk, enemy_def):
+        return None
+    p_atk, p_def, p_hp = int(player_atk), int(player_def), int(player_hp)
+    e_hp, e_atk, e_def = int(enemy_hp), int(enemy_atk), int(enemy_def)
+    if min(p_atk, p_hp, e_hp, e_atk) <= 0 or min(p_def, e_def) < 0 or p_atk <= e_def:
+        return None
 
     base_diff = max(1, p_atk - e_def)
     # Effective damage per turn accounts for crit/weapon passive and 1.5x Break follow-up
@@ -1002,19 +1006,25 @@ def estimate_combat_outcome(player_atk, player_def, player_hp, enemy_hp, enemy_a
     # Orbs add roughly +1.1 * my_dmg bonus burst/heal value each (up to 4 orbs worth)
     effective_e_hp = max(1, e_hp - min(int(orb_count or 0), 4) * int(my_dmg * 1.1))
     turns = int(math.ceil(effective_e_hp / float(my_dmg)))
-    # In multi-turn fights, each Break cancels both the telegraphed turn AND the staggered follow-up turn
-    enemy_hits = max(0, turns - 1)
-    if enemy_hits >= 6:
-        enemy_hits = int(round(enemy_hits * 0.58))
+    # Depth 6 replay: Break on turns 3, 7, 11... Never credit a future Break retroactively.
+    cycles, tail = divmod(turns - 1, 4)
+    enemy_hits = 2 * cycles + min(tail, 2)
     est_loss = enemy_hits * enemy_dmg
     return {
         'turns': turns,
         'my_dmg': my_dmg,
         'enemy_dmg': enemy_dmg,
         'est_hp_loss': est_loss,
-        'safe': est_loss < p_hp * 0.55 and turns <= 18,
-        'winnable': est_loss < p_hp * 0.95 and turns <= 32,
+        'safe': est_loss < p_hp * 0.55 and turns <= 20,
+        'winnable': est_loss < p_hp * 0.95 and turns <= 60,
     }
+
+
+def estimate_encounter(hud, enemy):
+    return estimate_combat_outcome(
+        hud.get('atk'), hud.get('def'), hud.get('hp'),
+        enemy.get('hp'), enemy.get('atk'), enemy.get('def'), hud.get('orbs'),
+    )
 
 
 def combat_state(image):
@@ -1233,13 +1243,16 @@ def is_deferred_endgame_boss(encounter, hud, depth):
     if not encounter:
         return False
     name = encounter.get('name', '') or ''
+    text = encounter.get('text', '') or ''
     e_hp = encounter.get('hp') or 0
     p_def = hud.get('def') or 0
     p_atk = hud.get('atk') or 0
-    if any(k in name for k in ('剧作家', '洛德')):
+    if any(k in name or k in text for k in ('剧作家', '洛德', '再演')):
         return p_def < 210 or p_atk < 320 or (depth or 0) < 20
-    # Generic hidden-room trap guard: 35k+ HP enemy encountered on early floors (< Depth 20)
-    if e_hp >= 35000 and (depth or 0) < 20 and p_def < 210:
+    # Generic hidden-room trap guard (accounts for 蒙昧 100% HP = ~23k vs 痴愚 200% HP = ~46k)
+    if (depth or 0) < 15 and e_hp >= 12000 and p_def < 180:
+        return True
+    if (depth or 0) < 20 and e_hp >= 30000 and p_def < 210:
         return True
     return False
 
@@ -1298,22 +1311,10 @@ def decide_floating_menu_action(
     if fight_idx is None and encounter and encounter.get('is_enemy') and leave_idx > 0:
         fight_idx = 0
     if fight_idx is not None:
-        if leave_idx < 0 and (not encounter or not encounter.get('is_enemy')):
-            return ('leave', -1)
-        if is_deferred_endgame_boss(encounter, hud, depth):
-            return ('leave', leave_idx)
-        if encounter and encounter.get('is_enemy'):
-            est = estimate_combat_outcome(
-                hud.get('atk'), hud.get('def'), hud.get('hp') or int((hud.get('hp_ratio') or 1.0) * 300),
-                encounter['hp'], encounter['atk'], encounter['def'],
-                orb_count=hud.get('orbs', 0),
-            )
-            if est['safe'] or (leave_idx > 0 and allow_risky and (est['winnable'] or hud.get('hp_ratio', 1.0) >= 0.40 or est['enemy_dmg'] <= 30)):
+        if encounter and encounter.get('is_enemy') and not is_deferred_endgame_boss(encounter, hud, depth):
+            est = estimate_encounter(hud, encounter)
+            if est and (est['safe'] or (allow_risky and leave_idx > 0 and est['winnable'])):
                 return ('click', fight_idx)
-            return ('leave', leave_idx)
-        # Enemy stats unread: fight only if HP healthy or risky allowed
-        if allow_risky or hud.get('hp_ratio', 1.0) >= 0.55:
-            return ('click', fight_idx)
         return ('leave', leave_idx)
 
     # 3. Fountain: heal when HP < 72% (or pre-boss heal) and we have >= 40 souls
@@ -1449,73 +1450,71 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
             p = min(lit_bf, key=dist)
             return (p[0], p[1], 'bonfire_warp')
 
-    # 3. Unvisited reachable entities (free pickups, keys, wisps, chests, books, corpses, doors, enemies)
-    entities = [
-        p for p in touch
-        if grid[p[0]][p[1]] in INTERACTIVE
-        and p not in done
-        and p not in stairs_mem
-        and p not in deferred
-        and p not in locked
-        and p not in fountains
-    ]
-    if entities:
-        p = min(entities, key=lambda pos: (grid[pos[0]][pos[1]] not in ('key', 'pickup', 'book'), dist(pos)))
-        return (p[0], p[1], 'explore_entity')
+    # Clear free resources before spending keys or HP. Simulate removing just one blocker.
+    def unlocks(pos):
+        trial = [list(row) for row in grid]
+        trial[pos[0]][pos[1]] = 'floor'
+        _, after = find_reachable(trial, player_pos, walkable | fountains, walls)
+        new = [grid[r][c] for r, c in after.keys() - touch.keys() - done - locked]
+        progress = any(k in ('lever', 'portal_open', 'bonfire_unlit') for k in new)
+        loot = sum(k in ('key', 'pickup', 'book', 'corpse', 'chest', 'npc') for k in new)
+        return progress, loot
 
-    # 4. Pull lever to unlock portal
+    entities = [p for p in touch if grid[p[0]][p[1]] in INTERACTIVE
+                and p not in done and p not in stairs_mem and p not in deferred
+                and p not in locked and p not in fountains]
+    free = [p for p in entities if grid[p[0]][p[1]] not in ('enemy', 'boss', 'door', 'chest')]
+    if free:
+        p = min(free, key=lambda pos: (grid[pos[0]][pos[1]] not in ('key', 'pickup', 'book'), dist(pos)))
+        return (*p, 'explore_entity')
+
     levers = [p for p in touch if grid[p[0]][p[1]] == 'lever' and p not in done]
     if levers:
-        p = min(levers, key=dist)
-        return (p[0], p[1], 'pull_lever')
+        return (*min(levers, key=dist), 'pull_lever')
 
-    # 5. Heal at known fountain if HP < 70% and soul >= 40
-    if (hud.get('hp_ratio', 1.0) < 0.70) and (hud.get('soul') or 0) >= 40:
-        avail_f = [p for p in fountains if p in touch and p not in done]
-        if avail_f:
-            p = min(avail_f, key=dist)
-            return (p[0], p[1], 'fountain_heal')
-
-    # 6. Deferred enemies that are NOW safe/winnable (clear side-room guards before leaving via open portal)
-    reach_def = []
-    p_hp_cur = hud.get('hp') or int((hud.get('hp_ratio') or 1.0) * 300)
-    for pos, stats in deferred.items():
-        if pos in touch and pos not in done and grid[pos[0]][pos[1]] in ('entity', 'enemy', 'boss'):
-            est = estimate_combat_outcome(
-                hud.get('atk'), hud.get('def'),
-                p_hp_cur,
-                stats['hp'], stats['atk'], stats['def'],
-                orb_count=hud.get('orbs', 0),
-            )
-            clear_ok = est['safe'] or (
-                est['winnable']
-                and est['est_hp_loss'] < p_hp_cur * 0.72
-                and est['turns'] <= 24
-                and hud.get('hp_ratio', 1.0) >= 0.65
-            )
-            reach_def.append((est['est_hp_loss'], clear_ok, est['winnable'], dist(pos), pos))
-    safe_def = [item for item in reach_def if item[1]]
-    if safe_def:
-        safe_def.sort(key=lambda x: (x[0], x[3]))
-        pos = safe_def[0][4]
-        return (pos[0], pos[1], 'fight_safe_deferred')
-
-    # 7. Open portal -> advance to Depth N+1! (Never skip an open portal even if tapped while closed)
     portals = [p for p in touch if grid[p[0]][p[1]] == 'portal_open']
-    if portals:
-        p = min(portals, key=dist)
-        return (p[0], p[1], 'portal_advance')
+    gates = [p for p in entities if grid[p[0]][p[1]] in ('door', 'chest')]
+    if gates:
+        p = max(gates, key=lambda pos: (unlocks(pos), grid[pos[0]][pos[1]] == 'door', -dist(pos)))
+        return (*p, 'explore_entity')
 
-    # 8. Portal is blocked (e.g. Boss or strong gatekeeper) -> top up at fountain first if < 85% HP, then challenge
-    if reach_def:
-        if (hud.get('hp_ratio', 1.0) < 0.85) and (hud.get('soul') or 0) >= 40:
-            avail_f = [p for p in fountains if p in touch and p not in done]
-            if avail_f:
-                p = min(avail_f, key=dist)
-                return (p[0], p[1], 'fountain_heal_boss')
-        reach_def.sort(key=lambda x: (x[0], x[3]))
-        pos = reach_def[0][4]
-        return (pos[0], pos[1], 'fight_boss_or_gatekeeper')
+    # Compare known guards on the same HUD. Never treat an unreadable or lethal fight as a fallback.
+    safe, risky = [], []
+    heal_first = False
+    for pos, enemy in deferred.items():
+        if pos not in touch or pos in done or grid[pos[0]][pos[1]] not in ('entity', 'enemy', 'boss'):
+            continue
+        if is_deferred_endgame_boss(enemy, hud, depth):
+            continue
+        est = estimate_encounter(hud, enemy)
+        if not est:
+            continue
+        progress, loot = unlocks(pos)
+        cost = (not progress, -loot, est['est_hp_loss'], dist(pos), pos)
+        if est['safe']:
+            if progress or loot or not portals:
+                safe.append(cost)
+        elif not enemy.get('single_row'):
+            if est['winnable'] and (not frontier_deaths or hud.get('hp_ratio', 1) >= 0.80):
+                risky.append(cost)
+            elif hud.get('max_hp') and estimate_encounter(dict(hud, hp=hud['max_hp']), enemy)['winnable']:
+                heal_first = True
+    if safe:
+        return (*min(safe)[-1], 'fight_safe_deferred')
+    if portals:
+        return (*min(portals, key=dist), 'portal_advance')
+
+    unknown = [p for p in entities if grid[p[0]][p[1]] in ('enemy', 'boss')]
+    if unknown:
+        p = max(unknown, key=lambda pos: (unlocks(pos), grid[pos[0]][pos[1]] != 'boss', -dist(pos)))
+        return (*p, 'explore_entity')
+
+    if (heal_first or risky) and hud.get('hp_ratio', 1) < 0.85 and (hud.get('soul') or 0) >= 40:
+        avail = [p for p in fountains if p in touch and p not in done]
+        if avail:
+            return (*min(avail, key=dist), 'fountain_heal_boss')
+    if risky:
+        return (*min(risky)[-1], 'fight_boss_or_gatekeeper')
 
     # 9. Probe beyond a previously inspected prop, never across a second blocker.
     # when Grimm stands behind it and an open floor tile lies immediately on the other side

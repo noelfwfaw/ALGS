@@ -473,7 +473,7 @@ class ResonanceWinterTower(ResonanceUI):
         pend = state['pending_target']
         pend_pos = (pend[0], pend[1]) if pend else None
         pend_reason = pend[2] if pend else ''
-        allow_risky = pend_reason in ('fight_boss_or_gatekeeper', 'fight_safe_deferred')
+        allow_risky = pend_reason == 'fight_boss_or_gatekeeper'
         if state['frontier_deaths'] >= 1 and pend_reason == 'fight_boss_or_gatekeeper' and hud.get('hp_ratio', 1.0) < 0.80:
             allow_risky = False
 
@@ -518,12 +518,7 @@ class ResonanceWinterTower(ResonanceUI):
                         fmem['walls'].add(pend_pos)
                         fmem['walkable'].discard(pend_pos)
                     else:
-                        # Always defer living enemies (even if encounter OCR missed a digit), never mark done!
-                        fmem['deferred_enemies'][pend_pos] = {
-                            'hp': encounter.get('hp') or 400,
-                            'atk': encounter.get('atk') or 70,
-                            'def': encounter.get('def') or 20,
-                        }
+                        fmem['deferred_enemies'][pend_pos] = dict(encounter, single_row=idx < 0)
                 elif any('泉水' in o for o in options):
                     fmem['fountains'].add(pend_pos)
                     fmem['walkable'].add(pend_pos)
@@ -759,9 +754,7 @@ class ResonanceWinterTower(ResonanceUI):
                 fmem['done'].add((pr, pc))
                 fmem['walkable'].add((pr, pc))
             elif enc_fresh and enc.get('is_enemy') and grid[pr][pc] in ('entity', 'enemy', 'boss'):
-                fmem['deferred_enemies'][(pr, pc)] = {
-                    'hp': enc['hp'], 'atk': enc['atk'], 'def': enc['def'],
-                }
+                fmem['deferred_enemies'][(pr, pc)] = enc
             elif player_pos == (pr, pc):
                 if preason != 'approach_target':
                     fmem['done'].add((pr, pc))
