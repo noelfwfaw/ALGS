@@ -172,6 +172,19 @@ class TestResonanceProfit(unittest.TestCase):
         with patch.object(resonance_ui.PASSENGER_TOTAL_OCR, 'ocr', return_value='1,955,731'), \
                 patch.object(resonance_ui.PASSENGER_INCOME_OCR, 'ocr', return_value=['922,17', '1,033,555']):
             self.assertIsNone(resonance_ui.read_passenger_revenue(settled))
+        # Real 2026-12-23 12:42 leg 2: gold animated glare turned `1,962,663` into
+        # `1,962,063` / `1,962653` / `1,96263` while clean white breakdowns stayed exact (`922,176 + 1,040,487`).
+        for glitched_total in ('1,962,063', '1,962653', '1,96263'):
+            with patch.object(resonance_ui.PASSENGER_TOTAL_OCR, 'ocr', return_value=glitched_total), \
+                    patch.object(resonance_ui.PASSENGER_INCOME_OCR, 'ocr', return_value=['922,176', '1,040,487']):
+                self.assertEqual(resonance_ui.read_passenger_revenue(settled), 1962663)
+        # Still reject unrelated/animating totals whose sum is off by >1 digit.
+        with patch.object(resonance_ui.PASSENGER_TOTAL_OCR, 'ocr', return_value='1,962,003'), \
+                patch.object(resonance_ui.PASSENGER_INCOME_OCR, 'ocr', return_value=['922,176', '1,040,487']):
+            self.assertIsNone(resonance_ui.read_passenger_revenue(settled))
+        with patch.object(resonance_ui.PASSENGER_TOTAL_OCR, 'ocr', return_value='1,190,733'), \
+                patch.object(resonance_ui.PASSENGER_INCOME_OCR, 'ocr', return_value=['922,176', '1,040,487']):
+            self.assertIsNone(resonance_ui.read_passenger_revenue(settled))
 
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, 'profit_log.json')

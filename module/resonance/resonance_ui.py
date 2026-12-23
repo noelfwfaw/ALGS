@@ -67,7 +67,7 @@ from module.ui.ui import UI
 
 EXCHANGE_MODAL_OFFSET = (300, 6)
 PASSENGER_TOTAL_OCR = ResonanceOcr(
-    (974, 509, 1165, 554), letter=(255, 195, 20), threshold=90, use_preprocess=True,
+    (950, 509, 1175, 554), letter=(255, 195, 20), threshold=90, use_preprocess=True,
     alphabet='0123456789,', name='Passenger total',
 )
 PASSENGER_INCOME_OCR = ResonanceOcr(
@@ -304,15 +304,60 @@ def transit_parked_target(image):
     return int(round(drive[0][0])), int(round(drive[0][1]))
 
 
+def _parse_passenger_amount(text):
+    """Parse a comma-formatted integer allowing a dropped thousands comma (e.g. `1,033555`)."""
+    if not re.fullmatch(r'[0-9]+(?:,(?:[0-9]{3})+)*', str(text or '')):
+        return None
+    return int(text.replace(',', ''))
+
+
+def _passenger_total_matches_sum(total_text, expected):
+    """Check whether raw `total_text` (even with 1 glare-corrupted digit/dropped comma) aligns with `expected`."""
+    digits = re.sub(r'\D', '', str(total_text or ''))
+    target = str(expected)
+    if not digits:
+        return False
+    if digits == target:
+        return True
+    # 常见场景：金色动态扫光压在百/十位上，导致单字误读（`1962063` / `1962653` vs `1962663`）
+    # 或漏 1 位（`196263` vs `1962663`）。两项明细已严格校验过千分位格式且稳定，总计字段
+    # 与其和只差 1 个字符（替换或删 1 位）且高 4 位前缀吻合即可互相印证。
+    if len(target) >= 5 and digits[:3] == target[:3]:
+        if len(digits) == len(target) and sum(a != b for a, b in zip(digits, target)) <= 1:
+            return True
+        if len(digits) == len(target) - 1:
+            # One single digit dropped anywhere after the first 3 digits.
+            i = j = 0
+            skipped = False
+            while i < len(digits) and j < len(target):
+                if digits[i] == target[j]:
+                    i += 1
+                    j += 1
+                elif not skipped:
+                    skipped = True
+                    j += 1
+                else:
+                    return False
+            return True
+    return False
+
+
 def read_passenger_revenue(image):
     total = PASSENGER_TOTAL_OCR.ocr(image)
     parts = PASSENGER_INCOME_OCR.ocr(image)
-    amounts = [total] + parts
-    # Allow a dropped thousands comma (e.g. `1,033555`) as long as trailing groups are multiples of 3 digits.
-    if any(not re.fullmatch(r'[0-9]+(?:,(?:[0-9]{3})+)*', text) for text in amounts):
+    parsed_parts = [_parse_passenger_amount(text) for text in parts]
+    if len(parsed_parts) != 2 or any(val is None for val in parsed_parts):
         return None
-    revenue, ticket, extra = (int(text.replace(',', '')) for text in amounts)
-    return revenue if 0 < revenue <= MAX_SINGLE_PROFIT and revenue == ticket + extra else None
+    ticket, extra = parsed_parts
+    expected = ticket + extra
+    if not (0 < expected <= MAX_SINGLE_PROFIT):
+        return None
+    revenue = _parse_passenger_amount(total)
+    if revenue is not None and revenue == expected:
+        return revenue
+    if _passenger_total_matches_sum(total, expected):
+        return expected
+    return None
 
 
 class ResonanceUI(UI):
