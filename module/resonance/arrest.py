@@ -21,11 +21,14 @@ def _handle_arrest_screens(ui, state):
     """Handle arrest quantity modal, animation skip, and arrest result screens."""
     if ui.appear(assets.ARREST_MODAL, offset=OFFSET):
         state['attempted'] = True
-        if state['aborted'] or (state['confirm_clicks'] >= 2 and state['confirm_timer'].reached()):
-            if not state['aborted']:
+        if state['aborted']:
+            ui.appear_then_click(assets.ARREST_CANCEL, offset=OFFSET, interval=1.5)
+            return True
+        if state['confirm_clicks'] >= 2:
+            if state['confirm_timer'].reached():
                 logger.warning('逮捕确认未生效，取消逮捕')
                 state['aborted'] = True
-            ui.appear_then_click(assets.ARREST_CANCEL, offset=OFFSET, interval=1.5)
+                ui.appear_then_click(assets.ARREST_CANCEL, offset=OFFSET, interval=1.5)
             return True
         if not state['max_clicked'] and ui.appear_then_click(assets.ARREST_MAX, offset=OFFSET, interval=1):
             state['max_clicked'] = True
@@ -58,10 +61,13 @@ def handle_battle_arrest(ui, state, victory_ready):
     if not victory_ready or state['attempted']:
         return False
     if ui.appear(assets.OP_WIN_ARREST, offset=OFFSET):
-        if state['open_clicks'] >= 2 and state['open_timer'].reached():
-            logger.warning('逮捕入口未打开弹窗，跳过逮捕')
-            state['attempted'] = True
-        elif ui.appear_then_click(assets.OP_WIN_ARREST, offset=OFFSET, interval=1.5):
+        if state['open_clicks'] >= 2:
+            if state['open_timer'].reached():
+                logger.warning('逮捕入口未打开弹窗，跳过逮捕')
+                state['attempted'] = True
+                return False
+            return True
+        if ui.appear_then_click(assets.OP_WIN_ARREST, offset=OFFSET, interval=1.5):
             state['open_clicks'] += 1
             state['open_timer'].reset()
             state['victory_seen'] = True

@@ -2000,3 +2000,58 @@ class TestResonanceIsland(unittest.TestCase):
             ui.device.image = modal
             self.assertTrue(handle_battle_arrest(ui, state, True))
             self.assertTrue(state['max_clicked'])
+
+    def test_arrest_open_skips_after_two_clicks_at_real_frame_rate(self):
+        """Regression for OP_WIN_ARREST GameTooManyClickError (1.5s interval resetting 2.0s timer)."""
+        from module.resonance import assets
+        from module.resonance.island_friends import _wait_friend_battle
+
+        op_team = _blank_with(assets.OP_TEAM, assets.OP_TEAM_START)
+        op_win_arrest = _blank_with(assets.OP_WIN, assets.OP_NEXT, assets.OP_WIN_ARREST)
+        friend = _make_friend_island(next_enabled=True)
+
+        task = _new_island_task(friend_arrest=True)
+        task.device.image = op_team
+        # Simulate real ~0.2s/frame loop where OP_WIN_ARREST stays visible (e.g. out of arrest warrants).
+        # Must click OP_WIN_ARREST at most twice, wait 2.0s, skip arrest, and click OP_NEXT.
+        frames = iter([op_win_arrest] * 25 + [friend])
+        now = [100.0]
+
+        def screenshot():
+            now[0] += 0.2
+            task.device.image = next(frames)
+
+        task.device.screenshot.side_effect = screenshot
+        with patch('module.base.timer.time', side_effect=lambda: now[0]):
+            self.assertTrue(_wait_friend_battle(task, arrest=True))
+
+        clicked = [getattr(c[0][0], 'name', str(c[0][0])) for c in task.device.click.call_args_list]
+        self.assertEqual(clicked.count('OP_WIN_ARREST'), 2)
+        self.assertIn('OP_NEXT', clicked)
+        self.assertEqual(clicked[:3], ['OP_TEAM_START', 'OP_WIN_ARREST', 'OP_WIN_ARREST'])
+
+    def test_arrest_confirm_cancels_after_two_clicks_even_when_click_delays_timer(self):
+        """Confirm clicks cap at 2 even if device.click latency makes interval_timer expire before confirm_timer."""
+        from module.resonance import assets
+        from module.resonance.arrest import handle_battle_arrest, new_arrest_state
+
+        ui = _new_island_task(friend_arrest=True)
+        modal = _blank_with(assets.ARREST_MODAL, assets.ARREST_MAX, assets.ARREST_CONFIRM, assets.ARREST_CANCEL)
+        ui.device.image = modal
+        state = new_arrest_state()
+        now = [100.0]
+
+        def slow_click(_button):
+            # Simulate 0.1s click execution so confirm_timer.reset() lags behind appear_then_click's interval timer.
+            now[0] += 0.1
+
+        ui.device.click.side_effect = slow_click
+        with patch('module.base.timer.time', side_effect=lambda: now[0]):
+            for _ in range(30):
+                handle_battle_arrest(ui, state, True)
+                if state['aborted']:
+                    break
+                now[0] += 0.2
+
+        clicked = [getattr(c[0][0], 'name', str(c[0][0])) for c in ui.device.click.call_args_list]
+        self.assertEqual(clicked, ['ARREST_MAX', 'ARREST_CONFIRM', 'ARREST_CONFIRM', 'ARREST_CANCEL'])
