@@ -16,7 +16,8 @@ from module.logger import logger
 EVENT_BADGE_SEARCH = (380, 140, 960, 420)
 EVENT_BADGE_TEMPLATE = './assets/chaoszero/chaoszero/ROGUE_EVENT_BADGE.png'
 EVENT_BADGE_SIMILARITY = 0.85
-EVENT_BADGE_TRIES = 3
+EVENT_BADGE_TRIES = 5
+EVENT_INGREDIENT_BOX_SEARCH = (120, 80, 1220, 520)
 
 OPTION_BAND = (150, 650, 1150, 700)
 OPTION_BORDER_TOP = 670  # Event borders start around y=677; battle effects can touch the scan band's top edge.
@@ -843,8 +844,35 @@ class RogueEventUI:
         self.option_pending = (x, Timer(6, count=1).start())
         return True
 
+    @staticmethod
+    def _find_event_ingredient_box(image):
+        """Locate a clickable purple/iridescent ingredient box in the event scene, or None."""
+        x1, y1, x2, y2 = EVENT_INGREDIENT_BOX_SEARCH
+        if image is None or image.ndim < 3 or image.shape[0] < y2 or image.shape[1] < x2:
+            return None
+        patch = image[y1:y2, x1:x2].astype(int)
+        r, g, b = patch[:, :, 0], patch[:, :, 1], patch[:, :, 2]
+        mask = ((b >= 150) & (r >= 90) & (b - g >= 40) & (r - g >= 12)).astype(np.uint8)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+        count, _, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
+        for i in range(1, count):
+            x, y, w, h, area = stats[i]
+            if not (38 <= w <= 74 and 38 <= h <= 74 and 0.85 <= w / float(h) <= 1.18):
+                continue
+            if area < w * h * 0.50:
+                continue
+            inner = patch[y + 6:y + h - 6, x + 6:x + w - 6]
+            if not inner.size:
+                continue
+            white_ratio = float(np.count_nonzero(
+                (inner[:, :, 0] > 205) & (inner[:, :, 1] > 190) & (inner[:, :, 2] > 220)
+            )) / float(inner.shape[0] * inner.shape[1])
+            if 0.08 <= white_ratio <= 0.55:
+                return int(x + x1 + w // 2), int(y + y1 + h // 2)
+        return None
+
     def rogue_event_badge_point(self):
-        """Locate an overhead purple event badge anywhere in the center scene, or None."""
+        """Locate an overhead purple event badge or cooking ingredient box in the scene, or None."""
         image = getattr(getattr(self, 'device', None), 'image', None)
         x1, y1, x2, y2 = EVENT_BADGE_SEARCH
         if image is None or image.ndim < 3 or image.shape[0] < y2 or image.shape[1] < x2:
@@ -856,28 +884,29 @@ class RogueEventUI:
                 or self.rogue_shop_appear() or self.rogue_shop_sold_appear()
                 or self.rogue_flash_card_appear() or self.rogue_remove_appear()
                 or self.rogue_transform_appear() or self.rogue_flash_appear()
-                or self.rogue_god_appear()):
+                or self.rogue_god_appear()
+                or (hasattr(self, 'rogue_cooking_appear') and self.rogue_cooking_appear())):
             return None
         tpl = getattr(self, 'event_badge_template', None)
         if tpl is None:
             raw = cv2.imread(EVENT_BADGE_TEMPLATE)
-            if raw is None:
-                return None
-            tpl = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
-            self.event_badge_template = tpl
-        th, tw = tpl.shape[:2]
-        res = cv2.matchTemplate(image[y1:y2, x1:x2], tpl, cv2.TM_CCOEFF_NORMED)
-        _, score, _, loc = cv2.minMaxLoc(res)
-        if score < EVENT_BADGE_SIMILARITY:
-            return None
-        return x1 + loc[0] + tw // 2, y1 + loc[1] + th // 2
+            if raw is not None:
+                tpl = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
+                self.event_badge_template = tpl
+        if tpl is not None:
+            th, tw = tpl.shape[:2]
+            res = cv2.matchTemplate(image[y1:y2, x1:x2], tpl, cv2.TM_CCOEFF_NORMED)
+            _, score, _, loc = cv2.minMaxLoc(res)
+            if score >= EVENT_BADGE_SIMILARITY:
+                return x1 + loc[0] + tw // 2, y1 + loc[1] + th // 2
+        return self._find_event_ingredient_box(image)
 
     def rogue_event_badge_appear(self):
-        """Whether a Season Chaos overhead god-flash badge is visible on the current event page."""
+        """Whether a Season Chaos overhead badge or ingredient box is visible on the current event page."""
         return self.rogue_event_badge_point() is not None
 
     def handle_rogue_event_badge(self, press):
-        """Click an event overhead badge before selecting any bottom event option."""
+        """Click an event overhead badge or ingredient box before selecting any bottom event option."""
         point = self.rogue_event_badge_point()
         if point is None:
             return False
@@ -891,7 +920,8 @@ class RogueEventUI:
             press.reset()
             self.event_badge_tries = getattr(self, 'event_badge_tries', 0) + 1
             self.event_badge_wait = Timer(2.5, count=1).start()
-            logger.info('Season event overhead badge -> tap (%s, %s) (%s/%s)'
+            self.event_page = None
+            logger.info('Season event overhead badge/ingredient box -> tap (%s, %s) (%s/%s)'
                         % (point[0], point[1], self.event_badge_tries, EVENT_BADGE_TRIES))
             self.tap_point(point[0], point[1], name='ROGUE_EVENT_BADGE')
         return True

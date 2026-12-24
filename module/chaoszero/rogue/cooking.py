@@ -1,0 +1,1005 @@
+# -*- coding: utf-8 -*-
+"""Season Chaos (播種進化) cooking system handlers.
+
+Covers bookmarking target dishes, post-battle gathering (`採集行動`), dispatch
+support missions (`派遣支援`), rest-point cooking (`製作料理` & `確定要進行製作嗎？`),
+assigning crafted dish cards (`新增料理` / `信用點數換算`), upgrading dish cards
+(`欲升級的料理卡牌`), and post-clear material saving (`選擇保存材料`).
+"""
+
+import json
+import os
+import re
+from difflib import SequenceMatcher
+
+import cv2
+import numpy as np
+
+from module.base.timer import Timer
+from module.chaoszero.assets import (
+    ROGUE_COOK_ASSIGN, ROGUE_COOK_BOOKMARK_TITLE, ROGUE_COOK_CONFIRM, ROGUE_COOK_TITLE,
+    ROGUE_COOK_UPGRADE, ROGUE_DISPATCH_TITLE, ROGUE_GATHER_TITLE, ROGUE_REST_COOK,
+    ROGUE_SAVE_MATERIAL,
+)
+from module.chaoszero.rogue import DATA_DIR, cards as rogue_cards
+from module.logger import logger
+
+DISHES_FILE = DATA_DIR / 'rogue_dishes.json'
+GATHER_MAG_FILE = './assets/chaoszero/chaoszero/ROGUE_GATHER_MAG.png'
+_DISH_NAMES_CACHE = None
+_GATHER_MAG_CACHE = None
+
+# Shared bottom-right primary/secondary button regions (1280x720)
+BOTTOM_RIGHT_ORANGE_AREA = (1020, 642, 1260, 698)
+BOTTOM_LEFT_ORANGE_AREA = (870, 642, 1010, 698)
+BOTTOM_ORANGE_MIN = 2000
+PRIMARY_CONFIRM_POINT = (1135, 670)
+SECONDARY_SKIP_POINT = (900, 670)
+
+# Bookmark screen (`請將以製作為目標的料理加入書籤。`)
+BOOKMARK_SLOT_AREAS = ((445, 224, 610, 260), (710, 224, 875, 260))
+BOOKMARK_SLOT_POINTS = ((485, 420), (755, 420))
+BOOKMARK_DRAWER_ROWS_Y = (185, 291, 397, 503)
+BOOKMARK_DRAWER_NAME_X = (1000, 1215)
+BOOKMARK_DRAWER_SEL_X = 1020
+BOOKMARK_DRAWER_BADGE_X = 1218
+BOOKMARK_DRAWER_BTN_AREA = (905, 650, 1245, 692)
+BOOKMARK_DRAWER_BTN_POINT = (1075, 670)
+BOOKMARK_DRAWER_CLOSE_POINT = (1240, 48)
+BOOKMARK_DRAWER_DRAG = ((1075, 540), (1075, 240))
+BOOKMARK_MAX_SCROLLS = 4
+BOOKMARK_MAX_STEPS = 18
+
+# Gathering screen (`採集行動`)
+GATHER_MAG_SEARCH = (250, 140, 1080, 205)
+GATHER_MAG_SIMILARITY = 0.85
+GATHER_CARD_Y = 340
+GATHER_DEFAULT_XS = (354, 632, 910)
+GATHER_PREVIEW_BADGE_AREA = (20, 570, 560, 680)
+GATHER_PREVIEW_TEXT_AREA = (15, 615, 565, 670)
+
+# Dispatch support screen (`派遣支援`)
+DISPATCH_CARD_XS = (260, 640, 1020)
+DISPATCH_CARD_Y = 320
+DISPATCH_REWARD_AREAS = (
+    (105, 425, 415, 515),
+    (485, 425, 795, 515),
+    (865, 425, 1175, 515),
+)
+DISPATCH_REROLL_Y = 578
+DISPATCH_REROLL_COUNT_XS = (350, 730, 1110)
+DISPATCH_REROLL_BRIGHT_MIN = 0.03
+DISPATCH_MAX_REROLLS = 8
+
+# Rest point cooking entry (`派遣支援所` -> `製作料理`)
+REST_COOK_POINT = (197, 174)
+REST_COOK_TRIES = 3
+
+# Cooking page (`製作料理`) & confirm modal (`確定要進行製作嗎？`)
+COOK_BACK_POINT = (56, 36)
+COOK_FILTER_BOX_AREA = (46, 172, 80, 204)
+COOK_FILTER_BOX_POINT = (62, 188)
+COOK_ROW_YS = (214, 320, 426, 532)
+COOK_ROW_NAME_X = (140, 355)
+COOK_ROW_COUNT_X = (320, 390)
+COOK_ROW_SEL_X = 160
+COOK_ROW_BADGE_X = 360
+COOK_ROW_CLICK_X = 215
+ROW_SELECTED_GREEN_MIN = 95.0
+ROW_BADGE_PIXELS_MIN = 150
+COOK_RESEARCH_AREA = (890, 524, 1200, 552)
+COOK_CRAFT_BTN_AREA = (895, 632, 1220, 674)
+COOK_CRAFT_BTN_POINT = (1060, 653)
+COOK_CRAFT_LIT_MEAN = 180.0
+COOK_LIST_DRAG = ((215, 560), (215, 240))
+COOK_MAX_SCROLLS = 3
+COOK_MAX_CRAFTS_PER_VISIT = 12
+COOK_CONFIRM_HIDE_POINT = (538, 594)
+COOK_CONFIRM_OK_POINT = (820, 646)
+
+# Assign crafted dish (`新增料理`)
+ASSIGN_ROW_X = 740
+ASSIGN_ROW_YS = (215, 355, 495)
+ASSIGN_CREDITS_POINT = (1065, 670)
+
+# Upgrade dish card (`請選擇欲升級的料理卡牌。`)
+UPGRADE_ROW_TITLE_YS = (90, 398)
+UPGRADE_ROW_CARD_YS = (230, 535)
+UPGRADE_COL_LEFTS = (360, 575, 790)
+UPGRADE_COL_CENTERS = (455, 670, 885)
+
+# Save materials (`選擇保存材料`)
+SAVE_MATERIAL_AUTO_POINT = (676, 670)
+SAVE_MATERIAL_MAX_AUTO = 3
+
+COOKING_MODE_RESEARCH = '研究為主'
+COOKING_MODE_FARM = '刷取卡牌'
+DISH_AUTO_VALUES = ('', '自動', '自动', '無', '无', 'None', 'Auto')
+DISH_MATCH_MIN = 0.55
+
+
+def load_dish_names():
+    """Return the official ordered tuple of Season Chaos dish names."""
+    global _DISH_NAMES_CACHE
+    if _DISH_NAMES_CACHE is not None:
+        return _DISH_NAMES_CACHE
+    names = []
+    if os.path.exists(str(DISHES_FILE)):
+        with open(str(DISHES_FILE), 'r', encoding='utf-8') as handle:
+            payload = json.load(handle)
+        for item in payload.get('dishes') or ():
+            name = (item.get('name') or '').strip()
+            if name and name not in names:
+                names.append(name)
+    _DISH_NAMES_CACHE = tuple(names)
+    return _DISH_NAMES_CACHE
+
+
+def match_dish_name(text, candidates=None):
+    """Fuzzy-match OCR text to one of the known Season Chaos dish names, or None."""
+    norm = rogue_cards.normalize(text or '')
+    if len(norm) < 2:
+        return None
+    pool = candidates if candidates is not None else load_dish_names()
+    best_name, best_score = None, 0.0
+    for dish in pool:
+        target = rogue_cards.normalize(dish)
+        if not target:
+            continue
+        if norm == target:
+            return dish
+        score = SequenceMatcher(None, norm, target).ratio()
+        if score > best_score:
+            best_name, best_score = dish, score
+    return best_name if best_score >= DISH_MATCH_MIN else None
+
+
+def count_green_badges(image, area):
+    """Return list of `(x, y, w, h)` for bright mint-green bookmark badges in `area`."""
+    if image is None or image.ndim < 3:
+        return []
+    x1, y1, x2, y2 = area
+    patch = image[y1:y2, x1:x2].astype(int)
+    if not patch.size:
+        return []
+    r, g, b = patch[:, :, 0], patch[:, :, 1], patch[:, :, 2]
+    mask = ((g > 200) & (g - r > 45) & (g - b > 30) & (r > 70)).astype(np.uint8)
+    count, _, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
+    found = []
+    for i in range(1, count):
+        x, y, w, h, area_px = stats[i]
+        if 8 <= w <= 34 and 12 <= h <= 36 and area_px >= 80:
+            found.append((int(x + x1), int(y + y1), int(w), int(h)))
+    found.sort()
+    return found
+
+
+def parse_research_gain(text):
+    """Extract the `+N` research gain from `研究資料 : X(+10)`, or 0 when absent/complete."""
+    # shortcut: research-complete wording inferred without a maxed-dish capture; verify once a dish reaches max research
+    if not text:
+        return 0
+    if any(word in text for word in ('完成', 'MAX', '上限', '已滿', '已满')):
+        return 0
+    match = re.search(r'[+＋]\s*(\d+)', text)
+    return int(match.group(1)) if match else 0
+
+
+def _orange_pixels(image, area):
+    """Count bright orange UI button pixels inside `area`."""
+    if image is None or image.ndim < 3:
+        return 0
+    x1, y1, x2, y2 = area
+    patch = image[y1:y2, x1:x2].astype(int)
+    if not patch.size:
+        return 0
+    r, g, b = patch[:, :, 0], patch[:, :, 1], patch[:, :, 2]
+    return int(np.count_nonzero((r > 200) & (g > 100) & (g < 190) & (b < 80)))
+
+
+def _row_selected_green(image, x1, y1):
+    """Return mean green intensity of a dish list row interior (`selected >= 95`)."""
+    if image is None or image.ndim < 3:
+        return 0.0
+    patch = image[y1 + 30:y1 + 55, x1:x1 + 180]
+    return float(patch[:, :, 1].mean()) if patch.size else 0.0
+
+
+def _row_has_bookmark_badge(image, x1, y1):
+    """Detect the mint-green `1`/`2` bookmark tag on a row, even when the row is highlighted."""
+    if image is None or image.ndim < 3:
+        return False
+    patch = image[y1 + 2:y1 + 30, x1:x1 + 28].astype(int)
+    if not patch.size:
+        return False
+    r, g, b = patch[:, :, 0], patch[:, :, 1], patch[:, :, 2]
+    return int(np.count_nonzero((g > 180) & (g - r > 35) & (g - b > 15))) >= ROW_BADGE_PIXELS_MIN
+
+
+def _gather_mag_template():
+    """Load and cache the green magnifier icon template for `採集行動` cards."""
+    global _GATHER_MAG_CACHE
+    if _GATHER_MAG_CACHE is not None:
+        return _GATHER_MAG_CACHE
+    if os.path.exists(GATHER_MAG_FILE):
+        raw = cv2.imread(GATHER_MAG_FILE)
+        if raw is not None:
+            _GATHER_MAG_CACHE = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
+            return _GATHER_MAG_CACHE
+    return None
+
+
+class RogueCooking:
+    """Mixin implementing the Season Chaos cooking system state machines."""
+
+    def rogue_cook_reset_run(self):
+        """Reset all per-run cooking state."""
+        self.cook_bookmark_done = False
+        self.cook_bookmark_steps = 0
+        self.cook_bookmark_scrolls = 0
+        self.cook_bookmark_skipped = set()
+        self.cook_gather_scores = {}
+        self.cook_gather_selected = None
+        self.cook_dispatch_selected = None
+        self.cook_dispatch_rerolls = 0
+        self.cook_dispatch_last_frame = None
+        self.cook_visited_rest = False
+        self.cook_enter_tries = 0
+        self.cook_cooldown = Timer(1, count=1)
+        self.cook_filter_toggled = False
+        self.cook_crafts = 0
+        self.cook_done_here = False
+        self.cook_scrolls = 0
+        self.cook_selected_row = None
+        self.cook_checked_rows = set()
+        self.cook_researched_dishes = set()
+        self.cook_hide_confirm_clicked = False
+        self.cook_assign_tries = 0
+        self.cook_upgrade_tries = 0
+        self.cook_save_material_tries = 0
+
+    def rogue_cook_reset_visit(self):
+        """Reset per-rest-point cooking flags once we leave the rest point."""
+        self.cook_visited_rest = False
+        self.cook_enter_tries = 0
+        self.cook_filter_toggled = False
+        self.cook_crafts = 0
+        self.cook_done_here = False
+        self.cook_scrolls = 0
+        self.cook_selected_row = None
+        self.cook_checked_rows = set()
+
+    def rogue_cooking_mode(self):
+        """Return configured cooking mode: `'研究為主'` or `'刷取卡牌'`."""
+        raw = str(getattr(self.config, 'ChaoszeroRogue_RogueCookingMode', COOKING_MODE_RESEARCH) or '').strip()
+        if raw in ('刷取卡牌', '刷取', 'farm'):
+            return COOKING_MODE_FARM
+        return COOKING_MODE_RESEARCH
+
+    def rogue_cooking_targets(self):
+        """Return ordered list of up to 2 configured target dish names."""
+        targets = []
+        for attr in ('ChaoszeroRogue_RogueCookingDish1', 'ChaoszeroRogue_RogueCookingDish2'):
+            val = str(getattr(self.config, attr, '') or '').strip()
+            if val in DISH_AUTO_VALUES:
+                continue
+            matched = match_dish_name(val) or val
+            if matched not in targets:
+                targets.append(matched)
+        return targets
+
+    def _cook_reader(self):
+        if getattr(self, 'card_reader', None) is None:
+            self.card_reader = rogue_cards.CardReader()
+        return self.card_reader
+
+    def _cook_member_order(self):
+        """Return combatant slot order `[1..3]` prioritizing `RogueMember`."""
+        try:
+            pref = int(getattr(self.config, 'ChaoszeroRogue_RogueMember', 1) or 1)
+        except (TypeError, ValueError):
+            pref = 1
+        if pref not in (1, 2, 3):
+            pref = 1
+        return [pref] + [s for s in (1, 2, 3) if s != pref]
+
+    # ---- Page detectors ----
+
+    def rogue_cook_bookmark_appear(self):
+        return self.appear(ROGUE_COOK_BOOKMARK_TITLE, offset=(20, 20), similarity=0.88)
+
+    def rogue_gather_appear(self):
+        return self.appear(ROGUE_GATHER_TITLE, offset=(20, 20), similarity=0.88)
+
+    def rogue_dispatch_appear(self):
+        return self.appear(ROGUE_DISPATCH_TITLE, offset=(20, 20), similarity=0.88)
+
+    def rogue_rest_cook_appear(self):
+        return self.appear(ROGUE_REST_COOK, offset=(20, 20), similarity=0.86)
+
+    def rogue_cook_confirm_appear(self):
+        return self.appear(ROGUE_COOK_CONFIRM, offset=(20, 20), similarity=0.88)
+
+    def rogue_cook_page_appear(self):
+        return self.appear(ROGUE_COOK_TITLE, offset=(20, 20), similarity=0.88)
+
+    def rogue_cook_assign_appear(self):
+        return self.appear(ROGUE_COOK_ASSIGN, offset=(20, 20), similarity=0.88)
+
+    def rogue_cook_upgrade_appear(self):
+        return self.appear(ROGUE_COOK_UPGRADE, offset=(20, 20), similarity=0.88)
+
+    def rogue_save_material_appear(self):
+        return self.appear(ROGUE_SAVE_MATERIAL, offset=(20, 20), similarity=0.88)
+
+    def rogue_cooking_appear(self):
+        """Whether any dedicated cooking-season full screen is currently up."""
+        return (self.rogue_cook_bookmark_appear()
+                or self.rogue_gather_appear()
+                or self.rogue_dispatch_appear()
+                or self.rogue_cook_confirm_appear()
+                or self.rogue_cook_page_appear()
+                or self.rogue_cook_assign_appear()
+                or self.rogue_cook_upgrade_appear()
+                or self.rogue_save_material_appear())
+
+    # ---- 1. Bookmark screen ----
+
+    def _bookmark_drawer_state(self, image):
+        """Return `'closed'`, `'add'`, `'remove'`, or `'disabled'` for the bookmark right drawer."""
+        if _orange_pixels(image, BOTTOM_RIGHT_ORANGE_AREA) >= BOTTOM_ORANGE_MIN:
+            return 'closed'
+        x1, y1, x2, y2 = BOOKMARK_DRAWER_BTN_AREA
+        mean = image[y1:y2, x1:x2].mean(axis=(0, 1))
+        r, g, b = float(mean[0]), float(mean[1]), float(mean[2])
+        if r > 180 and g > 175 and b > 140:
+            return 'add'
+        if r > 130 and r - g > 40:
+            return 'remove'
+        # Check if drawer panel is actually open (dark header/rows on right side) or closed with disabled 決定
+        if float(image[35:65, 1220:1260].max()) > 160 and float(image[100:600, 900:915].std()) > 5:
+            return 'disabled'
+        return 'closed'
+
+    def _bookmark_read_slots(self, image):
+        """Read currently bookmarked dish names from the two bookmark cards."""
+        reader = self._cook_reader()
+        slots = []
+        for area in BOOKMARK_SLOT_AREAS:
+            text = reader.read_name(image, area, scale=2, raw=True)
+            dish = match_dish_name(text)
+            if dish:
+                slots.append(dish)
+        return slots
+
+    def handle_rogue_cook_bookmark(self, press):
+        """Bookmark configured Season Chaos dishes at run start, then press `決定`."""
+        if not self.rogue_cook_bookmark_appear():
+            self.cook_bookmark_done = False
+            self.cook_bookmark_steps = 0
+            self.cook_bookmark_scrolls = 0
+            self.cook_bookmark_skipped = set()
+            return False
+        if not press.reached():
+            return True
+        press.reset()
+        self.device.click_record_clear()
+
+        image = self.device.image
+        drawer = self._bookmark_drawer_state(image)
+        targets = self.rogue_cooking_targets()
+        skipped = getattr(self, 'cook_bookmark_skipped', set())
+        steps = getattr(self, 'cook_bookmark_steps', 0) + 1
+        self.cook_bookmark_steps = steps
+
+        slots = self._bookmark_read_slots(image)
+        remaining = [d for d in targets if d not in slots and d not in skipped]
+        extras = [d for d in slots if targets and d not in targets]
+        want_auto_fill = (not targets and not slots)
+        done = getattr(self, 'cook_bookmark_done', False) or steps >= BOOKMARK_MAX_STEPS
+
+        if done or (not remaining and not extras and not want_auto_fill):
+            if drawer != 'closed':
+                logger.info('Close cooking bookmark drawer (slots=%s)' % (slots,))
+                self.tap_point(*BOOKMARK_DRAWER_CLOSE_POINT, name='ROGUE_COOK_BOOKMARK_CLOSE')
+                return True
+            if _orange_pixels(image, BOTTOM_RIGHT_ORANGE_AREA) >= BOTTOM_ORANGE_MIN:
+                logger.info('Confirm cooking bookmarks %s -> press 決定' % (slots,))
+                self.tap_point(*PRIMARY_CONFIRM_POINT, name='ROGUE_COOK_BOOKMARK_OK')
+            else:
+                logger.info('Bookmark 決定 disabled, open drawer to pick a dish')
+                self.tap_point(*BOOKMARK_SLOT_POINTS[0], name='ROGUE_COOK_BOOKMARK_SLOT')
+            return True
+
+        if drawer == 'closed':
+            logger.info('Open cooking bookmark drawer (current=%s, want=%s)' % (slots, targets or ['自動']))
+            self.tap_point(*BOOKMARK_SLOT_POINTS[0], name='ROGUE_COOK_BOOKMARK_SLOT')
+            return True
+
+        # Drawer is open: scan visible rows
+        reader = self._cook_reader()
+        raw_rows = []
+        for idx, y1 in enumerate(BOOKMARK_DRAWER_ROWS_Y):
+            area = (BOOKMARK_DRAWER_NAME_X[0], y1 + 2, BOOKMARK_DRAWER_NAME_X[1], y1 + 38)
+            dish = match_dish_name(reader.read_name(image, area, scale=2, raw=True))
+            has_badge = _row_has_bookmark_badge(image, BOOKMARK_DRAWER_BADGE_X, y1)
+            sel_g = _row_selected_green(image, BOOKMARK_DRAWER_SEL_X, y1)
+            raw_rows.append((idx, y1, dish, has_badge, sel_g))
+        # Normal undimmed row highlight has sel_g >= 95; dimmed tutorial spotlight falls back to 1.6x brightest.
+        sel_idx = next((r[0] for r in raw_rows if r[4] >= ROW_SELECTED_GREEN_MIN), None)
+        if sel_idx is None:
+            ordered = sorted(raw_rows, key=lambda r: r[4], reverse=True)
+            if len(ordered) >= 2 and ordered[0][4] >= 30.0 and ordered[0][4] >= ordered[1][4] * 1.6:
+                sel_idx = ordered[0][0]
+        visible = [(idx, y1, dish, has_badge, idx == sel_idx) for idx, y1, dish, has_badge, _ in raw_rows]
+
+        # Check currently selected row action
+        sel = next((row for row in visible if row[4]), None)
+        if sel is not None:
+            _, _, sel_dish, sel_badge, _ = sel
+            if targets:
+                if sel_dish in targets and drawer == 'add':
+                    logger.info('Add target dish %s to bookmark' % sel_dish)
+                    self.tap_point(*BOOKMARK_DRAWER_BTN_POINT, name='ROGUE_COOK_BOOKMARK_ADD')
+                    return True
+                if sel_dish and sel_dish not in targets and drawer == 'remove':
+                    logger.info('Remove non-target dish %s from bookmark' % sel_dish)
+                    self.tap_point(*BOOKMARK_DRAWER_BTN_POINT, name='ROGUE_COOK_BOOKMARK_DEL')
+                    return True
+                if sel_dish in targets and drawer == 'disabled':
+                    logger.info('Target dish %s is locked/unavailable, skip bookmarking it' % sel_dish)
+                    skipped.add(sel_dish)
+                    self.cook_bookmark_skipped = skipped
+            elif drawer == 'add':
+                logger.info('Auto-bookmark unlocked dish %s' % (sel_dish or 'row'))
+                self.tap_point(*BOOKMARK_DRAWER_BTN_POINT, name='ROGUE_COOK_BOOKMARK_ADD')
+                return True
+
+        # Need to unbookmark a non-target dish if slots are full? Check visible non-target badged rows
+        if targets:
+            for idx, y1, dish, has_badge, is_sel in visible:
+                if has_badge and dish and dish not in targets and not is_sel:
+                    logger.info('Select non-target bookmarked dish %s to unbookmark' % dish)
+                    self.tap_point(1075, y1 + 24, name='ROGUE_COOK_BOOKMARK_ROW')
+                    return True
+            for idx, y1, dish, has_badge, is_sel in visible:
+                if dish in targets and dish not in skipped and not has_badge and not is_sel:
+                    logger.info('Select target dish %s in bookmark drawer' % dish)
+                    self.tap_point(1075, y1 + 24, name='ROGUE_COOK_BOOKMARK_ROW')
+                    return True
+        else:
+            for idx, y1, dish, has_badge, is_sel in visible:
+                if dish and not has_badge and not is_sel:
+                    self.tap_point(1075, y1 + 24, name='ROGUE_COOK_BOOKMARK_ROW')
+                    return True
+
+        scrolls = getattr(self, 'cook_bookmark_scrolls', 0)
+        if targets and scrolls < BOOKMARK_MAX_SCROLLS:
+            self.cook_bookmark_scrolls = scrolls + 1
+            logger.info('Scroll bookmark drawer (%s/%s)' % (self.cook_bookmark_scrolls, BOOKMARK_MAX_SCROLLS))
+            self.device.drag(BOOKMARK_DRAWER_DRAG[0], BOOKMARK_DRAWER_DRAG[1],
+                             point_random=(0, 0, 0, 0), hold_duration=0.25,
+                             name='ROGUE_COOK_BOOKMARK_SCROLL')
+            return True
+
+        self.cook_bookmark_done = True
+        self.tap_point(*BOOKMARK_DRAWER_CLOSE_POINT, name='ROGUE_COOK_BOOKMARK_CLOSE')
+        return True
+
+    # ---- 2. Gathering screen (`採集行動`) ----
+
+    def rogue_gather_card_xs(self, image=None):
+        """Detect the 2 or 3 gather card X centers on `採集行動` via the magnifier badge."""
+        if image is None:
+            image = self.device.image
+        tpl = _gather_mag_template()
+        if tpl is None or image is None or image.ndim < 3:
+            return list(GATHER_DEFAULT_XS)
+        x1, y1, x2, y2 = GATHER_MAG_SEARCH
+        res = cv2.matchTemplate(image[y1:y2, x1:x2], tpl, cv2.TM_CCOEFF_NORMED)
+        _, xs = np.where(res >= GATHER_MAG_SIMILARITY)
+        mags = []
+        for x in sorted(xs):
+            cx = int(x + x1 + tpl.shape[1] // 2)
+            if not mags or cx - mags[-1] > 80:
+                mags.append(cx)
+        if len(mags) in (2, 3):
+            return [cx - 95 for cx in mags]
+        return list(GATHER_DEFAULT_XS)
+
+    def _gather_score_preview(self, image):
+        """Score the currently previewed gather option from bookmarked badges and description."""
+        badges = count_green_badges(image, GATHER_PREVIEW_BADGE_AREA)
+        if badges:
+            return float(len(badges) * 10)
+        text = self._cook_reader().read_name(image, GATHER_PREVIEW_TEXT_AREA, scale=2, raw=True) or ''
+        if any(word in text for word in ('消耗', '信用點', '信用点')):
+            return -1.0
+        if any(word in text for word in ('稀有材料', '傳說材料', '传说材料')):
+            return 1.0
+        return 0.0
+
+    def handle_rogue_gather(self, press):
+        """Traverse all `採集行動` cards, score bookmarked ingredients, and confirm the best one."""
+        if not self.rogue_gather_appear():
+            self.cook_gather_scores = {}
+            self.cook_gather_selected = None
+            return False
+        if not press.reached():
+            return True
+        press.reset()
+        self.device.click_record_clear()
+
+        image = self.device.image
+        card_xs = self.rogue_gather_card_xs(image)
+        scores = getattr(self, 'cook_gather_scores', {})
+        selected = getattr(self, 'cook_gather_selected', None)
+        confirm_lit = _orange_pixels(image, BOTTOM_RIGHT_ORANGE_AREA) >= BOTTOM_ORANGE_MIN
+
+        if selected is not None and confirm_lit and selected not in scores and 0 <= selected < len(card_xs):
+            sc = self._gather_score_preview(image)
+            scores[selected] = sc
+            self.cook_gather_scores = scores
+            logger.info('Gather card %s/%s preview score=%.1f' % (selected + 1, len(card_xs), sc))
+
+        for idx, cx in enumerate(card_xs):
+            if idx not in scores:
+                self.cook_gather_selected = idx
+                logger.info('Inspect gather card %s/%s at (%s, %s)' % (idx + 1, len(card_xs), cx, GATHER_CARD_Y))
+                self.tap_point(cx, GATHER_CARD_Y, name='ROGUE_GATHER_CARD')
+                return True
+
+        best = max(range(len(card_xs)), key=lambda i: (scores.get(i, 0.0), -i))
+        if selected != best or not confirm_lit:
+            self.cook_gather_selected = best
+            logger.info('Select best gather card %s/%s (scores=%s)' % (best + 1, len(card_xs), scores))
+            self.tap_point(card_xs[best], GATHER_CARD_Y, name='ROGUE_GATHER_CARD')
+            return True
+
+        logger.info('Confirm gather card %s/%s (score=%.1f)' % (best + 1, len(card_xs), scores[best]))
+        self.cook_gather_scores = {}
+        self.cook_gather_selected = None
+        self.tap_point(*PRIMARY_CONFIRM_POINT, name='ROGUE_GATHER_OK')
+        return True
+
+    # ---- 3. Dispatch support screen (`派遣支援`) ----
+
+    def rogue_dispatch_scores(self, image=None):
+        """Count bookmarked ingredient badges for each of the 3 `派遣支援` cards."""
+        if image is None:
+            image = self.device.image
+        return [len(count_green_badges(image, area)) for area in DISPATCH_REWARD_AREAS]
+
+    def rogue_dispatch_can_reroll(self, index, image=None):
+        """Return whether dispatch card `index` (0..2) still has `重新探索` charges > 0."""
+        if image is None:
+            image = self.device.image
+        x1 = DISPATCH_REROLL_COUNT_XS[index]
+        patch = image[564:594, x1:x1 + 60]
+        if not patch.size:
+            return False
+        bright = float((patch.max(axis=2) > 150).mean())
+        if bright < DISPATCH_REROLL_BRIGHT_MIN:
+            return False
+        text = self._cook_reader().read_name(image, (x1, 560, x1 + 68, 598), scale=3, raw=True) or ''
+        digits = [ch for ch in text if ch.isdigit()]
+        if digits and digits[0] == '0':
+            return False
+        return True
+
+    def handle_rogue_dispatch(self, press):
+        """Pick a `派遣支援` mission with bookmarked ingredients, or reroll when none match."""
+        if not self.rogue_dispatch_appear():
+            self.cook_dispatch_selected = None
+            self.cook_dispatch_rerolls = 0
+            self.cook_dispatch_last_frame = None
+            return False
+        if not press.reached():
+            return True
+        press.reset()
+
+        image = self.device.image
+        scores = self.rogue_dispatch_scores(image)
+        rerolls = getattr(self, 'cook_dispatch_rerolls', 0)
+
+        if max(scores) == 0 and rerolls < DISPATCH_MAX_REROLLS:
+            for idx in range(3):
+                if self.rogue_dispatch_can_reroll(idx, image):
+                    last = getattr(self, 'cook_dispatch_last_frame', None)
+                    if last is None or int(np.count_nonzero(
+                            np.abs(image[420:600, 90:1190].astype(int) - last.astype(int)).max(axis=2) > 25)) > 80:
+                        self.device.click_record_clear()
+                    self.cook_dispatch_last_frame = image[420:600, 90:1190].copy()
+                    self.cook_dispatch_rerolls = rerolls + 1
+                    self.cook_dispatch_selected = None
+                    logger.info('Dispatch has no bookmarked ingredients %s -> reroll card %s (%s/%s)'
+                                % (scores, idx + 1, self.cook_dispatch_rerolls, DISPATCH_MAX_REROLLS))
+                    self.tap_point(DISPATCH_CARD_XS[idx], DISPATCH_REROLL_Y, name='ROGUE_DISPATCH_REROLL')
+                    return True
+
+        best = max(range(3), key=lambda i: (scores[i], -i))
+        confirm_lit = _orange_pixels(image, BOTTOM_RIGHT_ORANGE_AREA) >= BOTTOM_ORANGE_MIN
+        if getattr(self, 'cook_dispatch_selected', None) == best and confirm_lit:
+            logger.info('Confirm dispatch mission %s (scores=%s)' % (best + 1, scores))
+            self.cook_dispatch_selected = None
+            self.cook_dispatch_rerolls = 0
+            self.cook_dispatch_last_frame = None
+            self.device.click_record_clear()
+            self.tap_point(*PRIMARY_CONFIRM_POINT, name='ROGUE_DISPATCH_OK')
+            return True
+
+        self.cook_dispatch_selected = best
+        self.device.click_record_clear()
+        logger.info('Select dispatch mission %s (scores=%s)' % (best + 1, scores))
+        self.tap_point(DISPATCH_CARD_XS[best], DISPATCH_CARD_Y, name='ROGUE_DISPATCH_CARD')
+        return True
+
+    # ---- 4. Rest point -> Cooking (`派遣支援所` -> `製作料理`) ----
+
+    def rogue_visit_rest_cook(self, press):
+        """Open `製作料理` once per `派遣支援所` visit before resting/leaving."""
+        if getattr(self, 'cook_visited_rest', False):
+            return False
+        if not self.rogue_rest_cook_appear():
+            return False
+        cooldown = getattr(self, 'cook_cooldown', Timer(0))
+        if not cooldown.reached():
+            return False
+        tries = getattr(self, 'cook_enter_tries', 0)
+        if tries >= REST_COOK_TRIES:
+            self.cook_visited_rest = True
+            return False
+        if press.reached():
+            press.reset()
+            self.cook_enter_tries = tries + 1
+            self.cook_cooldown = Timer(2, count=1).start()
+            logger.info('Open 製作料理 at 派遣支援所 (%s/%s)' % (self.cook_enter_tries, REST_COOK_TRIES))
+            self.tap_point(*REST_COOK_POINT, name='ROGUE_REST_COOK')
+        return True
+
+    # ---- 5. Cooking confirm modal (`確定要進行製作嗎？`) ----
+
+    def handle_rogue_cook_confirm(self, press):
+        """Confirm crafting on `確定要進行製作嗎？` (ticking `下次登入前不再顯示` once)."""
+        if not self.rogue_cook_confirm_appear():
+            return False
+        if not press.reached():
+            return True
+        press.reset()
+        self.device.click_record_clear()
+        if not getattr(self, 'cook_hide_confirm_clicked', False):
+            self.cook_hide_confirm_clicked = True
+            logger.info('Check 下次登入前不再顯示 on cooking confirm modal')
+            self.tap_point(*COOK_CONFIRM_HIDE_POINT, name='ROGUE_COOK_CONFIRM_HIDE')
+            return True
+        logger.info('Confirm cooking craft')
+        self.tap_point(*COOK_CONFIRM_OK_POINT, name='ROGUE_COOK_CONFIRM_OK')
+        return True
+
+    # ---- 6. Cooking page (`製作料理`) ----
+
+    def _cook_craft_button_lit(self, image):
+        x1, y1, x2, y2 = COOK_CRAFT_BTN_AREA
+        return float(image[y1:y2, x1:x2].mean()) >= COOK_CRAFT_LIT_MEAN
+
+    def _cook_read_research_gain(self, image):
+        """Read `+N` from `· 研究資料 : X(+10)` on the right side of `製作料理`."""
+        reader = self._cook_reader()
+        x1, y1, x2, y2 = COOK_RESEARCH_AREA
+        crop = image[y1:y2, x1:x2]
+        if not crop.size:
+            return 0
+        cht = reader._get_cht() if hasattr(reader, '_get_cht') else None
+        if cht is not None:
+            grey = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
+            up = cv2.resize(grey, (0, 0), fx=2, fy=2)
+            for item in cht.lines([up, 255 - up]):
+                text = item.get('text', '') if isinstance(item, dict) else item
+                gain = parse_research_gain(text)
+                if gain > 0:
+                    return gain
+            return 0
+        text = reader.read_name(image, COOK_RESEARCH_AREA, scale=2, raw=True) or ''
+        return parse_research_gain(text)
+
+    def _cook_scan_rows(self, image):
+        """Return list of dicts for the 4 visible dish rows on `製作料理`."""
+        reader = self._cook_reader()
+        rows = []
+        for idx, y1 in enumerate(COOK_ROW_YS):
+            name_raw = reader.read_name(
+                image, (COOK_ROW_NAME_X[0], y1 + 2, COOK_ROW_NAME_X[1], y1 + 38), scale=2, raw=True
+            )
+            dish = match_dish_name(name_raw)
+            cnt_raw = reader.read_name(
+                image, (COOK_ROW_COUNT_X[0], y1 + 54, COOK_ROW_COUNT_X[1], y1 + 90), scale=2, raw=True
+            ) or ''
+            digits = ''.join(ch for ch in cnt_raw if ch.isdigit())
+            count = int(digits) if digits else 0
+            selected = _row_selected_green(image, COOK_ROW_SEL_X, y1) >= ROW_SELECTED_GREEN_MIN
+            has_badge = _row_has_bookmark_badge(image, COOK_ROW_BADGE_X, y1)
+            rows.append({
+                'idx': idx,
+                'y': y1 + 46,
+                'dish': dish,
+                'count': count,
+                'selected': selected,
+                'bookmarked': has_badge,
+            })
+        return rows
+
+    def _cook_leave_page(self):
+        self.cook_visited_rest = True
+        self.cook_done_here = True
+        self.cook_filter_toggled = False
+        logger.info('Finished cooking at this rest point, return to 派遣支援所')
+        self.tap_point(*COOK_BACK_POINT, name='ROGUE_COOK_BACK')
+
+    def handle_rogue_cook_page(self, press):
+        """Craft dishes on `製作料理` according to `RogueCookingMode` (`研究為主` / `刷取卡牌`)."""
+        if not self.rogue_cook_page_appear():
+            return False
+        if not press.reached():
+            return True
+        press.reset()
+        self.device.click_record_clear()
+        self.cook_visited_rest = True
+
+        crafts = getattr(self, 'cook_crafts', 0)
+        if getattr(self, 'cook_done_here', False) or crafts >= COOK_MAX_CRAFTS_PER_VISIT:
+            self._cook_leave_page()
+            return True
+
+        image = self.device.image
+        # Step 1: Turn on `僅顯示可製作的料理` once so craftable dishes jump to the top rows.
+        # shortcut: checked checkbox threshold inferred from unchecked dark fill (G=63), guarded to toggle at most once per visit
+        if not getattr(self, 'cook_filter_toggled', False):
+            self.cook_filter_toggled = True
+            x1, y1, x2, y2 = COOK_FILTER_BOX_AREA
+            if float(image[y1:y2, x1:x2, 1].mean()) < 90:
+                logger.info('Enable 僅顯示可製作的料理 filter')
+                self.tap_point(*COOK_FILTER_BOX_POINT, name='ROGUE_COOK_FILTER')
+                return True
+
+        rows = self._cook_scan_rows(image)
+        craftable = [r for r in rows if r['dish'] and r['count'] > 0]
+        if not craftable:
+            # Also check if a selected row is craftable even when count OCR missed it.
+            if self._cook_craft_button_lit(image):
+                sel = next((r for r in rows if r['selected'] and r['dish']), None)
+                if sel:
+                    sel['count'] = 1
+                    craftable = [sel]
+        if not craftable:
+            self._cook_leave_page()
+            return True
+
+        mode = self.rogue_cooking_mode()
+        targets = self.rogue_cooking_targets()
+        researched = getattr(self, 'cook_researched_dishes', set())
+        checked = getattr(self, 'cook_checked_rows', set())
+        lit = self._cook_craft_button_lit(image)
+        sel = next((r for r in craftable if r['selected']), None)
+
+        if mode == COOKING_MODE_FARM:
+            # Farm mode: only craft configured targets (or bookmarked dishes when targets=Auto).
+            def _farm_rank(row):
+                if targets:
+                    if row['dish'] in targets:
+                        return targets.index(row['dish'])
+                    return 99
+                return 0 if row['bookmarked'] else 99
+
+            wanted = [r for r in craftable if _farm_rank(r) < 99]
+            if not wanted:
+                scrolls = getattr(self, 'cook_scrolls', 0)
+                if scrolls < COOK_MAX_SCROLLS and len(craftable) >= 4:
+                    self.cook_scrolls = scrolls + 1
+                    self.device.drag(COOK_LIST_DRAG[0], COOK_LIST_DRAG[1],
+                                     point_random=(0, 0, 0, 0), hold_duration=0.25,
+                                     name='ROGUE_COOK_SCROLL')
+                    return True
+                self._cook_leave_page()
+                return True
+            wanted.sort(key=lambda r: (_farm_rank(r), r['idx']))
+            pick = wanted[0]
+            if sel and sel['idx'] == pick['idx'] and lit:
+                self.cook_crafts = crafts + 1
+                logger.info('Craft target dish %s (%s/%s, mode=刷取卡牌)'
+                            % (pick['dish'], self.cook_crafts, COOK_MAX_CRAFTS_PER_VISIT))
+                self.tap_point(*COOK_CRAFT_BTN_POINT, name='ROGUE_COOK_CRAFT')
+                return True
+            logger.info('Select craftable target dish %s' % pick['dish'])
+            self.tap_point(COOK_ROW_CLICK_X, pick['y'], name='ROGUE_COOK_ROW')
+            return True
+
+        # Research-priority mode (`研究為主`): craft any dish still granting Research Data (+N > 0).
+        if sel is not None and lit:
+            gain = self._cook_read_research_gain(image)
+            if gain > 0:
+                self.cook_crafts = crafts + 1
+                logger.info('Craft %s for research data +%s (%s/%s)'
+                            % (sel['dish'], gain, self.cook_crafts, COOK_MAX_CRAFTS_PER_VISIT))
+                self.tap_point(*COOK_CRAFT_BTN_POINT, name='ROGUE_COOK_CRAFT')
+                return True
+            researched.add(sel['dish'])
+            self.cook_researched_dishes = researched
+            checked.add(sel['dish'])
+            self.cook_checked_rows = checked
+
+        unverified = [r for r in craftable if r['dish'] not in researched and r['dish'] not in checked]
+        if unverified:
+            pick = unverified[0]
+            logger.info('Inspect dish %s for research data' % pick['dish'])
+            self.tap_point(COOK_ROW_CLICK_X, pick['y'], name='ROGUE_COOK_ROW')
+            return True
+
+        scrolls = getattr(self, 'cook_scrolls', 0)
+        if scrolls < COOK_MAX_SCROLLS and len(craftable) >= 4:
+            self.cook_scrolls = scrolls + 1
+            self.device.drag(COOK_LIST_DRAG[0], COOK_LIST_DRAG[1],
+                             point_random=(0, 0, 0, 0), hold_duration=0.25,
+                             name='ROGUE_COOK_SCROLL')
+            return True
+
+        # Fallback after all visible craftable dishes are research-complete: craft bookmarked targets.
+        fallback = [r for r in craftable if (r['dish'] in targets if targets else r['bookmarked'])]
+        if fallback:
+            pick = fallback[0]
+            if sel and sel['idx'] == pick['idx'] and lit:
+                self.cook_crafts = crafts + 1
+                logger.info('Research complete on craftables, craft target %s (%s/%s)'
+                            % (pick['dish'], self.cook_crafts, COOK_MAX_CRAFTS_PER_VISIT))
+                self.tap_point(*COOK_CRAFT_BTN_POINT, name='ROGUE_COOK_CRAFT')
+                return True
+            self.tap_point(COOK_ROW_CLICK_X, pick['y'], name='ROGUE_COOK_ROW')
+            return True
+
+        self._cook_leave_page()
+        return True
+
+    # ---- 7. Assign crafted dish (`新增料理`) ----
+
+    def handle_rogue_cook_assign(self, press):
+        """Assign crafted dish card to an eligible combatant, or convert to credits when full."""
+        if not self.rogue_cook_assign_appear():
+            self.cook_assign_tries = 0
+            return False
+        if not press.reached():
+            return True
+        press.reset()
+        self.device.click_record_clear()
+
+        image = self.device.image
+        # Wide orange pill (`信用點數換算 +30`) when all combatants have >= same tier dish
+        if _orange_pixels(image, BOTTOM_LEFT_ORANGE_AREA) >= BOTTOM_ORANGE_MIN:
+            logger.info('No eligible combatant for dish card -> convert to credits')
+            self.cook_assign_tries = 0
+            self.tap_point(*ASSIGN_CREDITS_POINT, name='ROGUE_COOK_CREDITS')
+            return True
+
+        # Orange `確認` lit after selecting an eligible combatant row
+        if _orange_pixels(image, BOTTOM_RIGHT_ORANGE_AREA) >= BOTTOM_ORANGE_MIN:
+            logger.info('Confirm dish card assignment')
+            self.cook_assign_tries = 0
+            self.tap_point(*PRIMARY_CONFIRM_POINT, name='ROGUE_COOK_ASSIGN_OK')
+            return True
+
+        order = self._cook_member_order()
+        tries = getattr(self, 'cook_assign_tries', 0)
+        if tries < len(order):
+            slot = order[tries]
+            self.cook_assign_tries = tries + 1
+            logger.info('Select combatant slot %s for new dish card (%s/3)' % (slot, self.cook_assign_tries))
+            self.tap_point(ASSIGN_ROW_X, ASSIGN_ROW_YS[slot - 1], name='ROGUE_COOK_ASSIGN_MEMBER')
+            return True
+
+        logger.warning('No combatant accepted the dish card, skip')
+        self.cook_assign_tries = 0
+        self.tap_point(*SECONDARY_SKIP_POINT, name='ROGUE_COOK_ASSIGN_SKIP')
+        return True
+
+    # ---- 8. Upgrade dish card (`請選擇欲升級的料理卡牌。`) ----
+
+    def handle_rogue_cook_upgrade(self, press):
+        """Choose a dish card to upgrade on `請選擇欲升級的料理卡牌。` and press `選擇`."""
+        if not self.rogue_cook_upgrade_appear():
+            self.cook_upgrade_tries = 0
+            return False
+        if not press.reached():
+            return True
+        press.reset()
+        self.device.click_record_clear()
+
+        image = self.device.image
+        if _orange_pixels(image, BOTTOM_RIGHT_ORANGE_AREA) >= BOTTOM_ORANGE_MIN:
+            logger.info('Confirm dish card upgrade')
+            self.cook_upgrade_tries = 0
+            self.tap_point(*PRIMARY_CONFIRM_POINT, name='ROGUE_COOK_UPGRADE_OK')
+            return True
+
+        reader = self._cook_reader()
+        targets = self.rogue_cooking_targets()
+        pref_order = self._cook_member_order()
+        cards = []
+        for r_idx, (ty, cy) in enumerate(zip(UPGRADE_ROW_TITLE_YS, UPGRADE_ROW_CARD_YS)):
+            for c_idx, (xl, cx) in enumerate(zip(UPGRADE_COL_LEFTS, UPGRADE_COL_CENTERS)):
+                card_patch = image[ty:ty + 200, xl:xl + 185]
+                if not card_patch.size or float(card_patch.mean()) < 65:
+                    continue
+                name = match_dish_name(reader.read_name(image, (xl + 45, ty, xl + 190, ty + 28), scale=2, raw=True))
+                if name is None and float(card_patch.std()) < 30.0:
+                    continue
+                t_rank = targets.index(name) if name in targets else len(targets)
+                slot_rank = pref_order.index(r_idx + 1) if (r_idx + 1) in pref_order else 9
+                cards.append((t_rank, slot_rank, r_idx, c_idx, cx, cy, name))
+
+        if cards:
+            cards.sort()
+            _, _, r_idx, c_idx, cx, cy, name = cards[0]
+            self.cook_upgrade_tries = getattr(self, 'cook_upgrade_tries', 0) + 1
+            logger.info('Select dish card %s (row %s col %s) to upgrade' % (name or '?', r_idx + 1, c_idx + 1))
+            self.tap_point(cx, cy, name='ROGUE_COOK_UPGRADE_CARD')
+            return True
+
+        tries = getattr(self, 'cook_upgrade_tries', 0) + 1
+        self.cook_upgrade_tries = tries
+        if tries >= 2:
+            logger.info('No dish card found to upgrade, skip')
+            self.cook_upgrade_tries = 0
+            self.tap_point(*SECONDARY_SKIP_POINT, name='ROGUE_COOK_UPGRADE_SKIP')
+        return True
+
+    # ---- 9. Save materials (`選擇保存材料`) ----
+
+    def handle_rogue_save_material(self, press):
+        """Auto-select post-clear materials on `選擇保存材料` and confirm `決定`."""
+        if not self.rogue_save_material_appear():
+            self.cook_save_material_tries = 0
+            return False
+        if not press.reached():
+            return True
+        press.reset()
+        self.device.click_record_clear()
+
+        image = self.device.image
+        if _orange_pixels(image, BOTTOM_RIGHT_ORANGE_AREA) >= BOTTOM_ORANGE_MIN:
+            logger.info('Confirm saved materials -> press 決定')
+            self.cook_save_material_tries = 0
+            self.tap_point(*PRIMARY_CONFIRM_POINT, name='ROGUE_SAVE_MATERIAL_OK')
+            return True
+
+        tries = getattr(self, 'cook_save_material_tries', 0)
+        if tries < SAVE_MATERIAL_MAX_AUTO:
+            self.cook_save_material_tries = tries + 1
+            logger.info('Press 自動選擇 on 選擇保存材料 (%s/%s)'
+                        % (self.cook_save_material_tries, SAVE_MATERIAL_MAX_AUTO))
+            self.tap_point(*SAVE_MATERIAL_AUTO_POINT, name='ROGUE_SAVE_MATERIAL_AUTO')
+            return True
+
+        logger.info('自動選擇 did not enable 決定, press 跳過')
+        self.cook_save_material_tries = 0
+        self.tap_point(*SECONDARY_SKIP_POINT, name='ROGUE_SAVE_MATERIAL_SKIP')
+        return True
+
+    # ---- Master dispatcher ----
+
+    def handle_rogue_cooking(self, press):
+        """Handle any active Season Chaos cooking screen before generic rogue actions."""
+        if self.handle_rogue_cook_confirm(press):
+            return True
+        if self.handle_rogue_cook_assign(press):
+            return True
+        if self.handle_rogue_cook_upgrade(press):
+            return True
+        if self.handle_rogue_save_material(press):
+            return True
+        if self.handle_rogue_cook_bookmark(press):
+            return True
+        if self.handle_rogue_gather(press):
+            return True
+        if self.handle_rogue_dispatch(press):
+            return True
+        if self.handle_rogue_cook_page(press):
+            return True
+        return False

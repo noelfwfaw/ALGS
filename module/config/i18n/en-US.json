@@ -1345,6 +1345,53 @@
       "name": "Distortion Adaptation",
       "help": "Used only on the Season Chaos team page, enabled by default."
     },
+    "RogueCookingMode": {
+      "name": "Cooking Mode",
+      "help": "Applies to Season Chaos \"Sowing Evolution\". Research Priority crafts unlocked dishes that still grant Research Data before bookmarked targets; Card Farming crafts only bookmarked dishes.",
+      "研究為主": "Research Priority",
+      "刷取卡牌": "Card Farming"
+    },
+    "RogueCookingDish1": {
+      "name": "Target Dish 1 (Bookmark 1)",
+      "help": "Bookmarked in Slot 1 at run start so gathering and dispatch prioritize its marked ingredients. Auto keeps or selects an unlocked dish.",
+      "自動": "Auto",
+      "播種之籽沙拉": "Sowing Seed Salad",
+      "清蒸百歲蘭": "Steamed Welwitschia",
+      "播種之籽三明治": "Sowing Seed Sandwich",
+      "不死鳥之卵歐姆蛋": "Phoenix Egg Omelette",
+      "火蜥蜴布丁": "Salamander Pudding",
+      "凱福克斯漢堡排": "Kefox Hamburger Steak",
+      "火蜥蜴生肉": "Raw Salamander Meat",
+      "杜拉漢角跳牆": "Dullahan Horn Stew",
+      "暗星式早午餐": "Darkstar Brunch",
+      "凱福克斯香辣熱炒": "Spicy Stir-Fried Kefox",
+      "暗星式烤飯糰": "Darkstar Grilled Rice Ball",
+      "酥炸深淵蟲": "Crispy Fried Abyss Worm",
+      "阿比圖姆烤串": "Abitum Skewers",
+      "侵略者能量棒": "Invader Energy Bar",
+      "甲蟲拌飯": "Beetle Bibimbap"
+    },
+    "RogueCookingDish2": {
+      "name": "Target Dish 2 (Bookmark 2)",
+      "help": "Bookmarked in Slot 2 at run start so gathering and dispatch prioritize its marked ingredients. Set to None to use only Bookmark 1.",
+      "自動": "Auto",
+      "無": "None",
+      "播種之籽沙拉": "Sowing Seed Salad",
+      "清蒸百歲蘭": "Steamed Welwitschia",
+      "播種之籽三明治": "Sowing Seed Sandwich",
+      "不死鳥之卵歐姆蛋": "Phoenix Egg Omelette",
+      "火蜥蜴布丁": "Salamander Pudding",
+      "凱福克斯漢堡排": "Kefox Hamburger Steak",
+      "火蜥蜴生肉": "Raw Salamander Meat",
+      "杜拉漢角跳牆": "Dullahan Horn Stew",
+      "暗星式早午餐": "Darkstar Brunch",
+      "凱福克斯香辣熱炒": "Spicy Stir-Fried Kefox",
+      "暗星式烤飯糰": "Darkstar Grilled Rice Ball",
+      "酥炸深淵蟲": "Crispy Fried Abyss Worm",
+      "阿比圖姆烤串": "Abitum Skewers",
+      "侵略者能量棒": "Invader Energy Bar",
+      "甲蟲拌飯": "Beetle Bibimbap"
+    },
     "RoguePick": {
       "name": "Default card position",
       "help": "Used for position-based card choices and when a flash form cannot be matched. Fates and events have separate rules."
@@ -2923,6 +2970,7 @@
     },
     "Rogue": {
       "Route": "Start and route",
+      "Cooking": "Season Cooking (Sowing Evolution)",
       "Build": "Cards and equipment",
       "Fate": "Fate priority",
       "Events": "Event choices",

@@ -225,6 +225,7 @@ CARD_ICON_CROP = (5, 39)
 CARD_ICON_SCALES = (0.85, 1.0, 1.15)
 CARD_BEACON_MIN = 0.35
 ICON_REST_FILE = './assets/chaoszero/chaoszero/ROGUE_ICON_REST.png'
+ICON_COOK_REST_FILE = './assets/chaoszero/chaoszero/ROGUE_ICON_COOK_REST.png'
 ICON_BEACON_FILE = './assets/chaoszero/chaoszero/ROGUE_ICON_BEACON.png'
 _ICON_CACHE = {}
 
@@ -266,7 +267,7 @@ def read_pin(image):
 
 
 def icon_kind(image, x, y):
-    """橙色菱形的内部图标是火焰还是指南针。
+    """橙色菱形的内部图标是火焰/刀叉（休息/派遣支援所）还是指南针（航点）。
 
     Args:
         image (np.ndarray): RGB 图像。
@@ -277,29 +278,34 @@ def icon_kind(image, x, y):
         str: KIND_REST 或 KIND_BEACON（模板缺失时一律按休息处理）。
     """
     rest = _icon_template(ICON_REST_FILE)
+    cook_rest = _icon_template(ICON_COOK_REST_FILE)
     beacon = _icon_template(ICON_BEACON_FILE)
-    if rest is None or beacon is None:
+    if (rest is None and cook_rest is None) or beacon is None:
         return KIND_REST
     grey = cv2.cvtColor(image[:, :, :3], cv2.COLOR_RGB2GRAY)
     half = ICON_HALF + ICON_PAD
     x = int(x)          # `read_nodes` 传进来的是 numpy 标量，slice 不认
     y = int(y)
     patch = grey[max(0, y - half):y + half, max(0, x - half):x + half]
-    if patch.shape[0] < rest.shape[0] or patch.shape[1] < rest.shape[1]:
+    if patch.shape[0] < beacon.shape[0] or patch.shape[1] < beacon.shape[1]:
         return KIND_REST
-    score_rest = cv2.matchTemplate(patch, rest, cv2.TM_CCOEFF_NORMED).max()
-    score_beacon = cv2.matchTemplate(patch, beacon, cv2.TM_CCOEFF_NORMED).max()
+    score_rest = -1.0
+    for tpl in (rest, cook_rest):
+        if tpl is not None and patch.shape[0] >= tpl.shape[0] and patch.shape[1] >= tpl.shape[1]:
+            score_rest = max(score_rest, float(cv2.matchTemplate(patch, tpl, cv2.TM_CCOEFF_NORMED).max()))
+    score_beacon = float(cv2.matchTemplate(patch, beacon, cv2.TM_CCOEFF_NORMED).max())
     return KIND_REST if score_rest >= score_beacon else KIND_BEACON
 
 
 def card_orange_kind(image, x, y, width, height):
-    """Classify an orange 3D card as campfire rest or pillar beacon."""
+    """Classify an orange 3D card as campfire/cooking rest or pillar beacon."""
     rest = _icon_template(ICON_REST_FILE)
+    cook_rest = _icon_template(ICON_COOK_REST_FILE)
     beacon = _icon_template(ICON_BEACON_FILE)
-    if rest is None or beacon is None:
+    if (rest is None and cook_rest is None) or beacon is None:
         return KIND_REST
     s0, s1 = CARD_ICON_CROP
-    rest_core = rest[s0:s1, s0:s1]
+    rest_cores = [tpl[s0:s1, s0:s1] for tpl in (rest, cook_rest) if tpl is not None]
     beacon_core = beacon[s0:s1, s0:s1]
     x1 = max(0, int(x - width // 2))
     x2 = min(image.shape[1], int(x + width // 2))
@@ -312,13 +318,14 @@ def card_orange_kind(image, x, y, width, height):
     best_rest = -1.0
     best_beacon = -1.0
     for scale in CARD_ICON_SCALES:
-        tw = int(round(rest_core.shape[1] * scale))
-        th = int(round(rest_core.shape[0] * scale))
+        tw = int(round(beacon_core.shape[1] * scale))
+        th = int(round(beacon_core.shape[0] * scale))
         if grey.shape[0] < th or grey.shape[1] < tw:
             continue
-        sr = float(cv2.matchTemplate(grey, cv2.resize(rest_core, (tw, th)), cv2.TM_CCOEFF_NORMED).max())
+        for core in rest_cores:
+            sr = float(cv2.matchTemplate(grey, cv2.resize(core, (tw, th)), cv2.TM_CCOEFF_NORMED).max())
+            best_rest = max(best_rest, sr)
         sb = float(cv2.matchTemplate(grey, cv2.resize(beacon_core, (tw, th)), cv2.TM_CCOEFF_NORMED).max())
-        best_rest = max(best_rest, sr)
         best_beacon = max(best_beacon, sb)
     if best_beacon >= CARD_BEACON_MIN and best_beacon > best_rest:
         return KIND_BEACON

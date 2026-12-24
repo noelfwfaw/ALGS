@@ -56,7 +56,7 @@ jobs:
             'promilia_activity_scheduling', 'promilia_login', 'promilia_update',
             'resonance_aquarium', 'resonance_caravan', 'resonance_clarity', 'resonance_crash', 'resonance_daily_like', 'resonance_deep_dive', 'resonance_defeat', 'resonance_local_shop', 'resonance_map',
             'resonance_material_planner', 'resonance_prison', 'resonance_trade', 'resonance_winter_tower',
-            'rogue_event_data', 'rogue_events.EventPicksFileTest', 'rogue_route_path',
+            'rogue_cooking', 'rogue_event_data', 'rogue_events.EventPicksFileTest', 'rogue_route_path',
             'rogue_remove.ShopFrameTest', 'rogue_route.TestRogueEntry', 'rogue_season.SeasonEntryTest', 'rogue_spark_ui',
             'scheduler_emulator_idle', 'starsavior_crash', 'starsavior_recruitment', 'starsavior_reset_notice', 'starsavior_resume_skip',
             'ui_page_isolation', 'updater', 'webui_lang'

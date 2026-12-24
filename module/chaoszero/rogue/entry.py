@@ -783,6 +783,7 @@ class RogueEntry:
                     or self.rogue_remove_appear()
                     or self.rogue_season_popup_appear()
                     or self.rogue_guide_appear()
+                    or self.rogue_cooking_appear()
                     or self.rogue_map_appear()):
                 logger.info('Run started')
                 return True

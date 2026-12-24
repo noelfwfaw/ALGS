@@ -11,6 +11,11 @@ ROGUE_SECTIONS = {
         "RogueAvoidElite",
         "RogueHerald",
     ),
+    "Cooking": (
+        "RogueCookingMode",
+        "RogueCookingDish1",
+        "RogueCookingDish2",
+    ),
     "Build": (
         "RogueMember",
         "RogueSlot1Member",

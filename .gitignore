@@ -301,6 +301,7 @@ dev_tools/fixtures/chaoszero/*
 !dev_tools/fixtures/chaoszero/cafe/
 !dev_tools/fixtures/chaoszero/rogue_residue.json
 !dev_tools/fixtures/chaoszero/season_entry/
+!dev_tools/fixtures/chaoszero/season_cooking/
 !dev_tools/fixtures/chaoszero/boot/
 !dev_tools/fixtures/chaoszero/weekly/
 !dev_tools/fixtures/chaoszero/twilight/

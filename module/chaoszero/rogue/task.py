@@ -40,6 +40,7 @@ from module.chaoszero.assets import (
 )
 from module.chaoszero.chaoszero_ui import ChaoszeroUI
 from module.chaoszero.page import page_main
+from module.chaoszero.rogue.cooking import RogueCooking
 from module.chaoszero.rogue.entry import RESUME_CONTINUE_POINT, RogueEntry
 from module.chaoszero.rogue.event_ui import RogueEventUI
 from module.chaoszero.rogue.events import SEASON_WORLDS
@@ -644,7 +645,7 @@ STUCK_SAMPLES = 12
 STUCK_STATES = 2
 
 
-class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, ChaoszeroUI):
+class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, RogueCooking, ChaoszeroUI):
     """卡厄思肉鸽：进本 → 推进到底 → 回主界面。"""
 
     # 卡牌形态库、逐行 OCR、事件库，第一次用到时才建（读 gzip + 加载模型都要时间）
@@ -4812,6 +4813,7 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Cha
         self.event_badge_node = None
         self.event_badge_tries = 0
         self.event_badge_wait = Timer(0)
+        self.rogue_cook_reset_run()
         self.template_cache = {}
         self.fate_tries = 0
         self.fate_index = None
@@ -5170,6 +5172,10 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Cha
             if self.handle_rogue_guide(press):
                 continue
 
+            # 0.048 Season Chaos cooking system screens (`書籤` / `採集行動` / `派遣支援` / `製作料理` / `新增料理` / `升級料理` / `保存材料`).
+            if self.handle_rogue_cooking(press):
+                continue
+
             # 0.06 整页说明弹窗（`精神異常` 等，提示「點擊畫面可關閉視窗」）：
             #      它是覆盖层，血量条/主按钮/卡片框全被压暗，判据会全灭 —— 必须在
             #      其它分支之前关掉。2026-11-14 14:41 就在这个弹窗上干等了 13 分钟。
@@ -5262,6 +5268,7 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Cha
             # A chooser can still cover the battle HUD after a flash selection.
             if self.rogue_battle_appear() and not (
                     self.spark_pending and (self.rogue_flash_appear() or self.rogue_god_appear())):
+                self.rogue_cook_reset_visit()
                 self.rogue_spark_confirm()
                 if self.handle_rogue_battle_settings(press):
                     continue
@@ -5715,6 +5722,10 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Cha
             if rest and self.rogue_visit_rest_shop(press):
                 continue
 
+            # 4.76 新赛季派遣支援所「製作料理」免费不消耗休息次数，每处休息点进一次。
+            if rest and self.rogue_visit_rest_cook(press):
+                continue
+
             if rest:
                 self.rogue_spark_confirm()
                 # ❗只停这里（自动选休息/回血/冥想/看商店）。上面的"休息确认框"
@@ -5818,6 +5829,7 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Cha
             # 5. 地图：核对 2D 计划分支与 3D 立卡后，点对应平台。
             if self.rogue_map_appear():
                 self.sculpt_done = False
+                self.rogue_cook_reset_visit()
                 self.rogue_spark_confirm()
                 if self.rogue_spark_restart_on_core_map():
                     return
@@ -6005,6 +6017,7 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Cha
                 continue
             # 6.5 Event option selection and its checkmark submission.
             if self.handle_rogue_event(press):
+                self.rogue_cook_reset_visit()
                 continue
             if copying:
                 self.rogue_handle_copy_card_pick(press, 'Copy card page', record=False)
