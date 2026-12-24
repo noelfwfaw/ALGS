@@ -778,12 +778,38 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         grid = [['floor'] * 8 for _ in range(8)]
         grid[1][1] = 'wall'
         grid[2][2] = 'enemy'
+        grid[3][3] = 'entity'
         self.assertTrue(wt.update_floor_tiles(floor, grid, (0, 0)))
-        floor['skipped'].add((1, 1))
+        floor['skipped'].update({(1, 1), (3, 3)})
         grid[1][1] = 'entity'
         grid[2][2] = 'entity'
         self.assertTrue(wt.update_floor_tiles(floor, grid, (0, 0)))
         self.assertIn((1, 1), floor['skipped'])
+        # Real loot drop (e.g. Depth 2 blue bear entity -> Dark Orb pickup) clears skipped on 2 settled frames
+        grid[3][3] = 'pickup'
+        self.assertFalse(wt.update_floor_tiles(floor, grid, (0, 0)))
+        self.assertTrue(wt.update_floor_tiles(floor, grid, (0, 0)))
+        self.assertNotIn((3, 3), floor['skipped'])
+
+        # Floating menu OCR tolerance: stray punctuation (`开`门`), dropped leading char (`查蓝熊`, `攫刮`),
+        # and mandatory Depth 2 梅丽菲利亚 ambush (while Depth 12 unwinnable challenge still refuses).
+        hud_k = {'atk': 85, 'def': 60, 'hp': 330, 'hp_ratio': 1.0, 'soul': 100, 'orbs': 1,
+                 'keys': {'bronze': 1, 'blood': 0, 'master': 0}}
+        self.assertEqual(wt.decide_floating_menu_action(['开`门', '离开'], {'text': '需要古铜钥匙'}, hud_k, 2, 2), ('click', 0))
+        self.assertEqual(wt.decide_floating_menu_action(['查蓝熊', '离开'], {}, hud_k, 2, 2), ('click', 0))
+        self.assertEqual(wt.decide_floating_menu_action(['攫刮', '离开'], {}, hud_k, 1, 1), ('click', 0))
+        self.assertEqual(wt.decide_floating_menu_action(['交谈', '魔法研修', '买道', '离开'], {}, hud_k, 1, 2, want_shop=True, allow_free_train=False), ('click', 2))
+        meri_d2 = {'is_enemy': True, 'name': '梅丽菲利亚', 'hp': 1040, 'atk': 100, 'def': 51}
+        self.assertEqual(wt.decide_floating_menu_action(['接受挑战'], meri_d2, hud_k, 2, 2, False), ('click', 0))
+        self.assertEqual(wt.decide_floating_menu_action(['接受挑战'], dict(meri_d2, hp=8150, atk=140), hud_k, 12, 12, True), ('leave', -1))
+
+        # Single-line enemy OCR fallback parses dropped `攻` and noisy `防{御`
+        blank_enc = _blank_frame(20)
+        with mock.patch.object(wt, '_split_text_lines', return_value=[(0, 18), (22, 40)]), \
+             mock.patch.object(wt, 'ocr_text_lines', side_effect=['白骨', '生命73﹒击27﹒防{御1']):
+            enc_parsed = wt.read_encounter_info(blank_enc)
+        self.assertTrue(enc_parsed['is_enemy'])
+        self.assertEqual((enc_parsed['hp'], enc_parsed['atk'], enc_parsed['def']), (73, 27, 1))
 
         # Net potion healing deducts enemy hit on heal turn; 0-damage high-HP boss is winnable
         hud = {'depth': 18, 'hp': 570, 'max_hp': 570, 'hp_ratio': 1.0, 'atk': 247, 'def': 159, 'orbs': 2, 'bag_stock': 15}

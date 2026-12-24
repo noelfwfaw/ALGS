@@ -616,10 +616,18 @@ def update_floor_tiles(floor, grid, player):
                if (r, c) != player}
     # Ignore pure idle-animation flickers between soft interactive labels (e.g. enemy <-> entity <-> chest)
     # and torch-flicker wall <-> entity oscillations so animated floors never stall or wipe skipped walls.
+    # Never suppress a real loot drop (`entity/chest/corpse/book -> pickup/key`) on an already-inspected tile.
     changes = {
         p: kind for p, kind in visible.items()
         if p in tiles and tiles[p] != kind
-        and not (tiles[p] in _SOFT_INTERACTIVE and kind in _SOFT_INTERACTIVE)
+        and not (
+            tiles[p] in _SOFT_INTERACTIVE and kind in _SOFT_INTERACTIVE
+            and not (
+                kind in ('pickup', 'key')
+                and tiles[p] in ('entity', 'chest', 'corpse', 'book')
+                and (p in floor['done'] or p in floor['skipped'])
+            )
+        )
         and not ({tiles[p], kind} == {'wall', 'entity'})
     }
     if changes and changes != floor['changes'] and floor.get('settle_waits', 0) < 2:
@@ -1084,19 +1092,19 @@ def read_hud_stats(image):
     }
 
 
-def _find_x_segments(sub):
+def _find_x_segments(sub, min_h=2, max_gap=10):
     m = (
         (sub[:, :, 0] > 110) & (sub[:, :, 1] > 105) & (sub[:, :, 2] > 105)
         & (np.abs(sub[:, :, 0].astype(np.int16) - sub[:, :, 2].astype(np.int16)) < 45)
     )
-    xs = np.where(m.sum(axis=0) >= 2)[0]
+    xs = np.where(m.sum(axis=0) >= min_h)[0]
     if len(xs) == 0:
         return []
     segs = []
     cs = ce = int(xs[0])
     for x in xs[1:]:
         xi = int(x)
-        if xi - ce <= 10:
+        if xi - ce <= max_gap:
             ce = xi
         else:
             if ce - cs >= 4:
@@ -1105,6 +1113,38 @@ def _find_x_segments(sub):
     if ce - cs >= 4:
         segs.append((max(0, cs - 3), min(sub.shape[1], ce + 4)))
     return segs
+
+
+def _split_three_stat_bounds(sub):
+    """Split a single-line `生命 X · 攻击 Y · 防御 Z` row at its 2 widest dark gaps, returning 3 digit x-ranges."""
+    m = (
+        (sub[:, :, 0] > 110) & (sub[:, :, 1] > 105) & (sub[:, :, 2] > 105)
+        & (np.abs(sub[:, :, 0].astype(np.int16) - sub[:, :, 2].astype(np.int16)) < 45)
+    )
+    col = m.sum(axis=0) >= 4
+    xs = np.where(col)[0]
+    if len(xs) < 20:
+        return []
+    lo, hi = int(xs[0]), int(xs[-1])
+    gaps = []
+    gs = None
+    for x in range(lo, hi + 1):
+        if not col[x] and gs is None:
+            gs = x
+        elif col[x] and gs is not None:
+            gaps.append((x - gs, gs, x))
+            gs = None
+    gaps.sort(reverse=True)
+    if len(gaps) < 2 or gaps[1][0] < 8:
+        return []
+    cuts = sorted(gaps[:2], key=lambda g: g[1])
+    w = sub.shape[1]
+    f0 = (lo + 30, max(lo + 38, cuts[0][2] - 16))
+    f1 = (cuts[0][2] + 30, max(cuts[0][2] + 38, cuts[1][2] - 16))
+    f2 = (cuts[1][2] + 30, min(w, hi + 10))
+    if any(b - a < 6 for a, b in (f0, f1, f2)):
+        return []
+    return [f0, f1, f2]
 
 
 def read_encounter_info(image):
@@ -1159,16 +1199,37 @@ def read_encounter_info(image):
             info.update({'hp': hp, 'atk': atk, 'def': defense, 'is_enemy': True})
             break
 
-    if not info['is_enemy'] and '回复' not in full and any(k in full for k in ('攻击', '防御', '防卸')):
+    # Single-line enemy stats (`生命 XX · 攻击 YY · 防御 ZZ`): read digits via dedicated digit OCR
+    # by splitting at the 2 widest dark gaps so CnOcr dropped digits (`生命0` / `生命7`) never block combat.
+    if not info['is_enemy'] and '回复' not in full and any(k in full for k in ('生命', '攻击', '击', '防御', '防')):
+        for y1, y2 in spans:
+            sub = box[y1:y2, :]
+            bounds = _split_three_stat_bounds(sub)
+            if len(bounds) != 3:
+                continue
+            hp, atk, defense = [ocr_int(sub[:, a:b], scale=3, stretch=True) for a, b in bounds]
+            if hp is not None and hp >= 10 and atk is not None and defense is not None:
+                info.update({'hp': hp, 'atk': atk, 'def': defense, 'is_enemy': True})
+                break
+
+    if not info['is_enemy'] and '回复' not in full and any(k in full for k in ('攻击', '击', '防御', '防卸', '防')):
         m_hp = re.search(r'生命\D{0,3}(\d+)', full)
         if m_hp:
             hp_val = int(m_hp.group(1))
             m_atk = re.search(r'(?:攻击|击)\D{0,3}(\d+)', full)
-            m_def = re.search(r'(?:防御|防卸)\D{0,4}(\d+)', full)
+            m_def = re.search(r'(?:防\D{0,2}[御卸]?|御)\D{0,3}(\d+)', full)
+            atk_val = int(m_atk.group(1)) if m_atk else None
+            def_val = int(m_def.group(1)) if m_def else None
+            if atk_val is None or def_val is None:
+                m_all = re.search(r'生命\D{0,3}(\d+)\D{1,6}(\d+)\D{1,8}(?:防\D{0,2}[御卸]?|御)\D{0,3}(\d+)', full)
+                if m_all:
+                    hp_val = int(m_all.group(1))
+                    atk_val = int(m_all.group(2))
+                    def_val = int(m_all.group(3))
             if hp_val >= 10:
                 info['hp'] = hp_val
-                info['atk'] = int(m_atk.group(1)) if m_atk else None
-                info['def'] = int(m_def.group(1)) if m_def else None
+                info['atk'] = atk_val
+                info['def'] = def_val
                 info['is_enemy'] = True
 
     if any(k in full for k in ('干枯', '不再接', '闭合', '已搜刮', '已拉下', '空空如也', '已经空', '己经空', '空了', '显形')):
@@ -1539,6 +1600,8 @@ def decide_floating_menu_action(
     """
     if not options:
         return ('leave', -1)
+    # Strip stray CnOcr punctuation noise between characters (e.g. `开`门` -> `开门`, `离,开` -> `离开`).
+    options = [re.sub(r'[`\'".,;:!~^*_{}\[\]\s「」]+', '', o) for o in options]
     leave_idx = -1
     for i, opt in enumerate(options):
         if '离开' in opt or '高开' in opt or '取消' in opt:
@@ -1577,6 +1640,14 @@ def decide_floating_menu_action(
         fight_idx = 0
     if fight_idx is not None:
         if encounter and encounter.get('is_enemy') and not is_deferred_endgame_boss(encounter, hud, depth):
+            # Depth 2 portal ambush (`梅丽菲利亚`, 1-row `['接受挑战']`) cannot be dismissed by clicking outside.
+            if (
+                len(options) == 1
+                and '挑战' in options[0]
+                and depth is not None and depth <= 5
+                and '梅丽菲利亚' in (encounter.get('name') or '')
+            ):
+                return ('click', fight_idx)
             est = estimate_encounter(hud, encounter)
             if est and (est['safe'] or (allow_risky and est['winnable'])):
                 return ('click', fight_idx)
@@ -1592,14 +1663,14 @@ def decide_floating_menu_action(
             return ('leave', leave_idx)
 
     # 4. NPC menus (`交谈 / 魔法研修 / 索斯学会法术 / 购买道具 / 锻造 / 离开`): save souls for Vorpal UR!
-    if any(k in opt for opt in options for k in ('研修', '法术', '购买', '锻造')):
+    if any(k in opt for opt in options for k in ('研修', '法术', '购买', '买道', '锻造')):
         if want_forge:
             for i, opt in enumerate(options):
                 if '锻造' in opt:
                     return ('click', i)
         if want_shop:
             for i, opt in enumerate(options):
-                if '购买' in opt:
+                if '购买' in opt or '买' in opt:
                     return ('click', i)
         if allow_free_train:
             for i, opt in enumerate(options):
@@ -1623,7 +1694,12 @@ def decide_floating_menu_action(
         return ('click', 0)
 
     # 6. Always-good top actions: lever, bonfire light, loot corpse, read book/diary, pick up doll, inspect altar, event NPC
-    good_keywords = ('拉下', '铜柄', '点燃', '搜刮', '阅读', '拾取', '调查', '进入', '查看', '开启', '献祭', '兑换', '交换', '给予', '交谈', '破坏', '喝')
+    # Include second-char roots because CnOcr frequently drops the leading character (`调查蓝熊` -> `查蓝熊`, `搜刮` -> `攫刮`).
+    good_keywords = (
+        '拉下', '铜柄', '点燃', '搜刮', '刮', '阅读', '读', '拾取', '拾',
+        '调查', '查看', '查', '蓝熊', '进入', '开启', '启', '献祭', '祭',
+        '兑换', '交换', '给予', '交谈', '破坏', '喝', '拉', '燃',
+    )
     for i, opt in enumerate(options):
         if any(k in opt for k in good_keywords):
             return ('click', i)

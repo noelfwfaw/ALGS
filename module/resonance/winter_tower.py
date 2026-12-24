@@ -629,9 +629,14 @@ class ResonanceWinterTower(ResonanceUI):
             if 0 <= leave_idx < len(menu['rows']):
                 cx, cy = menu['rows'][leave_idx]
                 self.device.click(_point_button(cx, cy, name=f'WT_MENU_ROW_{leave_idx}'))  # alas-lint: allow - guarded by detect_floating_menu
+                return 0.8
+            # Un-dismissable 1-row mandatory story ambush (e.g. Depth 2 梅丽菲利亚): adopt HUD depth and handle normally.
+            if len(options) == 1 and '挑战' in options[0] and (hud.get('depth') or 0) <= 5 and '梅丽菲利亚' in (encounter.get('name') or ''):
+                depth = hud['depth']
+                state['current_depth'] = depth
             else:
                 self.device.click(_box_button((1030, 82, 1140, 108), 'WT_MENU_DISMISS'))  # alas-lint: allow - guarded by detect_floating_menu
-            return 0.8
+                return 0.8
         if depth is None or (hud['depth'] and hud['depth'] != depth):
             # A menu can overlap the floor transition. Never apply the old tap to the new floor.
             return 0.8
@@ -651,8 +656,13 @@ class ResonanceWinterTower(ResonanceUI):
 
         soul = _shop_budget(state, hud.get('soul') or 0)
         max_d = max(depth or 0, state['deepest_depth'] or 0)
+        potion_cap = 5 if state['frontier_deaths'] >= 1 else 3
         want_forge = bool(state.get('want_forge_depth5') and depth == 5)
-        want_potions = bool(((depth or 0) >= 5 or state['frontier_deaths'] >= 1) and soul >= 60 and state.get('shop_potions_bought', 0) < 3)
+        want_potions = bool(
+            ((depth or 0) >= 5 or state['frontier_deaths'] >= 1 or (depth == 1 and soul >= 30))
+            and soul >= 30
+            and state.get('shop_potions_bought', 0) < potion_cap
+        )
         want_big_potions = bool(max_d >= 10 and soul >= 60 and state.get('shop_big_potions_bought', 0) < 4)
         want_shop = bool(
             (state.get('want_bronze_shop') and depth == 1)
@@ -678,8 +688,8 @@ class ResonanceWinterTower(ResonanceUI):
             state['pending_fight'] = None
         logger.info('冬之塔菜单 %s -> %s[%d] (pos=%s, reason=%s)', options, action, idx, pend_pos, pend_reason)
 
-        top_text = options[0] if options else ''
-        chosen_text = options[idx] if 0 <= idx < len(options) else ''
+        top_text = re.sub(r'[`\'".,;:!~^*_{}\[\]\s「」]+', '', options[0]) if options else ''
+        chosen_text = re.sub(r'[`\'".,;:!~^*_{}\[\]\s「」]+', '', options[idx]) if 0 <= idx < len(options) else ''
         if pend_pos is not None:
             fmem['attempts'].pop(pend_pos, None)
             for opt in options:
@@ -707,7 +717,7 @@ class ResonanceWinterTower(ResonanceUI):
                 else:
                     fmem['done'].add(pend_pos)
             else:
-                if any(k in chosen_text for k in ('拾取', '开门', '破坏', '搜刮', '调查', '阅读', '点燃', '打开宝箱')):
+                if any(k in chosen_text for k in ('拾取', '拾', '开门', '破坏', '搜刮', '刮', '调查', '查', '蓝熊', '阅读', '读', '点燃', '燃', '打开宝箱')):
                     state['inspect_after_menu'] = (depth, pend_pos)
                 elif any(k in chosen_text for k in ('拉下', '铜柄', '兑换', '交换', '给予', '交谈', '喝')):
                     fmem['done'].add(pend_pos)
@@ -720,7 +730,7 @@ class ResonanceWinterTower(ResonanceUI):
                 elif '研修' in chosen_text:
                     state['free_train_checked'].add(depth or 0)
                     fmem['done'].add(pend_pos)
-                elif '购买' in chosen_text or '锻造' in chosen_text:
+                elif any(k in chosen_text for k in ('购买', '买道', '买', '锻造')):
                     fmem['done'].add(pend_pos)
 
         if 0 <= idx < len(menu['rows']):
@@ -875,6 +885,17 @@ class ResonanceWinterTower(ResonanceUI):
             if self._request_floor_fail_restart(state, state['deepest_depth'] or depth):
                 return 'restart'
             return 'done'
+        # After dying on a frontier floor, re-enable the Depth 1/5 NPC shop to restock potions before rematching.
+        if (
+            state['frontier_deaths'] >= 1
+            and depth in (1, 5)
+            and (hud.get('soul') or 0) >= 30
+            and state.get('shop_rechecked_death') != (depth, state['frontier_deaths'])
+        ):
+            npc_p = state.get('npc_pos', {}).get(depth)
+            if npc_p is not None:
+                fmem['done'].discard(npc_p)
+            state['shop_rechecked_death'] = (depth, state['frontier_deaths'])
         state['death_counted'] = False
         state['difficulty_select_tries'] = 0
         state['difficulty_start_tries'] = 0
@@ -939,8 +960,8 @@ class ResonanceWinterTower(ResonanceUI):
                     fmem['attempts'].pop((pr, pc), None)
                 else:
                     fmem['attempts'][(pr, pc)] = fmem['attempts'].get((pr, pc), 0) + 1
-            elif enc_fresh and is_adj and grid[pr][pc] != 'wall' and any(k in enc_text for k in ('血痕', '血迹')) and player_pos == prev_pos:
-                # Already-investigated bloodstain decal: no menu opens, tile is walkable floor
+            elif enc_fresh and is_adj and grid[pr][pc] in ('blood', 'floor') and any(k in enc_text for k in ('血痕', '血迹')) and player_pos == prev_pos:
+                # Already-investigated bloodstain decal: no menu opens, tile is walkable floor (never enemies/entities!)
                 fmem['done'].add((pr, pc))
                 fmem['walkable'].add((pr, pc))
             elif enc_fresh and enc.get('is_enemy') and grid[pr][pc] in ('entity', 'enemy', 'boss'):
@@ -1274,6 +1295,9 @@ class ResonanceWinterTower(ResonanceUI):
                 state['pending_target'] = None
                 state['difficulty_select_tries'] = 0
                 state['difficulty_start_tries'] = 0
+                fmem_cur = state['floors'].get(state.get('current_depth'))
+                if fmem_cur is not None:
+                    fmem_cur['taps'].clear()
                 if has_story_skip_button(img):
                     logger.info('冬之塔剧情对话: 点击跳过剧情')
                     self.device.click_record_clear()
@@ -1294,6 +1318,9 @@ class ResonanceWinterTower(ResonanceUI):
             if modal is not None:
                 # A delayed modal (e.g. lore inspect or chest drop) interrupts any in-flight board tap
                 state['pending_target'] = None
+                fmem_cur = state['floors'].get(state.get('current_depth'))
+                if fmem_cur is not None:
+                    fmem_cur['taps'].clear()
                 title = read_modal_title(img, modal)
                 # Wait briefly if modal is mid-fade (empty title) so Equip Compare / Forge renders cleanly
                 if not title and state['empty_modal_waits'] < 2:
@@ -1333,13 +1360,14 @@ class ResonanceWinterTower(ResonanceUI):
                         self.device.click(_point_button(*free_xy, name='WT_TRAIN_FREE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                     else:
                         self.device.click(_point_button(*modal['right_btn_xy'], name='WT_TRAIN_LEAVE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
-                elif '购买' in title_zh:
+                elif any(k in title_zh for k in ('购买', '买道', '买', '商店')):
                     hud_now = read_hud_stats(img)
                     shop_soul = ocr_int(img[108:145, 960:1075])
                     if shop_soul is None:
                         shop_soul = hud_now.get('soul')
                     soul_now = _shop_budget(state, shop_soul or 0)
                     max_d = max(state.get('current_depth') or 0, state.get('deepest_depth') or 0)
+                    potion_cap = 5 if state['frontier_deaths'] >= 1 else 3
                     targets = ()
                     want_big = False
                     if state.get('want_bronze_shop'):
@@ -1348,8 +1376,12 @@ class ResonanceWinterTower(ResonanceUI):
                     elif max_d >= 10 and soul_now >= 60 and state.get('shop_big_potions_bought', 0) < 4:
                         targets = (('泉', '大'), ('星', '大'))
                         want_big = True
-                    elif ((state.get('current_depth') or 0) >= 5 or state['frontier_deaths'] >= 1) and soul_now >= 30 and state.get('shop_potions_bought', 0) < 3:
-                        targets = ('星屑', '星泉', '泉水')
+                    elif (
+                        ((state.get('current_depth') or 0) >= 5 or state['frontier_deaths'] >= 1 or (state.get('current_depth') == 1 and soul_now >= 30))
+                        and soul_now >= 30
+                        and state.get('shop_potions_bought', 0) < potion_cap
+                    ):
+                        targets = ('星屑', '屑泉', '星泉', '泉水')
                     elif _can_buy_hp(state, soul_now):
                         targets = ('生命上限', '提升生命')
                     hit = find_shop_buy_row(img, targets) if targets else None
