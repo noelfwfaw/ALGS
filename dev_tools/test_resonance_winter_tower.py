@@ -949,19 +949,19 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
                 mock_timer.return_value.reached.return_value = True
                 mock_timer.return_value.start.return_value = mock_timer.return_value
                 res2 = task2._run_tower_loop()
-            self.assertEqual(res2, 'done')
+            self.assertEqual(res2[0], 'no_clarity')
+            self.assertGreater(res2[1], 0)
             clicks = [c[0][0].name for c in task2.device.click.call_args_list]
             self.assertEqual(clicks, [
                 'WT_DIFFICULTY_TAB',
                 'WT_DIFFICULTY_START',
                 'WT_DIFFICULTY_START',
-                'WT_DIFFICULTY_START',
                 'WT_DIFFICULTY_CANCEL',
             ])
-            # Only recorded 1 run despite 3 start retries!
+            # Failed start (Clarity shortage toast) must NOT consume DailyRuns quota!
             with mock.patch.object(wt_mod, 'WINTER_TOWER_STATE_DIR', Path(tmpdir)), \
                  mock.patch.object(wt_mod, 'server_day_key', return_value='2026-12-24'):
-                self.assertEqual(task2._load_daily_state()['runs'], 1)
+                self.assertEqual(task2._load_daily_state()['runs'], 0)
 
     def test_config_and_i18n_wiring(self):
         import json

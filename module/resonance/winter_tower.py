@@ -103,6 +103,7 @@ def _reset_run_state(state):
     state['death_counted'] = False
     state['want_restart'] = False
     state['restarting_pending'] = False
+    state['pending_run_start'] = False
     state['run_counted'] = False
     state['difficulty_select_tries'] = 0
     state['difficulty_start_tries'] = 0
@@ -859,6 +860,8 @@ class ResonanceWinterTower(ResonanceUI):
                 if not state.pop('run_counted', False):
                     self._record_new_run_started()
                 _reset_run_state(state)
+            elif state.pop('pending_run_start', False) and depth == 1:
+                self._record_new_run_started()
             logger.info('冬之塔进入深度 %d (HP=%s/%s ATK=%s DEF=%s 魂=%s 观测者之魂=%s)',
                         depth, hud['hp'], hud['max_hp'], hud['atk'], hud['def'], hud['soul'], hud['obs_soul'])
             state['current_depth'] = depth
@@ -1295,6 +1298,8 @@ class ResonanceWinterTower(ResonanceUI):
                 state['pending_target'] = None
                 state['difficulty_select_tries'] = 0
                 state['difficulty_start_tries'] = 0
+                if state.pop('pending_run_start', False):
+                    self._record_new_run_started()
                 fmem_cur = state['floors'].get(state.get('current_depth'))
                 if fmem_cur is not None:
                     fmem_cur['taps'].clear()
@@ -1413,14 +1418,15 @@ class ResonanceWinterTower(ResonanceUI):
                         self.device.click(_point_button(*modal['right_btn_xy'], name='WT_SHOP_LEAVE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                 elif '选择难度' in title_zh or '难度' in title_zh:
                     tries = state.get('difficulty_start_tries', 0)
-                    if tries >= 3:
-                        logger.warning('冬之塔选择难度多次点击未生效（可能澄明度不足），取消并退出')
+                    if tries >= 2:
+                        logger.warning('冬之塔选择难度未能开局（澄明度不足，需要 50 点），取消并按恢复时间排期')
                         state['want_restart'] = False
                         state['restarting_pending'] = False
+                        state['pending_run_start'] = False
                         state['difficulty_start_tries'] = 0
                         state['difficulty_select_tries'] = 0
                         self.device.click(_box_button(DIFFICULTY_CANCEL_BOX, 'WT_DIFFICULTY_CANCEL'))  # alas-lint: allow - guarded by detect_generic_pink_modal
-                        return 'done'
+                        return ('no_clarity', compute_clarity_wait_minutes(None, cost=CLARITY_COST_NEW_RUN))
                     if tries == 0 and not self._can_start_new_run():
                         logger.info('冬之塔今日开启局数已达上限，取消新棋局')
                         state['want_restart'] = False
@@ -1438,11 +1444,11 @@ class ResonanceWinterTower(ResonanceUI):
                         continue
                     if tries == 0:
                         logger.info('冬之塔选择难度: 以 %s 开始新棋局', diff_info['target'])
-                        self._record_new_run_started()
                         _reset_run_state(state)
+                        state['pending_run_start'] = True
                         state['difficulty_start_tries'] = 1
                     else:
-                        logger.info('冬之塔选择难度: 等待开局响应重试 (%d/3)', tries + 1)
+                        logger.info('冬之塔选择难度: 等待开局响应重试 (%d/2)', tries + 1)
                         state['want_restart'] = False
                         state['restarting_pending'] = False
                         state['difficulty_start_tries'] = tries + 1
