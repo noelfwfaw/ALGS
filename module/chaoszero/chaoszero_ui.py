@@ -44,7 +44,8 @@ from module.chaoszero.assets import (ANNOUNCE_CLOSE, ARK_TITLE, ARK_WAR_AUTO, AR
                                      RESULT_CONFIRM, REWARD_HINT,
                                      ROGUE_CLICK_CLOSE, ROGUE_DEFEAT_TIP, ROGUE_DREAM_ON,
                                      ROGUE_DISTORTION_LABEL, ROGUE_MODE_ENTRY,
-                                     ROGUE_SEASON_HUB, ROGUE_SEASON_REROLL, ROGUE_SEASON_TITLE,
+                                     ROGUE_SEASON_HUB, ROGUE_SEASON_HUB_S6, ROGUE_SEASON_REROLL,
+                                     ROGUE_SEASON_TITLE,
                                      ROGUE_TEAM_MODE, ROGUE_TEAM_MODE_DARK,
                                      SIM_PAGE, SIM_TITLE, TEAM_TITLE, TRAINING_TABS, TRAINING_TITLE,
                                      TWILIGHT_MAP_TITLE, TWILIGHT_MODE_ENTRY, TWILIGHT_REWARD_TITLE,
@@ -354,6 +355,7 @@ class ChaoszeroUI(Maintenance, UI):
                 return True
 
             if (self.appear(ROGUE_MODE_ENTRY, offset=(20, 20), similarity=0.92)
+                    or self.appear(ROGUE_SEASON_HUB_S6, offset=(20, 20), similarity=0.88)
                     or self.appear(ROGUE_SEASON_HUB, offset=(20, 20), similarity=0.88)
                     or self.appear(ROGUE_SEASON_TITLE, offset=(20, 20), similarity=0.88)
                     or self.appear(ROGUE_SEASON_REROLL, offset=(20, 20), similarity=0.88)):

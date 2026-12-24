@@ -27,14 +27,16 @@ from module.chaoszero.assets import (
     ROGUE_CARD_REWARD, ROGUE_CARD_REWARD_NEUTRAL, ROGUE_CHECKPOINT, ROGUE_CLICK_CLOSE, ROGUE_COPY,
     ROGUE_COPY_CARD_TITLE, ROGUE_COPY_TITLE2, ROGUE_CURE_APPROVE, ROGUE_DECK, ROGUE_DEFEAT_TIP,
     ROGUE_DETAIL, ROGUE_DICE, ROGUE_DICE_FAIL, ROGUE_DICE_TAP, ROGUE_ENGRAVE_TITLE, ROGUE_EQUIP,
-    ROGUE_EXPLORE_RESULT, ROGUE_FATE, ROGUE_FLASH, ROGUE_FLASH_CARD_TITLE, ROGUE_FLASH_DETAIL,
-    ROGUE_GET_BUFF_POPUP, ROGUE_GET_CARD_POPUP, ROGUE_GOD, ROGUE_GOD_CARD_TITLE, ROGUE_HERALD,
+    ROGUE_EXPLORE_RESULT, ROGUE_EXPLORE_UNLOCK, ROGUE_FATE, ROGUE_FLASH, ROGUE_FLASH_CARD_TITLE,
+    ROGUE_FLASH_DETAIL, ROGUE_GET_BUFF_POPUP, ROGUE_GET_CARD_POPUP, ROGUE_GOD, ROGUE_GOD_CARD_TITLE,
+    ROGUE_GUIDE_CONFIRM, ROGUE_GUIDE_NEXT, ROGUE_HERALD,
     ROGUE_ITEM, ROGUE_MAP_BTN, ROGUE_MEDITATE, ROGUE_MEDITATE_OFF, ROGUE_MEMBER,
     ROGUE_MEMORY_CHOOSE, ROGUE_MEMORY_END, ROGUE_MEMORY_EVOLVE, ROGUE_MODAL, ROGUE_MODE_ENTRY,
     ROGUE_PANEL, ROGUE_PREVIEW, ROGUE_PROMPT, ROGUE_PURE_WHITE_MEMORY, ROGUE_REMOVE,
     ROGUE_REMOVE_DONE, ROGUE_REMOVE_SKIP, ROGUE_REST, ROGUE_REST_SHOP, ROGUE_RESUME,
     ROGUE_RETREAT, ROGUE_REWARD_LEVEL, ROGUE_SAVE_TITLE, ROGUE_SCULPT_ENTRY, ROGUE_SCULPT_SUCCESS,
-    ROGUE_SCULPT_TITLE, ROGUE_STORY, ROGUE_TRANSFORM, ROGUE_TURN, ROGUE_ZOOM_OUT, TEAM_TITLE,
+    ROGUE_SCULPT_TITLE, ROGUE_STORY, ROGUE_TASK_COMPLETE, ROGUE_TRANSFORM, ROGUE_TURN,
+    ROGUE_ZOOM_OUT, TEAM_TITLE,
 )
 from module.chaoszero.chaoszero_ui import ChaoszeroUI
 from module.chaoszero.page import page_main
@@ -755,12 +757,37 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Cha
         return self.appear(ROGUE_ITEM, offset=(20, 20), similarity=0.85)
 
     def rogue_season_popup_appear(self):
-        """Whether a Season Chaos dismissible popup (`獲得【純白記憶】` / `獲得卡牌` / `獲得持續效果` / `雕琢成功`) is up."""
+        """Whether a Season Chaos dismissible popup (`獲得【純白記憶】` / `獲得卡牌` / `獲得持續效果` / `雕琢成功` / `完成任務` / `探索紀錄解鎖`) is up."""
         return (self.appear(ROGUE_PURE_WHITE_MEMORY, offset=(20, 20), similarity=0.85)
                 or self.appear(ROGUE_GET_CARD_POPUP, offset=(20, 20), similarity=0.85)
                 or self.appear(ROGUE_GET_BUFF_POPUP, offset=(20, 20), similarity=0.85)
                 or self.appear(ROGUE_SCULPT_SUCCESS, offset=(20, 20), similarity=0.85)
-                or self.appear(ROGUE_MEMORY_EVOLVE, offset=(20, 20), similarity=0.85))
+                or self.appear(ROGUE_MEMORY_EVOLVE, offset=(20, 20), similarity=0.85)
+                or self.appear(ROGUE_TASK_COMPLETE, offset=(20, 20), similarity=0.88)
+                or self.appear(ROGUE_EXPLORE_UNLOCK, offset=(20, 20), similarity=0.88))
+
+    def rogue_guide_appear(self):
+        """Whether a Season Chaos feature guide modal (`確認` / next `>`) is on screen."""
+        return (self.appear(ROGUE_GUIDE_CONFIRM, offset=(20, 20), similarity=0.95)
+                or self.appear(ROGUE_GUIDE_NEXT, offset=(20, 20), similarity=0.90))
+
+    def handle_rogue_guide(self, press):
+        """Advance or dismiss a Season Chaos feature guide modal."""
+        if self.appear(ROGUE_GUIDE_CONFIRM, offset=(20, 20), similarity=0.95):
+            if press.reached():
+                press.reset()
+                self.device.click_record_clear()
+                logger.info('Confirm the Season Chaos guide modal')
+                self.tap_point(640, 638, name='ROGUE_GUIDE_CONFIRM')
+            return True
+        if self.appear(ROGUE_GUIDE_NEXT, offset=(20, 20), similarity=0.90):
+            if press.reached():
+                press.reset()
+                self.device.click_record_clear()
+                logger.info('Advance the Season Chaos guide modal')
+                self.tap_point(1252, 361, name='ROGUE_GUIDE_NEXT')
+            return True
+        return False
 
     def rogue_memory_end_appear(self):
         """Whether the Season Chaos Floor-2 end screen (`▷ 為記憶的盡頭`) is up."""
@@ -5128,7 +5155,7 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Cha
                     self.tap_point(*CUTSCENE_POINT, name='ROGUE_ITEM')
                 continue
 
-            # 0.046 Season Chaos popups (獲得【純白記憶】 / 獲得卡牌 / 獲得持續效果 / 雕琢成功): tap bottom prompt or 確認 to dismiss.
+            # 0.046 Season Chaos popups (獲得【純白記憶】 / 獲得卡牌 / 獲得持續效果 / 雕琢成功 / 完成任務 / 探索紀錄解鎖): tap bottom prompt or 確認 to dismiss.
             if self.rogue_season_popup_appear():
                 if press.reached():
                     press.reset()
@@ -5137,6 +5164,10 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Cha
                     self.device.click_record_clear()
                     logger.info('Close the Season Chaos popup, tap (%s, %s)' % SEASON_POPUP_CLOSE)
                     self.tap_point(*SEASON_POPUP_CLOSE, name='ROGUE_SEASON_POPUP')
+                continue
+
+            # 0.047 Season Chaos feature guide modals (`派遣支援所` / `派遣支援` / `料理卡牌`): advance `>` or press `確認`.
+            if self.handle_rogue_guide(press):
                 continue
 
             # 0.06 整页说明弹窗（`精神異常` 等，提示「點擊畫面可關閉視窗」）：

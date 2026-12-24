@@ -7,9 +7,9 @@ import numpy as np
 from module.base.timer import Timer
 from module.chaoszero.assets import (
     DIALOG_ENTER, ROGUE_DISTORTION_LABEL, ROGUE_DREAM_NOTICE, ROGUE_DREAM_OFF, ROGUE_DREAM_OK,
-    ROGUE_DREAM_ON, ROGUE_MODE_ENTRY, ROGUE_SEASON_HUB, ROGUE_SEASON_REROLL, ROGUE_SEASON_TITLE,
-    ROGUE_WORLD_ENTER, ROGUE_WORLD_JIANGLIN, ROGUE_WORLD_LANHU, ROGUE_WORLD_LIST,
-    ROGUE_WORLD_SHENPAN, ROGUE_WORLD_SHUANG, ROGUE_WORLD_WUZHI, TEAM_TITLE,
+    ROGUE_DREAM_ON, ROGUE_MODE_ENTRY, ROGUE_SEASON_HUB, ROGUE_SEASON_HUB_S6, ROGUE_SEASON_REROLL,
+    ROGUE_SEASON_TITLE, ROGUE_WORLD_ENTER, ROGUE_WORLD_JIANGLIN, ROGUE_WORLD_LANHU,
+    ROGUE_WORLD_LIST, ROGUE_WORLD_SHENPAN, ROGUE_WORLD_SHUANG, ROGUE_WORLD_WUZHI, TEAM_TITLE,
 )
 from module.chaoszero.chaoszero_ui import CHAOSZERO_WAKE
 from module.chaoszero.page import page_main
@@ -76,6 +76,7 @@ DREAM_POINT = (1010, 35)
 DREAM_TRIES = 4
 LOBBY_SEASON = (1100, 665)
 SEASON_HUB_CHAOS = (391, 408)
+SEASON_HUB_S6_CHAOS = (160, 612)
 SEASON_DIFF_ENTER = (1180, 660)
 SEASON_REROLL_POINT = (1065, 587)
 SEASON_TEAM_PT_RETRIES = 3
@@ -221,8 +222,9 @@ class RogueEntry:
                 and self.appear(ROGUE_DISTORTION_LABEL, offset=(20, 20), similarity=0.88))
 
     def rogue_season_hub_appear(self):
-        """Whether the Season Chaos hub (< 銀河系災害) is on screen."""
-        return self.appear(ROGUE_SEASON_HUB, offset=(20, 20), similarity=0.88)
+        """Whether the Season Chaos hub (< 銀河系災害 / 關於不朽的假說) is on screen."""
+        return (self.appear(ROGUE_SEASON_HUB_S6, offset=(20, 20), similarity=0.88)
+                or self.appear(ROGUE_SEASON_HUB, offset=(20, 20), similarity=0.88))
 
     def rogue_season_diff_appear(self):
         """Whether the Season Chaos difficulty/observation screen (< 卡厄思 賽季資訊) is up."""
@@ -615,7 +617,10 @@ class RogueEntry:
         if page == 'lobby':
             self.tap_point(*LOBBY_SEASON, name='ROGUE_SEASON_MENU')
         elif page == 'season-hub':
-            self.tap_point(*SEASON_HUB_CHAOS, name='ROGUE_SEASON_CHAOS')
+            point = (SEASON_HUB_S6_CHAOS
+                     if self.appear(ROGUE_SEASON_HUB_S6, offset=(20, 20), similarity=0.88)
+                     else SEASON_HUB_CHAOS)
+            self.tap_point(*point, name='ROGUE_SEASON_CHAOS')
         elif page == 'season-diff':
             if not state['diff_checked']:
                 diff = getattr(self.config, 'ChaoszeroRogue_RogueSeasonDifficulty', 9)
@@ -777,6 +782,7 @@ class RogueEntry:
                     or self.rogue_copy_appear()
                     or self.rogue_remove_appear()
                     or self.rogue_season_popup_appear()
+                    or self.rogue_guide_appear()
                     or self.rogue_map_appear()):
                 logger.info('Run started')
                 return True

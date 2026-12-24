@@ -23,13 +23,23 @@ from module.chaoszero.rogue.task import (
     SCULPT_LEAVE_POINT,
     SEASON_POPUP_CLOSE,
 )
-from module.chaoszero.rogue.entry import SEASON_DIFF_ENTER, SEASON_LOCKED_AREA, SEASON_TIER_Y
+from module.chaoszero.rogue.entry import (
+    SEASON_DIFF_ENTER,
+    SEASON_HUB_CHAOS,
+    SEASON_HUB_S6_CHAOS,
+    SEASON_LOCKED_AREA,
+    SEASON_TIER_Y,
+)
 from module.exception import RequestHumanTakeover
 
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'chaoszero'
 LOCAL_FRAMES = Path(__file__).resolve().parents[1] / 'screenshots' / 'chaoszero' / 'season'
-ENTRY_FRAMES = {'lobby', 'season_hub', 'season_diff', 'team_on', 'team_off', 'locked', 'save_130'}
+ENTRY_FRAMES = {
+    'lobby', 'season_hub', 'season_diff', 'team_on', 'team_off', 'locked', 'save_130',
+    's6_hub', 's6_diff', 's6_reroll_dialog', 's6_task_complete', 's6_explore_unlock',
+    's6_guide_confirm', 's6_guide_next',
+}
 
 
 @lru_cache(maxsize=8)
@@ -354,6 +364,51 @@ class SeasonEntryOcrTest(unittest.TestCase):
         task.device.on_click = sim_click
         self.assertTrue(task.rogue_enter_team(reselect_world=True))
         self.assertEqual(stage['page'], 'team_off')
+
+    def test_s6_season_entry_hub_diff_reroll_and_popups(self):
+        # New Season Chaos (關於不朽的假說 / 播種進化) hub, diff, reroll dialog, and popups
+        hub_task = make_task('s6_hub')
+        self.assertEqual(hub_task._rogue_detect_entry_page(), 'season-hub')
+        self.assertTrue(hub_task.rogue_season_hub_appear())
+        hub_task._rogue_act_entry_season('season-hub', {'diff_checked': False, 'pt_checked': False, 'target_pt': 0})
+        btn = hub_task.device.clicks[-1][1]
+        self.assertEqual(((btn[0] + btn[2]) // 2, (btn[1] + btn[3]) // 2), SEASON_HUB_S6_CHAOS)
+
+        # Old season hub stays on the legacy button position
+        old_hub = make_task('season_hub')
+        old_hub._rogue_act_entry_season('season-hub', {'diff_checked': False, 'pt_checked': False, 'target_pt': 0})
+        old_btn = old_hub.device.clicks[-1][1]
+        self.assertEqual(((old_btn[0] + old_btn[2]) // 2, (old_btn[1] + old_btn[3]) // 2), SEASON_HUB_CHAOS)
+
+        diff_task = make_task('s6_diff')
+        self.assertEqual(diff_task._rogue_detect_entry_page(), 'season-diff')
+        self.assertEqual(diff_task.rogue_season_read_save_pt(), 130)
+        self.assertEqual(diff_task._season_glow_y(), SEASON_TIER_Y[11])
+
+        dlg_task = make_task('s6_reroll_dialog')
+        self.assertIsNotNone(dlg_task.rogue_dialog_point())
+        self.assertFalse(dlg_task.rogue_season_diff_appear())
+
+        for key in ('s6_task_complete', 's6_explore_unlock'):
+            t = make_task(key)
+            self.assertTrue(t.rogue_season_popup_appear(), key)
+            self.assertFalse(t.rogue_guide_appear(), key)
+        for key in ('s6_hub', 's6_diff', 'lobby', 'team_on'):
+            t = make_task(key)
+            self.assertFalse(t.rogue_season_popup_appear(), key)
+            self.assertFalse(t.rogue_guide_appear(), key)
+
+        press = Mock()
+        press.reached.return_value = True
+        g_next = make_task('s6_guide_next')
+        self.assertTrue(g_next.rogue_guide_appear())
+        self.assertTrue(g_next.handle_rogue_guide(press))
+        self.assertEqual(g_next.device.clicks[-1][0], 'ROGUE_GUIDE_NEXT')
+
+        g_ok = make_task('s6_guide_confirm')
+        self.assertTrue(g_ok.rogue_guide_appear())
+        self.assertTrue(g_ok.handle_rogue_guide(press))
+        self.assertEqual(g_ok.device.clicks[-1][0], 'ROGUE_GUIDE_CONFIRM')
 
 
 class SeasonRunReplayTest(unittest.TestCase):
