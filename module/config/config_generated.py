@@ -348,7 +348,9 @@ class GeneratedConfig:
     ResonanceBookMaze_UseClarityItem = 'none'  # none, lollipop, lollipop_gum, all
 
     # Group `ResonanceWinterTower`
+    ResonanceWinterTower_Difficulty = 'mengmei'  # mengmei, mizui, emeng, chiyu
     ResonanceWinterTower_UseClarityItem = 'none'  # none, lollipop, lollipop_gum, all
+    ResonanceWinterTower_DailyRuns = 1
     ResonanceWinterTower_RestartNewRun = False
 
     # Group `ResonanceDeepDive`

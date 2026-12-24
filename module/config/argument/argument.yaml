@@ -870,10 +870,17 @@ ResonanceBookMaze:
     option: [ none, lollipop, lollipop_gum, all ]
 
 ResonanceWinterTower:
+  Difficulty:
+    type: select
+    value: mengmei
+    option: [ mengmei, mizui, emeng, chiyu ]
   UseClarityItem:
     type: select
     value: none
     option: [ none, lollipop, lollipop_gum, all ]
+  DailyRuns:
+    value: 1
+    valuetype: int
   RestartNewRun: false
 
 ResonanceDeepDive:

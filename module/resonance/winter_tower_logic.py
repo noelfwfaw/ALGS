@@ -55,6 +55,14 @@ VORPAL_FORGE_SOUL_TARGET = 2871
 SPELL_CARDS = ((148, 175, 466, 545), (480, 175, 798, 545), (812, 175, 1130, 545))
 SETTINGS_GEAR_BOX = (1218, 44, 1254, 78)
 SETTINGS_RESTART_BOX = (646, 616, 892, 668)
+DIFFICULTY_TABS = (
+    ('mengmei', (305, 184, 455, 238)),
+    ('mizui', (478, 184, 626, 238)),
+    ('emeng', (650, 184, 798, 238)),
+    ('chiyu', (822, 184, 970, 238)),
+)
+DIFFICULTY_CANCEL_BOX = (636, 560, 776, 594)
+DIFFICULTY_START_BOX = (798, 560, 972, 594)
 
 # Defense + Basic Attack (防御普攻流) equipment preference tiers
 _PROTECTED_BIS_NAMES = ('夜空', '神秘', '终焉')
@@ -62,6 +70,8 @@ _WEAPON_BUILD_TIERS = (
     ('勇剑', 100),
     ('沃帕尔之剑', 95),
     ('沃帕尔', 90),
+    ('汉斯', 78),
+    ('机关枪', 78),
     ('飞龙', 75),
     ('猎杀魔兽', 70),
     ('兽锯', 65),
@@ -85,6 +95,20 @@ _SHIELD_BUILD_TIERS = (
     ('火枪', 10),
     ('铳', 10),
 )
+_HELMET_BUILD_TIERS = (
+    ('夜空', 100),
+    ('骑士之盔', 65),
+    ('骑士', 60),
+    ('不可思议', 30),
+    ('巫师', 25),
+)
+_RING_BUILD_TIERS = (
+    ('终焉', 100),
+    ('黄蜂', 68),
+    ('四叶草', 65),
+    ('无谋', 5),
+)
+_FORBIDDEN_GEAR_NAMES = ('无谋',)
 
 # Lazy-initialized OCR readers
 _TEXT_OCR = None
@@ -240,13 +264,23 @@ def _match_tiles(tiles, samples):
     small = np.array([cv2.resize(tile, (size, size), interpolation=cv2.INTER_AREA) for tile in tiles])
     pixels = small.reshape(len(tiles), -1)
     scores = cv2.gemm(_normalize_tiles(pixels), normalized, 1, None, 0, flags=cv2.GEMM_2_T)
+    floor_refs = refs[kinds == _TILE_KINDS.index('floor')]
     for tile, row in zip(pixels, scores):
         idx = row.argmax()
         kind = _TILE_KINDS[kinds[idx]]
         error = cv2.norm(tile, refs[idx], cv2.NORM_L2) / math.sqrt(tile.size)
         if kind == 'floor':
             yield kind if error < 10 else None
-        elif kind == 'wall':
+            continue
+        if floor_refs.size and error > 18:
+            floor_err = min(cv2.norm(tile, ref, cv2.NORM_L2) for ref in floor_refs) / math.sqrt(tile.size)
+            if floor_err < 9:
+                yield 'floor'
+                continue
+            if kind == 'wall' and floor_err < 14 and floor_err * 1.5 < error:
+                yield None
+                continue
+        if kind == 'wall':
             yield kind if row[idx] >= 0.70 and error < 32 else None
         else:
             yield kind if row[idx] >= 0.65 and error < 42 else None
@@ -384,9 +418,13 @@ def classify_board(image, templates=None):
             # Grimm's cobalt blue cape + silver knight helmet prevent false hits on yellow/red wisps
             blue = float(((c16[:, :, 2] > 90) & (c16[:, :, 2] - c16[:, :, 0] > 18) & (c16[:, :, 2] - c16[:, :, 1] > 5)).mean())
             silver = float(((c16[:, :, 0] > 140) & (c16[:, :, 1] > 145) & (c16[:, :, 2] > 155)).mean())
-            if blue < 0.08 or silver < 0.12:
+            if blue < 0.08 or silver < 0.17:
                 continue
-            score = max(_tile_sim(crop, t) for t in tpls['grimm'])
+            bot = crop[18:, :]
+            score = max(
+                max(_tile_sim(crop, t), _tile_sim(bot, t[max(0, t.shape[0] // 4):, :]) * 0.95)
+                for t in tpls['grimm']
+            )
             if score > best_score:
                 best_score = score
                 best_pos = (r, c)
@@ -438,7 +476,7 @@ def classify_board(image, templates=None):
 
 
 def _can_walk(kind, pos, extra_walk):
-    return kind in WALKABLE or (pos in extra_walk and kind in ('corpse', 'chest', 'entity', 'fountain'))
+    return kind in WALKABLE or (pos in extra_walk and kind in ('corpse', 'chest', 'entity', 'fountain', 'pickup', 'book'))
 
 
 def find_reachable(grid, start, extra_walkable=None, extra_blocked=None):
@@ -475,16 +513,63 @@ def find_reachable(grid, start, extra_walkable=None, extra_blocked=None):
     return walk_dist, touch_dist
 
 
-def read_bag_heal(image):
-    """Return a verified healing button and the number of regular potions."""
-    for box in BAG_USE_BOXES:
+_PIXEL_DIGIT_MAP = str.maketrans({
+    'S': '5', 's': '5', 'O': '0', 'o': '0', 'I': '1', 'l': '1', 'Z': '2', 'B': '8',
+})
+_SOFT_INTERACTIVE = {'entity', 'enemy', 'boss', 'pickup', 'chest', 'book', 'key', 'corpse', 'npc', 'altar'}
+
+
+def _find_bag_use_boxes(image):
+    """Detect pink-bordered `使用` buttons inside the `装备与道具 -> 道具` tab."""
+    band = image[160:640, 836:934].astype(np.int16)
+    pink = (band[:, :, 0] > 125) & ((band[:, :, 0] - band[:, :, 1]) > 42) & (band[:, :, 2] > 65)
+    ys = np.where(pink.sum(axis=1) >= 45)[0]
+    boxes = []
+    i = 0
+    while i < len(ys):
+        y1 = int(ys[i])
+        j = i + 1
+        while j < len(ys) and int(ys[j]) - y1 <= 52:
+            j += 1
+        y2 = int(ys[j - 1])
+        if 26 <= (y2 - y1) <= 52:
+            boxes.append((844, 160 + y1, 926, 160 + y2))
+            i = j
+        else:
+            i += 1
+    return boxes
+
+
+def read_bag_heal(image, prefer_large=False):
+    """Return a verified healing button and effective 30%-heal potion units (`星屑泉水`=1, `星屑泉水·大`=2)."""
+    detected = _find_bag_use_boxes(image)
+    boxes = detected if detected else list(BAG_USE_BOXES)
+    small_box = None
+    large_box = None
+    total_units = 0
+    for box in boxes:
         _, y1, _, y2 = box
         cy = (y1 + y2) // 2
-        item = ocr_text_lines(image[cy - 32:cy + 3, 385:555], scale=3, stretch=True)
-        if '星屑泉水' in item and '使用' in ocr_text_lines(image[cy - 15:cy + 18, 851:917], scale=3, stretch=True):
-            count = re.fullmatch(r'星屑泉水\s*[×xX]\s*([1-9]\d?)', item)
-            return box, int(count.group(1)) if count else 0
-    return None, 0
+        item = ocr_text_lines(image[max(0, cy - 32):min(720, cy + 3), 385:585], scale=3, stretch=True)
+        is_heal = any(k in item for k in ('星屑泉水', '屑泉水', '星泉水', '泉水'))
+        if not is_heal:
+            continue
+        if '使用' not in ocr_text_lines(image[max(0, cy - 15):min(720, cy + 18), 851:917], scale=3, stretch=True):
+            continue
+        is_large = '大' in item
+        m = re.search(r'[×xX]\s*([0-9SsOoIlZzBb]+)', item)
+        qty = int(m.group(1).translate(_PIXEL_DIGIT_MAP)) if m else 0
+        if qty > 99:
+            qty = 0
+        total_units += qty * (2 if is_large else 1)
+        if is_large and large_box is None:
+            large_box = box
+        elif (not is_large) and small_box is None:
+            small_box = box
+        if not detected:
+            break
+    chosen = (large_box or small_box) if prefer_large else (small_box or large_box)
+    return chosen, total_units
 
 
 def key_requirement(text):
@@ -525,15 +610,24 @@ def fountain_price(option):
 
 
 def update_floor_tiles(floor, grid, player):
-    """Keep the tile under Grimm and confirm changed objects on two settled frames."""
+    """Keep the tile under Grimm and confirm structural object changes on two settled frames."""
     tiles = floor['tiles']
     visible = {(r, c): kind for r, row in enumerate(grid) for c, kind in enumerate(row)
                if (r, c) != player}
-    changes = {p: kind for p, kind in visible.items() if p in tiles and tiles[p] != kind}
-    if changes and changes != floor['changes']:
+    # Ignore pure idle-animation flickers between soft interactive labels (e.g. enemy <-> entity <-> chest)
+    # and torch-flicker wall <-> entity oscillations so animated floors never stall or wipe skipped walls.
+    changes = {
+        p: kind for p, kind in visible.items()
+        if p in tiles and tiles[p] != kind
+        and not (tiles[p] in _SOFT_INTERACTIVE and kind in _SOFT_INTERACTIVE)
+        and not ({tiles[p], kind} == {'wall', 'entity'})
+    }
+    if changes and changes != floor['changes'] and floor.get('settle_waits', 0) < 2:
         floor['changes'] = changes
+        floor['settle_waits'] = floor.get('settle_waits', 0) + 1
         return False
     floor['changes'] = {}
+    floor['settle_waits'] = 0
     for pos, kind in changes.items():
         for key in ('done', 'skipped', 'stairs', 'fountains', 'walls', 'locked_doors', 'walkable'):
             floor[key].discard(pos)
@@ -545,7 +639,12 @@ def update_floor_tiles(floor, grid, player):
             for move in list(floor['taps']):
                 if move[1] == pos:
                     del floor['taps'][move]
-    tiles.update(visible)
+    for pos, kind in visible.items():
+        if pos not in tiles or pos in changes or tiles[pos] == 'entity':
+            tiles[pos] = kind
+        # Keep confirmed wall tiles sticky against brief torch-flame entity flickers
+        if tiles.get(pos) == 'wall' and kind == 'entity':
+            floor['walls'].add(pos)
     floor['walkable'].add(player)
     for pos, kind in visible.items():
         if kind == 'stairs':
@@ -568,7 +667,7 @@ def learn_crossing(grid, start, end, floor):
     if end in find_reachable(grid, start, walk, blocked)[0]:
         return
     props = {p for p in floor['done'] | floor['skipped']
-             if grid[p[0]][p[1]] in ('corpse', 'chest', 'entity')} - walk - blocked
+             if grid[p[0]][p[1]] in ('corpse', 'chest', 'entity', 'pickup', 'book')} - walk - blocked
     if not props or end not in find_reachable(grid, start, walk | props, blocked)[0]:
         return
     for pos in props:
@@ -767,6 +866,16 @@ def combat_item_use_ready(image, modal=None):
     return float(btn[:, :, 0].mean()) > 70.0
 
 
+def _match_keywords(text, keywords):
+    for kw in keywords:
+        if isinstance(kw, tuple):
+            if all(part in text for part in kw):
+                return True
+        elif kw in text:
+            return True
+    return False
+
+
 def find_combat_item_row(image, modal, keywords):
     """Find an active item row matching `keywords` inside the combat `道具` modal, returning `(cx, cy)` or None."""
     if modal is None:
@@ -782,7 +891,7 @@ def find_combat_item_row(image, modal, keywords):
         if btn.size == 0 or float(btn[:, :, 0].mean()) <= 70.0:
             continue
         name = ocr_text_lines(image[ry:ry + 34, 365:680], scale=2, stretch=True)
-        if any(kw in name for kw in keywords):
+        if _match_keywords(name, keywords):
             return (936, btn_cy)
     return None
 
@@ -827,7 +936,7 @@ def find_shop_buy_row(image, target_keywords):
     """In `购买道具`, return `(cx, cy, name)` for the first crimson row whose title matches `target_keywords`."""
     for cy in _find_crimson_modal_buttons(image):
         name = ocr_text_lines(image[max(0, cy - 62):max(1, cy - 24), 515:820], scale=2, stretch=True)
-        if any(kw in name for kw in target_keywords):
+        if _match_keywords(name, target_keywords):
             return (1017, cy, name)
     return None
 
@@ -889,6 +998,39 @@ def read_modal_title(image, modal):
     x2 = min(modal['x2'] - 50, modal['x1'] + 420)
     y2 = min(modal['y2'] - 20, modal['y1'] + 62)
     return ocr_text_lines(image[y1:y2, x1:x2], scale=2)
+
+
+def inspect_difficulty_modal(image, target='mengmei'):
+    """Inspect `选择难度` tabs (left-to-right: mengmei / mizui / emeng / chiyu).
+
+    Returns `{selected, target, target_box, need_select, start_box, cancel_box}`.
+    Falls back to leftmost `mengmei` if the requested difficulty is invalid or still locked (`未解锁`).
+    """
+    tab_map = dict(DIFFICULTY_TABS)
+    resolved = target if target in tab_map else 'mengmei'
+    selected = None
+    best_gold = 0
+    for key, (x1, y1, x2, y2) in DIFFICULTY_TABS:
+        crop = image[max(0, y1 - 12):min(720, y2 + 10), max(0, x1 - 12):min(1280, x2 + 12)]
+        if crop.size == 0:
+            continue
+        gold = int(((crop[:, :, 0] > 200) & (crop[:, :, 1] > 160) & (crop[:, :, 2] < 140)).sum())
+        if gold >= 200 and gold > best_gold:
+            best_gold = gold
+            selected = key
+    if resolved != 'mengmei':
+        tx1, ty1, tx2, ty2 = tab_map[resolved]
+        txt = ocr_text_lines(image[ty1:ty2 + 6, tx1:tx2], scale=2, stretch=True)
+        if '未' in txt or '锁' in txt:
+            resolved = 'mengmei'
+    return {
+        'selected': selected,
+        'target': resolved,
+        'target_box': tab_map[resolved],
+        'need_select': selected != resolved,
+        'start_box': DIFFICULTY_START_BOX,
+        'cancel_box': DIFFICULTY_CANCEL_BOX,
+    }
 
 
 def player_hp_ratio(image):
@@ -1069,7 +1211,7 @@ def estimate_combat_outcome(player_atk, player_def, player_hp, enemy_hp, enemy_a
         'enemy_dmg': enemy_dmg,
         'est_hp_loss': est_loss,
         'safe': est_loss < p_hp * 0.55 and turns <= 20,
-        'winnable': est_loss < p_hp * 0.95 and turns <= 60,
+        'winnable': (est_loss == 0 and turns <= 240) or (est_loss < p_hp * 0.95 and turns <= 60),
     }
 
 
@@ -1082,17 +1224,30 @@ def estimate_encounter(hud, enemy):
         enemy.get('hp'), enemy.get('atk'), enemy.get('def'), 0 if dragon else hud.get('orbs'),
         hits_per_cycle=1 if dragon else 2,
     )
-    if not est or not dragon or est['winnable'] or est['turns'] > 44:
+    if not est or est['winnable']:
         return est
-    # Credit at most the two observed 30% heals, only for the verified build or stronger.
     maximum = hud.get('max_hp') or 0
-    if maximum >= 360 and hud['atk'] >= 100 and hud['def'] >= 62 and hud['hp'] <= maximum:
-        heal = maximum * 30 // 100
-        stock = hud.get('bag_stock')
+    if maximum <= 0 or hud['hp'] > maximum:
+        return est
+    heal = maximum * 30 // 100
+    stock = hud.get('bag_stock')
+    if dragon:
+        if est['turns'] <= 44 and maximum >= 360 and hud['atk'] >= 100 and hud['def'] >= 62:
+            if stock is None:
+                est['check_bag'] = est['est_hp_loss'] < (maximum + 2 * heal) * 0.95
+            else:
+                est['winnable'] = est['est_hp_loss'] < (hud['hp'] + min(stock, 2) * heal) * 0.95
+        return est
+    # General boss/gatekeeper potion credit: drinking a potion uses Grimm's turn so the enemy still hits.
+    # Require verified bag stock to out-heal with net healing (`heal - enemy_dmg`) before approving.
+    net_heal = max(0, heal - est['enemy_dmg'])
+    if net_heal > 0 and est['turns'] <= 240 and est['enemy_dmg'] < maximum * 0.45:
+        cap = 20
         if stock is None:
-            est['check_bag'] = est['est_hp_loss'] < (maximum + 2 * heal) * 0.95
+            if est['est_hp_loss'] >= maximum * 0.95 or est['turns'] > 60:
+                est['check_bag'] = est['est_hp_loss'] < (maximum + cap * net_heal) * 0.92
         else:
-            est['winnable'] = est['est_hp_loss'] < (hud['hp'] + min(stock, 2) * heal) * 0.95
+            est['winnable'] = est['est_hp_loss'] < (hud['hp'] + min(stock, cap) * net_heal) * 0.92
     return est
 
 
@@ -1232,15 +1387,20 @@ def evaluate_equip_comparison(image, modal=None):
     left_name = ocr_text_lines(image[y1 + 130:y1 + 168, 320:580], scale=2, stretch=True)
     right_name = ocr_text_lines(image[y1 + 130:y1 + 168, 740:1000], scale=2, stretch=True)
 
-    # 1. Protected inherited / endgame UR BiS pieces (`夜空的神秘`, `终焉之戒`) are never replaced
+    # 1. Protected inherited / endgame UR BiS pieces (`夜空的神秘`, `终焉之戒`) are never replaced;
+    #    cursed glass-cannon pieces (`无谋勇者戒指`, -57 DEF) are never equipped.
     if any(k in left_name for k in _PROTECTED_BIS_NAMES):
         return (False, left_name, right_name)
     if any(k in right_name for k in _PROTECTED_BIS_NAMES):
         return (True, left_name, right_name)
+    if any(k in right_name for k in _FORBIDDEN_GEAR_NAMES):
+        return (False, left_name, right_name)
 
-    # 2. Explicit Defense+Basic-Attack weapon & shield tier progression
+    # 2. Explicit Defense+Basic-Attack weapon, shield, helmet & ring tier progression
     is_weapon = '武器' in left_hdr or '武器' in right_hdr
     is_shield = '盾' in left_hdr or '盾' in right_hdr
+    is_helmet = '头盔' in left_hdr or '头盔' in right_hdr
+    is_ring = '戒指' in left_hdr or '戒指' in right_hdr
     if is_weapon:
         l_tier = _tier_lookup(left_name, _WEAPON_BUILD_TIERS)
         r_tier = _tier_lookup(right_name, _WEAPON_BUILD_TIERS)
@@ -1260,6 +1420,16 @@ def evaluate_equip_comparison(image, modal=None):
             return (False, left_name, right_name)
         if l_tier is not None and l_tier >= 85 and 'UR' not in right_hdr:
             return (False, left_name, right_name)
+    elif is_helmet:
+        l_tier = _tier_lookup(left_name, _HELMET_BUILD_TIERS)
+        r_tier = _tier_lookup(right_name, _HELMET_BUILD_TIERS)
+        if l_tier is not None and r_tier is not None and l_tier != r_tier:
+            return (r_tier > l_tier, left_name, right_name)
+    elif is_ring:
+        l_tier = _tier_lookup(left_name, _RING_BUILD_TIERS)
+        r_tier = _tier_lookup(right_name, _RING_BUILD_TIERS)
+        if l_tier is not None and r_tier is not None and l_tier != r_tier:
+            return (r_tier > l_tier, left_name, right_name)
 
     # 3. Fallback: read green (`▲ +N`) and red (`▼ -N`) diff pills + rarity tie-breaker
     roi = image[y1 + 190:min(720, y1 + 350), 890:1040].astype(np.int16)
@@ -1338,6 +1508,26 @@ def _parse_warp_depth(opt):
     return int(m.group(1)) if m else None
 
 
+def _infer_bonfire_depths(options):
+    """Parse bonfire warp options monotonically (fixes dropped digits like `深度11` -> `深度1` after `深度8`)."""
+    parsed = []
+    prev = 0
+    for i, opt in enumerate(options):
+        if '传送' not in opt:
+            continue
+        d = _parse_warp_depth(opt)
+        if d is None:
+            d = prev + 1
+        elif d <= prev:
+            cand = d
+            while cand <= prev:
+                cand += 10
+            d = cand
+        prev = d
+        parsed.append((i, d))
+    return parsed
+
+
 def decide_floating_menu_action(
     options, encounter, hud, depth, deepest_depth, allow_risky=False,
     warp_target_depth=None, want_forge=False, want_shop=False, allow_free_train=True,
@@ -1355,19 +1545,25 @@ def decide_floating_menu_action(
             leave_idx = i
 
     # 1. Bonfire warp: warp to requested target (e.g. Depth 5 Mabel forge / Depth 1 key shop) or deeper floors
+    warp_rows = _infer_bonfire_depths(options)
     if warp_target_depth is not None and depth is not None and warp_target_depth != depth:
-        for i, opt in enumerate(options):
-            if _parse_warp_depth(opt) == warp_target_depth:
+        for i, target_d in warp_rows:
+            if target_d == warp_target_depth:
                 return ('click', i)
     best_warp = None
-    for i, opt in enumerate(options):
-        target_d = _parse_warp_depth(opt)
-        if target_d is not None and depth is not None and target_d > depth:
+    for i, target_d in warp_rows:
+        if depth is not None and target_d > depth:
             if best_warp is None or target_d > best_warp[0]:
                 best_warp = (target_d, i)
     if best_warp is not None:
         return ('click', best_warp[1])
-    if any('传送' in opt for opt in options):
+    if warp_rows:
+        return ('leave', leave_idx)
+
+    # 1b. Never walk back down stairs unless explicitly backtracking
+    if any(k in opt for opt in options for k in ('返回', '上一层', '阶梯')) or (encounter and encounter.get('is_stairs')):
+        if warp_target_depth is not None and depth is not None and warp_target_depth < depth and leave_idx != 0:
+            return ('click', 0)
         return ('leave', leave_idx)
 
     # 2. Combat menu: refuse early hidden endgame bosses (剧作家·洛德), verify combat safety mathematically
@@ -1382,7 +1578,7 @@ def decide_floating_menu_action(
     if fight_idx is not None:
         if encounter and encounter.get('is_enemy') and not is_deferred_endgame_boss(encounter, hud, depth):
             est = estimate_encounter(hud, encounter)
-            if est and (est['safe'] or (allow_risky and leave_idx > 0 and est['winnable'])):
+            if est and (est['safe'] or (allow_risky and est['winnable'])):
                 return ('click', fight_idx)
         return ('leave', leave_idx)
 
@@ -1395,8 +1591,8 @@ def decide_floating_menu_action(
                 return ('click', i)
             return ('leave', leave_idx)
 
-    # 4. NPC menus (`交谈 / 魔法研修 / 购买道具 / 锻造 / 离开`): save souls for Vorpal UR!
-    if any(k in opt for opt in options for k in ('交谈', '研修', '购买', '锻造')):
+    # 4. NPC menus (`交谈 / 魔法研修 / 索斯学会法术 / 购买道具 / 锻造 / 离开`): save souls for Vorpal UR!
+    if any(k in opt for opt in options for k in ('研修', '法术', '购买', '锻造')):
         if want_forge:
             for i, opt in enumerate(options):
                 if '锻造' in opt:
@@ -1426,8 +1622,8 @@ def decide_floating_menu_action(
             return ('leave', leave_idx)
         return ('click', 0)
 
-    # 6. Always-good top actions: lever, bonfire light, loot corpse, read book/diary, pick up doll, inspect altar
-    good_keywords = ('拉下', '铜柄', '点燃', '搜刮', '阅读', '拾取', '调查', '进入', '查看', '开启', '献祭', '兑换', '破坏', '喝')
+    # 6. Always-good top actions: lever, bonfire light, loot corpse, read book/diary, pick up doll, inspect altar, event NPC
+    good_keywords = ('拉下', '铜柄', '点燃', '搜刮', '阅读', '拾取', '调查', '进入', '查看', '开启', '献祭', '兑换', '交换', '给予', '交谈', '破坏', '喝')
     for i, opt in enumerate(options):
         if any(k in opt for k in good_keywords):
             return ('click', i)
@@ -1556,9 +1752,17 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
         p = max(gates, key=lambda pos: (unlocks(pos), grid[pos[0]][pos[1]] == 'door', -dist(pos)))
         return (*p, 'explore_entity')
 
+    # Full-clear policy: inspect every reachable enemy/boss and clear all safe & worthwhile winnable guards
+    # BEFORE stepping into an open portal so no souls, keys, orbs, or chests are left behind.
+    unknown = [p for p in entities if grid[p[0]][p[1]] in ('enemy', 'boss')]
+    if unknown:
+        p = max(unknown, key=lambda pos: (unlocks(pos), grid[pos[0]][pos[1]] != 'boss', -dist(pos)))
+        return (*p, 'explore_entity')
+
     # Compare known guards on the same HUD. Never treat an unreadable or lethal fight as a fallback.
-    safe, risky = [], []
+    safe, risky_clear, risky_block = [], [], []
     heal_first = check_bag = False
+    cur_hp = hud.get('hp') or 0
     for pos, enemy in deferred.items():
         if pos not in touch or pos in done or grid[pos[0]][pos[1]] not in ('entity', 'enemy', 'boss'):
             continue
@@ -1570,53 +1774,59 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
         progress, loot = unlocks(pos)
         cost = (not progress, -loot, est['est_hp_loss'], dist(pos), pos)
         if est['safe']:
-            if progress or loot or not portals:
-                safe.append(cost)
-        elif not enemy.get('single_row'):
-            if est.get('check_bag'):
+            safe.append(cost)
+        else:
+            worth_clearing = progress or loot > 0 or (cur_hp > 0 and est['est_hp_loss'] < cur_hp * 0.50)
+            if est.get('check_bag') and (worth_clearing or not portals):
                 check_bag = True
             elif est['winnable'] and (not frontier_deaths or hud.get('hp_ratio', 1) >= 0.80):
-                risky.append(cost)
-            elif hud.get('max_hp') and estimate_encounter(dict(hud, hp=hud['max_hp']), enemy)['winnable']:
-                heal_first = True
+                if worth_clearing:
+                    risky_clear.append(cost)
+                else:
+                    risky_block.append(cost)
+            elif hud.get('max_hp') and (worth_clearing or not portals):
+                full_est = estimate_encounter(dict(hud, hp=hud['max_hp']), enemy)
+                if full_est and full_est['winnable']:
+                    heal_first = True
     if safe:
         return (*min(safe)[-1], 'fight_safe_deferred')
-    if portals:
-        return (*min(portals, key=dist), 'portal_advance')
 
-    unknown = [p for p in entities if grid[p[0]][p[1]] in ('enemy', 'boss')]
-    if unknown:
-        p = max(unknown, key=lambda pos: (unlocks(pos), grid[pos[0]][pos[1]] != 'boss', -dist(pos)))
-        return (*p, 'explore_entity')
-
-    if check_bag and not risky:
-        return (*player_pos, 'check_bag')
+    risky = risky_clear if (risky_clear or portals) else risky_block
     if (heal_first and hud.get('hp_ratio', 1) < 1) or (risky and hud.get('hp_ratio', 1) < 0.85):
         prices = floor_mem.get('fountain_prices', {})
         avail = [(prices.get(p, 20), dist(p), p) for p in fountains if p in touch and p not in done
                  and prices.get(p, 20) and prices.get(p, 20) <= (hud.get('soul') or 0)]
         if avail:
             return (*min(avail)[-1], 'fountain_heal_boss')
+    if check_bag and not risky:
+        return (*player_pos, 'check_bag')
     if heal_first and not risky and hud.get('hp_ratio', 1) < 0.72 and not hud.get('bag_heal_empty'):
         return (*player_pos, 'bag_heal')
     if risky:
         return (*min(risky)[-1], 'fight_boss_or_gatekeeper')
 
-    # 9. Probe beyond a previously inspected prop, never across a second blocker.
-    # when Grimm stands behind it and an open floor tile lies immediately on the other side
+    if portals:
+        return (*min(portals, key=dist), 'portal_advance')
+
+    # 9. Probe beyond a previously inspected prop (including pickups/keys/books directly across an empty corpse),
+    # never crossing an unverified enemy/wall/locked door.
     attempts = floor_mem.get('attempts', {})
+    escape_targets = {'floor', 'pickup', 'key', 'book', 'door_open'}
     escape_cands = []
     for (er, ec), ed in touch.items():
-        if grid[er][ec] in ('entity', 'corpse', 'chest') and (er, ec) in done and (er, ec) not in walls and (er, ec) not in locked:
+        if grid[er][ec] in ('entity', 'corpse', 'chest', 'pickup', 'book') and (er, ec) in done and (er, ec) not in walls and (er, ec) not in locked:
             for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
                 for step in (1, 2):
                     nr, nc = er + dr * step, ec + dc * step
                     if 0 <= nr < GRID_SIZE and 0 <= nc < GRID_SIZE:
                         np_pos = (nr, nc)
-                        if grid[nr][nc] not in WALKABLE or np_pos in walls or np_pos in locked:
+                        if np_pos in walls or np_pos in locked:
                             break
-                        if grid[nr][nc] == 'floor' and np_pos not in walk_dist and attempts.get(np_pos, 0) < 1:
+                        kind = grid[nr][nc]
+                        if kind in escape_targets and np_pos not in walk_dist and attempts.get(np_pos, 0) < 1:
                             escape_cands.append((ed + step, np_pos))
+                            break
+                        if kind not in WALKABLE:
                             break
     if escape_cands:
         escape_cands.sort()

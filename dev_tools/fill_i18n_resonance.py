@@ -853,7 +853,15 @@ GROUPS = {
         'zh-CN': {
             '_info': {
                 'name': '冬之塔设置',
-                'help': '配置限时地牢活动「冬之塔」的新局体力恢复策略与通关后是否自动重开；默认免费续接当前进度并在退出时结算观测者之魂，不自动在魂之汇流商店消费。',
+                'help': '配置限时地牢活动「冬之塔」的新局难度、体力恢复、每日局数上限与通关后重开策略；默认免费续接当前进度并在退出时结算观测者之魂，不自动在魂之汇流商店消费。',
+            },
+            'Difficulty': {
+                'name': '挑战难度',
+                'help': '开启新棋局或自动重开时在「选择难度」弹窗选择的难度（默认最左侧「蒙昧」）；若所选难度尚未解锁，自动回退至最左侧「蒙昧」。',
+                'mengmei': '蒙昧（默认）',
+                'mizui': '迷醉',
+                'emeng': '噩梦',
+                'chiyu': '痴愚',
             },
             'UseClarityItem': {
                 'name': '使用道具恢复澄明度',
@@ -865,13 +873,25 @@ GROUPS = {
             },
             'RestartNewRun': {
                 'name': '通关后自动重开新棋局',
-                'help': '关闭时只续接并推进当前棋局，绝不主动花费 50 澄明度覆盖进度；开启后在通关结算时自动重开下一局以持续刷取观测者之魂。',
+                'help': '开启后在通关结算时且未达每日局数上限时自动重开下一局以持续刷取观测者之魂；关闭时通关即停止。',
+            },
+            'DailyRuns': {
+                'name': '每日最多局数',
+                'help': '每天最多消耗 50 澄明度开启或重开新棋局的次数（同层重复 2 次未通关自动重开与通关后继续共用此上限）；填 0 则不消耗体力重开，仅免费续接当前进度。',
             },
         },
         'zh-TW': {
             '_info': {
                 'name': '冬之塔設定',
-                'help': '配置限時地牢活動「冬之塔」的新局體力恢復策略與通關後是否自動重開；預設免費續接當前進度並在退出時結算觀測者之魂，不自動在魂之匯流商店消費。',
+                'help': '配置限時地牢活動「冬之塔」的新局難度、體力恢復、每日局數上限與通關後重開策略；預設免費續接當前進度並在退出時結算觀測者之魂，不自動在魂之匯流商店消費。',
+            },
+            'Difficulty': {
+                'name': '挑戰難度',
+                'help': '開啟新棋局或自動重開時在「選擇難度」彈窗選擇的難度（預設最左側「蒙昧」）；若所選難度尚未解鎖，自動回退至最左側「蒙昧」。',
+                'mengmei': '蒙昧（預設）',
+                'mizui': '迷醉',
+                'emeng': '噩夢',
+                'chiyu': '痴愚',
             },
             'UseClarityItem': {
                 'name': '使用道具恢復澄明度',
@@ -883,13 +903,25 @@ GROUPS = {
             },
             'RestartNewRun': {
                 'name': '通關後自動重開新棋局',
-                'help': '關閉時只續接並推進當前棋局，絕不主動花費 50 澄明度覆蓋進度；開啟後在通關結算時自動重開下一局以持續刷取觀測者之魂。',
+                'help': '開啟後在通關結算時且未達每日局數上限時自動重開下一局以持續刷取觀測者之魂；關閉時通關即停止。',
+            },
+            'DailyRuns': {
+                'name': '每日最多局數',
+                'help': '每天最多消耗 50 澄明度開啟或重開新棋局的次數（同層重複 2 次未通關自動重開與通關後繼續共用此上限）；填 0 則不消耗體力重開，僅免費續接當前進度。',
             },
         },
         'en-US': {
             '_info': {
                 'name': 'Winter Tower Settings',
-                'help': 'Configure Clarity recovery when starting a new Winter Tower run (50 Clarity) and whether to auto-restart after clearing; never buys from the Flow of Souls shop.',
+                'help': 'Configure difficulty, Clarity recovery, daily run cap, and post-clear restart for Winter Tower; resumes saved progress for free and never buys from the Flow of Souls shop.',
+            },
+            'Difficulty': {
+                'name': 'Difficulty',
+                'help': 'Difficulty selected on the Difficulty modal when starting or restarting a run (defaults to leftmost Mengmei); falls back to Mengmei if the target difficulty is locked.',
+                'mengmei': 'Mengmei (Default)',
+                'mizui': 'Mizui',
+                'emeng': 'Nightmare',
+                'chiyu': 'Folly',
             },
             'UseClarityItem': {
                 'name': 'Use Clarity Recovery Items',
@@ -901,13 +933,25 @@ GROUPS = {
             },
             'RestartNewRun': {
                 'name': 'Auto-restart after clear',
-                'help': 'When disabled, only resumes the current saved run without spending 50 Clarity to overwrite progress; when enabled, starts a new run upon clearing.',
+                'help': 'When enabled and below Daily Run Limit, automatically starts a new run upon clearing to keep farming Observer Souls.',
+            },
+            'DailyRuns': {
+                'name': 'Daily Run Limit',
+                'help': 'Maximum number of stamina-consuming new/restarted runs (50 Clarity each) per server day, shared by 2-fail auto-restart and post-clear restarts; 0 resumes free saved progress only.',
             },
         },
         'ja-JP': {
             '_info': {
                 'name': '冬之塔設定',
-                'help': '期間限定ダンジョン「冬之塔」の新規開始時の澄明度回復設定とクリア後の自動再開を設定します。イベントショップでの自動交換は行いません。',
+                'help': '期間限定ダンジョン「冬之塔」の難易度・澄明度回復・1日上限・クリア後再開を設定します。イベントショップでの自動交換は行いません。',
+            },
+            'Difficulty': {
+                'name': '挑戦難易度',
+                'help': '新規開始または自動リスタート時に「難易度選択」で選ぶ難易度（デフォルトは最左の「蒙昧」）。未解放の場合は「蒙昧」にフォールバックします。',
+                'mengmei': '蒙昧（デフォルト）',
+                'mizui': '迷酔',
+                'emeng': '悪夢',
+                'chiyu': '痴愚',
             },
             'UseClarityItem': {
                 'name': 'アイテムで澄明度を回復',
@@ -919,7 +963,11 @@ GROUPS = {
             },
             'RestartNewRun': {
                 'name': 'クリア後に自動で再挑戦',
-                'help': 'オフの場合は保存済み進行を無料継続し、澄明度50を消費して上書きしません。オンにするとクリア後に自動で次の周回を開始します。',
+                'help': 'オンかつ1日上限未満の場合、クリア後に自動で次の周回を開始します。',
+            },
+            'DailyRuns': {
+                'name': '1日最大挑戦回数',
+                'help': '1日あたり澄明度50を消費して新規開始・リスタートできる上限（同階層2回失敗時の自動リスタートとクリア後再開で共有）。0なら体力消費なしで進行継続のみ。',
             },
         },
     },

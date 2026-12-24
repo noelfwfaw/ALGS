@@ -2478,7 +2478,15 @@
   "ResonanceWinterTower": {
     "_info": {
       "name": "Winter Tower Settings",
-      "help": "Configure Clarity recovery when starting a new Winter Tower run (50 Clarity) and whether to auto-restart after clearing; never buys from the Flow of Souls shop."
+      "help": "Configure difficulty, Clarity recovery, daily run cap, and post-clear restart for Winter Tower; resumes saved progress for free and never buys from the Flow of Souls shop."
+    },
+    "Difficulty": {
+      "name": "Difficulty",
+      "help": "Difficulty selected on the Difficulty modal when starting or restarting a run (defaults to leftmost Mengmei); falls back to Mengmei if the target difficulty is locked.",
+      "mengmei": "Mengmei (Default)",
+      "mizui": "Mizui",
+      "emeng": "Nightmare",
+      "chiyu": "Folly"
     },
     "UseClarityItem": {
       "name": "Use Clarity Recovery Items",
@@ -2488,9 +2496,13 @@
       "lollipop_gum": "Lollipop + Gum",
       "all": "Lollipop + Gum + Candy"
     },
+    "DailyRuns": {
+      "name": "Daily Run Limit",
+      "help": "Maximum number of stamina-consuming new/restarted runs (50 Clarity each) per server day, shared by 2-fail auto-restart and post-clear restarts; 0 resumes free saved progress only."
+    },
     "RestartNewRun": {
       "name": "Auto-restart after clear",
-      "help": "When disabled, only resumes the current saved run without spending 50 Clarity to overwrite progress; when enabled, starts a new run upon clearing."
+      "help": "When enabled and below Daily Run Limit, automatically starts a new run upon clearing to keep farming Observer Souls."
     }
   },
   "ResonanceDeepDive": {

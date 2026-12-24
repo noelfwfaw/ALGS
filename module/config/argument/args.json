@@ -6126,6 +6126,16 @@
       }
     },
     "ResonanceWinterTower": {
+      "Difficulty": {
+        "type": "select",
+        "value": "mengmei",
+        "option": [
+          "mengmei",
+          "mizui",
+          "emeng",
+          "chiyu"
+        ]
+      },
       "UseClarityItem": {
         "type": "select",
         "value": "none",
@@ -6135,6 +6145,11 @@
           "lollipop_gum",
           "all"
         ]
+      },
+      "DailyRuns": {
+        "type": "input",
+        "value": 1,
+        "valuetype": "int"
       },
       "RestartNewRun": {
         "type": "checkbox",

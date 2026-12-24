@@ -1,16 +1,21 @@
 """Limited-time dungeon roguelike event 冬之塔 for 雷索纳斯."""
 
+from pathlib import Path
+import re
 import numpy as np
 
 from module.base.button import Button
 from module.base.timer import Timer
+from module.config.utils import filepath_config
 from module.exception import GameStuckError, TaskFailed
 from module.logger import logger
 from module.resonance import assets
 from module.resonance.book_maze import compute_clarity_wait_minutes
 from module.resonance.clarity import handle_clarity_recovery
+from module.resonance.fatigue import server_day_key
 from module.resonance.page import page_resonance_activity
 from module.resonance.resonance_ui import ResonanceUI
+from module.resonance.smart_state import _read_json_dict, _write_json_dict
 from module.resonance.winter_tower_logic import (
     ALTAR_CONFIRM_BOX,
     BAG_ITEMS_BTN_BOX,
@@ -25,11 +30,13 @@ from module.resonance.winter_tower_logic import (
     COMBAT_ITEMS_BOX,
     COMBAT_MAGIC_BOX,
     COMBAT_SLASH_BOX,
+    DIFFICULTY_CANCEL_BOX,
     EQUIP_KEEP_BOX,
     FORGE_BTN_BOX,
     LETHAL_CANCEL_BOX,
     LETHAL_ITEM_BOX,
     MAGIC_CAST_BOX,
+    MAGIC_CLOSE_BOX,
     SETTINGS_GEAR_BOX,
     SETTINGS_RESTART_BOX,
     SPELL_CARDS,
@@ -57,6 +64,7 @@ from module.resonance.winter_tower_logic import (
     find_winter_tower_tab,
     fountain_price,
     has_story_skip_button,
+    inspect_difficulty_modal,
     inspect_forge_modal,
     is_break_active,
     is_deferred_endgame_boss,
@@ -81,8 +89,51 @@ from module.resonance.winter_tower_logic import (
 
 OFFSET = (5, 5)
 CLARITY_COST_NEW_RUN = 50
-# First death keeps all souls; second death deducts souls, so cap at 2 frontier deaths
+# Failing the same frontier floor twice triggers auto-restart (within DailyRuns limit).
 MAX_FRONTIER_DEATHS = 2
+WINTER_TOWER_STATE_DIR = Path('./config')
+
+
+def _reset_run_state(state):
+    """Reset per-run exploration/equipment/shop memory when starting a fresh Depth 1 run."""
+    state['current_depth'] = None
+    state['deepest_depth'] = None
+    state['next_depth'] = None
+    state['frontier_deaths'] = 0
+    state['death_counted'] = False
+    state['want_restart'] = False
+    state['restarting_pending'] = False
+    state['run_counted'] = False
+    state['difficulty_select_tries'] = 0
+    state['difficulty_start_tries'] = 0
+    state['floors'].clear()
+    state['npc_pos'] = {1: (1, 5), 5: (6, 3)}
+    state['free_train_checked'].clear()
+    state['has_vorpal'] = False
+    state['vorpal_ur'] = False
+    state['want_forge_depth5'] = False
+    state['want_bronze_shop'] = False
+    state['bronze_shop_tried'] = False
+    state['shop_potions_bought'] = 0
+    state['shop_big_potions_bought'] = 0
+    state['shop_scrolled'] = False
+    state['combat'] = _new_combat_ctx()
+    state['was_in_combat'] = False
+    state['pending_target'] = None
+    state['pending_fight'] = None
+    state['last_fight_pos'] = None
+    state['last_player_pos'] = None
+    state['last_enc_text'] = None
+    state['last_enc_pos'] = None
+    state['prev_board'] = None
+    state['still_frames'] = 0
+    state['want_bag_heal'] = False
+    state['bag_heal_empty'] = False
+    state.pop('bag_stock', None)
+    state.pop('bag_heal_before', None)
+    state['no_target_streak'] = 0
+    state['empty_snapshot'] = None
+    state['stall'].reset()
 
 
 def _box_button(box, name):
@@ -144,6 +195,86 @@ def _new_combat_ctx():
 
 class ResonanceWinterTower(ResonanceUI):
     """Automate exploration, tactical combat, and soul farming in 雷索纳斯「冬之塔」."""
+
+    def _daily_state_path(self):
+        cfg_name = getattr(self.config, 'config_name', '') or 'default'
+        profile = Path(filepath_config(cfg_name)).stem
+        return str(WINTER_TOWER_STATE_DIR / f'resonance_winter_tower_{profile}.json')
+
+    def _daily_run_limit(self):
+        raw = getattr(self.config, 'ResonanceWinterTower_DailyRuns', 1)
+        try:
+            return max(0, int(raw))
+        except (TypeError, ValueError):
+            return 1
+
+    def _load_daily_state(self):
+        day = server_day_key()
+        data = _read_json_dict(self._daily_state_path())
+        runs = data.get('runs', 0) if data.get('day') == day else 0
+        if not isinstance(runs, int) or runs < 0:
+            runs = 0
+        fail_depth = data.get('fail_depth')
+        fail_count = data.get('fail_count', 0)
+        if not isinstance(fail_depth, int) or not isinstance(fail_count, int) or fail_count < 0:
+            fail_depth, fail_count = None, 0
+        return {'day': day, 'runs': runs, 'fail_depth': fail_depth, 'fail_count': fail_count}
+
+    def _save_daily_state(self, data):
+        _write_json_dict(data, self._daily_state_path())
+
+    def _can_start_new_run(self):
+        limit = self._daily_run_limit()
+        if limit <= 0:
+            return False
+        return self._load_daily_state()['runs'] < limit
+
+    def _record_new_run_started(self):
+        data = self._load_daily_state()
+        data['runs'] += 1
+        data['fail_depth'] = None
+        data['fail_count'] = 0
+        self._save_daily_state(data)
+        logger.info('冬之塔今日已开启新棋局 (%d/%d)', data['runs'], self._daily_run_limit())
+        return data['runs']
+
+    def _record_floor_failure(self, depth):
+        if not depth:
+            return 0
+        data = self._load_daily_state()
+        if data['fail_depth'] == depth:
+            data['fail_count'] += 1
+        else:
+            data['fail_depth'] = depth
+            data['fail_count'] = 1
+        self._save_daily_state(data)
+        return data['fail_count']
+
+    def _clear_floor_failure(self):
+        data = self._load_daily_state()
+        if data['fail_depth'] is not None or data['fail_count']:
+            data['fail_depth'] = None
+            data['fail_count'] = 0
+            self._save_daily_state(data)
+
+    def _request_floor_fail_restart(self, state, depth):
+        """Return True if a 2-fail auto-restart was scheduled within DailyRuns, else False."""
+        data = self._load_daily_state()
+        limit = self._daily_run_limit()
+        if limit > 0 and data['runs'] < limit:
+            logger.info(
+                '冬之塔在深度 %s 重复 %d 次未通关，触发自动重新开始 (今日 %d/%d 局)',
+                depth, MAX_FRONTIER_DEATHS, data['runs'] + 1, limit,
+            )
+            state['want_restart'] = True
+            state['restart_reason'] = 'floor_fail'
+            state['frontier_deaths'] = 0
+            return True
+        logger.info(
+            '冬之塔在深度 %s 重复 %d 次未通关，今日重开次数已达上限 (%d/%d)，保留进度并结算观测者之魂',
+            depth, MAX_FRONTIER_DEATHS, data['runs'], limit,
+        )
+        return False
 
     def run(self):
         self.ui_ensure(page_resonance_activity, skip_first_screenshot=False)
@@ -305,6 +436,8 @@ class ResonanceWinterTower(ResonanceUI):
                     cx = (modal['x1'] + modal['x2']) // 2
                     cy = modal['y2'] - 38
                     self.device.click(_point_button(cx, cy, name='WT_SETTLE_CENTER'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                elif any(k in title for k in ('难度', '开启', '重新')):
+                    self.device.click(_box_button(DIFFICULTY_CANCEL_BOX, 'WT_EXIT_CANCEL'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                 else:
                     self.device.click(_point_button(*modal['right_btn_xy'], name='WT_MODAL_EXIT'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                 retry.reset()
@@ -339,6 +472,7 @@ class ResonanceWinterTower(ResonanceUI):
         self._track_equipped_weapon(state, l_name)
         if equip:
             self._track_equipped_weapon(state, r_name)
+            state['frontier_deaths'] = 0
             logger.info('冬之塔装备比较: %s -> %s (换上新装)', l_name or '?', r_name or '?')
             if modal is not None:
                 self.device.click(_point_button(*modal['left_btn_xy'], name='WT_EQUIP_NEW'))  # alas-lint: allow - guarded by caller modal check
@@ -399,6 +533,11 @@ class ResonanceWinterTower(ResonanceUI):
 
         hp_r = player_hp_ratio(img)
         enemy_r = enemy_hp_ratio(img)
+        d_now = ocr_int(img[30:72, 1040:1150])
+        if d_now is not None:
+            state['current_depth'] = d_now
+            if state['deepest_depth'] is None or d_now > state['deepest_depth']:
+                state['deepest_depth'] = d_now
         state['last_hp_ratio'] = hp_r
         state['pending_fight'] = None
         cctx['last_hp_ratio'] = hp_r
@@ -417,11 +556,12 @@ class ResonanceWinterTower(ResonanceUI):
         if is_break_active(img):
             logger.info('冬之塔战斗 T%d: 触发金色击溃', cctx['turn_count'])
             cctx['just_broke'] = True
+            cctx['defended_once'] = False
             self.device.click(_box_button(COMBAT_BREAK_BOX, 'WT_COMBAT_BREAK'))  # alas-lint: allow - guarded by combat_state == 'ready'
             return
 
-        low_hp = hp_r < 0.34 or (hp_r < 0.45 and hp_cur is not None and hp_cur < 110)
-        if low_hp and enemy_r > 0.14 and not cctx['items_checked_empty']:
+        low_hp = hp_r < 0.42 or (hp_r < 0.50 and hp_cur is not None and hp_cur < 150)
+        if low_hp and enemy_r > 0.12 and not cctx['items_checked_empty']:
             logger.info('冬之塔战斗 T%d: HP=%s (%.0f%%)，打开战斗道具回血', cctx['turn_count'], hp_cur, hp_r * 100)
             cctx['want_watch'] = False
             self.device.click(_box_button(COMBAT_ITEMS_BOX, 'WT_COMBAT_ITEMS'))  # alas-lint: allow - guarded by combat_state == 'ready'
@@ -439,6 +579,14 @@ class ResonanceWinterTower(ResonanceUI):
             self.device.click(_box_button(COMBAT_DEFEND_BOX, 'WT_COMBAT_DEFEND'))  # alas-lint: allow - guarded by combat_state == 'ready'
             return
 
+        if cctx.get('try_defend'):
+            cctx['try_defend'] = False
+            cctx['defended_once'] = True
+            cctx['just_broke'] = False
+            logger.info('冬之塔战斗 T%d: 致命风险改用主动防御减伤', cctx['turn_count'])
+            self.device.click(_box_button(COMBAT_DEFEND_BOX, 'WT_COMBAT_DEFEND'))  # alas-lint: allow - guarded by combat_state == 'ready'
+            return
+
         want_magic = (
             orbs > 0
             and orbs != cctx['last_no_spell_orbs']
@@ -451,14 +599,6 @@ class ResonanceWinterTower(ResonanceUI):
         )
         if want_magic:
             self.device.click(_box_button(COMBAT_MAGIC_BOX, 'WT_COMBAT_MAGIC'))  # alas-lint: allow - guarded by combat_state == 'ready'
-            return
-
-        if cctx.get('try_defend'):
-            cctx['try_defend'] = False
-            cctx['defended_once'] = True
-            cctx['just_broke'] = False
-            logger.info('冬之塔战斗 T%d: 致命风险改用主动防御减伤', cctx['turn_count'])
-            self.device.click(_box_button(COMBAT_DEFEND_BOX, 'WT_COMBAT_DEFEND'))  # alas-lint: allow - guarded by combat_state == 'ready'
             return
 
         cctx['just_broke'] = False
@@ -484,6 +624,14 @@ class ResonanceWinterTower(ResonanceUI):
         if hud.get('soul') is not None:
             state['last_soul'] = hud['soul']
         depth = state['current_depth']
+        if depth is None and state.get('pending_target') is None:
+            leave_idx = next((i for i, o in enumerate(options) if '离开' in o or '高开' in o or '取消' in o), -1)
+            if 0 <= leave_idx < len(menu['rows']):
+                cx, cy = menu['rows'][leave_idx]
+                self.device.click(_point_button(cx, cy, name=f'WT_MENU_ROW_{leave_idx}'))  # alas-lint: allow - guarded by detect_floating_menu
+            else:
+                self.device.click(_box_button((1030, 82, 1140, 108), 'WT_MENU_DISMISS'))  # alas-lint: allow - guarded by detect_floating_menu
+            return 0.8
         if depth is None or (hud['depth'] and hud['depth'] != depth):
             # A menu can overlap the floor transition. Never apply the old tap to the new floor.
             return 0.8
@@ -502,12 +650,17 @@ class ResonanceWinterTower(ResonanceUI):
             state.setdefault('npc_pos', {})[depth] = pend_pos
 
         soul = _shop_budget(state, hud.get('soul') or 0)
+        max_d = max(depth or 0, state['deepest_depth'] or 0)
         want_forge = bool(state.get('want_forge_depth5') and depth == 5)
+        want_potions = bool(((depth or 0) >= 5 or state['frontier_deaths'] >= 1) and soul >= 60 and state.get('shop_potions_bought', 0) < 3)
+        want_big_potions = bool(max_d >= 10 and soul >= 60 and state.get('shop_big_potions_bought', 0) < 4)
         want_shop = bool(
             (state.get('want_bronze_shop') and depth == 1)
+            or want_potions
+            or want_big_potions
             or (depth == 5 and _can_buy_hp(state, soul))
         )
-        allow_free_train = (depth or 0) not in state.setdefault('free_train_checked', set())
+        allow_free_train = (depth or 0) not in state.setdefault('free_train_checked', set()) and any('研修' in o for o in options)
 
         action, idx = decide_floating_menu_action(
             options, encounter, hud, depth, state['deepest_depth'],
@@ -612,8 +765,24 @@ class ResonanceWinterTower(ResonanceUI):
             return 'stalled'
         taps[key] = taps.get(key, 0) + 1
         r, c = target
+        box = tile_box(r, c)
+        tiles = fmem.get('tiles', {})
+        if tiles.get((r, c)) in ('entity', 'boss') and abs(r - player[0]) + abs(c - player[1]) == 1:
+            # Multi-tile bosses (2x2 / 3x3) center their collider on the torso; bias outer edge clicks inward.
+            dr = (
+                (-1 if tiles.get((r - 1, c)) in ('entity', 'boss') else 0)
+                + (1 if tiles.get((r + 1, c)) in ('entity', 'boss') else 0)
+            )
+            dc = (
+                (-1 if tiles.get((r, c - 1)) in ('entity', 'boss') else 0)
+                + (1 if tiles.get((r, c + 1)) in ('entity', 'boss') else 0)
+            )
+            if dr or dc:
+                cx = (box[0] + box[2]) // 2 + dc * 18
+                cy = (box[1] + box[3]) // 2 + dr * 22
+                box = (cx - 10, cy - 10, cx + 10, cy + 10)
         logger.info('冬之塔深度 %s 格林%s -> 目标(%d,%d) [%s]', state['current_depth'], player, r, c, reason)
-        self.device.click(_box_button(tile_box(r, c), f'WT_TILE_{r}_{c}'))  # alas-lint: allow - guarded by WINTER_TOWER_BACK and classify_board
+        self.device.click(_box_button(box, f'WT_TILE_{r}_{c}'))  # alas-lint: allow - guarded by WINTER_TOWER_BACK and classify_board
         state['pending_target'] = (r, c, reason, player)
         state['still_frames'] = 0
         return 'tapped'
@@ -676,6 +845,10 @@ class ResonanceWinterTower(ResonanceUI):
             if state.get('next_depth') != depth:
                 state['next_depth'] = depth
                 return 'settling'
+            if state.pop('restarting_pending', False) and depth == 1:
+                if not state.pop('run_counted', False):
+                    self._record_new_run_started()
+                _reset_run_state(state)
             logger.info('冬之塔进入深度 %d (HP=%s/%s ATK=%s DEF=%s 魂=%s 观测者之魂=%s)',
                         depth, hud['hp'], hud['max_hp'], hud['atk'], hud['def'], hud['soul'], hud['obs_soul'])
             state['current_depth'] = depth
@@ -687,18 +860,24 @@ class ResonanceWinterTower(ResonanceUI):
             if state['deepest_depth'] is None or depth > state['deepest_depth']:
                 state['deepest_depth'] = depth
                 state['frontier_deaths'] = 0
+                self._clear_floor_failure()
         state['next_depth'] = None
         fmem = state['floors'].setdefault(depth, _new_floor_mem())
         if not update_floor_tiles(fmem, grid, player_pos):
-            state['no_target_streak'] = 0
+            if player_pos != state.get('last_player_pos'):
+                state['no_target_streak'] = 0
             return 'settling'
 
         if refresh_locks(fmem, hud['keys']):
             state['stall'].reset()
 
         if state['frontier_deaths'] >= MAX_FRONTIER_DEATHS:
-            logger.info('冬之塔在深度 %s 阵亡达 %d 次，保留进度并结算观测者之魂', state['deepest_depth'], state['frontier_deaths'])
+            if self._request_floor_fail_restart(state, state['deepest_depth'] or depth):
+                return 'restart'
             return 'done'
+        state['death_counted'] = False
+        state['difficulty_select_tries'] = 0
+        state['difficulty_start_tries'] = 0
 
         if player_pos != state.get('last_player_pos'):
             state['stall'].reset()
@@ -713,6 +892,11 @@ class ResonanceWinterTower(ResonanceUI):
                 fmem['done'].add(pos)
                 fmem['taps'].clear()
                 state['stall'].reset()
+            elif kind in ('pickup', 'key'):
+                # Opened chest/corpse dropped a collectible item on this tile; pick it up next.
+                fmem['done'].discard(pos)
+                fmem['skipped'].discard(pos)
+                fmem['attempts'].pop(pos, None)
             elif kind in ('chest', 'corpse', 'book', 'entity'):
                 # The sprite can persist after looting. Do not assume the tile is walkable.
                 fmem['skipped'].add(pos)
@@ -818,7 +1002,7 @@ class ResonanceWinterTower(ResonanceUI):
                     warp_target_depth=1,
                 )
         if target is None:
-            snapshot = (depth, player_pos, tuple(map(tuple, grid)))
+            snapshot = (depth, player_pos)
             if state.get('empty_snapshot') != snapshot:
                 state['empty_snapshot'] = snapshot
                 state['no_target_streak'] = 0
@@ -926,13 +1110,15 @@ class ResonanceWinterTower(ResonanceUI):
 
             # 2. Dedicated modal handlers
             if self.appear(assets.WINTER_TOWER_DEATH_MODAL, offset=OFFSET):
-                state['frontier_deaths'] += 1
-                logger.info('冬之塔格林阵亡 (前沿第 %d 次)，返回篝火满血复活', state['frontier_deaths'])
+                if not state.get('death_counted'):
+                    state['frontier_deaths'] += 1
+                    state['death_counted'] = True
+                    logger.info('冬之塔格林阵亡 (前沿第 %d 次)，返回篝火满血复活', state['frontier_deaths'])
                 state['combat'] = _new_combat_ctx()
                 state['pending_target'] = None
                 state['bag_heal_empty'] = False
                 self.device.click(assets.WINTER_TOWER_DEATH_MODAL)
-                state['action'] = Timer(1.8).start()
+                state['action'] = Timer(2.5).start()
                 state['stall'].reset()
                 continue
 
@@ -1010,10 +1196,14 @@ class ResonanceWinterTower(ResonanceUI):
                 continue
 
             if self.appear(assets.WINTER_TOWER_ITEMS_MODAL, offset=OFFSET):
-                use_btn, state['bag_stock'] = read_bag_heal(img)
+                prefer_large = state.get('last_hp_ratio', 1.0) < 0.45
+                use_btn, state['bag_stock'] = read_bag_heal(img, prefer_large=prefer_large)
+                fmem_cur = state['floors'].get(state.get('current_depth'))
+                if fmem_cur is not None:
+                    fmem_cur['taps'].clear()
                 if state['want_bag_heal'] and state.get('last_hp_ratio', 1.0) < 0.75:
                     if use_btn:
-                        logger.info('冬之塔行囊道具: 使用星屑泉水回复生命')
+                        logger.info('冬之塔行囊道具: 使用泉水回复生命 (库存=%d单位)', state['bag_stock'])
                         self.device.click(_box_button(use_btn, 'WT_BAG_USE'))
                         state['want_bag_heal'] = False
                         state.pop('bag_stock', None)
@@ -1028,18 +1218,22 @@ class ResonanceWinterTower(ResonanceUI):
                 continue
 
             if self.appear(assets.WINTER_TOWER_SETTINGS_MODAL, offset=OFFSET):
-                if getattr(self.config, 'ResonanceWinterTower_RestartNewRun', False) and state.get('want_restart'):
+                if state.get('want_restart') and self._can_start_new_run():
                     self.device.click(_box_button(SETTINGS_RESTART_BOX, 'WT_SETTINGS_RESTART'))
                 else:
+                    state['want_restart'] = False
                     self.device.click(assets.WINTER_TOWER_SETTINGS_MODAL)
                 state['action'] = Timer(1.0).start()
                 continue
 
             if self.appear(assets.WINTER_TOWER_RESTART_MODAL, offset=OFFSET):
-                if getattr(self.config, 'ResonanceWinterTower_RestartNewRun', False) and state.get('want_restart'):
+                if state.get('want_restart') and self._can_start_new_run():
                     self.device.click(assets.WINTER_TOWER_RESTART_MODAL)
                     state['want_restart'] = False
+                    state['restarting_pending'] = True
+                    state['run_counted'] = False
                 else:
+                    state['want_restart'] = False
                     self.device.click(_box_button((610, 408, 748, 444), 'WT_RESTART_CANCEL'))
                 state['action'] = Timer(1.5).start()
                 continue
@@ -1058,12 +1252,17 @@ class ResonanceWinterTower(ResonanceUI):
                         cctx['watch_checked_empty'] = True
                         self.device.click(_point_button(*ci_modal['leave_xy'], name='WT_COMBAT_ITEM_LEAVE'))  # alas-lint: allow - guarded by detect_combat_items_modal
                 else:
-                    row_xy = find_combat_item_row(img, ci_modal, ('星屑', '泉水', '恢复', '回复'))
+                    hp_now = cctx.get('last_hp_ratio', state.get('last_hp_ratio', 0.0))
+                    row_xy = None
+                    if hp_now < 0.42:
+                        row_xy = find_combat_item_row(img, ci_modal, (('泉', '大'), ('星', '大')))
+                    if row_xy is None:
+                        row_xy = find_combat_item_row(img, ci_modal, ('星屑', '星泉', '泉水', '恢复', '回复'))
                     if row_xy is None:
                         cctx['items_checked_empty'] = True
                         self.device.click(_point_button(*ci_modal['leave_xy'], name='WT_COMBAT_ITEM_LEAVE'))  # alas-lint: allow - guarded by detect_combat_items_modal
-                    elif player_hp_ratio(img) < 0.65:
-                        logger.info('冬之塔战斗道具: 使用星屑泉水回复生命')
+                    elif hp_now < 0.65:
+                        logger.info('冬之塔战斗道具: 使用泉水回复生命 (HP=%.0f%%)', hp_now * 100)
                         self.device.click(_point_button(*row_xy, name='WT_COMBAT_ITEM_HEAL'))  # alas-lint: allow - guarded by detect_combat_items_modal
                     else:
                         self.device.click(_point_button(*ci_modal['leave_xy'], name='WT_COMBAT_ITEM_LEAVE'))  # alas-lint: allow - guarded by detect_combat_items_modal
@@ -1071,8 +1270,10 @@ class ResonanceWinterTower(ResonanceUI):
                 state['stall'].reset()
                 continue
 
-            if detect_bottom_dialog(img):
+            if detect_bottom_dialog(img) or has_story_skip_button(img):
                 state['pending_target'] = None
+                state['difficulty_select_tries'] = 0
+                state['difficulty_start_tries'] = 0
                 if has_story_skip_button(img):
                     logger.info('冬之塔剧情对话: 点击跳过剧情')
                     self.device.click_record_clear()
@@ -1100,17 +1301,20 @@ class ResonanceWinterTower(ResonanceUI):
                     state['action'] = Timer(0.5).start()
                     continue
                 state['empty_modal_waits'] = 0
+                title_zh = re.sub(r'[^\u4e00-\u9fff]+', '', title)
                 logger.info('冬之塔弹窗: %s', title)
                 lx, ly = modal['left_btn_xy']
                 left_roi = img[max(0, ly - 16):min(720, ly + 16), max(0, lx - 55):min(1280, lx + 55)]
                 has_left_btn = left_roi.size > 0 and float(left_roi.max()) > 130.0 and float(left_roi.mean()) > 32.0
-                if '装备比较' in title:
+                if '装备比较' in title_zh:
                     self._handle_equip_compare(state, img, modal=modal)
-                elif '锻造成功' in title:
+                elif any(k in title_zh for k in ('图鉴', '鉴', '宝典')) and combat_state(img) is None:
+                    self.device.click(_box_button(MAGIC_CLOSE_BOX, 'WT_CODEX_CLOSE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                elif '锻造成功' in title_zh:
                     cx = (modal['x1'] + modal['x2']) // 2
                     cy = modal['y2'] - 38
                     self.device.click(_point_button(cx, cy, name='WT_FORGE_SUCCESS_OK'))  # alas-lint: allow - guarded by detect_generic_pink_modal
-                elif '锻造' in title:
+                elif '锻造' in title_zh:
                     finfo = inspect_forge_modal(img)
                     self._track_equipped_weapon(state, finfo['weapon'])
                     if finfo['is_vorpal_target'] and finfo['can_forge']:
@@ -1121,7 +1325,7 @@ class ResonanceWinterTower(ResonanceUI):
                             logger.info('冬之塔梅贝尔锻造完成: 已进化为 %s', finfo['weapon'])
                         state['want_forge_depth5'] = False
                         self.device.click(_point_button(*modal['right_btn_xy'], name='WT_FORGE_LEAVE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
-                elif '研修' in title:
+                elif '研修' in title_zh:
                     state['free_train_checked'].add(state['current_depth'] or 0)
                     free_xy = find_free_training_row(img)
                     if free_xy is not None:
@@ -1129,43 +1333,128 @@ class ResonanceWinterTower(ResonanceUI):
                         self.device.click(_point_button(*free_xy, name='WT_TRAIN_FREE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                     else:
                         self.device.click(_point_button(*modal['right_btn_xy'], name='WT_TRAIN_LEAVE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
-                elif '购买' in title:
+                elif '购买' in title_zh:
                     hud_now = read_hud_stats(img)
                     shop_soul = ocr_int(img[108:145, 960:1075])
                     if shop_soul is None:
                         shop_soul = hud_now.get('soul')
                     soul_now = _shop_budget(state, shop_soul or 0)
+                    max_d = max(state.get('current_depth') or 0, state.get('deepest_depth') or 0)
                     targets = ()
+                    want_big = False
                     if state.get('want_bronze_shop'):
                         if (shop_soul or 0) >= 25 and hud_now['keys']['bronze'] == 0:
                             targets = ('古铜', '铜钥匙')
+                    elif max_d >= 10 and soul_now >= 60 and state.get('shop_big_potions_bought', 0) < 4:
+                        targets = (('泉', '大'), ('星', '大'))
+                        want_big = True
+                    elif ((state.get('current_depth') or 0) >= 5 or state['frontier_deaths'] >= 1) and soul_now >= 30 and state.get('shop_potions_bought', 0) < 3:
+                        targets = ('星屑', '星泉', '泉水')
                     elif _can_buy_hp(state, soul_now):
                         targets = ('生命上限', '提升生命')
                     hit = find_shop_buy_row(img, targets) if targets else None
+                    if hit is None and want_big and not state.get('shop_scrolled') and hasattr(self.device, 'swipe'):
+                        logger.info('冬之塔商店向下滚动查找星屑泉水·大')
+                        self.device.swipe((700, 480), (700, 220), duration=0.45, name='WT_SHOP_SCROLL')
+                        state['shop_scrolled'] = True
+                        state['action'] = Timer(0.9).start()
+                        state['stall'].reset()
+                        continue
                     if hit is not None:
-                        logger.info('冬之塔商店购买: %s', hit[2])
+                        cur_soul = shop_soul or 0
+                        logger.info('冬之塔商店购买: %s (当前魂=%d)', hit[2], cur_soul)
                         if '铜' in hit[2]:
                             state['want_bronze_shop'] = False
                             state['bronze_shop_tried'] = True
+                        if want_big:
+                            state['shop_big_potions_bought'] = state.get('shop_big_potions_bought', 0) + 1
+                            state['last_soul'] = max(0, cur_soul - 60)
+                        elif any(k in hit[2] for k in ('星屑', '星泉', '泉水')):
+                            state['shop_potions_bought'] = state.get('shop_potions_bought', 0) + 1
+                            state['last_soul'] = max(0, cur_soul - 30)
                         self.device.click(_point_button(hit[0], hit[1], name='WT_SHOP_BUY'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                     else:
+                        state['shop_scrolled'] = False
                         if state.get('want_bronze_shop'):
                             state['want_bronze_shop'] = False
                             state['bronze_shop_tried'] = True
                         self.device.click(_point_button(*modal['right_btn_xy'], name='WT_SHOP_LEAVE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
-                elif '选择难度' in title:
-                    logger.info('冬之塔选择难度: 使用当前选中难度开始')
-                    self.device.click(_point_button(*modal['right_btn_xy'], name='WT_DIFFICULTY_START'))  # alas-lint: allow - guarded by detect_generic_pink_modal
-                elif title.startswith('获得') and has_left_btn:
-                    self.device.click(_point_button(lx, ly, name='WT_EQUIP_NOW'))  # alas-lint: allow - guarded by detect_generic_pink_modal
-                elif any(k in title for k in ('通关', '胜利', '结局')):
-                    self.device.click(_point_button(*modal['right_btn_xy'], name='WT_VICTORY_OK'))  # alas-lint: allow - guarded by detect_generic_pink_modal
-                    if getattr(self.config, 'ResonanceWinterTower_RestartNewRun', False):
-                        state['want_restart'] = True
-                        state['deepest_depth'] = None
-                        state['floors'].clear()
-                        state['frontier_deaths'] = 0
+                elif '选择难度' in title_zh or '难度' in title_zh:
+                    tries = state.get('difficulty_start_tries', 0)
+                    if tries >= 3:
+                        logger.warning('冬之塔选择难度多次点击未生效（可能澄明度不足），取消并退出')
+                        state['want_restart'] = False
+                        state['restarting_pending'] = False
+                        state['difficulty_start_tries'] = 0
+                        state['difficulty_select_tries'] = 0
+                        self.device.click(_box_button(DIFFICULTY_CANCEL_BOX, 'WT_DIFFICULTY_CANCEL'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                        return 'done'
+                    if tries == 0 and not self._can_start_new_run():
+                        logger.info('冬之塔今日开启局数已达上限，取消新棋局')
+                        state['want_restart'] = False
+                        state['restarting_pending'] = False
+                        self.device.click(_box_button(DIFFICULTY_CANCEL_BOX, 'WT_DIFFICULTY_CANCEL'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                        return 'done'
+                    target_diff = getattr(self.config, 'ResonanceWinterTower_Difficulty', 'mengmei')
+                    diff_info = inspect_difficulty_modal(img, target=target_diff)
+                    if diff_info['need_select'] and state.get('difficulty_select_tries', 0) < 2:
+                        logger.info('冬之塔选择难度: 切换至 %s (当前 %s)', diff_info['target'], diff_info['selected'])
+                        state['difficulty_select_tries'] = state.get('difficulty_select_tries', 0) + 1
+                        self.device.click(_box_button(diff_info['target_box'], 'WT_DIFFICULTY_TAB'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                        state['action'] = Timer(0.9).start()
+                        state['stall'].reset()
+                        continue
+                    if tries == 0:
+                        logger.info('冬之塔选择难度: 以 %s 开始新棋局', diff_info['target'])
+                        self._record_new_run_started()
+                        _reset_run_state(state)
+                        state['difficulty_start_tries'] = 1
                     else:
+                        logger.info('冬之塔选择难度: 等待开局响应重试 (%d/3)', tries + 1)
+                        state['want_restart'] = False
+                        state['restarting_pending'] = False
+                        state['difficulty_start_tries'] = tries + 1
+                    self.device.click(_box_button(diff_info['start_box'], 'WT_DIFFICULTY_START'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                    state['action'] = Timer(4.5).start()
+                    state['stall'].reset()
+                    continue
+                elif '开启新的棋局' in title_zh:
+                    if state.get('want_restart') and self._can_start_new_run():
+                        state['want_restart'] = False
+                        state['restarting_pending'] = True
+                        state['run_counted'] = False
+                        self.device.click(_point_button(*modal['right_btn_xy'], name='WT_RESTART_CONFIRM'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                    else:
+                        state['want_restart'] = False
+                        self.device.click(_point_button(*modal['left_btn_xy'], name='WT_RESTART_CANCEL'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                elif '获' in title_zh and '得' in title_zh and has_left_btn:
+                    self.device.click(_point_button(lx, ly, name='WT_EQUIP_NOW'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                elif '倒下' in title_zh:
+                    if not state.get('death_counted'):
+                        state['frontier_deaths'] += 1
+                        state['death_counted'] = True
+                        logger.info('冬之塔格林阵亡 (前沿第 %d 次，弹窗)，返回篝火满血复活', state['frontier_deaths'])
+                    state['combat'] = _new_combat_ctx()
+                    state['pending_target'] = None
+                    state['bag_heal_empty'] = False
+                    self.device.click(_point_button(*modal['right_btn_xy'], name='WT_DEATH_OK'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                    state['action'] = Timer(2.5).start()
+                    state['stall'].reset()
+                    continue
+                elif '战利品' in title_zh:
+                    self._clear_post_combat_area(state)
+                    state['was_in_combat'] = False
+                    self.device.click(_point_button(*modal['right_btn_xy'], name='WT_LOOT_CLOSE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                elif any(k in title_zh for k in ('通关', '胜利', '结局')):
+                    self._clear_floor_failure()
+                    self.device.click(_point_button(*modal['right_btn_xy'], name='WT_VICTORY_OK'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                    if getattr(self.config, 'ResonanceWinterTower_RestartNewRun', False) and self._can_start_new_run():
+                        logger.info('冬之塔通关完成，今日局数未达上限，准备自动重开下一局')
+                        _reset_run_state(state)
+                        state['want_restart'] = True
+                        state['restart_reason'] = 'cleared'
+                    else:
+                        logger.info('冬之塔已通关，结算本次进度')
                         return 'done'
                 else:
                     self.device.click(_point_button(*modal['right_btn_xy'], name='WT_MODAL_CLOSE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
@@ -1173,17 +1462,20 @@ class ResonanceWinterTower(ResonanceUI):
                 state['stall'].reset()
                 continue
             state['empty_modal_waits'] = 0
+            state['shop_scrolled'] = False
 
             # 4. Active combat loop
             cst = combat_state(img)
             if cst == 'animating':
                 state['was_in_combat'] = True
+                state['death_counted'] = False
                 self.device.stuck_record_clear()
                 state['stall'].reset()
                 state['prev_board'] = None
                 continue
             if cst == 'ready':
                 state['was_in_combat'] = True
+                state['death_counted'] = False
                 self._handle_combat_turn(state)
                 state['action'] = Timer(1.1).start()
                 state['stall'].reset()
@@ -1216,16 +1508,36 @@ class ResonanceWinterTower(ResonanceUI):
 
             # 6. Board exploration
             if self.appear(assets.WINTER_TOWER_BACK, offset=OFFSET):
-                if state.get('want_restart') and getattr(self.config, 'ResonanceWinterTower_RestartNewRun', False):
-                    self.device.click(_box_button(SETTINGS_GEAR_BOX, 'WT_OPEN_SETTINGS'))
-                    state['action'] = Timer(1.0).start()
-                    continue
+                if state.get('want_restart'):
+                    if self._can_start_new_run():
+                        self.device.click(_box_button(SETTINGS_GEAR_BOX, 'WT_OPEN_SETTINGS'))
+                        state['action'] = Timer(1.0).start()
+                        continue
+                    state['want_restart'] = False
+                    return 'done'
                 step = self._step_board_explore(state)
-                if step in ('done', 'stalled'):
-                    return step
+                if step == 'restart':
+                    state['action'] = Timer(0.6).start()
+                    continue
+                if step == 'stalled':
+                    fails = self._record_floor_failure(state.get('deepest_depth') or state.get('current_depth'))
+                    if fails >= MAX_FRONTIER_DEATHS and self._request_floor_fail_restart(
+                        state, state.get('deepest_depth') or state.get('current_depth'),
+                    ):
+                        state['action'] = Timer(0.6).start()
+                        continue
+                    return 'stalled'
+                if step == 'done':
+                    return 'done'
                 if step in ('tapped', 'bag_heal', 'no_player', 'confirm_done'):
                     state['action'] = Timer(0.8).start()
                 if state['stall'].reached():
+                    fails = self._record_floor_failure(state.get('deepest_depth') or state.get('current_depth'))
+                    if fails >= MAX_FRONTIER_DEATHS and self._request_floor_fail_restart(
+                        state, state.get('deepest_depth') or state.get('current_depth'),
+                    ):
+                        state['stall'].reset()
+                        continue
                     return 'stalled'
                 continue
 

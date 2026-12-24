@@ -195,14 +195,16 @@ class TestWinterTowerGraphAndStrategy(unittest.TestCase):
         self.assertEqual(grid[0][3], 'enemy')
         grid[0][4] = 'wall'
         self.assertEqual(plan(), (0, 0, 'fight_safe_deferred'))
+        # Full-clear policy: clear safe zero-loss enemies even when portal_open is already reachable.
         grid[1][1] = 'portal_open'
-        self.assertEqual(plan(), (1, 1, 'portal_advance'))
+        self.assertEqual(plan(), (0, 0, 'fight_safe_deferred'))
         grid[1][1] = 'wall'
         far.update(hp=10000)
         weak.update(atk=None)
         self.assertIsNone(plan())
+        # Verified winnable 1-row `接受挑战` bosses (e.g. Depth 12 梅丽菲利亚) CAN be challenged once cleared.
         far.update(hp=1000, single_row=True)
-        self.assertIsNone(plan())
+        self.assertEqual(plan(), (0, 3, 'fight_boss_or_gatekeeper'))
 
     def test_pick_best_magic_card_priority(self):
         cards = [
@@ -371,7 +373,10 @@ class TestWinterTowerGraphAndStrategy(unittest.TestCase):
         hud.update(bag_stock=2)
         self.assertEqual(plan(), (0, 1, 'fight_boss_or_gatekeeper'))
         self.assertEqual(wt.decide_floating_menu_action(['战斗', '离开'], dragon, hud, 6, 6, True), ('click', 0))
-        self.assertEqual(wt.decide_floating_menu_action(['接受挑战'], dragon, hud, 6, 6, True), ('leave', -1))
+        # Verified winnable 1-row challenge accepts when stats + verified bag stock prove victory,
+        # while unwinnable or incomplete-stat challenges still refuse.
+        self.assertEqual(wt.decide_floating_menu_action(['接受挑战'], dragon, hud, 6, 6, True), ('click', 0))
+        self.assertEqual(wt.decide_floating_menu_action(['接受挑战'], dragon, dict(hud, bag_stock=0), 6, 6, True), ('leave', -1))
         self.assertFalse(wt.estimate_encounter(hud, dict(dragon, name='其他'))['winnable'])
         hud.update(depth=12)
         self.assertFalse(wt.estimate_encounter(hud, dragon)['winnable'])
@@ -755,6 +760,183 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertEqual(task.device.click.call_args[0][0].name, 'WT_COMBAT_SLASH')
         self.assertFalse(state['combat']['items_checked_empty'])
 
+    def test_forbidden_cursed_ring_and_bag_pixel_digits(self):
+        img_green = _blank_frame(30)
+        img_green[240:265, 920:1010] = (40, 165, 80)
+        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['戒指SR', '戒指SSR', '黄蜂戒指', '无谋勇者戒指']):
+            self.assertFalse(wt.should_equip_comparison(img_green))
+
+        # Pixel-font digit fix (`×1S` -> 15) and large potion = 2 units
+        img_bag = _blank_frame(0)
+        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['星屑泉水×1S', '使用']):
+            self.assertEqual(wt.read_bag_heal(img_bag), ((844, 180, 926, 218), 15))
+        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['星屑泉水·大×3', '使用']):
+            self.assertEqual(wt.read_bag_heal(img_bag, prefer_large=True), ((844, 180, 926, 218), 6))
+
+        # Flicker guard: soft interactive and torch wall<->entity flickers do not stall or wipe skipped
+        floor = wt_mod._new_floor_mem()
+        grid = [['floor'] * 8 for _ in range(8)]
+        grid[1][1] = 'wall'
+        grid[2][2] = 'enemy'
+        self.assertTrue(wt.update_floor_tiles(floor, grid, (0, 0)))
+        floor['skipped'].add((1, 1))
+        grid[1][1] = 'entity'
+        grid[2][2] = 'entity'
+        self.assertTrue(wt.update_floor_tiles(floor, grid, (0, 0)))
+        self.assertIn((1, 1), floor['skipped'])
+
+        # Net potion healing deducts enemy hit on heal turn; 0-damage high-HP boss is winnable
+        hud = {'depth': 18, 'hp': 570, 'max_hp': 570, 'hp_ratio': 1.0, 'atk': 247, 'def': 159, 'orbs': 2, 'bag_stock': 15}
+        oni = {'is_enemy': True, 'name': '鬼武者', 'hp': 20800, 'atk': 214, 'def': 66}
+        self.assertFalse(wt.estimate_encounter(hud, oni)['winnable'])
+        zero_dmg = {'is_enemy': True, 'name': '铁甲', 'hp': 20000, 'atk': 150, 'def': 66}
+        self.assertTrue(wt.estimate_encounter(dict(hud, bag_stock=None), zero_dmg)['winnable'])
+
+    def test_difficulty_modal_selection_and_locked_fallback(self):
+        img = _blank_frame(20)
+        # Highlight tab 1 (mizui: x=478..626, y=184..238) with gold border
+        img[177:182, 470:634] = (230, 185, 100)
+        img[240:245, 470:634] = (230, 185, 100)
+        info_default = wt.inspect_difficulty_modal(img, target='mengmei')
+        self.assertEqual(info_default['selected'], 'mizui')
+        self.assertEqual(info_default['target'], 'mengmei')
+        self.assertTrue(info_default['need_select'])
+
+        with mock.patch.object(wt, 'ocr_text_lines', return_value='迷醉'):
+            info_mizui = wt.inspect_difficulty_modal(img, target='mizui')
+            self.assertEqual(info_mizui['target'], 'mizui')
+            self.assertFalse(info_mizui['need_select'])
+
+        with mock.patch.object(wt, 'ocr_text_lines', return_value='噩梦 未解锁'):
+            info_locked = wt.inspect_difficulty_modal(img, target='emeng')
+            self.assertEqual(info_locked['target'], 'mengmei')
+            self.assertTrue(info_locked['need_select'])
+
+    def test_death_modal_counts_once_and_daily_runs_and_no_restart_loop(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmpdir:
+            task = self._make_task()
+            task.config.config_name = 'unit_wt'
+            task.config.ResonanceWinterTower_DailyRuns = 1
+            task.config.ResonanceWinterTower_Difficulty = 'mengmei'
+            with mock.patch.object(wt_mod, 'WINTER_TOWER_STATE_DIR', Path(tmpdir)), \
+                 mock.patch.object(wt_mod, 'server_day_key', return_value='2026-12-24'):
+                # 1. Daily run cap & floor failure persistence
+                self.assertTrue(task._can_start_new_run())
+                self.assertEqual(task._record_floor_failure(18), 1)
+                self.assertEqual(task._record_floor_failure(18), 2)
+                state = {'want_restart': False, 'frontier_deaths': 2}
+                self.assertTrue(task._request_floor_fail_restart(state, 18))
+                self.assertTrue(state['want_restart'])
+                self.assertEqual(task._record_new_run_started(), 1)
+                self.assertFalse(task._can_start_new_run())
+                self.assertFalse(task._request_floor_fail_restart(state, 18))
+
+                # 2. Next server day resets DailyRuns counter
+                with mock.patch.object(wt_mod, 'server_day_key', return_value='2026-12-25'):
+                    self.assertTrue(task._can_start_new_run())
+
+                # 3. _reset_run_state clears want_restart & death_counted so restart never loops
+                loop_state = {
+                    'current_depth': 18, 'deepest_depth': 18, 'next_depth': None,
+                    'frontier_deaths': 2, 'death_counted': True, 'want_restart': True,
+                    'restarting_pending': True, 'run_counted': True,
+                    'floors': {18: wt_mod._new_floor_mem()}, 'npc_pos': {},
+                    'free_train_checked': {1}, 'stall': wt_mod.Timer(90).start(),
+                }
+                wt_mod._reset_run_state(loop_state)
+                self.assertFalse(loop_state['want_restart'])
+                self.assertFalse(loop_state['restarting_pending'])
+                self.assertFalse(loop_state['death_counted'])
+                self.assertEqual(loop_state['frontier_deaths'], 0)
+
+    def test_death_modal_and_difficulty_modal_in_loop(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmpdir:
+            task = self._make_task()
+            task.config.config_name = 'unit_wt_loop'
+            task.config.ResonanceWinterTower_DailyRuns = 2
+            task.config.ResonanceWinterTower_Difficulty = 'mengmei'
+            # Simulate 2 consecutive frames of WINTER_TOWER_DEATH_MODAL, then Hub exit: must count only 1 death!
+            frames = [
+                ('death',),
+                ('death',),
+                ('hub',),
+            ]
+            idx = {'i': 0}
+
+            def fake_loop(timeout=1800, skip_first=True):
+                while idx['i'] < len(frames):
+                    yield idx['i']
+                    idx['i'] += 1
+
+            def fake_appear(button, offset=(5, 5)):
+                tag = frames[idx['i']][0]
+                if tag == 'death' and button is assets.WINTER_TOWER_DEATH_MODAL:
+                    return True
+                if tag == 'hub' and button is assets.WINTER_TOWER_HUB_CHECK:
+                    return True
+                return False
+
+            task.loop = fake_loop
+            task.appear = fake_appear
+            task._handle_clarity_if_shown = mock.MagicMock(return_value=None)
+            with mock.patch.object(wt_mod, 'WINTER_TOWER_STATE_DIR', Path(tmpdir)), \
+                 mock.patch.object(wt_mod, 'Timer') as mock_timer:
+                mock_timer.return_value.reached.return_value = True
+                mock_timer.return_value.start.return_value = mock_timer.return_value
+                res = task._run_tower_loop()
+            self.assertEqual(res, 'done')
+            # Second frame did NOT double-count or trigger restart
+            self.assertEqual([c[0][0] for c in task.device.click.call_args_list],
+                             [assets.WINTER_TOWER_DEATH_MODAL, assets.WINTER_TOWER_DEATH_MODAL])
+
+            # Now verify 选择难度 switches to mengmei, clicks start ONCE, clears want_restart, and aborts after 3 failed starts
+            task2 = self._make_task()
+            task2.config.config_name = 'unit_wt_diff'
+            task2.config.ResonanceWinterTower_DailyRuns = 2
+            task2.config.ResonanceWinterTower_Difficulty = 'mengmei'
+            diff_img = _blank_frame(20)
+            diff_img[97:102, 274:1005] = (180, 70, 115)
+            diff_img[618:623, 274:1005] = (180, 70, 115)
+            diff_img[177:182, 470:634] = (230, 185, 100)  # mizui highlighted initially
+            task2.device.image = diff_img
+            step_i = {'i': 0}
+
+            def diff_loop(timeout=1800, skip_first=True):
+                while step_i['i'] < 6:
+                    # After tab click (frame 0), switch gold border to mengmei (tab 0)
+                    if step_i['i'] >= 1:
+                        diff_img[177:182, 470:634] = (20, 20, 20)
+                        diff_img[177:182, 298:462] = (230, 185, 100)
+                        diff_img[240:245, 298:462] = (230, 185, 100)
+                    yield step_i['i']
+                    step_i['i'] += 1
+
+            task2.loop = diff_loop
+            task2.appear = mock.MagicMock(return_value=False)
+            task2._handle_clarity_if_shown = mock.MagicMock(return_value=None)
+            with mock.patch.object(wt_mod, 'WINTER_TOWER_STATE_DIR', Path(tmpdir)), \
+                 mock.patch.object(wt_mod, 'server_day_key', return_value='2026-12-24'), \
+                 mock.patch.object(wt_mod, 'read_modal_title', return_value='选择难度'), \
+                 mock.patch.object(wt_mod, 'Timer') as mock_timer:
+                mock_timer.return_value.reached.return_value = True
+                mock_timer.return_value.start.return_value = mock_timer.return_value
+                res2 = task2._run_tower_loop()
+            self.assertEqual(res2, 'done')
+            clicks = [c[0][0].name for c in task2.device.click.call_args_list]
+            self.assertEqual(clicks, [
+                'WT_DIFFICULTY_TAB',
+                'WT_DIFFICULTY_START',
+                'WT_DIFFICULTY_START',
+                'WT_DIFFICULTY_START',
+                'WT_DIFFICULTY_CANCEL',
+            ])
+            # Only recorded 1 run despite 3 start retries!
+            with mock.patch.object(wt_mod, 'WINTER_TOWER_STATE_DIR', Path(tmpdir)), \
+                 mock.patch.object(wt_mod, 'server_day_key', return_value='2026-12-24'):
+                self.assertEqual(task2._load_daily_state()['runs'], 1)
+
     def test_config_and_i18n_wiring(self):
         import json
         from algs import AlGS
@@ -766,14 +948,20 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         with open('module/config/argument/args.json', encoding='utf-8') as f:
             args_data = json.load(f)
         self.assertIn('ResonanceWinterTower', args_data)
-        self.assertIn('UseClarityItem', args_data['ResonanceWinterTower']['ResonanceWinterTower'])
-        self.assertIn('RestartNewRun', args_data['ResonanceWinterTower']['ResonanceWinterTower'])
+        wt_args = args_data['ResonanceWinterTower']['ResonanceWinterTower']
+        self.assertEqual(wt_args['Difficulty']['value'], 'mengmei')
+        self.assertEqual(wt_args['Difficulty']['option'], ['mengmei', 'mizui', 'emeng', 'chiyu'])
+        self.assertEqual(wt_args['DailyRuns']['value'], 1)
+        self.assertIn('UseClarityItem', wt_args)
+        self.assertIn('RestartNewRun', wt_args)
 
         for lang in ('zh-CN', 'zh-TW', 'en-US', 'ja-JP'):
             with open(f'module/config/i18n/{lang}.json', encoding='utf-8') as f:
                 i18n = json.load(f)
             self.assertIn('ResonanceWinterTower', i18n['Task'])
             self.assertIn('ResonanceWinterTower', i18n)
+            self.assertIn('Difficulty', i18n['ResonanceWinterTower'])
+            self.assertIn('DailyRuns', i18n['ResonanceWinterTower'])
 
 
 if __name__ == '__main__':
