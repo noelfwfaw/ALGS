@@ -68,10 +68,12 @@ from module.resonance.winter_tower_logic import (
     find_walk_waypoint,
     find_winter_tower_tab,
     fountain_price,
+    has_blood_spirit,
     has_ending_screen,
     has_story_skip_button,
     inspect_difficulty_modal,
     inspect_forge_modal,
+    is_blood_tile,
     is_break_active,
     is_deferred_endgame_boss,
     is_mabel_body_targeted,
@@ -182,6 +184,7 @@ def _new_floor_mem():
         'last_keys': {},
         'fountain_prices': {},
         'fountains': set(),
+        'blood_events': set(),
         'attempts': {},
         'taps': {},
         'skipped': set(),
@@ -1027,6 +1030,19 @@ class ResonanceWinterTower(ResonanceUI):
                 state['no_target_streak'] = 0
             return 'settling'
 
+        # Track interactive bloodstains (`有字的血痕` with hovering black-eyed spirit/bug) for investigation.
+        blood_ev = fmem.setdefault('blood_events', set())
+        for r in range(8):
+            for c in range(8):
+                pos_b = (r, c)
+                if grid[r][c] == 'blood' and pos_b not in fmem['done'] and pos_b not in fmem['skipped']:
+                    if has_blood_spirit(tile_crop(img, r, c)):
+                        blood_ev.add(pos_b)
+        blood_ev.difference_update(fmem['done'] | fmem['skipped'])
+        for pos_b in list(blood_ev):
+            if grid[pos_b[0]][pos_b[1]] not in ('blood', 'player'):
+                blood_ev.discard(pos_b)
+
         if refresh_locks(fmem, hud['keys']):
             state['stall'].reset()
 
@@ -1117,10 +1133,25 @@ class ResonanceWinterTower(ResonanceUI):
                     fmem['attempts'].pop((pr, pc), None)
                 else:
                     fmem['attempts'][(pr, pc)] = fmem['attempts'].get((pr, pc), 0) + 1
-            elif enc_fresh and is_adj and not enc.get('is_enemy') and grid[pr][pc] in ('blood', 'floor', 'entity') and any(k in enc_text for k in ('血痕', '血迹')) and player_pos == prev_pos:
-                # Already-investigated bloodstain decal: no menu opens, tile is walkable floor (never enemies/entities!)
+            elif (
+                enc_fresh
+                and is_adj
+                and not enc.get('is_enemy')
+                and any(k in enc_text for k in ('血痕', '血迹'))
+                and player_pos == prev_pos
+                and (
+                    grid[pr][pc] in ('blood', 'floor')
+                    or (
+                        grid[pr][pc] == 'entity'
+                        and fmem['tiles'].get((pr, pc)) not in ('enemy', 'boss', 'door', 'chest', 'corpse', 'npc', 'book', 'altar', 'pickup', 'key')
+                        and is_blood_tile(tile_crop(img, pr, pc))
+                    )
+                )
+            ):
+                # Already-investigated bloodstain decal: no menu opens. Never mark an `'entity'` walkable!
                 fmem['done'].add((pr, pc))
-                fmem['walkable'].add((pr, pc))
+                if grid[pr][pc] in ('blood', 'floor'):
+                    fmem['walkable'].add((pr, pc))
             elif enc_fresh and enc.get('is_enemy') and grid[pr][pc] in ('entity', 'enemy', 'boss'):
                 fmem['deferred_enemies'][(pr, pc)] = enc
             elif player_pos == (pr, pc):

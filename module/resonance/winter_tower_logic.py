@@ -544,6 +544,32 @@ def classify_board(image, templates=None):
     return grid, player_pos
 
 
+def is_blood_tile(tile):
+    """Return True if `tile` visually looks like a dark red blood decal (never a bright monster sprite)."""
+    t = tile.astype(np.int16)
+    rv, gv, bv = t[:, :, 0], t[:, :, 1], t[:, :, 2]
+    blood_px = float(((rv > gv + 20) & (rv > bv + 12) & (rv >= 65) & (gv <= 75)).mean())
+    nonred = float((((gv > 110) | (bv > 115)) & (rv - gv < 25)).mean())
+    return blood_px >= 0.08 and nonred < 0.05 and float(t.std()) < 32.0 and float(t.mean()) < 72.0
+
+
+def has_blood_spirit(tile):
+    """Detect the small black-hooded, white-eyed spirit/bug hovering over an uninvestigated `有字的血痕`."""
+    t = tile.astype(np.int16)
+    gray = t.mean(axis=2)
+    h, w = gray.shape
+    ys, xs = np.where((t[:, :, 0] > 125) & (t[:, :, 1] > 115) & (t[:, :, 2] > 125))
+    hits = 0
+    for y, x in zip(ys, xs):
+        y1, y2 = max(0, int(y) - 6), min(h, int(y) + 7)
+        x1, x2 = max(0, int(x) - 6), min(w, int(x) + 7)
+        if int((gray[y1:y2, x1:x2] < 35).sum()) >= 28:
+            hits += 1
+            if hits >= 2:
+                return True
+    return False
+
+
 def _can_walk(kind, pos, extra_walk):
     return kind in WALKABLE or (pos in extra_walk and kind in ('corpse', 'chest', 'entity', 'fountain', 'pickup', 'book'))
 
@@ -721,6 +747,8 @@ def update_floor_tiles(floor, grid, player):
     for pos, kind in changes.items():
         for key in ('done', 'skipped', 'stairs', 'fountains', 'walls', 'locked_doors', 'walkable'):
             floor[key].discard(pos)
+        if 'blood_events' in floor:
+            floor['blood_events'].discard(pos)
         floor['attempts'].pop(pos, None)
         floor['lock_keys'].pop(pos, None)
         floor['fountain_prices'].pop(pos, None)
@@ -745,6 +773,9 @@ def update_floor_tiles(floor, grid, player):
             floor['fountains'].discard(pos)
         if kind in ('wall', 'enemy', 'boss', 'door', 'npc', 'stairs', 'portal_closed', 'portal_open'):
             floor['walkable'].discard(pos)
+        if kind in ('enemy', 'boss') and pos not in floor['walls']:
+            # Living enemies still standing on the board are never `done` (walled endgame traps stay skipped).
+            floor['done'].discard(pos)
         if kind in WALKABLE:
             floor['walls'].discard(pos)
     return True
@@ -2158,7 +2189,11 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
     entities = [p for p in touch if grid[p[0]][p[1]] in INTERACTIVE
                 and p not in done and p not in stairs_mem and p not in deferred
                 and p not in locked and p not in fountains]
-    free = [p for p in entities if eff_kind(p) not in ('enemy', 'boss', 'door', 'chest')]
+    blood_events = [
+        p for p in floor_mem.get('blood_events', set())
+        if p in touch and p not in done and grid[p[0]][p[1]] in ('blood', 'player')
+    ]
+    free = [p for p in entities if eff_kind(p) not in ('enemy', 'boss', 'door', 'chest')] + blood_events
     if free:
         p = min(free, key=lambda pos: (eff_kind(pos) not in ('key', 'pickup', 'book'), dist(pos)))
         return (*p, 'explore_entity')

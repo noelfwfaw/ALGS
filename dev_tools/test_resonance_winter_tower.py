@@ -1137,6 +1137,77 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         ending[584:668, 1090:1232] = (175, 70, 115)
         self.assertTrue(wt.has_ending_screen(ending))
 
+    def test_blood_spirit_investigation_and_stale_blood_never_marks_enemy_walkable(self):
+        # 1. Lossless fixtures distinguish interactive `有字的血痕` (hovering black-eyed spirit) from plain blood
+        d2 = TestWinterTowerScreenshots.frame('34_depth2')
+        d5 = TestWinterTowerScreenshots.frame('232_d5_live_now')
+        fb = TestWinterTowerScreenshots.frame('fresh_batch3_end')
+        self.assertTrue(wt.has_blood_spirit(wt.tile_crop(d2, 4, 2)))
+        self.assertTrue(wt.has_blood_spirit(wt.tile_crop(d5, 6, 6)))
+        self.assertFalse(wt.has_blood_spirit(wt.tile_crop(d2, 6, 1)))
+        self.assertFalse(wt.has_blood_spirit(wt.tile_crop(fb, 2, 6)))
+
+        # 2. Planner investigates adjacent blood spirit (2, 6) before walking past to farther corpse (2, 7)
+        grid = [['wall'] * 8 for _ in range(8)]
+        grid[3][6] = 'player'
+        grid[2][6] = 'blood'
+        grid[2][7] = 'corpse'
+        grid[1][6] = 'enemy'
+        grid[0][6] = 'floor'
+        grid[0][5] = 'pickup'
+        fmem = wt_mod._new_floor_mem()
+        fmem['blood_events'].add((2, 6))
+        hud = {'depth': 1, 'hp': 330, 'max_hp': 330, 'hp_ratio': 1.0, 'atk': 64, 'def': 49, 'soul': 28,
+               'obs_soul': 0, 'orbs': 2, 'keys': {'bronze': 0, 'blood': 1, 'master': 0}}
+        self.assertEqual(wt.choose_next_board_target(grid, (3, 6), 1, 1, fmem, hud), (2, 6, 'explore_entity'))
+
+        # 3. Stale `育字的血痕` encounter card after tapping adjacent monster (1, 6) flickering as `entity`
+        #    must NEVER mark (1, 6) done or walkable (and must NOT route past monster to (0, 5) potion).
+        task = self._make_task()
+        img = _blank_frame(40)
+        # Paint bright green/teal fishman sprite on (1, 6)
+        fx1, fy1, fx2, fy2 = wt.tile_box(1, 6)
+        img[fy1:fy2, fx1:fx2] = (70, 145, 130)
+        task.device.image = img
+        grid2 = [list(row) for row in grid]
+        grid2[3][6] = 'door_open'
+        grid2[2][6] = 'player'
+        grid2[1][6] = 'entity'
+        fmem2 = wt_mod._new_floor_mem()
+        fmem2['tiles'][(1, 6)] = 'enemy'
+        fmem2['done'].update({(2, 6), (2, 7)})
+        state = {
+            'current_depth': 1, 'deepest_depth': 1, 'frontier_deaths': 0,
+            'floors': {1: fmem2},
+            'pending_target': (1, 6, 'explore_entity', (2, 6)),
+            'prev_board': img[int(wt.BOARD_Y0):wt.BOARD_Y1, int(wt.BOARD_X0):wt.BOARD_X1].copy(),
+            'still_frames': 2, 'last_player_pos': (2, 6),
+            'stall': wt_mod.Timer(90).start(),
+        }
+        stale_blood_enc = {'text': '育字的血痕 石面上留着几行细小小的血字笔', 'name': '育字的血痕', 'is_enemy': False}
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid2, (2, 6))), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value=stale_blood_enc), \
+             mock.patch.object(wt_mod, 'ocr_text_lines', return_value=''):
+            res = task._step_board_explore(state)
+        self.assertEqual(res, 'tapped')
+        self.assertNotIn((1, 6), fmem2['done'])
+        self.assertNotIn((1, 6), fmem2['walkable'])
+        # Next click MUST retry monster (1, 6), NOT jump past it to (0, 5) blood potion!
+        self.assertEqual(task.device.click.call_args[0][0].name, 'WT_TILE_1_6')
+
+        # 4. update_floor_tiles safety net clears a living non-wall enemy from `done` (keeps walled boss trap)
+        fmem3 = wt_mod._new_floor_mem()
+        fmem3['done'].update({(1, 6), (2, 6)})
+        fmem3['walls'].add((2, 6))
+        grid3 = [['floor'] * 8 for _ in range(8)]
+        grid3[3][6] = 'player'
+        grid3[1][6] = 'enemy'
+        grid3[2][6] = 'boss'
+        self.assertTrue(wt.update_floor_tiles(fmem3, grid3, (3, 6)))
+        self.assertNotIn((1, 6), fmem3['done'])
+        self.assertIn((2, 6), fmem3['done'])
+
 
 if __name__ == '__main__':
     unittest.main()
