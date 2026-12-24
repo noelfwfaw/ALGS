@@ -53,7 +53,7 @@ class RogueSettingsPanel:
         char_map = {entry["id"]: entry for entry in chars}
         selected, seen_chars = [], set()
         for slot_idx, (slot_arg, label_key) in enumerate(zip(ROGUE_SLOT_MEMBER_ARGS, ("Slot1", "Slot2", "Slot3")), 1):
-            cid = self._rogue_pin_or_config(config, slot_arg, "").strip()
+            cid = rogue_cards.resolve_character_id(self._rogue_pin_or_config(config, slot_arg, ""))
             if cid and cid in char_map and cid not in seen_chars:
                 seen_chars.add(cid)
                 selected.append((slot_idx, t(f"Gui.Rogue.{label_key}"), cid, rogue_cards.character_name(char_map[cid], lang.LANG)))

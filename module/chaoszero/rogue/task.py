@@ -2435,6 +2435,7 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Cha
             cid = str(node.get('RogueSlot%sMember' % keep) or '').strip()
         except Exception:
             cid = str(getattr(self.config, 'ChaoszeroRogue_RogueSlot%sMember' % keep, '') or '').strip()
+        cid = rogue_cards.resolve_character_id(cid)
         if not cid:
             return []
         card_to_cid, norm_to_cid = rogue_cards.card_character_map()

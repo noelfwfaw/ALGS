@@ -318,7 +318,8 @@ class SeasonEntryOcrTest(unittest.TestCase):
             task_130.device.image, task_130.device.image.copy(), (885, 274, 1200, 310)))
 
     def test_full_entry_chain_simulation_and_event_packs(self):
-        self.assertIn('uk_404_s01', rogue_events.packs_for_world('賽季卡厄思'))
+        self.assertIn('uk_405_s01', rogue_events.packs_for_world('賽季卡厄思'))
+        self.assertIn('uk_404_s01', rogue_events.packs_for_world('天上防護牆'))
         task = make_task(
             'lobby',
             ChaoszeroRogue_RogueWorld='賽季卡厄思',

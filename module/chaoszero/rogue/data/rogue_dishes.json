@@ -1,0 +1,334 @@
+{
+  "dishes": [
+    {
+      "name": "播種之籽沙拉",
+      "category": "CARD_COOK1",
+      "sort": "SORT_FOOD1",
+      "rarities": {
+        "RARITY_RARE": {
+          "id": "card_ds06_1_2",
+          "desc": "抽取強化卡牌1獲得AP1",
+          "cost": 0
+        },
+        "RARITY_LEGEND": {
+          "id": "card_ds06_1_3",
+          "desc": "抽取強化卡牌2獲得AP1",
+          "cost": 0
+        },
+        "RARITY_UNIQUE": {
+          "id": "card_ds06_1_4",
+          "desc": "抽取強化卡牌2獲得AP2",
+          "cost": 0
+        }
+      }
+    },
+    {
+      "name": "清蒸百歲蘭",
+      "category": "CARD_COOK1",
+      "sort": "SORT_FOOD1",
+      "rarities": {
+        "RARITY_RARE": {
+          "id": "card_ds06_2_2",
+          "desc": "接下來觸發的2張強化卡牌費用減少1",
+          "cost": 0
+        },
+        "RARITY_LEGEND": {
+          "id": "card_ds06_2_3",
+          "desc": "接下來觸發的2張強化卡牌費用減少2",
+          "cost": 0
+        },
+        "RARITY_UNIQUE": {
+          "id": "card_ds06_2_4",
+          "desc": "接下來觸發的3張強化卡牌費用減少2",
+          "cost": 0
+        }
+      }
+    },
+    {
+      "name": "播種之籽三明治",
+      "category": "CARD_COOK1",
+      "sort": "SORT_FOOD1",
+      "rarities": {
+        "RARITY_RARE": {
+          "id": "card_ds06_3_2",
+          "desc": "抽取2獲得AP1生成3張生命過剩",
+          "cost": 0
+        },
+        "RARITY_LEGEND": {
+          "id": "card_ds06_3_3",
+          "desc": "抽取2獲得AP2生成3張生命過剩",
+          "cost": 0
+        },
+        "RARITY_UNIQUE": {
+          "id": "card_ds06_3_4",
+          "desc": "抽取3獲得AP2生成3張生命過剩",
+          "cost": 0
+        }
+      }
+    },
+    {
+      "name": "火蜥蜴生肉",
+      "category": "CARD_COOK2",
+      "sort": "SORT_FOOD2",
+      "rarities": {
+        "RARITY_RARE": {
+          "id": "card_ds06_10_2",
+          "desc": "接下來2次使用的自我意識技能費用減少1",
+          "cost": 0
+        },
+        "RARITY_LEGEND": {
+          "id": "card_ds06_10_3",
+          "desc": "接下來2次使用的自我意識技能費用減少2",
+          "cost": 0
+        },
+        "RARITY_UNIQUE": {
+          "id": "card_ds06_10_4",
+          "desc": "接下來2次使用的自我意識技能費用減少3",
+          "cost": 0
+        }
+      }
+    },
+    {
+      "name": "杜拉漢角跳牆",
+      "category": "CARD_COOK2",
+      "sort": "SORT_FOOD2",
+      "rarities": {
+        "RARITY_RARE": {
+          "id": "card_ds06_11_2",
+          "desc": "持續1回合，友軍受到的傷害量減少40%",
+          "cost": 0
+        },
+        "RARITY_LEGEND": {
+          "id": "card_ds06_11_3",
+          "desc": "持續1回合，友軍受到的傷害量減少50%",
+          "cost": 0
+        },
+        "RARITY_UNIQUE": {
+          "id": "card_ds06_11_4",
+          "desc": "持續1回合，友軍受到的傷害量減少60%",
+          "cost": 0
+        }
+      }
+    },
+    {
+      "name": "暗星式早午餐",
+      "category": "CARD_COOK2",
+      "sort": "SORT_FOOD2",
+      "rarities": {
+        "RARITY_RARE": {
+          "id": "card_ds06_12_2",
+          "desc": "抽取1獲得AP1",
+          "cost": 0
+        },
+        "RARITY_LEGEND": {
+          "id": "card_ds06_12_3",
+          "desc": "抽取2獲得AP1",
+          "cost": 0
+        },
+        "RARITY_UNIQUE": {
+          "id": "card_ds06_12_4",
+          "desc": "抽取3獲得AP1",
+          "cost": 0
+        }
+      }
+    },
+    {
+      "name": "凱福克斯香辣熱炒",
+      "category": "CARD_COOK2",
+      "sort": "SORT_FOOD2",
+      "rarities": {
+        "RARITY_RARE": {
+          "id": "card_ds06_13_2",
+          "desc": "當前HP減少10%持續1回合，友軍以卡牌打擊時對目標造成50%的固定傷害",
+          "cost": 0
+        },
+        "RARITY_LEGEND": {
+          "id": "card_ds06_13_3",
+          "desc": "當前HP減少10%持續1回合，友軍以卡牌打擊時對目標造成60%的固定傷害",
+          "cost": 0
+        },
+        "RARITY_UNIQUE": {
+          "id": "card_ds06_13_4",
+          "desc": "當前HP減少10%持續1回合，友軍以卡牌打擊時對目標造成70%的固定傷害",
+          "cost": 0
+        }
+      }
+    },
+    {
+      "name": "暗星式烤飯糰",
+      "category": "CARD_COOK2",
+      "sort": "SORT_FOOD2",
+      "rarities": {
+        "RARITY_RARE": {
+          "id": "card_ds06_14_2",
+          "desc": "抽取2張攻擊卡牌持續1回合，至該卡牌觸發前傷害量增加25%",
+          "cost": 0
+        },
+        "RARITY_LEGEND": {
+          "id": "card_ds06_14_3",
+          "desc": "抽取3張攻擊卡牌持續1回合，至該卡牌觸發前傷害量增加25%",
+          "cost": 0
+        },
+        "RARITY_UNIQUE": {
+          "id": "card_ds06_14_4",
+          "desc": "抽取3張攻擊卡牌持續1回合，至該卡牌觸發前傷害量增加40%",
+          "cost": 0
+        }
+      }
+    },
+    {
+      "name": "不死鳥之卵歐姆蛋",
+      "category": "CARD_COOK2",
+      "sort": "SORT_FOOD2",
+      "rarities": {
+        "RARITY_RARE": {
+          "id": "card_ds06_5_2",
+          "desc": "生成3張生命過剩下次友軍以能力生成狀態異常卡牌時，依該卡牌費用，持續1回合，使友軍的虛無屬性傷害量+60%（最多180%）",
+          "cost": 0
+        },
+        "RARITY_LEGEND": {
+          "id": "card_ds06_5_3",
+          "desc": "生成3張生命過剩下次友軍以能力生成狀態異常卡牌時，依該卡牌費用，持續1回合，使友軍的虛無屬性傷害量+80%（最多240%）",
+          "cost": 0
+        },
+        "RARITY_UNIQUE": {
+          "id": "card_ds06_5_4",
+          "desc": "生成3張生命過剩下次友軍以能力生成狀態異常卡牌時，依該卡牌費用，持續1回合，使友軍的虛無屬性傷害量+100%（最多300%）",
+          "cost": 0
+        }
+      }
+    },
+    {
+      "name": "火蜥蜴布丁",
+      "category": "CARD_COOK2",
+      "sort": "SORT_FOOD2",
+      "rarities": {
+        "RARITY_RARE": {
+          "id": "card_ds06_7_2",
+          "desc": "手牌中的生命過剩凝聚疊加增加3",
+          "cost": 0
+        },
+        "RARITY_LEGEND": {
+          "id": "card_ds06_7_3",
+          "desc": "手牌中的生命過剩凝聚疊加增加4",
+          "cost": 0
+        },
+        "RARITY_UNIQUE": {
+          "id": "card_ds06_7_4",
+          "desc": "手牌中的生命過剩凝聚疊加增加5",
+          "cost": 0
+        }
+      }
+    },
+    {
+      "name": "凱福克斯漢堡排",
+      "category": "CARD_COOK2",
+      "sort": "SORT_FOOD2",
+      "rarities": {
+        "RARITY_RARE": {
+          "id": "card_ds06_9_2",
+          "desc": "從抽牌堆中啟動1張費用為1以下的攻擊卡牌",
+          "cost": 0
+        },
+        "RARITY_LEGEND": {
+          "id": "card_ds06_9_3",
+          "desc": "從抽牌堆中啟動2張費用為1以下的攻擊卡牌",
+          "cost": 0
+        },
+        "RARITY_UNIQUE": {
+          "id": "card_ds06_9_4",
+          "desc": "從抽牌堆中啟動3張費用為1以下的攻擊卡牌",
+          "cost": 0
+        }
+      }
+    },
+    {
+      "name": "酥炸深淵蟲",
+      "category": "CARD_COOK3",
+      "sort": "SORT_FOOD3",
+      "rarities": {
+        "RARITY_RARE": {
+          "id": "card_ds06_15_2",
+          "desc": "持續1回合，疊加狀態異常凝聚卡牌時，持續1回合，友軍的虛無屬性暴擊傷害+15%（最多75%）",
+          "cost": 0
+        },
+        "RARITY_LEGEND": {
+          "id": "card_ds06_15_3",
+          "desc": "持續1回合，疊加狀態異常凝聚卡牌時，持續1回合，友軍的虛無屬性暴擊傷害+18%（最多90%）",
+          "cost": 0
+        },
+        "RARITY_UNIQUE": {
+          "id": "card_ds06_15_4",
+          "desc": "持續1回合，疊加狀態異常凝聚卡牌時，持續1回合，友軍的虛無屬性暴擊傷害+20%（最多100%）",
+          "cost": 0
+        }
+      }
+    },
+    {
+      "name": "阿比圖姆烤串",
+      "category": "CARD_COOK3",
+      "sort": "SORT_FOOD3",
+      "rarities": {
+        "RARITY_RARE": {
+          "id": "card_ds06_17_2",
+          "desc": "友軍受擊時，恢復最大HP的6%（最多4次）",
+          "cost": 0
+        },
+        "RARITY_LEGEND": {
+          "id": "card_ds06_17_3",
+          "desc": "友軍受擊時，恢復最大HP的8%（最多4次）",
+          "cost": 0
+        },
+        "RARITY_UNIQUE": {
+          "id": "card_ds06_17_4",
+          "desc": "友軍受擊時，恢復最大HP的10%（最多4次）",
+          "cost": 0
+        }
+      }
+    },
+    {
+      "name": "侵略者能量棒",
+      "category": "CARD_COOK3",
+      "sort": "SORT_FOOD3",
+      "rarities": {
+        "RARITY_RARE": {
+          "id": "card_ds06_18_2",
+          "desc": "依當前回合數恢復最大HP的3%（最多30%）",
+          "cost": 0
+        },
+        "RARITY_LEGEND": {
+          "id": "card_ds06_18_3",
+          "desc": "依當前回合數恢復最大HP的4%（最多40%）",
+          "cost": 0
+        },
+        "RARITY_UNIQUE": {
+          "id": "card_ds06_18_4",
+          "desc": "依當前回合數恢復最大HP的5%（最多50%）",
+          "cost": 0
+        }
+      }
+    },
+    {
+      "name": "甲蟲拌飯",
+      "category": "CARD_COOK3",
+      "sort": "SORT_FOOD3",
+      "rarities": {
+        "RARITY_RARE": {
+          "id": "card_ds06_19_2",
+          "desc": "持續1回合，回合結束時保留持有的護盾獲得最大HP30%的固定護盾",
+          "cost": 0
+        },
+        "RARITY_LEGEND": {
+          "id": "card_ds06_19_3",
+          "desc": "持續1回合，回合結束時保留持有的護盾獲得最大HP40%的固定護盾",
+          "cost": 0
+        },
+        "RARITY_UNIQUE": {
+          "id": "card_ds06_19_4",
+          "desc": "持續1回合，回合結束時保留持有的護盾獲得最大HP50%的固定護盾",
+          "cost": 0
+        }
+      }
+    }
+  ]
+}

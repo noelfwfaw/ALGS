@@ -14,17 +14,20 @@ remove_fake_pil_module()
 
 
 class RogueSparkCatalogTest(unittest.TestCase):
-    def test_catalog_covers_all_40_characters_with_four_spark_cards_each(self):
+    def test_catalog_covers_all_characters_with_four_spark_cards_each(self):
         chars, by_char = rogue_cards.spark_catalog()
-        self.assertEqual(len(chars), 40)
-        self.assertEqual(len(by_char), 40)
+        self.assertEqual(len(chars), 42)
+        self.assertEqual(len(by_char), 42)
         for entry in chars:
             cards = by_char[entry['id']]
             self.assertEqual(len(cards), 4)
             for card in cards:
                 self.assertEqual([f['index'] for f in card['forms']], [1, 2, 3, 4, 5])
-        blaze = {c['name']: c for c in by_char['custom_blazebel']}
+        self.assertEqual(rogue_cards.resolve_character_id('custom_blazebel'), '30136')
+        blaze = {c['name']: c for c in by_char['30136']}
         self.assertEqual(set(blaze), {'飄散的火花', '火焰之觸', '芙蕾雅的祝福', '共鳴的火花'})
+        self.assertIn('30138', by_char)
+        self.assertIn('30142', by_char)
         self.assertEqual(blaze['飄散的火花']['cost'], 0)
         self.assertEqual(blaze['飄散的火花']['category'], 'CARD_SKILL')
         self.assertNotIn('此卡牌費用減少1', rogue_cards.god_spark_options(blaze['飄散的火花']))
@@ -62,8 +65,8 @@ class RogueSparkCatalogTest(unittest.TestCase):
 
     def test_deck_catalog_and_delete_filter_helpers(self):
         deck = rogue_cards.deck_catalog()
-        self.assertEqual(len(deck), 40)
-        blaze = {c['name']: c for c in deck['custom_blazebel']}
+        self.assertEqual(len(deck), 42)
+        blaze = {c['name']: c for c in deck['30136']}
         self.assertEqual(blaze['紅色火焰']['kind'], 'basic')
         self.assertEqual(blaze['蔚藍火焰']['count'], 2)
         self.assertEqual(blaze['蔚藍火焰']['kind'], 'basic')
@@ -124,9 +127,11 @@ class RogueSparkWebUITest(unittest.TestCase):
             options, labels = webui_app.AlasGUI._rogue_character_options()
         self.assertEqual(options[0], '')
         self.assertEqual(labels[0], 'Gui.Rogue.Unselected')
-        self.assertEqual(len(options), 41)
-        self.assertEqual(len(labels), 41)
-        self.assertIn('custom_blazebel', options)
+        self.assertEqual(len(options), 43)
+        self.assertEqual(len(labels), 43)
+        self.assertIn('30136', options)
+        self.assertIn('30138', options)
+        self.assertIn('30142', options)
 
     def test_render_empty_slots_shows_empty_hint(self):
         gui = self._make_gui()

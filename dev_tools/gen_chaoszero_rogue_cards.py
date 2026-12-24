@@ -24,6 +24,7 @@ from module.chaoszero.rogue import DATA_DIR
 
 
 OUT = str(DATA_DIR / 'rogue_cards.json.gz')
+DISHES_OUT = str(DATA_DIR / 'rogue_dishes.json')
 CUSTOM_FILE = os.path.join(os.path.dirname(__file__), 'chaoszero_custom_characters.json')
 
 FORM_SUFFIX = re.compile(r'_(rsp\d+|mut\d*|lbk|pot)$')
@@ -39,10 +40,11 @@ def decrypt(payload):
     return json.loads(plain.decode('utf-8'))
 
 
+from dev_tools.gen_chaoszero_rogue_db import fetch_bytes
+
+
 def fetch():
-    response = requests.get(URL, headers={'User-Agent': 'Mozilla/5.0'}, timeout=30)
-    response.raise_for_status()
-    body = response.json()
+    body = json.loads(fetch_bytes(URL, headers={'User-Agent': 'Mozilla/5.0'}, timeout=30).decode('utf-8'))
     data = body.get('data')
     if body.get('encrypted') and isinstance(data, str):
         return decrypt(data)
@@ -149,6 +151,36 @@ def main():
     form_count = sum(len(c['forms']) for v in library.values() for c in v)
     print('characters %s cards %s forms %s -> %s (%s bytes)'
           % (characters, card_count, form_count, OUT, len(data)))
+
+    # Also export Season Chaos cooking dish cards (CARD_COOK1/2/3).
+    dishes = {}
+    for card in cards:
+        cat = str(card.get('card_category') or '')
+        if not cat.startswith('CARD_COOK'):
+            continue
+        name = plain(card.get('name'))
+        if not name:
+            continue
+        entry = dishes.setdefault(name, {
+            'name': name,
+            'category': cat,
+            'sort': card.get('sort') or '',
+            'rarities': {},
+        })
+        rarity = card.get('rarity') or ''
+        entry['rarities'][rarity] = {
+            'id': card.get('id') or '',
+            'desc': plain(card.get('desc_display')),
+            'cost': card.get('cost'),
+        }
+    dish_list = sorted(
+        dishes.values(),
+        key=lambda d: (d['category'], min((v['id'] for v in d['rarities'].values()), default='')),
+    )
+    with io.open(DISHES_OUT + '.tmp', 'w', encoding='utf-8') as f:
+        json.dump({'dishes': dish_list}, f, ensure_ascii=False, indent=2)
+    os.replace(DISHES_OUT + '.tmp', DISHES_OUT)
+    print('dishes %s -> %s' % (len(dish_list), DISHES_OUT))
 
     sample = library[sorted(library)[0]]
     for card in sample[:6]:

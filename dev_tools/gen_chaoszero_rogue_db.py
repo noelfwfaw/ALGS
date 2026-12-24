@@ -30,12 +30,14 @@ Embedded outcome destinations are stored by id and expanded by the inline genera
 Usage:
     toolkit/python.exe -m dev_tools.gen_chaoszero_rogue_db
 """
+import argparse
 import base64
 import gzip
 import io
 import json
 import os
 import re
+import subprocess
 import time
 
 import requests
@@ -51,6 +53,21 @@ from module.chaoszero.rogue import DATA_DIR
 
 OUTPUT = str(DATA_DIR / 'rogue_events.json.gz')
 OUTCOME_KEYS = ('success_link_encounter_option_eff', 'fail_link_encounter_option_eff')
+
+
+def fetch_bytes(url, headers=None, timeout=30):
+    """Fetch raw bytes via requests, falling back to curl.exe when SOCKS proxy lacks PySocks."""
+    try:
+        response = requests.get(url, headers=headers or HEADERS, timeout=timeout)
+        response.raise_for_status()
+        return response.content
+    except requests.exceptions.InvalidSchema:
+        cmd = ['curl.exe', '-fsSL', '--max-time', str(int(timeout)), '-A', 'Mozilla/5.0']
+        for key, value in (headers or {}).items():
+            if key.lower() != 'user-agent':
+                cmd.extend(['-H', '%s: %s' % (key, value)])
+        cmd.append(url)
+        return subprocess.check_output(cmd)
 
 
 def decrypt(payload):
@@ -85,9 +102,7 @@ def get(path, retries=3):
     """
     for attempt in range(retries):
         try:
-            response = requests.get(API + path, headers=HEADERS, timeout=30)
-            response.raise_for_status()
-            body = response.json()
+            body = json.loads(fetch_bytes(API + path, headers=HEADERS, timeout=30).decode('utf-8'))
             return decrypt(body['data']) if body.get('encrypted') else body['data']
         except Exception as error:
             if attempt == retries - 1:
@@ -188,7 +203,7 @@ def parse_encounter(inner):
     }
 
 
-def main():
+def main(refresh=False, dump_details=''):
     """
     Dump every encounter with its options.
     """
@@ -204,36 +219,94 @@ def main():
     if os.path.exists(OUTPUT):
         with gzip.open(OUTPUT, 'rb') as handle:
             old = json.loads(handle.read().decode('utf-8'))
-        print('  reuse %s cached encounters' % len(old))
+        if not refresh:
+            print('  reuse %s cached encounters' % len(old))
 
     database = {}
-    for index, row in enumerate(rows):
+    raw_details = {}
+    to_fetch = []
+    for row in rows:
         encounter_id = row.get('id')
         if not encounter_id:
             continue
         cached = old.get(encounter_id) or {}
-        if (cached.get('options') and cached.get('name') and 'option_count_max' in cached
+        if (not refresh and cached.get('options') and cached.get('name') and 'option_count_max' in cached
                 and 'raw' in cached
                 and all('appear_conditions' in option and 'select_type' in option and 'raw' in option
                         for option in cached['options'])):
-            record = dict(cached)
+            database[encounter_id] = dict(cached)
         else:
-            detail = get('/encounters/%s' % encounter_id)
-            body = detail.get('data') if isinstance(detail, dict) else detail
-            if isinstance(body, str):
-                body = json.loads(body)
-            record = parse_encounter(body)
+            to_fetch.append(encounter_id)
+
+    def _fetch_one(eid):
+        detail = get('/encounters/%s' % eid)
+        body = detail.get('data') if isinstance(detail, dict) else detail
+        if isinstance(body, str):
+            body = json.loads(body)
+        return eid, body
+
+    if len(to_fetch) <= 4:
+        fetched = [_fetch_one(eid) for eid in to_fetch]
+    else:
+        from concurrent.futures import ThreadPoolExecutor
+        fetched = []
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for done, pair in enumerate(pool.map(_fetch_one, to_fetch), 1):
+                fetched.append(pair)
+                if done % 50 == 0 or done == len(to_fetch):
+                    print('  fetched %s/%s' % (done, len(to_fetch)))
+
+    for encounter_id, body in fetched:
+        raw_details[encounter_id] = body
+        database[encounter_id] = parse_encounter(body)
+
+    for row in rows:
+        encounter_id = row.get('id')
+        if not encounter_id or encounter_id not in database:
+            continue
         chaos = ((row.get('chaos_collection_info') or {}).get('chaos') or {})
-        record.update({
+        database[encounter_id].update({
             # 事件包 = 地图（`uk_904_s01` 就是霧之城市那 38 个事件）；
             # 共通包（神秘 / 事件區域 / 四位神的传令兵）= 每张图都会出现的那 12 个。
             'pack': row.get('link_encounter_pack_id') or '',
             'chaos': chaos.get('id') or '',
             'size': chaos.get('chaos_size') or '',
         })
-        database[encounter_id] = record
-        if index % 50 == 0:
-            print('  %s/%s' % (index, len(rows)))
+
+    # Absorb inline next_encounter sub-events returned inside fetched detail payloads.
+    if raw_details:
+        pending = list(raw_details.values())
+        seen_inline = set(database.keys())
+        while pending:
+            enc = pending.pop(0)
+            parent_pack = enc.get('link_encounter_pack_id') or ''
+            for option in enc.get('options') or []:
+                for key in OUTCOME_KEYS:
+                    child = (option.get(key) or {}).get('next_encounter')
+                    if not isinstance(child, dict) or child.get('options') is None:
+                        continue
+                    cid = child.get('id')
+                    if cid and cid not in seen_inline:
+                        seen_inline.add(cid)
+                        rec = parse_encounter(child)
+                        if not rec['pack'] and parent_pack:
+                            rec['pack'] = parent_pack
+                        if rec['name'] or rec['options']:
+                            database[cid] = rec
+                        pending.append(child)
+        if dump_details:
+            folder = os.path.dirname(dump_details)
+            if folder:
+                os.makedirs(folder, exist_ok=True)
+            with io.open(dump_details, 'w', encoding='utf-8') as handle:
+                json.dump(raw_details, handle, ensure_ascii=False)
+            print('dumped %s raw details to %s' % (len(raw_details), dump_details))
+
+    # Preserve manually curated local encounters absent from the upstream wiki (e.g. uk_000_s01_05).
+    for eid, record in old.items():
+        if eid not in database and '-' not in eid and record.get('options'):
+            database[eid] = record
+            print('  preserved local encounter %s (%s)' % (eid, record.get('name')))
 
     with io.open(OUTPUT, 'wb') as file:
         with gzip.GzipFile(fileobj=file, mode='wb', mtime=0) as handle:
@@ -243,4 +316,10 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--refresh', action='store_true',
+                        help='Re-fetch all encounter details instead of reusing cached records.')
+    parser.add_argument('--dump-details', default='',
+                        help='Optional path to save raw /encounters/{id} payloads.')
+    args = parser.parse_args()
+    main(refresh=args.refresh, dump_details=args.dump_details)

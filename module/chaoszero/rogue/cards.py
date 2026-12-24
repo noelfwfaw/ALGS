@@ -38,6 +38,7 @@ from module.chaoszero.rogue.spark_catalog import (
     parse_god_spark_filter,
     parse_spark_filter,
     prioritize_delete_rules,
+    resolve_character_id,
     spark_catalog,
     spark_cost_matches,
     spark_item_matches,

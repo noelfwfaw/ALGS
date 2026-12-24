@@ -9,7 +9,7 @@ import numpy as np
 import requests
 
 from dev_tools.gen_chaoszero_rogue_cards import load_custom_characters
-from dev_tools.gen_chaoszero_rogue_db import get
+from dev_tools.gen_chaoszero_rogue_db import fetch_bytes, get
 
 
 from module.chaoszero.rogue import DATA_DIR
@@ -43,11 +43,10 @@ def records(relics, characters):
 
 
 def fetch_icon(path):
-    response = requests.get('https://wiki.e7bot.top/api/assets/file/czn/data/'
-                            + path + '.webp', timeout=30)
-    response.raise_for_status()
+    content = fetch_bytes('https://wiki.e7bot.top/api/assets/file/czn/data/'
+                          + path + '.webp', timeout=30)
     import cv2
-    blob = np.frombuffer(response.content, dtype=np.uint8)
+    blob = np.frombuffer(content, dtype=np.uint8)
     assert cv2.imdecode(blob, cv2.IMREAD_UNCHANGED) is not None, path
     return blob
 

@@ -16,6 +16,18 @@ from module.chaoszero.rogue import DATA_DIR
 DATA_FILE = DATA_DIR / 'rogue_cards.json.gz'
 RELICS_FILE = DATA_DIR / 'rogue_relics.json.gz'
 SPARKS_FILE = DATA_DIR / 'rogue_sparks.json.gz'
+# Legacy manually-curated character IDs migrated to official wiki IDs.
+CHARACTER_ID_ALIASES = {
+    'custom_blazebel': '30136',
+}
+
+
+def resolve_character_id(cid):
+    """Map legacy custom character IDs to their canonical wiki ID."""
+    cid = str(cid or '').strip()
+    return CHARACTER_ID_ALIASES.get(cid, cid)
+
+
 DECK_CARD_SUFFIXES = ('srt1', 'srt2', 'srt3', 'srt4', 'uni1', 'uni2', 'uni3', 'uni4', 'uni5')
 NEUTRAL_FORM_VALUE = '6'
 NEUTRAL_FORM_ALIASES = {'6', '中立', '中立閃', '中立闪', '普通', 'neutral'}
@@ -398,7 +410,7 @@ def parse_delete_filter(text):
 
 def character_spark_cards(cid):
     """Return `{card_name, ...}` of sparkable cards belonging to character `cid`."""
-    cid = str(cid or '').strip()
+    cid = resolve_character_id(cid)
     if not cid:
         return set()
     _, by_char = spark_catalog()
@@ -442,7 +454,7 @@ def prioritize_delete_rules(rules, slot_cids, preferred_slot=1):
     cid_rank = {}
     for rank, slot in enumerate(slot_order):
         if 1 <= slot <= len(slot_cids):
-            cid = str(slot_cids[slot - 1] or '').strip()
+            cid = resolve_character_id(slot_cids[slot - 1])
             if cid and cid not in cid_rank:
                 cid_rank[cid] = rank
     if not cid_rank:
