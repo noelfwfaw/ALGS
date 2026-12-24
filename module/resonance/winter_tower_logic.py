@@ -63,20 +63,28 @@ DIFFICULTY_TABS = (
 )
 DIFFICULTY_CANCEL_BOX = (636, 560, 776, 594)
 DIFFICULTY_START_BOX = (798, 560, 972, 594)
+ENDING_BACK_BOX = (28, 32, 58, 60)
+ENDING_RESTART_BOX = (1095, 632, 1228, 665)
 
 # Defense + Basic Attack (防御普攻流) equipment preference tiers
 _PROTECTED_BIS_NAMES = ('夜空', '神秘', '终焉')
 _WEAPON_BUILD_TIERS = (
     ('勇剑', 100),
     ('沃帕尔之剑', 95),
+    ('沃柏尔之剑', 95),
     ('沃帕尔', 90),
+    ('沃柏尔', 90),
+    ('帕尔之', 90),
+    ('柏尔之', 90),
     ('汉斯', 78),
     ('机关枪', 78),
     ('飞龙', 75),
+    ('恶魔之刃', 72),
     ('猎杀魔兽', 70),
     ('兽锯', 65),
     ('骑士王', 60),
     ('骑士', 55),
+    ('打刀', 40),
     ('魔术师', 20),
     ('万象', 20),
     ('法杖', 20),
@@ -323,7 +331,48 @@ def _tile_sim(crop, tpl):
     return float(cv2.matchTemplate(resized, tpl, cv2.TM_CCOEFF_NORMED)[0, 0])
 
 
-def _tile_wall_or_floor(full):
+def _is_crimson_web_floor(full):
+    """Detect Depth 21-27 dark crimson / violet-veined cavern floor tiles."""
+    tf = full.astype(np.int16)
+    rv, gv, bv = tf[:, :, 0], tf[:, :, 1], tf[:, :, 2]
+    gray = tf.mean(axis=2).astype(np.float32)
+    std = float(tf.std())
+    grad = float(np.abs(np.diff(gray, axis=1)).mean() + np.abs(np.diff(gray, axis=0)).mean())
+    mask = np.ones(tf.shape[:2], dtype=bool)
+    mask[14:-14, 14:-14] = False
+    rc_diff = float(np.abs(tf[14:-14, 14:-14].mean(axis=(0, 1)) - tf[mask].mean(axis=0)).max())
+    warm_red = float(((rv - gv >= 12) & (rv - bv >= 5) & (rv <= 135) & (gv <= 65)).mean())
+    violet_web = float(((rv - gv >= 6) & (bv - gv >= 4) & (rv <= 125) & (gv <= 55) & (bv <= 105)).mean())
+    return (
+        (warm_red >= 0.60 or (violet_web >= 0.50 and std <= 18.0 and rc_diff <= 12.0))
+        and float(gv.mean()) <= 26.5
+        and float(bv.mean()) <= 42.0
+        and grad <= 7.2
+        and std <= 23.0
+        and rc_diff <= 14.5
+    )
+
+
+def _is_crimson_open_door(full):
+    """Detect Depth 21-27 open doors (crimson/violet-web center flanked by high-contrast iron doorframes)."""
+    tf = full.astype(np.int16)
+    for ctr, side_a, side_b, axis in (
+        (tf[12:-12, 22:-22], tf[10:-10, :18], tf[10:-10, -18:], 1),
+        (tf[22:-22, 12:-12], tf[:18, 10:-10], tf[-18:, 10:-10], 0),
+    ):
+        cr, cg, cb = ctr[:, :, 0], ctr[:, :, 1], ctr[:, :, 2]
+        c_red = float(((cr - cg >= 12) & (cr - cb >= 5) & (cr <= 135) & (cg <= 65)).mean())
+        c_web = float(((cr - cg >= 6) & (cb - cg >= 4) & (cr <= 125) & (cg <= 55) & (cb <= 105)).mean())
+        c_gray = ctr.mean(axis=2).astype(np.float32)
+        c_grad = float(np.abs(np.diff(c_gray, axis=1)).mean() + np.abs(np.diff(c_gray, axis=0)).mean())
+        ga = float(np.abs(np.diff(side_a.mean(axis=2), axis=axis)).mean())
+        gb = float(np.abs(np.diff(side_b.mean(axis=2), axis=axis)).mean())
+        if (c_red >= 0.70 or c_web >= 0.55) and float(cg.mean()) <= 28.0 and c_grad <= 7.8 and ga >= 10.0 and gb >= 10.0:
+            return True
+    return False
+
+
+def _tile_wall_or_floor(full, crimson_biome=False):
     """Classify a non-special board tile into `'wall'`, `'floor'`, or `'entity'` across all biomes."""
     tf = full.astype(np.int16)
     rv, gv, bv = tf[:, :, 0], tf[:, :, 1], tf[:, :, 2]
@@ -338,7 +387,7 @@ def _tile_wall_or_floor(full):
     ctr_m = ctr.mean(axis=(0, 1))
     rc_diff = float(np.abs(ctr_m - ring_m).max())
 
-    # 1. Tan sandstone bricks (Depth 1-5)
+    # 1. Tan sandstone bricks (Depth 1-5; never present in Crimson Web Cavern where candle glow has warm tan hues)
     tan = (
         (rv - bv >= 12) & (rv >= 55) & (rv <= 210)
         & (gv >= 45) & (gv <= 185) & (rv - gv <= 38) & (gv - bv >= 5)
@@ -347,7 +396,7 @@ def _tile_wall_or_floor(full):
         (rv >= 35) & (rv <= 105) & (gv >= 28) & (gv <= 90)
         & (bv >= 25) & (bv <= 75) & (rv >= bv)
     )
-    if float(tan.mean()) >= 0.32 and float((tan | dark_wall).mean()) >= 0.54 and rc_diff < 32.0:
+    if (not crimson_biome) and float(tan.mean()) >= 0.32 and float((tan | dark_wall).mean()) >= 0.54 and rc_diff < 32.0:
         return 'wall'
 
     # 2. Gray stone bricks (Depth 6-10)
@@ -355,7 +404,7 @@ def _tile_wall_or_floor(full):
         (rv >= 64) & (rv <= 165) & (gv >= 64) & (gv <= 165) & (bv >= 72) & (bv <= 178)
         & (np.abs(rv - gv) <= 18) & (bv - rv >= -4) & (bv - rv <= 26)
     )
-    if float(gray_stone.mean()) >= 0.52 and float(ring_m.mean()) >= 58.0 and grad >= 4.0 and 14.0 <= std < 40.0 and rc_diff < 38.0:
+    if float(gray_stone.mean()) >= 0.45 and float(ring_m.mean()) >= 44.0 and grad >= 4.0 and 14.0 <= std < 40.0 and rc_diff < 38.0:
         return 'wall'
 
     # 3. Teal stone bricks (Depth 16-20)
@@ -371,12 +420,24 @@ def _tile_wall_or_floor(full):
         (rv >= 46) & (rv <= 125) & (gv >= 26) & (gv <= 88) & (bv >= 40) & (bv <= 120)
         & (rv - gv >= 8) & (bv - gv >= 6) & (np.abs(rv - bv) <= 28)
     )
-    if float(rock.mean()) >= 0.44 and grad >= 5.0 and std < 34.0 and rc_diff < 22.0:
+    if float(rock.mean()) >= 0.44 and 7.0 <= grad <= 12.2 and std < 34.0 and rc_diff < 22.0:
         return 'wall'
 
     # 4b. Green Library bookshelves (Depth 11-15: dense horizontal shelves & colorful spines filling center too)
-    if grad >= 7.5 and 13.0 <= std < 28.0 and float(ctr.std()) >= 13.0 and rc_diff < 12.0 and ctr_m[0] >= ctr_m[1] + 5.0 and ctr_m[1] < ctr_m[2] and ctr_m[0] < 95.0:
+    if (not crimson_biome) and grad >= 7.5 and 13.0 <= std < 28.0 and float(ctr.std()) >= 13.0 and rc_diff < 12.0 and ctr_m[0] >= ctr_m[1] + 5.0 and ctr_m[1] < ctr_m[2] and ctr_m[0] < 95.0:
         return 'wall'
+
+    # 4c. Crimson Web Cavern biome (Depth 21-27): open doors & craggy dark rock / blue-slate bone walls (before slate floor!)
+    if crimson_biome:
+        if _is_crimson_open_door(full):
+            return 'door_open'
+        slate_bone = float(((bv >= gv + 4) & (gv >= rv + 2) & (bv <= 120) & (rv <= 75)).mean())
+        if slate_bone >= 0.55 and 14.0 <= std <= 24.5 and 7.0 <= grad <= 13.5 and rc_diff < 14.0:
+            return 'wall'
+        cool_rock = float(((bv >= rv + 2) & (rv >= 25) & (bv <= 155) & (np.abs(rv - gv) <= 18)).mean())
+        if 18.0 <= std <= 27.5 and grad >= 7.0 and rc_diff < 22.0 and float(ctr_m.mean()) >= 28.0:
+            if cool_rock >= 0.52 or (float(gv.mean()) >= 36.0 and float(bv.mean()) >= 48.0 and float(rv.mean()) >= 55.0):
+                return 'wall'
 
     # 5. Floors: slate/blood (Depth 1-10, 16-20), green library (11-15), crimson web (21-25), uniform hall (26-27)
     cr, cg, cb = ctr[:, :, 0], ctr[:, :, 1], ctr[:, :, 2]
@@ -398,7 +459,10 @@ def _tile_wall_or_floor(full):
     c_crimson = (cr >= 18) & (cr <= 82) & (cg <= 24) & (cb >= 8) & (cb <= 48) & (cr - cg >= 12)
     if float(c_crimson.mean()) >= 0.80 and std < 24.0 and rc_diff < 12.0:
         return 'floor'
-    if std < 14.0 and grad < 2.2 and rc_diff < 6.5:
+    if crimson_biome and _is_crimson_web_floor(full):
+        return 'floor'
+
+    if (std < 14.0 and grad < 2.2 and rc_diff < 6.5) or (std < 13.0 and grad < 3.4 and rc_diff < 5.0):
         return 'floor'
     return 'entity'
 
@@ -408,27 +472,30 @@ def classify_board(image, templates=None):
     tpls = templates if templates is not None else load_board_templates()
     tiles = [tile_crop(image, r, c) for r in range(GRID_SIZE) for c in range(GRID_SIZE)]
     matches = list(_match_tiles(tiles, tpls['samples']))
+    crimson_biome = sum(1 for t in tiles if _is_crimson_web_floor(t)) >= 6
 
     best_pos = None
     best_score = -1.0
     for r in range(GRID_SIZE):
         for c in range(GRID_SIZE):
-            crop = tiles[r * GRID_SIZE + c][6:-6, 6:-6]
+            full = tiles[r * GRID_SIZE + c]
+            crop = full[6:-6, 6:-6]
             c16 = crop.astype(np.int16)
             # Grimm's cobalt blue cape + silver knight helmet prevent false hits on yellow/red wisps
             blue = float(((c16[:, :, 2] > 90) & (c16[:, :, 2] - c16[:, :, 0] > 18) & (c16[:, :, 2] - c16[:, :, 1] > 5)).mean())
             silver = float(((c16[:, :, 0] > 140) & (c16[:, :, 1] > 145) & (c16[:, :, 2] > 155)).mean())
             if blue < 0.08 or silver < 0.17:
                 continue
-            bot = crop[18:, :]
+            # Strip 6px template border and match shift-tolerantly inside the full tile so idle bobbing
+            # and the bright selection bracket never drop real Grimm below white humanoid enemies.
             score = max(
-                max(_tile_sim(crop, t), _tile_sim(bot, t[max(0, t.shape[0] // 4):, :]) * 0.95)
+                float(cv2.matchTemplate(full, t[6:-6, 6:-6], cv2.TM_CCOEFF_NORMED).max())
                 for t in tpls['grimm']
             )
             if score > best_score:
                 best_score = score
                 best_pos = (r, c)
-    player_pos = best_pos if best_score > 0.35 else None
+    player_pos = best_pos if best_score > 0.55 else None
 
     grid = []
     for r in range(GRID_SIZE):
@@ -440,6 +507,8 @@ def classify_board(image, templates=None):
             full = tiles[r * GRID_SIZE + c]
             inner = full[6:-6, 6:-6]
             kind = matches[r * GRID_SIZE + c]
+            if kind == 'floor' and _tile_wall_or_floor(full, crimson_biome=crimson_biome) == 'wall':
+                kind = 'wall'
             if kind is not None and kind not in ('portal_open', 'portal_closed'):
                 row.append(kind)
                 continue
@@ -470,7 +539,7 @@ def classify_board(image, templates=None):
                 row.append('bonfire_lit' if lit_sim >= unlit_sim else 'bonfire_unlit')
                 continue
 
-            row.append(_tile_wall_or_floor(full))
+            row.append(_tile_wall_or_floor(full, crimson_biome=crimson_biome))
         grid.append(row)
     return grid, player_pos
 
@@ -520,20 +589,27 @@ _SOFT_INTERACTIVE = {'entity', 'enemy', 'boss', 'pickup', 'chest', 'book', 'key'
 
 
 def _find_bag_use_boxes(image):
-    """Detect pink-bordered `使用` buttons inside the `装备与道具 -> 道具` tab."""
+    """Detect both enabled (pink) and disabled/greyed-out (full-HP) `使用` buttons in `装备与道具 -> 道具`.
+
+    Returns list of `(box, enabled)` tuples where `box = (x1, y1, x2, y2)`.
+    """
     band = image[160:640, 836:934].astype(np.int16)
+    outside = image[160:640, 760:830].astype(np.int16)
     pink = (band[:, :, 0] > 125) & ((band[:, :, 0] - band[:, :, 1]) > 42) & (band[:, :, 2] > 65)
-    ys = np.where(pink.sum(axis=1) >= 45)[0]
+    border = (band[:, :, 0] > 80) & ((band[:, :, 0] - band[:, :, 1]) > 12) & (band[:, :, 2] > 60)
+    not_divider = (outside.mean(axis=2) > 55).sum(axis=1) < 20
+    ys = np.where((border.sum(axis=1) >= 55) & not_divider)[0]
     boxes = []
     i = 0
     while i < len(ys):
         y1 = int(ys[i])
         j = i + 1
-        while j < len(ys) and int(ys[j]) - y1 <= 52:
+        while j < len(ys) and int(ys[j]) - y1 <= 54:
             j += 1
         y2 = int(ys[j - 1])
-        if 26 <= (y2 - y1) <= 52:
-            boxes.append((844, 160 + y1, 926, 160 + y2))
+        if 26 <= (y2 - y1) <= 54:
+            enabled = bool((pink[y1:y2 + 1].sum(axis=1) >= 45).any())
+            boxes.append(((844, 160 + y1, 926, 160 + y2), enabled))
             i = j
         else:
             i += 1
@@ -541,13 +617,17 @@ def _find_bag_use_boxes(image):
 
 
 def read_bag_heal(image, prefer_large=False):
-    """Return a verified healing button and effective 30%-heal potion units (`星屑泉水`=1, `星屑泉水·大`=2)."""
+    """Return a verified clickable healing button and effective 30%-heal potion units (`星屑泉水`=1, `星屑泉水·大`=2).
+
+    At 100% HP potion `使用` buttons turn muted grey; we still count their stock into `total_units`
+    so pre-boss bag checks (`check_bag`) see the true potion inventory without clicking disabled buttons.
+    """
     detected = _find_bag_use_boxes(image)
-    boxes = detected if detected else list(BAG_USE_BOXES)
+    entries = detected if detected else [(box, True) for box in BAG_USE_BOXES]
     small_box = None
     large_box = None
     total_units = 0
-    for box in boxes:
+    for box, enabled in entries:
         _, y1, _, y2 = box
         cy = (y1 + y2) // 2
         item = ocr_text_lines(image[max(0, cy - 32):min(720, cy + 3), 385:585], scale=3, stretch=True)
@@ -556,16 +636,17 @@ def read_bag_heal(image, prefer_large=False):
             continue
         if '使用' not in ocr_text_lines(image[max(0, cy - 15):min(720, cy + 18), 851:917], scale=3, stretch=True):
             continue
-        is_large = '大' in item
+        is_large = any(k in item for k in ('大', '六', '·'))
         m = re.search(r'[×xX]\s*([0-9SsOoIlZzBb]+)', item)
         qty = int(m.group(1).translate(_PIXEL_DIGIT_MAP)) if m else 0
         if qty > 99:
             qty = 0
         total_units += qty * (2 if is_large else 1)
-        if is_large and large_box is None:
-            large_box = box
-        elif (not is_large) and small_box is None:
-            small_box = box
+        if enabled:
+            if is_large and large_box is None:
+                large_box = box
+            elif (not is_large) and small_box is None:
+                small_box = box
         if not detected:
             break
     chosen = (large_box or small_box) if prefer_large else (small_box or large_box)
@@ -629,6 +710,7 @@ def update_floor_tiles(floor, grid, player):
             )
         )
         and not ({tiles[p], kind} == {'wall', 'entity'})
+        and not ({tiles[p], kind} == {'door', 'entity'})
     }
     if changes and changes != floor['changes'] and floor.get('settle_waits', 0) < 2:
         floor['changes'] = changes
@@ -702,13 +784,18 @@ def find_walk_waypoint(grid, start, goal, extra_walkable=None, extra_blocked=Non
             path.reverse()
             if len(path) <= max_steps:
                 return None
-            # Prefer a plain floor tile within max_steps so we don't accidentally select a decal/prop mid-walk
+            # Prefer a plain floor tile, or any directly-clickable WALKABLE tile (never a pass-through corpse/prop
+            # that only inspects when tapped directly instead of walking onto it).
             limit = min(max_steps - 1, len(path) - 2)
             for idx in range(limit, -1, -1):
                 pr, pc = path[idx]
                 if grid[pr][pc] == 'floor':
                     return (pr, pc)
-            return path[limit]
+            for idx in range(limit, -1, -1):
+                pr, pc = path[idx]
+                if grid[pr][pc] in WALKABLE:
+                    return (pr, pc)
+            return None
         for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
             nr, nc = r + dr, c + dc
             if not (0 <= nr < GRID_SIZE and 0 <= nc < GRID_SIZE):
@@ -786,15 +873,15 @@ def detect_floating_menu(image):
         for j in range(len(cand) - 1, i, -1):
             y2, s2, e2 = cand[j]
             h = y2 - y1
-            if 45 <= h <= 340 and abs(s1 - s2) <= 24 and abs(e1 - e2) <= 24:
+            if 45 <= h <= 640 and (e1 - s1) <= 360 and abs(s1 - s2) <= 24 and abs(e1 - e2) <= 24:
                 x1 = int(BOARD_X0) + s1
                 x2 = int(BOARD_X0) + e1
                 interior = image[y1 + 10:y2 - 10, x1 + 10:x2 - 10]
                 if interior.size == 0 or float(interior.mean()) >= 115.0:
                     continue
-                # Each menu row is ~44px tall inside ~8px top/bottom padding (supports 1-row `接受挑战` menus!)
+                # Each menu row is ~44px tall inside ~8px top/bottom padding (supports 1-row `接受挑战` and 10+ row bonfire warps!)
                 inner_h = max(32, h - 16)
-                n_rows = max(1, min(6, int(round(inner_h / 44.0))))
+                n_rows = max(1, min(14, int(round(inner_h / 44.0))))
                 row_h = inner_h / float(n_rows)
                 cx = (x1 + x2) // 2
                 rows = [(cx, int(round(y1 + 8 + (k + 0.5) * row_h))) for k in range(n_rows)]
@@ -838,21 +925,30 @@ def has_story_skip_button(image):
     return pink >= 120
 
 
+def has_ending_screen(image):
+    """Detect the post-clear ending bar (`查看结局` / `重新开始` pink-bordered buttons on bottom-right)."""
+    if not detect_bottom_dialog(image):
+        return False
+    box = image[580:674, 1085:1238].astype(np.int16)
+    pink = int(((box[:, :, 0] > 130) & ((box[:, :, 0] - box[:, :, 1]) > 45) & (box[:, :, 2] > 70)).sum())
+    return pink >= 1200
+
+
 def detect_combat_items_modal(image):
-    """Detect the in-combat `道具` popup (any height: 1, 2, or 3+ items) and return dynamic coordinates.
+    """Detect the in-combat `道具` popup (any height: 1, 2, 3, or 4+ items) and return dynamic coordinates.
 
     Returns dict `{y1, y2, use_xy, leave_xy}` or None.
     """
     if combat_state(image) is None:
         return None
-    band = image[110:610, 268:1002].astype(np.int16)
+    band = image[60:660, 268:1002].astype(np.int16)
     pink = (band[:, :, 0] > 130) & ((band[:, :, 0] - band[:, :, 1]) > 45) & (band[:, :, 2] > 70)
     ys = np.where(pink.sum(axis=1) >= 480)[0]
     if len(ys) < 2:
         return None
-    y1 = 110 + int(ys[0])
-    y2 = 110 + int(ys[-1])
-    if not (190 <= (y2 - y1) <= 460):
+    y1 = 60 + int(ys[0])
+    y2 = 60 + int(ys[-1])
+    if not (190 <= (y2 - y1) <= 560):
         return None
     if float(image[y1 + 20:y2 - 20, 300:960].mean()) >= 52.0:
         return None
@@ -884,13 +980,50 @@ def _match_keywords(text, keywords):
     return False
 
 
+def _find_combat_item_buttons(image, modal):
+    """Dynamically locate solid plum `使用` buttons inside the combat `道具` modal (1..4+ rows, with or without scrollbar)."""
+    y_top = max(0, modal['y1'] + 52)
+    y_bot = min(720, modal['y2'] - 54)
+    if y_bot <= y_top + 20:
+        return []
+    roi = image[y_top:y_bot, 875:975].astype(np.int16)
+    plum = (roi[:, :, 0] >= 68) & (roi[:, :, 1] >= 40) & (roi[:, :, 2] >= 55) & ((roi[:, :, 0] - roi[:, :, 1]) >= 16)
+    ys = np.where(plum.sum(axis=1) >= 38)[0]
+    bands = []
+    for y in ys:
+        yi = int(y)
+        if not bands or yi - bands[-1][1] > 6:
+            bands.append([yi, yi])
+        else:
+            bands[-1][1] = yi
+    buttons = []
+    for b0, b1 in bands:
+        if 20 <= (b1 - b0) <= 50:
+            cy = y_top + (b0 + b1) // 2
+            xs = np.where(plum[b0:b1 + 1].mean(axis=0) > 0.45)[0]
+            cx = 875 + (int(xs[0]) + int(xs[-1])) // 2 if len(xs) else 936
+            buttons.append((cx, cy))
+    return buttons
+
+
 def find_combat_item_row(image, modal, keywords):
     """Find an active item row matching `keywords` inside the combat `道具` modal, returning `(cx, cy)` or None."""
     if modal is None:
         return None
+    buttons = _find_combat_item_buttons(image, modal)
+    if buttons:
+        for cx, cy in buttons:
+            name = ocr_text_lines(image[max(0, cy - 48):max(1, cy - 14), 365:680], scale=2, stretch=True)
+            if _match_keywords(name, keywords):
+                return (cx, cy)
+            desc = ocr_text_lines(image[max(0, cy - 14):min(720, cy + 18), 365:760], scale=2, stretch=True)
+            if _match_keywords(name + ' ' + desc, keywords):
+                return (cx, cy)
+        return None
+    # Fallback for synthetic frames without rendered button pixels
     y1 = modal['y1']
     y2 = modal['y2']
-    for k in range(3):
+    for k in range(4):
         ry = y1 + 88 + k * 124
         if ry + 50 >= y2 - 55:
             break
@@ -949,13 +1082,20 @@ def find_shop_buy_row(image, target_keywords):
     return None
 
 
+def find_exchange_row(image):
+    """In `糖果兑换`, return `(cx, cy)` of the first active crimson exchange button, or None."""
+    btns = _find_crimson_modal_buttons(image)
+    return (1017, btns[0]) if btns else None
+
+
 def inspect_forge_modal(image):
     """Inspect Mabel's `梅贝尔·锻造` modal for equipped weapon name and forge button readiness."""
     weapon = ocr_text_lines(image[208:242, 520:820], scale=2, stretch=True)
     btn = image[FORGE_BTN_BOX[1] + 4:FORGE_BTN_BOX[3] - 4, FORGE_BTN_BOX[0] + 10:FORGE_BTN_BOX[2] - 10]
     can_forge = float(btn[:, :, 0].mean()) > 110.0 and float(btn[:, :, 0].mean() - btn[:, :, 1].mean()) > 42.0
-    is_vorpal_ur = '勇剑' in weapon or ('沃帕尔' in weapon and 'UR' in weapon.upper())
-    is_vorpal_target = ('沃帕尔' in weapon) and not is_vorpal_ur
+    has_vorpal_name = any(k in weapon for k in ('沃帕尔', '沃柏尔', '帕尔之', '柏尔之'))
+    is_vorpal_ur = '勇剑' in weapon or (has_vorpal_name and 'UR' in weapon.upper())
+    is_vorpal_target = has_vorpal_name and not is_vorpal_ur
     return {
         'weapon': weapon,
         'can_forge': can_forge,
@@ -975,9 +1115,12 @@ def detect_generic_pink_modal(image):
     if hud_brightness > 46.0:
         return None
     full = image[25:695, 80:1200].astype(np.int16)
-    pink = (full[:, :, 0] > 130) & ((full[:, :, 0] - full[:, :, 1]) > 45) & (full[:, :, 2] > 70)
+    pink = (full[:, :, 0] > 115) & ((full[:, :, 0] - full[:, :, 1]) > 38) & (full[:, :, 2] > 60)
     row_counts = pink.sum(axis=1)
-    ys = np.where(row_counts >= 260)[0]
+    # Require the pink border to span across the central board band (`x=290..990`) so normal left/right
+    # HUD panel frames on dark floors (e.g. final `深度 ???`) never combine into a false full-screen modal.
+    mid_row_counts = pink[:, 210:910].sum(axis=1)
+    ys = np.where((row_counts >= 260) & (mid_row_counts >= 220))[0]
     if len(ys) < 2:
         return None
     y1 = 25 + int(ys[0])
@@ -1052,11 +1195,29 @@ def player_hp_ratio(image):
     return best
 
 
+def _ocr_hud_stat(crop):
+    """Read HUD ATK/DEF/Soul, squeezing wide italic glyphs when OCR inserts a duplicate digit (e.g. 97 -> 977)."""
+    val = ocr_int(crop)
+    if val is not None and val >= 100 and crop is not None and crop.size > 0:
+        xs = np.where((crop.mean(axis=2) > 110).sum(axis=0) >= 2)[0]
+        if len(xs) and (int(xs[-1]) - int(xs[0]) + 1) < len(str(val)) * 9:
+            h, w = crop.shape[:2]
+            squeezed = cv2.resize(crop, (max(4, int(w * 1.5)), h * 2), interpolation=cv2.INTER_CUBIC)
+            alt = ocr_int(squeezed, scale=1)
+            if alt is not None:
+                return alt
+    return val
+
+
 def read_hud_stats(image):
     """Read depth, HP, ATK, DEF, Soul, Observer Soul, and key counts from the Winter Tower HUD."""
     bar_ratio = player_hp_ratio(image)
     hp_ratio = bar_ratio
     depth = ocr_int(image[30:72, 1040:1150])
+    if depth is None or depth > 27:
+        d_txt = ocr_text_lines(image[30:72, 1000:1165], scale=2, stretch=True)
+        if '?' in d_txt or '？' in d_txt:
+            depth = 28
     hp_cur = ocr_int(image[250:282, 166:220])
     hp_max = ocr_int(image[254:282, 224:268])
     if hp_cur is not None and hp_max is not None and hp_max > 0:
@@ -1067,9 +1228,9 @@ def read_hud_stats(image):
             hp_cur = int(round(bar_ratio * hp_max))
         else:
             hp_ratio = ocr_ratio
-    atk = ocr_int(image[316:344, 34:92])
-    defense = ocr_int(image[316:344, 96:152])
-    soul = ocr_int(image[316:344, 206:266])
+    atk = _ocr_hud_stat(image[316:344, 34:92])
+    defense = _ocr_hud_stat(image[316:344, 96:152])
+    soul = _ocr_hud_stat(image[316:344, 206:266])
     obs_soul = ocr_int(image[34:66, 232:284])
     key_bronze = ocr_int(image[414:442, 68:106])
     key_blood = ocr_int(image[414:442, 146:184])
@@ -1199,21 +1360,31 @@ def read_encounter_info(image):
             info.update({'hp': hp, 'atk': atk, 'def': defense, 'is_enemy': True})
             break
 
-    # Single-line enemy stats (`生命 XX · 攻击 YY · 防御 ZZ`): read digits via dedicated digit OCR
-    # by splitting at the 2 widest dark gaps so CnOcr dropped digits (`生命0` / `生命7`) never block combat.
+    # Single-line or wrapped-DEF enemy stats (`生命 XX · 攻击 YY · 防御 [ZZ]`): read digits via dedicated digit OCR
+    # by splitting at the 2 widest dark gaps so CnOcr dropped digits (`生命0` / `生命7`) and split-segment rows never block combat.
     if not info['is_enemy'] and '回复' not in full and any(k in full for k in ('生命', '攻击', '击', '防御', '防')):
-        for y1, y2 in spans:
+        for idx, (y1, y2) in enumerate(spans):
             sub = box[y1:y2, :]
             bounds = _split_three_stat_bounds(sub)
             if len(bounds) != 3:
                 continue
             hp, atk, defense = [ocr_int(sub[:, a:b], scale=3, stretch=True) for a, b in bounds]
+            if hp is not None and hp >= 10 and atk is not None and defense is None and idx + 1 < len(spans):
+                ny1, ny2 = spans[idx + 1]
+                nsub = box[ny1:ny2, :]
+                nsegs = _find_x_segments(nsub)
+                if len(nsegs) == 1:
+                    nstart, nend = nsegs[0]
+                    if nend - nstart <= 48:
+                        defense = ocr_int(nsub[:, nstart:nend], scale=3, stretch=True)
+                    elif nend - nstart <= 95:
+                        defense = ocr_int(nsub[:, min(nend - 8, nstart + 34):nend], scale=3, stretch=True)
             if hp is not None and hp >= 10 and atk is not None and defense is not None:
                 info.update({'hp': hp, 'atk': atk, 'def': defense, 'is_enemy': True})
                 break
 
-    if not info['is_enemy'] and '回复' not in full and any(k in full for k in ('攻击', '击', '防御', '防卸', '防')):
-        m_hp = re.search(r'生命\D{0,3}(\d+)', full)
+    if not info['is_enemy'] and '回复' not in full and '生命值' not in full and any(k in full for k in ('攻击', '击', '防御', '防卸', '防')):
+        m_hp = re.search(r'生命(?!值|\s*[+＋])\D{0,3}(\d+)(?!%)', full)
         if m_hp:
             hp_val = int(m_hp.group(1))
             m_atk = re.search(r'(?:攻击|击)\D{0,3}(\d+)', full)
@@ -1304,11 +1475,14 @@ def estimate_encounter(hud, enemy):
     net_heal = max(0, heal - est['enemy_dmg'])
     if net_heal > 0 and est['turns'] <= 240 and est['enemy_dmg'] < maximum * 0.45:
         cap = 20
+        # Depth 27 final boss (`齐格弗里德`, weak to Light) melts rapidly to 5-orb Light spells (~10k dmg)
+        # that basic-slash math ignores; allow challenging once bag potions are verified (>= 3 units).
+        is_final_boss = (hud.get('depth') or 0) >= 27 or '齐格' in (enemy.get('name') or '')
         if stock is None:
             if est['est_hp_loss'] >= maximum * 0.95 or est['turns'] > 60:
-                est['check_bag'] = est['est_hp_loss'] < (maximum + cap * net_heal) * 0.92
+                est['check_bag'] = is_final_boss or (est['est_hp_loss'] < (maximum + cap * net_heal) * 0.92)
         else:
-            est['winnable'] = est['est_hp_loss'] < (hud['hp'] + min(stock, cap) * net_heal) * 0.92
+            est['winnable'] = (is_final_boss and stock >= 3) or (est['est_hp_loss'] < (hud['hp'] + min(stock, cap) * net_heal) * 0.92)
     return est
 
 
@@ -1327,6 +1501,15 @@ def combat_state(image):
 def is_break_active(image):
     """Detect golden-highlighted `击溃` button border (`防御·可击溃` / `蓄力·可打断`)."""
     return float(image[505:512, 1135:1245, 0].mean()) > 110.0
+
+
+def is_slash_disabled(image):
+    """Detect sealed/disabled `斩击`/`射击` button (e.g. `普攻封印 N 回合`) while other actions stay active."""
+    def _pink(box):
+        x1, y1, x2, y2 = box
+        c = image[y1:y2, x1:x2].astype(np.int16)
+        return float(((c[:, :, 0] > 120) & (c[:, :, 0] - c[:, :, 1] > 45) & (c[:, :, 2] > 50)).mean())
+    return _pink((1012, 505, 1126, 560)) < 0.15 and _pink((1012, 566, 1126, 622)) >= 0.25
 
 
 def count_orbs(image):
@@ -1369,8 +1552,57 @@ def read_magic_damage(image):
     return ocr_int(image[624:652, 1012:1078])
 
 
+def read_combat_enemy_name(image):
+    """Read active combat enemy name from the top-right combat panel header."""
+    roi = image[108:132, 1048:1200]
+    if roi.size == 0 or int(roi.max()) <= 80:
+        return ''
+    return ocr_text_lines(roi, scale=3, stretch=True)
+
+
+def is_mabel_body_targeted(image):
+    """Return True when the active combat target is Mabel's unkillable body (`???` / `梅贝尔`, `99999/99999` HP).
+
+    Never mistakes summoned Old God familiars (`睡眠之神`, `湖栖神`, `孕育狂气的黑山羊`, whose `19999` max HP
+    can be OCR-confused with `99999`) for Mabel's body.
+    """
+    name = read_combat_enemy_name(image)
+    if any(k in name for k in ('睡', '眠', '湖', '栖', '悟', '黑', '山羊', '羊', '狂气', '之神')):
+        return False
+    if any(k in name for k in ('梅贝尔', '梅贝', '梅Q尔')) or ('梅' in name and not any(k in name for k in ('丽', '菲', '利'))):
+        return True
+    # Mabel's combat name header renders as `???` with 99999/99999 HP (full bar and 9999+ on BOTH sides of `/`).
+    if ('?' in name or '？' in name or not name) and enemy_hp_ratio(image) >= 0.98:
+        hp_cur = ocr_int(image[132:156, 1052:1106], scale=3, stretch=True)
+        hp_max = ocr_int(image[132:156, 1106:1165], scale=3, stretch=True)
+        if (hp_max is not None and hp_max >= 90000) and (hp_cur is not None and hp_cur >= 9000):
+            return True
+    return False
+
+
+def find_mabel_familiar_tile(image, init_tiles, exclude=()):
+    """Locate the strongest newly summoned Old God familiar tile `(r, c)` on Mabel's Depth 27 board."""
+    if not init_tiles:
+        return None
+    skip = set(exclude or ())
+    best_pos = None
+    best_diff = 22.0
+    for r in range(GRID_SIZE):
+        for c in range(GRID_SIZE):
+            if (r, c) in skip:
+                continue
+            prev = init_tiles.get((r, c))
+            if prev is None:
+                continue
+            diff = float(np.abs(tile_crop(image, r, c).astype(np.int16) - prev).mean())
+            if diff > best_diff:
+                best_diff = diff
+                best_pos = (r, c)
+    return best_pos
+
+
 def scan_magic_cards(image):
-    """Scan castable spell cards in `魔法宝典 -> 当前可用` tab for semantic badges."""
+    """Scan castable spell cards in `魔法宝典 -> 当前可用` tab for semantic badges and orb cost."""
     cards = []
     for ri, (y1, y2) in enumerate(MAGIC_CARD_ROWS):
         for ci, (x1, x2) in enumerate(MAGIC_CARD_COLS):
@@ -1383,9 +1615,16 @@ def scan_magic_cards(image):
             heal = int(((rv < 100) & (gv > 180) & (bv < 140)).sum())
             shield = int(((rv < 100) & (gv > 110) & (bv > 170)).sum())
             atk = int(((rv > 190) & (gv < 90) & (bv < 90)).sum())
-            # Multi-orb combo spells have a reddish/pink arrow between orb icons in bottom-left
+            # Multi-orb combo spells have a chain of orb icons & arrows along the bottom-left
             orbs_strip = image[y2 - 28:y2 - 8, x1 + 32:x1 + 120]
             combo = int(((orbs_strip[:, :, 0] > 110) & (orbs_strip[:, :, 2] > 70)).sum()) > 120
+            cost_strip = image[y2 - 28:y2 - 6, x1 + 8:x2 - 48]
+            bright = (cost_strip.max(axis=2) > 95) & (
+                (cost_strip.max(axis=2).astype(np.int16) - cost_strip.min(axis=2).astype(np.int16)) > 22
+            )
+            xs = np.where(bright.sum(axis=0) >= 3)[0]
+            right_x = int(xs[-1]) if len(xs) else 0
+            orb_cost = max(1, (right_x + 15) // 31) if right_x > 10 else 0
             cards.append({
                 'row': ri, 'col': ci,
                 'cx': (x1 + x2) // 2, 'cy': (y1 + y2) // 2,
@@ -1393,7 +1632,8 @@ def scan_magic_cards(image):
                 'heal': heal,
                 'shield': shield,
                 'atk': atk,
-                'combo': combo,
+                'combo': combo or orb_cost >= 2,
+                'orb_cost': orb_cost,
             })
     return cards
 
@@ -1405,6 +1645,7 @@ def pick_best_magic_card(cards, hp_ratio, enemy_is_tough=False, orb_count=1, jus
     scored = []
     for card in cards:
         score = 0
+        cost = card.get('orb_cost', 2 if card.get('combo') else 1)
         if card['thumbs'] > 50:
             score += 200 if just_broke else 95
         if card['heal'] > 5:
@@ -1418,11 +1659,28 @@ def pick_best_magic_card(cards, hp_ratio, enemy_is_tough=False, orb_count=1, jus
             score += 55 if just_broke else 30
         if card['combo'] and (just_broke or enemy_is_tough or orb_count >= 5):
             score += 55 if just_broke else 35
+        # High-tier multi-orb spells vastly outperform 1-orb spells on bosses / 5+ orb bursts.
+        if cost >= 2 and (enemy_is_tough or orb_count >= 5):
+            score += (cost - 1) * (95 if just_broke else 75)
+            if orb_count >= 5:
+                score += (cost - 1) * 35
         # Slight tie-break toward combo / lower rows
         score += card['row'] * 2 + card['col']
         scored.append((score, card))
     scored.sort(key=lambda pair: pair[0], reverse=True)
     best_score, best_card = scored[0]
+    best_cost = best_card.get('orb_cost', 2 if best_card.get('combo') else 1)
+    # On bosses, hoard orbs to >= 5 for high-tier multi-orb spells instead of spending low-cost pure-damage spells;
+    # allow heal/shield utility spells immediately, or cast during a 1.5x Break window / near-full orb tray (>= 8).
+    is_utility = best_card.get('heal', 0) > 5 or best_card.get('shield', 0) > 30
+    if (
+        enemy_is_tough
+        and not is_utility
+        and not just_broke
+        and orb_count < 8
+        and (best_cost <= 1 or orb_count < 5)
+    ):
+        return None
     # Outside a 1.5x Break window, conserve orbs unless we have a strong spell or a filling orb bag
     if not just_broke and best_score < 25 and orb_count < 6 and not enemy_is_tough:
         return None
@@ -1548,7 +1806,7 @@ def is_deferred_endgame_boss(encounter, hud, depth):
     p_def = hud.get('def') or 0
     p_atk = hud.get('atk') or 0
     if any(k in name or k in text for k in ('剧作家', '洛德', '再演')):
-        return p_def < 210 or p_atk < 320 or (depth or 0) < 20
+        return True
     # Generic hidden-room trap guard (accounts for 蒙昧 100% HP = ~23k vs 痴愚 200% HP = ~46k)
     if (depth or 0) < 15 and e_hp >= 12000 and p_def < 180:
         return True
@@ -1600,8 +1858,8 @@ def decide_floating_menu_action(
     """
     if not options:
         return ('leave', -1)
-    # Strip stray CnOcr punctuation noise between characters (e.g. `开`门` -> `开门`, `离,开` -> `离开`).
-    options = [re.sub(r'[`\'".,;:!~^*_{}\[\]\s「」]+', '', o) for o in options]
+    # Strip stray CnOcr punctuation noise between characters (e.g. `开`门` -> `开门`, `|离开` -> `离开`).
+    options = [re.sub(r'[|`\'".,;:!~^*_{}\[\]\s「」]+', '', o) for o in options]
     leave_idx = -1
     for i, opt in enumerate(options):
         if '离开' in opt or '高开' in opt or '取消' in opt:
@@ -1619,6 +1877,18 @@ def decide_floating_menu_action(
             if best_warp is None or target_d > best_warp[0]:
                 best_warp = (target_d, i)
     if best_warp is not None:
+        # Bonfire warp menus list depths strictly ascending above `离开`. If tall-menu OCR garbled lower rows
+        # while we already know a forward warp exists, jump directly to `leave_idx - 1` (the deepest unlocked bonfire).
+        last_warp = leave_idx - 1
+        parsed_map = dict(warp_rows)
+        if (
+            warp_target_depth is None
+            and deepest_depth is not None
+            and best_warp[0] < deepest_depth - 2
+            and last_warp > best_warp[1]
+            and last_warp not in parsed_map
+        ):
+            return ('click', last_warp)
         return ('click', best_warp[1])
     if warp_rows:
         return ('leave', leave_idx)
@@ -1636,7 +1906,12 @@ def decide_floating_menu_action(
             fight_idx = i
             break
     # Fallback when CnOcr drops `战斗` on row 0 (`['', '离开']`) while encounter card shows an enemy
-    if fight_idx is None and encounter and encounter.get('is_enemy') and leave_idx > 0:
+    if (
+        fight_idx is None
+        and encounter and encounter.get('is_enemy')
+        and leave_idx > 0
+        and not any(k in options[0] for k in ('拾', '取', '开', '门', '箱', '刮', '查', '读', '拉', '燃', '进', '换', '给', '谈', '破', '喝', '泉', '传', '返'))
+    ):
         fight_idx = 0
     if fight_idx is not None:
         if encounter and encounter.get('is_enemy') and not is_deferred_endgame_boss(encounter, hud, depth):
@@ -1648,8 +1923,27 @@ def decide_floating_menu_action(
                 and '梅丽菲利亚' in (encounter.get('name') or '')
             ):
                 return ('click', fight_idx)
+            # Mabel boss fight (Depth >= 15): win by defending/evading until she summons 3 familiars,
+            # then defeating the 3 familiars (never attacking Mabel's body). Always allow entering her fight.
+            ename = encounter.get('name') or ''
+            is_mabel = any(k in ename for k in ('梅贝尔', '梅贝', '梅Q尔')) or ('梅' in ename and not any(k in ename for k in ('丽', '菲', '利')))
+            if (depth or 0) >= 15 and is_mabel:
+                return ('click', fight_idx)
             est = estimate_encounter(hud, encounter)
-            if est and (est['safe'] or (allow_risky and est['winnable'])):
+            is_mandatory_meri = (
+                len(options) == 1
+                and '挑战' in options[0]
+                and '梅丽菲利亚' in (encounter.get('name') or '')
+                and est is not None
+                and hud.get('hp')
+                and hud.get('bag_stock') is None
+                and est['est_hp_loss'] < hud['hp'] * 1.6
+            )
+            if est and (
+                est['safe']
+                or is_mandatory_meri
+                or ((allow_risky or (len(options) == 1 and '挑战' in options[0])) and est['winnable'])
+            ):
                 return ('click', fight_idx)
         return ('leave', leave_idx)
 
@@ -1693,16 +1987,19 @@ def decide_floating_menu_action(
             return ('leave', leave_idx)
         return ('click', 0)
 
-    # 6. Always-good top actions: lever, bonfire light, loot corpse, read book/diary, pick up doll, inspect altar, event NPC
+    # 6. Always-good actions: prefer lever/loot/exchange/interact over generic `交谈` (which often re-opens the menu).
     # Include second-char roots because CnOcr frequently drops the leading character (`调查蓝熊` -> `查蓝熊`, `搜刮` -> `攫刮`).
-    good_keywords = (
-        '拉下', '铜柄', '点燃', '搜刮', '刮', '阅读', '读', '拾取', '拾',
-        '调查', '查看', '查', '蓝熊', '进入', '开启', '启', '献祭', '祭',
-        '兑换', '交换', '给予', '交谈', '破坏', '喝', '拉', '燃',
-    )
-    for i, opt in enumerate(options):
-        if any(k in opt for k in good_keywords):
-            return ('click', i)
+    for keywords in (
+        (
+            '拉下', '铜柄', '点燃', '搜刮', '刮', '阅读', '读', '拾取', '拾',
+            '调查', '查看', '查', '蓝熊', '进入', '开启', '启', '献祭', '祭',
+            '兑换', '交换', '给予', '破坏', '喝', '拉', '燃',
+        ),
+        ('交谈',),
+    ):
+        for i, opt in enumerate(options):
+            if any(k in opt for k in keywords):
+                return ('click', i)
 
     return ('leave', leave_idx)
 
@@ -1723,6 +2020,45 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
     done = floor_mem.get('done', set()) | floor_mem.get('skipped', set())
     walls = floor_mem.get('walls', set())
     walkable = floor_mem.get('walkable', set()) - floor_mem.get('locked_doors', set())
+    # Depth 7 optional post-clear white boss at (2, 6) guards the top-right vault behind door (3, 6):
+    # ignore both the boss and its dedicated vault door so we never waste a key or fight it.
+    if (
+        depth == 7
+        and grid[2][6] in ('enemy', 'boss', 'entity')
+        and grid[3][5] == 'wall'
+        and grid[3][7] == 'wall'
+        and sum(grid[r][c] in ('chest', 'book') for r in range(3) for c in range(5, 8)) >= 3
+    ):
+        done = done | {(2, 6), (3, 6)}
+        walls = walls | {(2, 6), (3, 6)}
+        walkable = walkable - {(2, 6), (3, 6)}
+    # Final hidden chamber (`深度 ???`, depth == 28): fixed arena layout.
+    # Outer blood-vine ring (except top final portal (0,3) and bottom bonfire (7,3)), corner bone pillars,
+    # and decorative meat/candle props are non-walkable walls. While Siegfried is alive, his 2x3 eye body
+    # occupies (2,2)..(3,4); once defeated, the center clears straight to the iron maiden (1,3) and portal (0,3).
+    if depth == 28:
+        boss_alive = grid[2][3] != 'floor' or grid[3][3] != 'floor'
+        fixed_walls = {
+            (r, c) for r in range(GRID_SIZE) for c in range(GRID_SIZE)
+            if (r in (0, GRID_SIZE - 1) or c in (0, GRID_SIZE - 1)) and (r, c) not in ((0, 3), (7, 3))
+        } | {
+            (1, 1), (1, 5), (1, 6),
+            (2, 1), (2, 6),
+            (3, 1), (3, 6),
+            (4, 1), (5, 1), (5, 5), (5, 6),
+            (6, 1), (6, 5), (6, 6),
+        }
+        if boss_alive:
+            fixed_walls = fixed_walls | {(1, 2), (1, 4), (2, 2), (2, 4), (3, 2), (3, 4)}
+        walls = (walls | fixed_walls) - {(0, 3), (1, 3), (2, 3), (3, 3), (7, 3)}
+        done = done | fixed_walls
+        center_walk = {(4, 2), (4, 3), (4, 4), (5, 2), (5, 3), (5, 4), (6, 2), (6, 3), (6, 4)}
+        if not boss_alive:
+            center_walk = center_walk | {(1, 2), (1, 3), (1, 4), (2, 2), (2, 3), (2, 4), (2, 5), (3, 2), (3, 3), (3, 4), (3, 5)}
+        walkable = (walkable | center_walk) - fixed_walls - ({(1, 3), (2, 3), (3, 3), (4, 5)} if boss_alive else {(0, 3), (4, 5)})
+        if grid[1][3] == 'wall':
+            grid = [list(row) for row in grid]
+            grid[1][3] = 'entity'
     stairs_mem = floor_mem.get('stairs', set())
     deferred = floor_mem.get('deferred_enemies', {})
     locked = floor_mem.get('locked_doors', set())
@@ -1810,12 +2146,21 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
         loot = sum(k in ('key', 'pickup', 'book', 'corpse', 'chest', 'npc') for k in new)
         return progress, loot
 
+    stable_tiles = floor_mem.get('tiles', {})
+
+    def eff_kind(pos):
+        k = grid[pos[0]][pos[1]]
+        sk = stable_tiles.get(pos)
+        if sk in _SOFT_INTERACTIVE and sk != 'entity' and k in _SOFT_INTERACTIVE:
+            return sk
+        return k
+
     entities = [p for p in touch if grid[p[0]][p[1]] in INTERACTIVE
                 and p not in done and p not in stairs_mem and p not in deferred
                 and p not in locked and p not in fountains]
-    free = [p for p in entities if grid[p[0]][p[1]] not in ('enemy', 'boss', 'door', 'chest')]
+    free = [p for p in entities if eff_kind(p) not in ('enemy', 'boss', 'door', 'chest')]
     if free:
-        p = min(free, key=lambda pos: (grid[pos[0]][pos[1]] not in ('key', 'pickup', 'book'), dist(pos)))
+        p = min(free, key=lambda pos: (eff_kind(pos) not in ('key', 'pickup', 'book'), dist(pos)))
         return (*p, 'explore_entity')
 
     levers = [p for p in touch if grid[p[0]][p[1]] == 'lever' and p not in done]
@@ -1823,16 +2168,16 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
         return (*min(levers, key=dist), 'pull_lever')
 
     portals = [p for p in touch if grid[p[0]][p[1]] == 'portal_open']
-    gates = [p for p in entities if grid[p[0]][p[1]] in ('door', 'chest')]
+    gates = [p for p in entities if eff_kind(p) in ('door', 'chest')]
     if gates:
-        p = max(gates, key=lambda pos: (unlocks(pos), grid[pos[0]][pos[1]] == 'door', -dist(pos)))
+        p = max(gates, key=lambda pos: (unlocks(pos), eff_kind(pos) == 'door', -dist(pos)))
         return (*p, 'explore_entity')
 
     # Full-clear policy: inspect every reachable enemy/boss and clear all safe & worthwhile winnable guards
     # BEFORE stepping into an open portal so no souls, keys, orbs, or chests are left behind.
-    unknown = [p for p in entities if grid[p[0]][p[1]] in ('enemy', 'boss')]
+    unknown = [p for p in entities if eff_kind(p) in ('enemy', 'boss')]
     if unknown:
-        p = max(unknown, key=lambda pos: (unlocks(pos), grid[pos[0]][pos[1]] != 'boss', -dist(pos)))
+        p = max(unknown, key=lambda pos: (unlocks(pos), eff_kind(pos) != 'boss', -dist(pos)))
         return (*p, 'explore_entity')
 
     # Compare known guards on the same HUD. Never treat an unreadable or lethal fight as a fallback.
@@ -1884,10 +2229,13 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
     if portals:
         return (*min(portals, key=dist), 'portal_advance')
 
-    # 9. Probe beyond a previously inspected prop (including pickups/keys/books directly across an empty corpse),
+    # 9. Probe beyond a previously inspected prop (including levers/pickups/keys/books/portals behind an empty corpse),
     # never crossing an unverified enemy/wall/locked door.
     attempts = floor_mem.get('attempts', {})
-    escape_targets = {'floor', 'pickup', 'key', 'book', 'door_open'}
+    escape_targets = {
+        'floor', 'pickup', 'key', 'book', 'door_open', 'door',
+        'lever', 'portal_open', 'bonfire_unlit', 'bonfire_lit', 'chest', 'corpse', 'npc',
+    }
     escape_cands = []
     for (er, ec), ed in touch.items():
         if grid[er][ec] in ('entity', 'corpse', 'chest', 'pickup', 'book') and (er, ec) in done and (er, ec) not in walls and (er, ec) not in locked:

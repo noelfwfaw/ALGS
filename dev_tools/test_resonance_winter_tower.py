@@ -32,7 +32,7 @@ class TestWinterTowerScreenshots(unittest.TestCase):
         'live_end_11':       'T+TX#.L# +-.-#@#. GGG.#.#. GGG##.#. #=##..#. ...#=#.. ....F#=# S.C-....',
         'live_end_17':       '###X#### #+#.T#+# #+#GG#A# #+#GG#+# #D#D##D# #.F-.K.# .K#@K#++ ++#S.#.L',
         'live_d11':          '##O##### ......L# ##....## #+.##.#. ...f.... .##PT##. .U#..C#. ###@S.##',
-        'live_d12':          'S##+EA+# @N##.#+# .#TT+#E# ???????? .#.....# .#=#.#.# .-.#.-.# ###L.#O#',
+        'live_d12':          'S##+EA+# @N##.#+# .#TT+#E# ???????? .#.....# .#=###.# .-.#.-.# ###L.#O#',
     }
 
     @staticmethod
@@ -266,14 +266,12 @@ class TestWinterTowerGraphAndStrategy(unittest.TestCase):
         # Blank top option (`['', '离开']`) with enemy encounter still runs safety check instead of blind click
         self.assertEqual(wt.decide_floating_menu_action(['', '离开'], boss_enc, hud, 6, 6, False), ('leave', 1))
 
-        # Hidden early endgame boss (剧作家·洛德 on Depth 7) is refused even with allow_risky=True
+        # Optional post-clear hidden white boss (剧作家·洛德 on Depth 7) is always ignored even at endgame stats
         lord_enc = {'is_enemy': True, 'name': '剧作家·洛德', 'hp': 46000, 'atk': 256, 'def': 60}
         self.assertEqual(wt.decide_floating_menu_action(['战斗', '离开'], lord_enc, hud, 7, 7, allow_risky=True), ('leave', 1))
-        endgame_hud = dict(hud, atk=396, hp=700)
+        endgame_hud = dict(hud, atk=720, hp=1200, orbs=4)
         endgame_hud['def'] = 234
-        self.assertEqual(wt.decide_floating_menu_action(['战斗', '离开'], lord_enc, endgame_hud, 25, 25, True), ('leave', 1))
-        endgame_hud.update(atk=720, hp=1200, orbs=4)
-        self.assertEqual(wt.decide_floating_menu_action(['战斗', '离开'], lord_enc, endgame_hud, 25, 25, allow_risky=True), ('click', 0))
+        self.assertEqual(wt.decide_floating_menu_action(['战斗', '离开'], lord_enc, endgame_hud, 7, 25, allow_risky=True), ('leave', 1))
 
     def test_defense_basic_attack_gear_progression(self):
         img = _blank_frame(30)
@@ -988,6 +986,156 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             self.assertIn('ResonanceWinterTower', i18n)
             self.assertIn('Difficulty', i18n['ResonanceWinterTower'])
             self.assertIn('DailyRuns', i18n['ResonanceWinterTower'])
+
+    def test_depth7_white_boss_vault_ignored_and_exchange_priority(self):
+        grid = [['floor'] * 8 for _ in range(8)]
+        grid[4][6] = 'player'
+        grid[3][5] = 'wall'
+        grid[3][6] = 'door'
+        grid[3][7] = 'wall'
+        grid[0][4] = grid[1][4] = grid[2][4] = 'wall'
+        grid[2][6] = 'enemy'
+        grid[0][5] = 'chest'
+        grid[0][6] = 'chest'
+        grid[0][7] = 'book'
+        grid[1][5] = 'chest'
+        grid[6][6] = 'portal_open'
+        fmem = wt_mod._new_floor_mem()
+        hud = {'atk': 200, 'def': 120, 'hp': 500, 'hp_ratio': 1.0, 'soul': 100, 'orbs': 2}
+        self.assertEqual(wt.choose_next_board_target(grid, (4, 6), 7, 7, fmem, hud), (6, 6, 'portal_advance'))
+
+        # White Crow candy exchange (`糖果兑换`) beats `交谈`; tall bonfire menu jumps to deepest unlocked row
+        self.assertEqual(wt.decide_floating_menu_action(['交谈', '糖果兑换', '离开'], {}, hud, 15, 15), ('click', 1))
+        tall_opts = ['传送至深度1', '传送至深度3', '传送至深度5', 'garbled', 'garbled', 'garbled', '离开']
+        self.assertEqual(wt.decide_floating_menu_action(tall_opts, {}, hud, 1, 24), ('click', 5))
+
+        # Equipment card `最大生命值+10%` is NOT misparsed as enemy; Vorpal OCR variant `沃柏尔之刃` accepted
+        blank = _blank_frame(20)
+        with mock.patch.object(wt, '_split_text_lines', return_value=[(0, 18), (22, 40)]), \
+             mock.patch.object(wt, 'ocr_text_lines', side_effect=['鱼鳃盔', '最大生命值+10%防御+5']):
+            self.assertFalse(wt.read_encounter_info(blank)['is_enemy'])
+        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['武器SR', '武器SR', '飞龙剑', '沃柏尔之刃']):
+            self.assertTrue(wt.should_equip_comparison(blank))
+
+    def test_boss_orb_hoarding_sealed_slash_and_guwang_dodge(self):
+        # High-cost multi-orb spell strongly outranks 1-orb spells on bosses; 1-orb pure-dmg is held below 5 orbs
+        cards = [
+            {'row': 0, 'col': 0, 'cx': 190, 'cy': 209, 'thumbs': 300, 'heal': 0, 'shield': 0, 'atk': 0, 'combo': False, 'orb_cost': 1},
+            {'row': 3, 'col': 0, 'cx': 190, 'cy': 450, 'thumbs': 0, 'heal': 0, 'shield': 0, 'atk': 20, 'combo': True, 'orb_cost': 5},
+        ]
+        self.assertIsNone(wt.pick_best_magic_card([cards[0]], hp_ratio=0.45, enemy_is_tough=True, orb_count=3))
+        picked = wt.pick_best_magic_card(cards, hp_ratio=0.90, enemy_is_tough=True, orb_count=5)
+        self.assertEqual((picked['row'], picked['col']), (3, 0))
+        # On regular mobs, 1-orb weakness finisher still fires immediately
+        mob_pick = wt.pick_best_magic_card([cards[0]], hp_ratio=0.95, enemy_is_tough=False, orb_count=1)
+        self.assertEqual((mob_pick['row'], mob_pick['col']), (0, 0))
+
+        # Sealed basic attack (`普攻封印`) uses 回避 when orbs == 0
+        task = self._make_task()
+        state = {'combat': wt_mod._new_combat_ctx(), 'deepest_depth': 14}
+        with mock.patch.object(wt_mod, 'player_hp_ratio', return_value=0.90), \
+             mock.patch.object(wt_mod, 'enemy_hp_ratio', return_value=0.80), \
+             mock.patch.object(wt_mod, 'ocr_int', return_value=500), \
+             mock.patch.object(wt_mod, 'count_orbs', return_value=0), \
+             mock.patch.object(wt_mod, 'is_slash_disabled', return_value=True), \
+             mock.patch.object(wt_mod, 'is_break_active', return_value=False), \
+             mock.patch.object(wt_mod, 'is_mabel_body_targeted', return_value=False), \
+             mock.patch.object(wt_mod, 'read_combat_enemy_name', return_value='睡眠之神'):
+            task._handle_combat_turn(state)
+        self.assertEqual(task.device.click.call_args[0][0].name, 'WT_COMBAT_DODGE')
+
+        # Gu Wang (`古王`) at slash == 0 with watch checked empty uses 回避 instead of 防御
+        task2 = self._make_task()
+        cctx2 = wt_mod._new_combat_ctx()
+        cctx2.update(enemy_name='古王', enemy_hp=30000, watch_checked_empty=True)
+        state2 = {'combat': cctx2, 'deepest_depth': 22}
+        with mock.patch.object(wt_mod, 'player_hp_ratio', return_value=0.90), \
+             mock.patch.object(wt_mod, 'enemy_hp_ratio', return_value=0.05), \
+             mock.patch.object(wt_mod, 'ocr_int', return_value=600), \
+             mock.patch.object(wt_mod, 'count_orbs', return_value=2), \
+             mock.patch.object(wt_mod, 'read_slash_damage', return_value=0), \
+             mock.patch.object(wt_mod, 'is_slash_disabled', return_value=False), \
+             mock.patch.object(wt_mod, 'is_break_active', return_value=False), \
+             mock.patch.object(wt_mod, 'is_mabel_body_targeted', return_value=False):
+            task2._handle_combat_turn(state2)
+        self.assertEqual(task2.device.click.call_args[0][0].name, 'WT_COMBAT_DODGE')
+
+    def test_mabel_body_guard_and_familiar_targeting(self):
+        img = _blank_frame(20)
+        # Full enemy HP bar
+        img[171:177, 1018:1242] = (200, 60, 70)
+        # Mabel (`???`, 99999/99999) -> True; Huqishen (`湖悟`, even if OCR misreads 19999 as 99999) -> False
+        with mock.patch.object(wt, 'read_combat_enemy_name', return_value='???'), \
+             mock.patch.object(wt, 'ocr_int', side_effect=[9999, 99999]):
+            self.assertTrue(wt.is_mabel_body_targeted(img))
+        with mock.patch.object(wt, 'read_combat_enemy_name', return_value='湖悟'), \
+             mock.patch.object(wt, 'ocr_int', side_effect=[12443, 99999]):
+            self.assertFalse(wt.is_mabel_body_targeted(img))
+
+        # When targeting Mabel with a summoned familiar at (1, 0), clicks familiar tile instead of attacking Mabel;
+        # if target stays on Mabel next turn, blacklists (1, 0) and probes next anchor instead of looping.
+        task = self._make_task()
+        base = _blank_frame(20)
+        summoned = base.copy()
+        x1, y1, x2, y2 = wt.tile_box(1, 0)
+        summoned[y1:y2, x1:x2] = (180, 180, 210)
+        cctx = wt_mod._new_combat_ctx()
+        cctx['is_mabel_fight'] = True
+        cctx['mabel_init_tiles'] = {(r, c): wt.tile_crop(base, r, c).astype(np.int16) for r in range(8) for c in range(8)}
+        state = {'combat': cctx, 'deepest_depth': 27}
+        task.device.image = summoned
+        with mock.patch.object(wt_mod, 'player_hp_ratio', return_value=0.95), \
+             mock.patch.object(wt_mod, 'enemy_hp_ratio', return_value=1.0), \
+             mock.patch.object(wt_mod, 'ocr_int', return_value=630), \
+             mock.patch.object(wt_mod, 'count_orbs', return_value=6), \
+             mock.patch.object(wt_mod, 'is_slash_disabled', return_value=False), \
+             mock.patch.object(wt_mod, 'read_slash_damage', return_value=222), \
+             mock.patch.object(wt_mod, 'read_combat_enemy_name', return_value='???'), \
+             mock.patch.object(wt_mod, 'is_mabel_body_targeted', return_value=True):
+            task._handle_combat_turn(state)
+            self.assertEqual(task.device.click.call_args[0][0].name, 'WT_MABEL_FAMILIAR_1_0')
+            # Simulate failed switch -> blacklists (1, 0) and never repeats it
+            task._handle_combat_turn(state)
+            self.assertNotEqual(task.device.click.call_args[0][0].name, 'WT_MABEL_FAMILIAR_1_0')
+
+    def test_full_hp_grey_bag_stock_and_depth28_modal_and_ending(self):
+        # 1. Full-HP greyed-out `使用` buttons still count stock (`21 + 3*2 = 27`), while returning None for clickable button
+        bag = _blank_frame(20)
+        bag[176:178, 838:932] = (100, 78, 89)
+        bag[224:226, 838:932] = (100, 78, 89)
+        bag[279:281, 838:932] = (100, 78, 89)
+        bag[327:329, 838:932] = (100, 78, 89)
+        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['星泉水×21', '使用', '星屑泉水·六×3', '使用']):
+            self.assertEqual(wt.read_bag_heal(bag), (None, 27))
+
+        # 2. Dark HUD outer borders alone must NOT trigger detect_generic_pink_modal (fixes Depth ??? false modal)
+        dark_board = _blank_frame(20)
+        dark_board[85:88, 80:275] = (175, 70, 115)
+        dark_board[85:88, 1005:1200] = (175, 70, 115)
+        dark_board[665:668, 80:275] = (175, 70, 115)
+        dark_board[665:668, 1005:1200] = (175, 70, 115)
+        self.assertIsNone(wt.detect_generic_pink_modal(dark_board))
+
+        # 3. `深度 ???` normalizes to depth=28 and routes straight to (0, 3) final portal once Siegfried is defeated
+        with mock.patch.object(wt, 'ocr_int', side_effect=[77, 544, 630, 290, 188, 4496, 443, 3, 2, 7]), \
+             mock.patch.object(wt, 'ocr_text_lines', return_value='深???'):
+            self.assertEqual(wt.read_hud_stats(_blank_frame(20))['depth'], 28)
+        g28 = [['floor'] * 8 for _ in range(8)]
+        g28[0][3] = 'entity'
+        g28[3][5] = 'player'
+        g28[7][3] = 'bonfire_lit'
+        self.assertEqual(
+            wt.choose_next_board_target(g28, (3, 5), 28, 28, {'done': {(7, 3)}}, {'hp': 500, 'atk': 290, 'def': 188}),
+            (0, 3, 'explore_entity'),
+        )
+
+        # 4. Post-clear ending screen (`查看结局` / `重新开始`) detected and distinct from plain bottom dialog
+        plain_dlg = _blank_frame(20)
+        plain_dlg[550:555, 30:1250] = (175, 70, 115)
+        self.assertFalse(wt.has_ending_screen(plain_dlg))
+        ending = plain_dlg.copy()
+        ending[584:668, 1090:1232] = (175, 70, 115)
+        self.assertTrue(wt.has_ending_screen(ending))
 
 
 if __name__ == '__main__':
