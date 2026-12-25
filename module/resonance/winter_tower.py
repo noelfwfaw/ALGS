@@ -1463,7 +1463,21 @@ class ResonanceWinterTower(ResonanceUI):
                 state['last_enc_text'] = enc_text
                 state['last_enc_pos'] = (pr, pc)
             is_adj = abs(pr - player_pos[0]) + abs(pc - player_pos[1]) <= 1
-            if preason in ('approach_target', 'escape_prop') and player_pos == prev_pos:
+            if enc_fresh and enc.get('is_depleted') and grid[pr][pc] not in ('enemy', 'boss', 'door'):
+                fmem['done'].add((pr, pc))
+                fmem['skipped'].discard((pr, pc))
+                fmem['attempts'].pop((pr, pc), None)
+                if player_pos == (pr, pc) or (
+                    grid[pr][pc] != 'wall'
+                    and (
+                        any(k in enc_text for k in ('尸', '遗体', '遗1体'))
+                        or (is_adj and any(k in enc_text for k in ('血痕', '血迹', '泉水', '干枯')))
+                    )
+                ):
+                    fmem['walkable'].add((pr, pc))
+                    if any(k in enc_text for k in ('尸', '遗体', '遗1体')):
+                        fmem.setdefault('depleted_corpses', set()).add((pr, pc))
+            elif preason in ('approach_target', 'escape_prop') and player_pos == prev_pos:
                 tries = fmem['attempts'].get((pr, pc), 0) + 1
                 fmem['attempts'][(pr, pc)] = tries
                 if preason == 'approach_target' and tries >= 2:
@@ -1473,16 +1487,6 @@ class ResonanceWinterTower(ResonanceUI):
                         # Two failed 1-step taps on an adjacent tile with no movement -> misclassified wall.
                         fmem['walls'].add((pr, pc))
                         fmem['walkable'].discard((pr, pc))
-            elif enc_fresh and enc.get('is_depleted') and grid[pr][pc] not in ('enemy', 'boss', 'door'):
-                fmem['done'].add((pr, pc))
-                if player_pos == (pr, pc) or (
-                    grid[pr][pc] != 'wall'
-                    and (
-                        any(k in enc_text for k in ('尸', '遗体', '遗1体'))
-                        or (is_adj and any(k in enc_text for k in ('血痕', '血迹', '泉水', '干枯')))
-                    )
-                ):
-                    fmem['walkable'].add((pr, pc))
             elif enc_fresh and enc.get('is_locked') and grid[pr][pc] in ('door', 'chest', 'entity') and player_pos == prev_pos:
                 key, count = key_requirement(enc_text)
                 if (key and (hud['keys'].get(key) or 0) < count) or (not key and is_adj):
@@ -1787,6 +1791,9 @@ class ResonanceWinterTower(ResonanceUI):
             wp = find_walk_waypoint(grid, player_pos, (tr, tc), extra_walk, blocked, max_steps=4)
             if wp is not None and wp != player_pos and wp != (tr, tc):
                 hop = wp
+        if hop is not None and hop in fmem.get('depleted_corpses', ()):
+            # Empty corpses are pass-through walkable only; tapping the corpse itself inspects it instead of moving.
+            hop = None
         if hop is not None and hop != player_pos and hop != (tr, tc) and fmem['attempts'].get(hop, 0) < 2:
             return self._tap_board(state, fmem, player_pos, hop, 'approach_target')
         if failed and reason != 'escape_prop' and (tr, tc) not in find_reachable(grid, player_pos, extra_walk, blocked)[1]:
@@ -2431,6 +2438,7 @@ class ResonanceWinterTower(ResonanceUI):
                         return 'done'
                 else:
                     self.device.click(_point_button(*modal['right_btn_xy'], name='WT_MODAL_CLOSE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                state['pending_target'] = None
                 state['action'] = Timer(1.0).start()
                 state['stall'].reset()
                 continue

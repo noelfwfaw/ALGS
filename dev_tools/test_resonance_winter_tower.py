@@ -2229,6 +2229,41 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertEqual(res, 'tapped')
         self.assertEqual(state['pending_target'][:2], (1, 6))
 
+    def test_approach_target_on_depleted_corpse_preserves_walkable_and_steps_past(self):
+        # Depth 7 scenario: multi-drop corpse `卡尔的遗体` at (4,2) finally reports `行囊已经空了` while
+        # tapped with `approach_target` (attempts already 1). Must NOT discard (4,2) from walkable,
+        # and next step must tap (5,2) directly past the depleted corpse instead of stopping on (4,2).
+        task = self._make_task()
+        task.device.image = _blank_frame(80)
+        grid = [['wall'] * 8 for _ in range(8)]
+        grid[3][2] = 'player'
+        grid[4][2] = 'corpse'
+        grid[5][2] = 'chest'
+        grid[6][7] = 'portal_closed'
+        fmem = wt_mod._new_floor_mem()
+        wt.update_floor_tiles(fmem, grid, (3, 2))
+        fmem['walkable'].add((4, 2))
+        fmem['done'].add((4, 2))
+        fmem['attempts'][(4, 2)] = 1
+        fmem['attempts'][(5, 2)] = 1  # forces need_approach=True for (5,2)
+        state = {
+            'current_depth': 7, 'deepest_depth': 7, 'frontier_deaths': 0,
+            'floors': {7: fmem}, 'pending_target': (4, 2, 'approach_target', (3, 2)),
+            'last_player_pos': (3, 2), 'still_frames': 2, 'prev_board': None,
+            'stall': wt_mod.Timer(90).start(), 'no_target_streak': 0,
+            'combat': wt_mod._new_combat_ctx(),
+        }
+        hud = {'depth': 7, 'hp': 450, 'max_hp': 450, 'hp_ratio': 1.0, 'atk': 136, 'def': 111, 'soul': 531,
+               'obs_soul': 681, 'orbs': 4, 'keys': {'bronze': 0, 'blood': 0, 'master': 0}}
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid, (3, 2))), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={'text': '卡尔的遗1体 行己经空了。', 'is_depleted': True}):
+            res = task._step_board_explore(state)
+        self.assertIn((4, 2), fmem['walkable'])
+        self.assertIn((4, 2), fmem['depleted_corpses'])
+        self.assertEqual(res, 'tapped')
+        self.assertEqual(state['pending_target'][:2], (5, 2))
+
 
 if __name__ == '__main__':
     unittest.main()
