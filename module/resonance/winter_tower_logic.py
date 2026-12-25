@@ -919,12 +919,12 @@ def detect_floating_menu(image):
                 interior = image[y1 + 10:y2 - 10, x1 + 10:x2 - 10]
                 if interior.size == 0 or float(interior.mean()) >= 115.0:
                     continue
-                # Each menu row is ~44px tall inside ~8px top/bottom padding (supports 1-row `接受挑战` and 10+ row bonfire warps!)
-                inner_h = max(32, h - 16)
-                n_rows = max(1, min(14, int(round(inner_h / 44.0))))
+                # Measured menu heights across 1..9 rows follow `h ≈ 18 + 41.5 * n` (e.g. 1->59, 2->101, 4->184, 9->391).
+                inner_h = max(32, h - 18)
+                n_rows = max(1, min(14, int(round(inner_h / 41.5))))
                 row_h = inner_h / float(n_rows)
                 cx = (x1 + x2) // 2
-                rows = [(cx, int(round(y1 + 8 + (k + 0.5) * row_h))) for k in range(n_rows)]
+                rows = [(cx, int(round(y1 + 9 + (k + 0.5) * row_h))) for k in range(n_rows)]
                 return {
                     'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2,
                     'rows': rows,
@@ -1938,10 +1938,24 @@ def decide_floating_menu_action(
 
     # 1. Bonfire warp: warp to requested target (e.g. Depth 5 Mabel forge / Depth 1 key shop) or deeper floors
     warp_rows = _infer_bonfire_depths(options)
-    if warp_target_depth is not None and depth is not None and warp_target_depth != depth:
+    if warp_target_depth is not None and depth is not None and warp_target_depth != depth and warp_rows:
         for i, target_d in warp_rows:
             if target_d == warp_target_depth:
                 return ('click', i)
+        if warp_target_depth < depth:
+            # Never warp forward while backtracking; pick closest lit bonfire <= target (or shallowest < depth).
+            at_or_below = [(target_d, i) for i, target_d in warp_rows if target_d <= warp_target_depth]
+            if at_or_below:
+                return ('click', max(at_or_below)[1])
+            below_cur = [(target_d, i) for i, target_d in warp_rows if target_d < depth]
+            if below_cur:
+                return ('click', min(below_cur)[1])
+            return ('leave', leave_idx)
+        # Advancing toward a specific target depth > current: step closer without overshooting.
+        closer = [(target_d, i) for i, target_d in warp_rows if depth < target_d <= warp_target_depth]
+        if closer:
+            return ('click', max(closer)[1])
+        return ('leave', leave_idx)
     best_warp = None
     for i, target_d in warp_rows:
         if depth is not None and target_d > depth:
@@ -2159,11 +2173,11 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
 
     # 0. Deliberate bonfire warp back (e.g. Depth 5 Mabel forge for 勇剑沃帕尔 UR or Depth 1 bronze key)
     if warp_target_depth is not None and depth is not None and depth != warp_target_depth:
-        bonfires = [p for p in touch if grid[p[0]][p[1]] == 'bonfire_lit']
+        bonfires = [p for p in touch if grid[p[0]][p[1]] == 'bonfire_lit' and p not in done]
         if bonfires:
             p = min(bonfires, key=dist)
             return (p[0], p[1], 'bonfire_warp')
-        if player_pos not in done and floor_mem.get('tiles', {}).get(player_pos) in (None, 'bonfire_lit'):
+        if player_pos not in done and floor_mem.get('tiles', {}).get(player_pos) == 'bonfire_lit':
             return (player_pos[0], player_pos[1], 'bonfire_warp_underfoot')
         # If no lit bonfire on this floor (e.g. Depth 4), step back via stairs to reach Depth 3's bonfire
         if warp_target_depth < depth:
@@ -2301,7 +2315,8 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
     if risky:
         return (*min(risky)[-1], 'fight_boss_or_gatekeeper')
 
-    if portals:
+    # Never climb forward through a portal while actively backtracking to a shallower detour floor.
+    if portals and not (warp_target_depth is not None and depth is not None and warp_target_depth < depth):
         return (*min(portals, key=dist), 'portal_advance')
 
     # 9. Probe beyond a previously inspected prop (including levers/pickups/keys/books/portals behind an empty corpse),

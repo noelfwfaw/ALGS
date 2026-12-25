@@ -1135,6 +1135,8 @@ class ResonanceWinterTower(ResonanceUI):
             state.pop('bag_stock', None)
             state['last_enc_text'] = None
             state['last_enc_pos'] = None
+            entered_mem = state['floors'].setdefault(depth, _new_floor_mem())
+            entered_mem['taps'].clear()
             if state['deepest_depth'] is None or depth > state['deepest_depth']:
                 state['deepest_depth'] = depth
                 state['frontier_deaths'] = 0
@@ -1299,6 +1301,10 @@ class ResonanceWinterTower(ResonanceUI):
         ):
             logger.info('冬之塔魂数 %d 足够锻造勇剑沃帕尔 UR，折返深度 5 找梅贝尔锻造', hud['soul'])
             state['want_forge_depth5'] = True
+            for fm in state['floors'].values():
+                for bpos, bkind in list(fm['tiles'].items()):
+                    if bkind == 'bonfire_lit':
+                        fm['done'].discard(bpos)
 
         # If currently on the detour destination floor, walk directly to the target NPC
         warp_target = self._active_warp_target(state)
@@ -1344,10 +1350,26 @@ class ResonanceWinterTower(ResonanceUI):
             ):
                 logger.info('冬之塔深度 %s 缺少古铜钥匙，回深度 1 商店购买', depth)
                 state['want_bronze_shop'] = True
+                for fm in state['floors'].values():
+                    for bpos, bkind in list(fm['tiles'].items()):
+                        if bkind == 'bonfire_lit':
+                            fm['done'].discard(bpos)
                 target = choose_next_board_target(
                     grid, player_pos, depth, state['deepest_depth'], fmem, hud,
                     warp_target_depth=1,
                 )
+        if target is None and warp_target is not None and depth != warp_target:
+            # Optional detour cannot backtrack from this floor; drop the detour and resume normal exploration.
+            logger.info('冬之塔深度 %s 暂无折返深度 %s 的路径，恢复正常推进', depth, warp_target)
+            state['want_forge_depth5'] = False
+            if state.get('want_bronze_shop'):
+                state['want_bronze_shop'] = False
+                state['bronze_shop_tried'] = True
+            target = choose_next_board_target(
+                grid, player_pos, depth, state['deepest_depth'], fmem, hud,
+                warp_target_depth=None,
+                frontier_deaths=state['frontier_deaths'],
+            )
         if target is None:
             snapshot = (depth, player_pos)
             if state.get('empty_snapshot') != snapshot:

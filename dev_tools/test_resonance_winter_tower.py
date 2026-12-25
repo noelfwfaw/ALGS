@@ -1409,6 +1409,41 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         hud = {'depth': 18, 'hp': 514, 'max_hp': 510, 'hp_ratio': 1.0, 'atk': 228, 'def': 150, 'soul': 2745, 'orbs': 0}
         self.assertEqual(wt.choose_next_board_target(grid, (1, 6), 18, 18, fmem, hud), (0, 4, 'portal_advance'))
 
+    def test_tall_bonfire_menu_rows_and_backtrack_no_pingpong(self):
+        # 1. Tall bonfire menus (h=389 for 9 rows, h=433 for 10 rows) must slice exact row counts (~41.5px/row)
+        for true_n, h in ((1, 59), (2, 101), (4, 184), (8, 350), (9, 389), (9, 391), (10, 433)):
+            img = _blank_frame(30)
+            y1 = 100
+            y2 = y1 + h
+            img[y1:y1 + 2, 560:808] = (175, 70, 115)
+            img[y2:y2 + 2, 560:808] = (175, 70, 115)
+            menu = wt.detect_floating_menu(img)
+            self.assertIsNotNone(menu)
+            self.assertEqual(len(menu['rows']), true_n, f'h={h} expected {true_n} rows')
+
+        # 2. Backtracking to Depth 5 must NEVER warp forward to Depth 20 if Depth 5 row is missing/garbled
+        hud = {'depth': 18, 'hp': 308, 'max_hp': 510, 'hp_ratio': 0.6, 'atk': 245, 'def': 160, 'soul': 3459, 'orbs': 0}
+        garbled_menu = ['传送至深度1_墨', '传送至深度3', '*', '坛M=dt', '二g', ';g5', '传送至深度20', '离开']
+        self.assertEqual(
+            wt.decide_floating_menu_action(garbled_menu, {}, hud, 18, 20, warp_target_depth=5),
+            ('click', 1),  # Depth 3 (closest <= 5), NOT Depth 20!
+        )
+        # Advancing from Depth 3 to Depth 5 must NOT overshoot to Depth 20
+        d3_menu = ['传送至深度1', '传送至深度8', '传送至深度20', '离开']
+        self.assertEqual(
+            wt.decide_floating_menu_action(d3_menu, {}, hud, 3, 20, warp_target_depth=5),
+            ('leave', 3),
+        )
+
+        # 3. While backtracking (`warp_target_depth=5 < depth=18`), NEVER climb back up `portal_advance` (0,4)!
+        grid = [['floor'] * 8 for _ in range(8)]
+        grid[0][4] = 'portal_open'
+        grid[1][4] = 'player'
+        fmem = wt_mod._new_floor_mem()
+        self.assertIsNone(wt.choose_next_board_target(grid, (1, 4), 18, 20, fmem, hud, warp_target_depth=5))
+        # And fresh floor entry must NOT waste a `bonfire_warp_underfoot` tap on non-bonfire floor `(1, 4)`
+        self.assertNotIn((1, 4), fmem['done'])
+
 
 if __name__ == '__main__':
     unittest.main()
