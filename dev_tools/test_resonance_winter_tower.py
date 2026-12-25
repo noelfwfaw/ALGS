@@ -1233,6 +1233,76 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertNotIn((1, 6), fmem3['done'])
         self.assertIn((2, 6), fmem3['done'])
 
+    def test_progress_reporting_throttling_and_webui_formatting(self):
+        import tempfile
+        from module.resonance import winter_tower_state as wts
+
+        # 1. Empty state produces no Overview lines
+        empty = wts.format_winter_tower_status({})
+        self.assertFalse(empty['has_data'])
+        self.assertEqual(empty['overview_lines'], [])
+
+        # 2. _report_progress preserves daily run counters, throttles same-phase noise, and flushes phase/floor switches
+        with tempfile.TemporaryDirectory() as tmpdir:
+            task = self._make_task()
+            task.config.config_name = 'unit_prog'
+            task.config.ResonanceWinterTower_DailyRuns = 2
+            task.config.ResonanceWinterTower_Difficulty = 'mengmei'
+            state = {
+                'current_depth': 22,
+                'deepest_depth': 22,
+                'frontier_deaths': 0,
+                'combat': {'enemy_name': '古王', 'turn_count': 6},
+                'last_hp_ratio': 0.9,
+            }
+            hud = {'hp': 351, 'max_hp': 390, 'atk': 104, 'def': 67, 'soul': 256, 'obs_soul': 120, 'orbs': 5, 'hp_ratio': 0.9}
+            clock = {'t': 1766629800.0}
+            with mock.patch.object(wt_mod, 'WINTER_TOWER_STATE_DIR', Path(tmpdir)), \
+                 mock.patch.object(wt_mod, 'server_day_key', return_value='2026-12-25'), \
+                 mock.patch.object(wt_mod.time, 'time', side_effect=lambda: clock['t']):
+                task._record_new_run_started()
+                task._report_progress(state, 'fighting', '战斗中 · 古王（第 6 回合）', hud=hud)
+                # Next turn 2s later on same boss is throttled (no high-frequency disk writes)
+                clock['t'] += 2.0
+                state['combat']['turn_count'] = 7
+                task._report_progress(state, 'fighting', '战斗中 · 古王（第 7 回合）', hud=hud)
+                saved = wts.load_winter_tower_state('unit_prog', state_dir=tmpdir)
+                self.assertEqual(saved['runs'], 1)
+                self.assertEqual(saved['progress']['turn'], 6)
+
+                # After >= 8s elapsed, updated turn writes through
+                clock['t'] += 7.0
+                state['combat']['turn_count'] = 9
+                task._report_progress(state, 'fighting', '战斗中 · 古王（第 9 回合）', hud=hud)
+                saved2 = wts.load_winter_tower_state('unit_prog', state_dir=tmpdir)
+                self.assertEqual(saved2['progress']['turn'], 9)
+
+                # Saving floor failure preserves progress snapshot instead of wiping it
+                task._record_floor_failure(22)
+                saved3 = wts.load_winter_tower_state('unit_prog', state_dir=tmpdir)
+                self.assertEqual(saved3['fail_count'], 1)
+                self.assertEqual(saved3['progress']['enemy'], '古王')
+
+                # Switching to hidden final floor (depth 28) flushes immediately even within 1s
+                clock['t'] += 1.0
+                state['current_depth'] = 28
+                state['deepest_depth'] = 28
+                task._report_progress(state, 'cleared', '已通关冬之塔', hud=hud)
+                saved4 = wts.load_winter_tower_state('unit_prog', state_dir=tmpdir)
+                self.assertEqual(saved4['progress']['depth'], 28)
+
+            # 3. Verify Overview & Settings card formatting
+            fmt_boss = wts.format_winter_tower_status(saved2, daily_limit=2, today='2026-12-25', now_ts=clock['t'])
+            self.assertTrue(fmt_boss['has_data'])
+            self.assertEqual(len(fmt_boss['overview_lines']), 2)
+            self.assertIn('深度 22（蒙昧）｜战斗中 · 古王（第 9 回合）', fmt_boss['overview_lines'][0])
+            self.assertIn('HP 351/390', fmt_boss['overview_lines'][1])
+            self.assertIn('今日 1/2 局', fmt_boss['overview_lines'][1])
+
+            fmt_clear = wts.format_winter_tower_status(saved4, daily_limit=2, today='2026-12-25', now_ts=clock['t'])
+            self.assertIn('深度 ???（终局）', fmt_clear['overview_lines'][0])
+            self.assertIn('已通关冬之塔', fmt_clear['overview_lines'][0])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -2,11 +2,11 @@
 
 from pathlib import Path
 import re
+import time
 import numpy as np
 
 from module.base.button import Button
 from module.base.timer import Timer
-from module.config.utils import filepath_config
 from module.exception import GameStuckError, TaskFailed
 from module.logger import logger
 from module.resonance import assets
@@ -16,6 +16,12 @@ from module.resonance.fatigue import server_day_key
 from module.resonance.page import page_resonance_activity
 from module.resonance.resonance_ui import ResonanceUI
 from module.resonance.smart_state import _read_json_dict, _write_json_dict
+from module.resonance.winter_tower_state import (
+    DIFFICULTY_LABELS,
+    WINTER_TOWER_STATE_DIR,
+    format_board_action,
+    winter_tower_state_path,
+)
 from module.resonance.winter_tower_logic import (
     ALTAR_CONFIRM_BOX,
     BAG_ITEMS_BTN_BOX,
@@ -104,8 +110,7 @@ OFFSET = (5, 5)
 CLARITY_COST_NEW_RUN = 50
 # Failing the same frontier floor twice triggers auto-restart (within DailyRuns limit).
 MAX_FRONTIER_DEATHS = 2
-# Top-level config/*.json is enumerated as a scheduler instance by alas_instance().
-WINTER_TOWER_STATE_DIR = Path('config/state')
+PROGRESS_MIN_WRITE_INTERVAL = 8.0
 
 
 def _reset_run_state(state):
@@ -146,6 +151,7 @@ def _reset_run_state(state):
     state['bag_heal_empty'] = False
     state.pop('bag_stock', None)
     state.pop('bag_heal_before', None)
+    state.pop('last_hud', None)
     state['no_target_streak'] = 0
     state['empty_snapshot'] = None
     state['stall'].reset()
@@ -220,9 +226,10 @@ class ResonanceWinterTower(ResonanceUI):
     """Automate exploration, tactical combat, and soul farming in 雷索纳斯「冬之塔」."""
 
     def _daily_state_path(self):
-        cfg_name = getattr(self.config, 'config_name', '') or 'default'
-        profile = Path(filepath_config(cfg_name)).stem
-        return str(WINTER_TOWER_STATE_DIR / f'resonance_winter_tower_{profile}.json')
+        cfg_name = getattr(self.config, 'config_name', '')
+        if not isinstance(cfg_name, str):
+            return None
+        return str(winter_tower_state_path(cfg_name.strip() or 'default', state_dir=WINTER_TOWER_STATE_DIR))
 
     def _daily_run_limit(self):
         raw = getattr(self.config, 'ResonanceWinterTower_DailyRuns', 1)
@@ -233,7 +240,8 @@ class ResonanceWinterTower(ResonanceUI):
 
     def _load_daily_state(self):
         day = server_day_key()
-        data = _read_json_dict(self._daily_state_path())
+        path = self._daily_state_path()
+        data = _read_json_dict(path) if path else {}
         runs = data.get('runs', 0) if data.get('day') == day else 0
         if not isinstance(runs, int) or runs < 0:
             runs = 0
@@ -244,7 +252,78 @@ class ResonanceWinterTower(ResonanceUI):
         return {'day': day, 'runs': runs, 'fail_depth': fail_depth, 'fail_count': fail_count}
 
     def _save_daily_state(self, data):
-        _write_json_dict(data, self._daily_state_path())
+        path = self._daily_state_path()
+        if not path:
+            return
+        merged = _read_json_dict(path)
+        merged.update(data)
+        _write_json_dict(merged, path)
+
+    def _report_progress(self, state, phase, action, hud=None, force=False):
+        """Persist throttled progress snapshot into config/state/ for WebUI display."""
+        path = self._daily_state_path()
+        if not path:
+            return
+        cached_hud = state.setdefault('last_hud', {}) if isinstance(state, dict) else {}
+        if isinstance(hud, dict):
+            for key in ('hp', 'max_hp', 'atk', 'def', 'soul', 'obs_soul', 'orbs', 'hp_ratio'):
+                val = hud.get(key)
+                if val is not None:
+                    cached_hud[key] = val
+        cctx = state.get('combat') if isinstance(state, dict) else None
+        raw_diff = getattr(self.config, 'ResonanceWinterTower_Difficulty', 'mengmei')
+        difficulty = raw_diff if isinstance(raw_diff, str) and raw_diff in DIFFICULTY_LABELS else 'mengmei'
+        hp_ratio = cached_hud.get('hp_ratio', state.get('last_hp_ratio') if isinstance(state, dict) else None)
+        hp_pct = int(round(hp_ratio * 100)) if isinstance(hp_ratio, (int, float)) else None
+        depth = state.get('current_depth') if isinstance(state, dict) else None
+        deepest = state.get('deepest_depth') if isinstance(state, dict) else None
+        enemy = (cctx.get('enemy_name') or '') if isinstance(cctx, dict) and phase == 'fighting' else ''
+        turn = cctx.get('turn_count', 0) if isinstance(cctx, dict) and phase == 'fighting' else 0
+        f_deaths = state.get('frontier_deaths', 0) if isinstance(state, dict) else 0
+        snap = {
+            'phase': phase,
+            'action': action,
+            'depth': depth if isinstance(depth, int) else None,
+            'deepest': deepest if isinstance(deepest, int) else None,
+            'difficulty': difficulty,
+            'hp': cached_hud.get('hp') if isinstance(cached_hud.get('hp'), int) else None,
+            'hp_max': cached_hud.get('max_hp') if isinstance(cached_hud.get('max_hp'), int) else None,
+            'hp_pct': hp_pct,
+            'atk': cached_hud.get('atk') if isinstance(cached_hud.get('atk'), int) else None,
+            'def': cached_hud.get('def') if isinstance(cached_hud.get('def'), int) else None,
+            'soul': cached_hud.get('soul') if isinstance(cached_hud.get('soul'), int) else None,
+            'observer_soul': cached_hud.get('obs_soul') if isinstance(cached_hud.get('obs_soul'), int) else None,
+            'orbs': cached_hud.get('orbs') if isinstance(cached_hud.get('orbs'), int) else None,
+            'enemy': enemy,
+            'turn': turn if isinstance(turn, int) and turn > 0 else None,
+            'frontier_deaths': f_deaths if isinstance(f_deaths, int) else 0,
+        }
+        now_ts = time.time()
+        meta = getattr(self, '_wt_progress_meta', None)
+        if not force and meta is not None:
+            if meta['snap'] == snap:
+                return
+            major = (phase, depth, deepest, enemy, f_deaths)
+            same_action = meta['action'] == action and meta['major'] == major
+            if same_action and (now_ts - meta['ts']) < PROGRESS_MIN_WRITE_INTERVAL:
+                return
+            # Throttle turn-by-turn combat / walk-step noise while preserving immediate phase/floor/boss switches.
+            if meta['major'] == major and (now_ts - meta['ts']) < PROGRESS_MIN_WRITE_INTERVAL:
+                return
+        self._wt_progress_meta = {
+            'snap': snap,
+            'action': action,
+            'major': (phase, depth, deepest, enemy, f_deaths),
+            'ts': now_ts,
+        }
+        merged = _read_json_dict(path)
+        snap_with_ts = dict(snap)
+        snap_with_ts['updated_at'] = int(now_ts)
+        merged['progress'] = snap_with_ts
+        try:
+            _write_json_dict(merged, path)
+        except OSError:
+            pass
 
     def _can_start_new_run(self):
         limit = self._daily_run_limit()
@@ -300,6 +379,7 @@ class ResonanceWinterTower(ResonanceUI):
         return False
 
     def run(self):
+        self._wt_progress_meta = None
         self.ui_ensure(page_resonance_activity, skip_first_screenshot=False)
         if not self._open_winter_tower_hub():
             logger.info('冬之塔活动页签未出现，跳过本次任务')
@@ -307,9 +387,11 @@ class ResonanceWinterTower(ResonanceUI):
             self.config.task_delay(server_update=True)
             return
 
+        self._report_progress({}, 'entering', '正在进入冬之塔', force=True)
         entry = self._enter_winter_tower()
         if isinstance(entry, tuple) and entry[0] == 'no_clarity':
             logger.info('冬之塔开启新棋局澄明度不足，%d 分钟后重试', entry[1])
+            self._report_progress({}, 'paused', f'澄明度不足，{entry[1]} 分钟后重试', force=True)
             self.ui_goto_main()
             self.config.task_delay(minute=entry[1])
             return
@@ -597,6 +679,14 @@ class ResonanceWinterTower(ResonanceUI):
             or any(k in cur_name for k in ('海尔', '炎魔', '梅丽', '睡眠', '开膛', '鬼武', '古王', '湖栖', '黑山羊', '梅贝', '梅Q', '玛丽', '齐格'))
         )
         cctx['is_boss'] = is_boss
+        combat_hud = {'hp': hp_cur, 'max_hp': hp_max, 'hp_ratio': hp_r, 'orbs': orbs}
+        combat_label = '梅贝尔（等待使魔）' if is_mabel_target else (cur_name or ('首领' if is_boss else '怪物'))
+        self._report_progress(
+            state,
+            'fighting',
+            f"战斗中 · {combat_label}（第 {cctx['turn_count']} 回合）",
+            hud=combat_hud,
+        )
 
         slash_disabled = is_slash_disabled(img)
         cctx['slash_disabled'] = slash_disabled
@@ -737,6 +827,10 @@ class ResonanceWinterTower(ResonanceUI):
         state['last_hp_ratio'] = hud['hp_ratio']
         if hud.get('soul') is not None:
             state['last_soul'] = hud['soul']
+        cached_hud = state.setdefault('last_hud', {})
+        for key in ('hp', 'max_hp', 'atk', 'def', 'soul', 'obs_soul', 'orbs', 'hp_ratio'):
+            if hud.get(key) is not None:
+                cached_hud[key] = hud[key]
         depth = state['current_depth']
         if depth is None and state.get('pending_target') is None:
             leave_idx = next((i for i, o in enumerate(options) if '离开' in o or '高开' in o or '取消' in o), -1)
@@ -920,6 +1014,7 @@ class ResonanceWinterTower(ResonanceUI):
                 cy = (box[1] + box[3]) // 2 + dr * 22
                 box = (cx - 10, cy - 10, cx + 10, cy + 10)
         logger.info('冬之塔深度 %s 格林%s -> 目标(%d,%d) [%s]', state['current_depth'], player, r, c, reason)
+        self._report_progress(state, 'exploring', format_board_action(reason, (r, c)))
         self.device.click(_box_button(box, f'WT_TILE_{r}_{c}'))  # alas-lint: allow - guarded by WINTER_TOWER_BACK and classify_board
         state['pending_target'] = (r, c, reason, player)
         state['still_frames'] = 0
@@ -969,6 +1064,10 @@ class ResonanceWinterTower(ResonanceUI):
         state['last_hp_ratio'] = hud['hp_ratio']
         if hud.get('soul') is not None:
             state['last_soul'] = hud['soul']
+        cached_hud = state.setdefault('last_hud', {})
+        for key in ('hp', 'max_hp', 'atk', 'def', 'soul', 'obs_soul', 'orbs', 'hp_ratio'):
+            if hud.get(key) is not None:
+                cached_hud[key] = hud[key]
         state['pending_fight'] = None
         depth = hud['depth']
         if not depth:
@@ -1024,6 +1123,7 @@ class ResonanceWinterTower(ResonanceUI):
                 state['deepest_depth'] = depth
                 state['frontier_deaths'] = 0
                 self._clear_floor_failure()
+            self._report_progress(state, 'exploring', '探索棋盘中', hud=hud, force=True)
         state['next_depth'] = None
         fmem = state['floors'].setdefault(depth, _new_floor_mem())
         if not update_floor_tiles(fmem, grid, player_pos):
@@ -1255,6 +1355,7 @@ class ResonanceWinterTower(ResonanceUI):
                      and hud['hp_ratio'] < 0.72 and not hud['bag_heal_empty'])
         if reason == 'check_bag' or need_heal:
             logger.info('冬之塔挑战强敌前检查泉水库存，HP=%.0f%%', hud['hp_ratio'] * 100)
+            self._report_progress(state, 'healing', '行囊回血/检查泉水库存', hud=hud)
             state['want_bag_heal'] = need_heal
             state['bag_stock'] = 0
             if need_heal:
@@ -1343,6 +1444,7 @@ class ResonanceWinterTower(ResonanceUI):
                 state['stall'].reset()
                 continue
             if isinstance(clarity_res, int):
+                self._report_progress(state, 'paused', f'澄明度不足，{clarity_res} 分钟后继续', force=True)
                 return ('no_clarity', clarity_res)
 
             if not state['action'].reached():
@@ -1354,6 +1456,7 @@ class ResonanceWinterTower(ResonanceUI):
                     state['frontier_deaths'] += 1
                     state['death_counted'] = True
                     logger.info('冬之塔格林阵亡 (前沿第 %d 次)，返回篝火满血复活', state['frontier_deaths'])
+                    self._report_progress(state, 'reviving', f"阵亡返回篝火复活（前沿第 {state['frontier_deaths']} 次）", force=True)
                 state['combat'] = _new_combat_ctx()
                 state['pending_target'] = None
                 state['bag_heal_empty'] = False
@@ -1528,6 +1631,7 @@ class ResonanceWinterTower(ResonanceUI):
                     state['stall'].reset()
                     continue
                 logger.info('冬之塔已抵达通关结局画面，退出返回活动页')
+                self._report_progress(state, 'cleared', '已通关冬之塔', force=True)
                 return 'done'
 
             if detect_bottom_dialog(img) or has_story_skip_button(img):
@@ -1611,6 +1715,7 @@ class ResonanceWinterTower(ResonanceUI):
                     self._track_equipped_weapon(state, finfo['weapon'])
                     if finfo['is_vorpal_target'] and finfo['can_forge']:
                         logger.info('冬之塔梅贝尔锻造: 强化 %s', finfo['weapon'])
+                        self._report_progress(state, 'forging', f"梅贝尔锻造 · 强化 {finfo['weapon']}")
                         self.device.click(_box_button(FORGE_BTN_BOX, 'WT_FORGE_ENHANCE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                     else:
                         if finfo['is_vorpal_ur']:
@@ -1669,6 +1774,7 @@ class ResonanceWinterTower(ResonanceUI):
                     if hit is not None:
                         cur_soul = shop_soul or 0
                         logger.info('冬之塔商店购买: %s (当前魂=%d)', hit[2], cur_soul)
+                        self._report_progress(state, 'shopping', f'商店采购 · {hit[2]}', hud={'soul': cur_soul})
                         if '铜' in hit[2]:
                             state['want_bronze_shop'] = False
                             state['bronze_shop_tried'] = True
@@ -1716,6 +1822,8 @@ class ResonanceWinterTower(ResonanceUI):
                         _reset_run_state(state)
                         state['pending_run_start'] = True
                         state['difficulty_start_tries'] = 1
+                        diff_name = DIFFICULTY_LABELS.get(diff_info['target'], diff_info['target'])
+                        self._report_progress(state, 'starting', f'开启新棋局（{diff_name}）', force=True)
                     else:
                         logger.info('冬之塔选择难度: 等待开局响应重试 (%d/2)', tries + 1)
                         state['want_restart'] = False
@@ -1741,6 +1849,7 @@ class ResonanceWinterTower(ResonanceUI):
                         state['frontier_deaths'] += 1
                         state['death_counted'] = True
                         logger.info('冬之塔格林阵亡 (前沿第 %d 次，弹窗)，返回篝火满血复活', state['frontier_deaths'])
+                        self._report_progress(state, 'reviving', f"阵亡返回篝火复活（前沿第 {state['frontier_deaths']} 次）", force=True)
                     state['combat'] = _new_combat_ctx()
                     state['pending_target'] = None
                     state['bag_heal_empty'] = False
@@ -1772,6 +1881,7 @@ class ResonanceWinterTower(ResonanceUI):
                         state['restart_reason'] = 'cleared'
                     else:
                         logger.info('冬之塔已通关，结算本次进度')
+                        self._report_progress(state, 'cleared', '已通关冬之塔', force=True)
                         return 'done'
                 else:
                     self.device.click(_point_button(*modal['right_btn_xy'], name='WT_MODAL_CLOSE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
@@ -1849,8 +1959,10 @@ class ResonanceWinterTower(ResonanceUI):
                     ):
                         state['action'] = Timer(0.6).start()
                         continue
+                    self._report_progress(state, 'stalled', '棋盘推进受阻，已结算等待重试', force=True)
                     return 'stalled'
                 if step == 'done':
+                    self._report_progress(state, 'settled', '当前进度已结算保存', force=True)
                     return 'done'
                 if step in ('tapped', 'bag_heal', 'no_player', 'confirm_done'):
                     state['action'] = Timer(0.8).start()
@@ -1861,15 +1973,19 @@ class ResonanceWinterTower(ResonanceUI):
                     ):
                         state['stall'].reset()
                         continue
+                    self._report_progress(state, 'stalled', '棋盘等待超时，已结算等待重试', force=True)
                     return 'stalled'
                 continue
 
             # 7. Returned unexpectedly to event hub
             if self.appear(assets.WINTER_TOWER_HUB_CHECK, offset=OFFSET):
+                self._report_progress(state, 'settled', '已返回活动页并保存进度', force=True)
                 return 'done'
 
             if state['stall'].reached():
+                self._report_progress(state, 'stalled', '运行超时，已结算等待重试', force=True)
                 return 'stalled'
 
         logger.info('冬之塔达到单次 30 分钟运行上限，保存进度并结算观测者之魂')
+        self._report_progress(state, 'settled', '达到单次时长上限，已结算保存', force=True)
         return 'done'

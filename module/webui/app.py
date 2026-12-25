@@ -329,6 +329,8 @@ class AlasGUI(RogueSettingsPanel, Frame):
             self._init_resonance_prison_card()
 
         config = self.alas_config.read_file(self.alas_name)
+        if task == "ResonanceWinterTower":
+            self._init_resonance_winter_tower_card(config)
         for group, arg_dict in deep_iter(self.ALAS_ARGS[task], depth=1):
             if task == group[0] == "ChaoszeroRogue":
                 remaining = arg_dict.copy()
@@ -750,6 +752,23 @@ class AlasGUI(RogueSettingsPanel, Frame):
 
                     p_status = format_prison_status(load_prison_state(self.alas_name))
                     for line in p_status["overview_lines"]:
+                        col_items.append(put_text(line).style("--arg-help--"))
+                elif func.command == "ResonanceWinterTower" and self.alas_name:
+                    from module.resonance.winter_tower_state import (
+                        format_winter_tower_status,
+                        load_winter_tower_state,
+                    )
+
+                    wt_limit = deep_get(
+                        self.alas_config.data,
+                        "ResonanceWinterTower.ResonanceWinterTower.DailyRuns",
+                        None,
+                    )
+                    wt_status = format_winter_tower_status(
+                        load_winter_tower_state(self.alas_name),
+                        daily_limit=wt_limit,
+                    )
+                    for line in wt_status["overview_lines"]:
                         col_items.append(put_text(line).style("--arg-help--"))
                 put_column(col_items, size="auto " * len(col_items))
                 put_button(
@@ -1289,6 +1308,54 @@ class AlasGUI(RogueSettingsPanel, Frame):
                 self._render_resonance_raw_balance_body(state)
 
         return _update
+
+    def _init_resonance_winter_tower_card(self, config) -> None:
+        """Render Winter Tower progress card refreshed on ALAS's 10s cadence only on change."""
+        from module.resonance.winter_tower_state import load_winter_tower_state
+
+        with use_scope("groups"):
+            put_scope(
+                "group_ResonanceWinterTowerStatus",
+                put_collapse(
+                    "冬之塔当前进度",
+                    put_scope("resonance_winter_tower_body"),
+                    open=True,
+                ),
+            ).style("--group-card--")
+
+        def snapshot(cfg):
+            limit = deep_get(cfg, "ResonanceWinterTower.ResonanceWinterTower.DailyRuns", None)
+            return load_winter_tower_state(self.alas_name), limit
+
+        last = snapshot(config)
+        self._render_resonance_winter_tower_body(*last)
+
+        def update():
+            nonlocal last
+            if self.alas_name and self.visible and self.page == "ResonanceWinterTower":
+                current = snapshot(self.alas_config.data or config)
+                if current != last:
+                    last = current
+                    self._render_resonance_winter_tower_body(*current)
+
+        # Match Overview's built-in 10s refresh cadence (no high-frequency polling).
+        self.task_handler.add(update, 10, True)
+
+    def _render_resonance_winter_tower_body(self, data, daily_limit=None) -> None:
+        from module.resonance.winter_tower_state import format_winter_tower_status
+
+        clear("resonance_winter_tower_body")
+        with use_scope("resonance_winter_tower_body"):
+            status = format_winter_tower_status(data, daily_limit=daily_limit)
+            if not status["has_data"]:
+                put_text("暂无运行进度，启动冬之塔任务后将自动汇报当前楼层与动作。").style("--arg-help--")
+                return
+            put_text(f"{status['depth_text']} ｜ {status['action']}").style("--arg-title--")
+            if status["stats_line"]:
+                put_text(status["stats_line"]).style("--arg-help--")
+            meta = [part for part in (status["runs_line"], f"更新于 {status['updated_text']}" if status["updated_text"] else "") if part]
+            if meta:
+                put_text(" ｜ ".join(meta)).style("--arg-help--")
 
     def alas_game_groups(self) -> List[str]:
         """
