@@ -1380,6 +1380,35 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             'WINTER_TOWER_SETTLE_CONFIRM',
         ])
 
+    def test_portal_glow_floor_and_purple_portal_vortex(self):
+        # 1. Smooth blue/indigo portal-lit slate floor classifies as `floor`, while high-contrast sprites stay `entity`
+        glow_floor = np.full((88, 88, 3), (44, 47, 82), dtype=np.uint8)
+        glow_floor[10:25, :] = (56, 58, 102)
+        self.assertEqual(wt._tile_wall_or_floor(glow_floor), 'floor')
+
+        sprite_tile = glow_floor.copy()
+        sprite_tile[24:64, 24:64] = (140, 200, 230)
+        self.assertEqual(wt._tile_wall_or_floor(sprite_tile), 'entity')
+
+        # 2. Purple boss portal stays `portal_open` via purple vortex pixels even on a dimmer animation frame (<150 max)
+        p_open = np.full((88, 88, 3), (45, 35, 50), dtype=np.uint8)
+        p_open[26:58, 32:56] = (135, 65, 138)
+        p_ctr = p_open[14:-14, 14:-14].astype(np.int16)
+        p_vortex = float(((p_ctr[:, :, 0] > 105) & (p_ctr[:, :, 2] > 105) & (p_ctr[:, :, 1] < 95)).mean())
+        self.assertGreaterEqual(p_vortex, 0.018)
+        self.assertEqual(float((p_ctr.max(axis=2) > 150).mean()), 0.0)
+
+        # 3. Depth 18 route from (1,6) reaches open portal (0,4) via (1,5)->(1,4) even when (0,6) chest is locked
+        grid = [['floor'] * 8 for _ in range(8)]
+        grid[0][3] = grid[1][3] = grid[2][3] = grid[3][3] = 'wall'
+        grid[0][4] = 'portal_open'
+        grid[0][6] = 'chest'
+        grid[1][6] = 'player'
+        fmem = wt_mod._new_floor_mem()
+        fmem['locked_doors'].add((0, 6))
+        hud = {'depth': 18, 'hp': 514, 'max_hp': 510, 'hp_ratio': 1.0, 'atk': 228, 'def': 150, 'soul': 2745, 'orbs': 0}
+        self.assertEqual(wt.choose_next_board_target(grid, (1, 6), 18, 18, fmem, hud), (0, 4, 'portal_advance'))
+
 
 if __name__ == '__main__':
     unittest.main()

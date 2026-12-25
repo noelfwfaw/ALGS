@@ -1360,7 +1360,13 @@ class ResonanceWinterTower(ResonanceUI):
             if (any('portal_open' in row or 'portal_closed' in row for row in grid)
                     or fmem['skipped'] or fmem['locked_doors'] or fmem['deferred_enemies']
                     or not any('stairs' in row or 'bonfire_lit' in row for row in grid)):
-                logger.warning('冬之塔深度 %s 仍有出口或未确认目标，暂停并重试', depth)
+                open_p = [(r, c) for r in range(8) for c in range(8) if grid[r][c] == 'portal_open']
+                closed_p = [(r, c) for r in range(8) for c in range(8) if grid[r][c] == 'portal_closed']
+                logger.warning(
+                    '冬之塔深度 %s 仍有出口或未确认目标，暂停并重试 (pos=%s open=%s closed=%s locked=%s skipped=%s deferred=%s)',
+                    depth, player_pos, open_p, closed_p, sorted(fmem['locked_doors']),
+                    sorted(fmem['skipped']), sorted(fmem['deferred_enemies']),
+                )
                 return 'stalled'
             logger.info('冬之塔深度 %s 无更多可达目标，结算本次进度', depth)
             return 'done'

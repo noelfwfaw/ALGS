@@ -448,6 +448,14 @@ def _tile_wall_or_floor(full, crimson_biome=False):
     c_blood = (cr >= 36) & (cr <= 230) & (cg <= 72) & (cb <= 88) & (cr - cg >= 16) & (cr >= cb)
     if float((~(c_slate | c_blood)).mean()) < 0.045:
         return 'floor'
+    # Smooth blue/indigo portal-lit slate floor directly adjacent to open portals (Depth 5/13/16/18/20).
+    if grad <= 3.5 and rc_diff <= 6.0:
+        c_glow = (
+            (cr >= 16) & (cr <= 96) & (cg >= 18) & (cg <= 96)
+            & (cb >= 24) & (cb <= 122) & ((cb - cr) >= -22) & ((cb - cr) <= 52)
+        )
+        if float((~c_glow).mean()) < 0.045:
+            return 'floor'
     if std < 18.0 and grad < 3.0 and rc_diff < 10.0 and (ctr_m[1] > ctr_m[0] + 6) and (ctr_m[1] > ctr_m[2] + 4):
         return 'floor'
     c_green_carpet = (gv >= 45) & (gv <= 128) & (gv > rv + 4) & (gv >= bv - 4)
@@ -523,7 +531,8 @@ def classify_board(image, templates=None):
             open_sims = [_tile_sim(full, t) for t in tpls['portal_open']]
             p_ctr = full[14:-14, 14:-14].astype(np.int16)
             b_vortex = float(((p_ctr[:, :, 2] > 120) & (p_ctr[:, :, 2] - p_ctr[:, :, 0] > 45) & (p_ctr[:, :, 1] < 135)).mean())
-            has_glow = b_vortex >= 0.06 or float((p_ctr.max(axis=2) > 150).mean()) >= 0.04
+            p_vortex = float(((p_ctr[:, :, 0] > 105) & (p_ctr[:, :, 2] > 105) & (p_ctr[:, :, 1] < 95)).mean())
+            has_glow = b_vortex >= 0.06 or p_vortex >= 0.018 or float((p_ctr.max(axis=2) > 150).mean()) >= 0.04
             if has_glow and (kind == 'portal_open' or max(open_sims) > 0.44 or (open_sims[0] > 0.20 and b_vortex >= 0.10) or (max(open_sims) > 0.16 and b_vortex >= 0.14)):
                 row.append('portal_open')
                 continue
