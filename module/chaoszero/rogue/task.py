@@ -3568,7 +3568,7 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
         Returns:
             bool: If the copy-card picker is on screen.
         """
-        return (self.appear(ROGUE_COPY_CARD_TITLE, offset=(16, 10), similarity=0.85)
+        return (self.appear(ROGUE_COPY_CARD_TITLE, offset=(16, 10), similarity=0.72)
                 or self.appear(ROGUE_COPY_TITLE2, offset=(16, 10), similarity=0.93))
 
     def rogue_transform_appear(self):
@@ -5494,9 +5494,10 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
             if copy_card_page:
                 self.rogue_handle_copy_card_pick(press, 'Copy-card page', record=True)
                 continue
-            self.copy_target = None
-            self.copy_miss = 0
-            self.copy_grid_picked = False
+            if not copying:
+                self.copy_target = None
+                self.copy_miss = 0
+                self.copy_grid_picked = False
 
             # 2.02 塔罗命运页：先点一张卡，再点确认。
             #      必须排在 `跳過` 之前：那页右下有颗白色 ▶ 圆钮，正好落在跳过判据
