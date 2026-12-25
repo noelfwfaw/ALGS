@@ -1530,6 +1530,27 @@ def match_winter_tower_back(image):
     return float(image[26:66, 62:148].mean()) >= 45.0 and float(image[26:66, 22:62].mean()) >= 40.0
 
 
+_HUD_OCR_ROIS = {
+    'depth': (30, 72, 1040, 1150, 22, 1.5),
+    'hp_cur': (250, 282, 166, 220, 18, 1.2),
+    'hp_max': (254, 282, 224, 268, 18, 1.2),
+    'atk': (316, 344, 34, 92, 18, 1.2),
+    'def': (316, 344, 96, 152, 18, 1.2),
+    'soul': (316, 344, 206, 266, 18, 1.2),
+    'obs_soul': (34, 66, 218, 284, 18, 1.2),
+    'key_bronze': (414, 442, 68, 106, 18, 1.2),
+    'key_blood': (414, 442, 146, 184, 18, 1.2),
+    'key_master': (414, 442, 224, 266, 18, 1.2),
+}
+
+
+def _ocr_roi_unchanged(cur_crop, prev_crop, max_diff=18, max_mean=1.2):
+    if cur_crop is None or prev_crop is None or cur_crop.shape != prev_crop.shape or cur_crop.size == 0:
+        return False
+    diff = np.abs(cur_crop.astype(np.int16) - prev_crop.astype(np.int16))
+    return int(diff.max()) <= max_diff and float(diff.mean()) < max_mean
+
+
 def _ocr_obs_soul(image):
     """Read 1-5 digit Observer Soul count while masking out the cyan spirit icon on the left."""
     roi = image[34:66, 218:284].copy()
@@ -1538,17 +1559,60 @@ def _ocr_obs_soul(image):
     return ocr_int(roi)
 
 
-def read_hud_stats(image):
-    """Read depth, HP, ATK, DEF, Soul, Observer Soul, and key counts from the Winter Tower HUD."""
+def read_hud_stats(image, prev_hud=None):
+    """Read depth, HP, ATK, DEF, Soul, Observer Soul, and key counts from the Winter Tower HUD.
+
+    When `prev_hud` is a dict populated by a prior `read_hud_stats` call, fields whose exact ROI pixels
+    remain unchanged (within tiny background shimmer tolerance) reuse their non-None cached integers,
+    while any changed or previously-None field is re-read via OCR and `prev_hud` is updated in-place.
+    """
     bar_ratio = player_hp_ratio(image)
     hp_ratio = bar_ratio
-    depth = ocr_int(image[30:72, 1040:1150])
-    if depth is None or depth > 27:
-        d_txt = ocr_text_lines(image[30:72, 1000:1165], scale=2, stretch=True)
-        if '?' in d_txt or '？' in d_txt:
-            depth = 28
-    hp_cur = ocr_int(image[250:282, 166:220])
-    hp_max = ocr_int(image[254:282, 224:268])
+    cache_rois = prev_hud.get('rois') if isinstance(prev_hud, dict) else None
+    cache_vals = prev_hud.get('vals') if isinstance(prev_hud, dict) else None
+    use_cache = isinstance(cache_rois, dict) and isinstance(cache_vals, dict)
+    next_rois = {}
+    next_vals = {}
+
+    def _read_field(name, reader):
+        y1, y2, x1, x2, max_diff, max_mean = _HUD_OCR_ROIS[name]
+        crop = image[y1:y2, x1:x2]
+        if use_cache and cache_vals.get(name) is not None and _ocr_roi_unchanged(crop, cache_rois.get(name), max_diff, max_mean):
+            val = cache_vals[name]
+            next_rois[name] = cache_rois[name]
+            next_vals[name] = val
+            return val
+        val = reader(crop)
+        if isinstance(prev_hud, dict):
+            next_rois[name] = crop.copy()
+            next_vals[name] = val
+        return val
+
+    def _read_depth(crop):
+        val = ocr_int(crop)
+        if val is None or val > 27:
+            d_txt = ocr_text_lines(image[30:72, 1000:1165], scale=2, stretch=True)
+            if '?' in d_txt or '？' in d_txt:
+                val = 28
+        return val
+
+    depth = _read_field('depth', _read_depth)
+    if depth == 28 and use_cache and not _ocr_roi_unchanged(
+        image[30:72, 1000:1165], cache_rois.get('depth_wide'), 22, 1.5
+    ):
+        depth = _read_depth(image[30:72, 1040:1150])
+        if isinstance(prev_hud, dict):
+            next_rois['depth'] = image[30:72, 1040:1150].copy()
+            next_vals['depth'] = depth
+    if isinstance(prev_hud, dict):
+        next_rois['depth_wide'] = (
+            cache_rois['depth_wide']
+            if use_cache and cache_rois.get('depth_wide') is not None
+            and _ocr_roi_unchanged(image[30:72, 1000:1165], cache_rois.get('depth_wide'), 22, 1.5)
+            else image[30:72, 1000:1165].copy()
+        )
+    hp_cur = _read_field('hp_cur', ocr_int)
+    hp_max = _read_field('hp_max', ocr_int)
     if hp_cur is not None and hp_max is not None and hp_max > 0:
         ocr_ratio = min(1.0, max(0.0, hp_cur / float(hp_max)))
         # Guard against single-digit OCR drops (e.g. 277 -> 27) using the pixel HP bar
@@ -1557,13 +1621,16 @@ def read_hud_stats(image):
             hp_cur = int(round(bar_ratio * hp_max))
         else:
             hp_ratio = ocr_ratio
-    atk = _ocr_hud_stat(image[316:344, 34:92])
-    defense = _ocr_hud_stat(image[316:344, 96:152])
-    soul = _ocr_hud_stat(image[316:344, 206:266])
-    obs_soul = _ocr_obs_soul(image)
-    key_bronze = ocr_int(image[414:442, 68:106])
-    key_blood = ocr_int(image[414:442, 146:184])
-    key_master = ocr_int(image[414:442, 224:266])
+    atk = _read_field('atk', _ocr_hud_stat)
+    defense = _read_field('def', _ocr_hud_stat)
+    soul = _read_field('soul', _ocr_hud_stat)
+    obs_soul = _read_field('obs_soul', lambda _crop: _ocr_obs_soul(image))
+    key_bronze = _read_field('key_bronze', ocr_int)
+    key_blood = _read_field('key_blood', ocr_int)
+    key_master = _read_field('key_master', ocr_int)
+    if isinstance(prev_hud, dict):
+        prev_hud['rois'] = next_rois
+        prev_hud['vals'] = next_vals
     return {
         'depth': depth,
         'hp': hp_cur,
@@ -1637,9 +1704,19 @@ def _split_three_stat_bounds(sub):
     return [f0, f1, f2]
 
 
-def read_encounter_info(image):
-    """Parse the right-panel `棋盘上的相遇` card (exact enemy HP/ATK/DEF and state flags)."""
+def read_encounter_info(image, prev_enc=None):
+    """Parse the right-panel `棋盘上的相遇` card (exact enemy HP/ATK/DEF and state flags).
+
+    When `prev_enc` is a dict populated by a prior `read_encounter_info` call and the encounter card
+    ROI pixels are unchanged, returns a shallow copy of the cached info without running CnOcr.
+    """
     box = image[215:365, 1012:1246]
+    if (
+        isinstance(prev_enc, dict)
+        and isinstance(prev_enc.get('info'), dict)
+        and _ocr_roi_unchanged(box, prev_enc.get('crop'), max_diff=18, max_mean=1.0)
+    ):
+        return dict(prev_enc['info'])
     spans = _split_text_lines(box, thr=75, min_h=6, max_h=28)
     lines = []
     for y1, y2 in spans:
@@ -1740,6 +1817,9 @@ def read_encounter_info(image):
         info['is_portal'] = True
     if '阶梯' in full or '返回深度' in full:
         info['is_stairs'] = True
+    if isinstance(prev_enc, dict):
+        prev_enc['crop'] = box.copy()
+        prev_enc['info'] = dict(info)
     return info
 
 

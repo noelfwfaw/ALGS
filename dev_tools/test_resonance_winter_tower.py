@@ -2699,6 +2699,185 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         # Depth mismatch (cache depth=3 vs live depth=4) must pass empty prev_scan (no 'grid' carried over)
         self.assertIsNone(m_cls_f.call_args[1]['prev_scan'].get('grid'))
 
+    def test_p2_hud_and_encounter_ocr_reuse_and_invalidation(self):
+        """P2: HUD/encounter OCR reuses unchanged ROIs during plain walking and forces fresh reads on change or risky actions."""
+        img = _blank_frame(24)
+        # 1. HUD ROI cache: unchanged pixels reuse cached values (0 digit OCR calls); changed pixels or None trigger fresh OCR
+        hud_cache = {}
+        with mock.patch.object(wt, 'ocr_int', side_effect=[3, 220, 300, 60, 40, 120, 50, 1, 0, 2]) as m_int, \
+             mock.patch.object(wt, 'ocr_text_lines', return_value='') as m_txt, \
+             mock.patch.object(wt, 'player_hp_ratio', return_value=0.73), \
+             mock.patch.object(wt, 'count_orbs', return_value=2):
+            h1 = wt.read_hud_stats(img, prev_hud=hud_cache)
+        self.assertEqual(m_int.call_count, 10)
+        self.assertEqual(m_txt.call_count, 0)
+        self.assertEqual((h1['depth'], h1['hp'], h1['soul'], h1['keys']['bronze']), (3, 220, 120, 1))
+
+        # Identical frame with tiny shimmer (<=2 px noise) -> 0 OCR calls!
+        img_same = img.copy()
+        img_same[30:72, 1040:1150] = 25
+        with mock.patch.object(wt, 'ocr_int', side_effect=AssertionError('should reuse HUD cache')), \
+             mock.patch.object(wt, 'ocr_text_lines', side_effect=AssertionError('should not call text OCR')), \
+             mock.patch.object(wt, 'player_hp_ratio', return_value=0.73), \
+             mock.patch.object(wt, 'count_orbs', return_value=2):
+            h2 = wt.read_hud_stats(img_same, prev_hud=hud_cache)
+        self.assertEqual((h2['depth'], h2['hp'], h2['soul'], h2['keys']['bronze']), (3, 220, 120, 1))
+
+        # Modify HP_cur, Soul, and Bronze key ROIs -> ONLY those 3 ROIs re-run digit OCR!
+        img_chg = img.copy()
+        img_chg[255:275, 175:210] = 220
+        img_chg[320:338, 215:255] = 220
+        img_chg[418:436, 75:98] = 220
+        with mock.patch.object(wt, 'ocr_int', side_effect=[180, 155, 2]) as m_int2, \
+             mock.patch.object(wt, 'player_hp_ratio', return_value=0.60), \
+             mock.patch.object(wt, 'count_orbs', return_value=2):
+            h3 = wt.read_hud_stats(img_chg, prev_hud=hud_cache)
+        self.assertEqual(m_int2.call_count, 3)
+        self.assertEqual((h3['hp'], h3['soul'], h3['keys']['bronze'], h3['atk']), (180, 155, 2, 60))
+
+        # Previously-None cached values must NEVER be reused without re-reading
+        hud_none_cache = {}
+        with mock.patch.object(wt, 'ocr_int', side_effect=[3, None, 300, 60, 40, None, 50, 1, 0, 2]), \
+             mock.patch.object(wt, 'player_hp_ratio', return_value=0.80), \
+             mock.patch.object(wt, 'count_orbs', return_value=0):
+            wt.read_hud_stats(img, prev_hud=hud_none_cache)
+        with mock.patch.object(wt, 'ocr_int', side_effect=[240, 95]) as m_retry, \
+             mock.patch.object(wt, 'player_hp_ratio', return_value=0.80), \
+             mock.patch.object(wt, 'count_orbs', return_value=0):
+            h_retry = wt.read_hud_stats(img, prev_hud=hud_none_cache)
+        self.assertEqual(m_retry.call_count, 2)
+        self.assertEqual((h_retry['hp'], h_retry['soul']), (240, 95))
+
+        # 2. Encounter card ROI cache: unchanged encounter pixels skip CnOcr, changed pixels re-read fresh text
+        enc_img = _blank_frame(20)
+        enc_img[250:266, 1040:1200] = 210
+        enc_cache = {}
+        with mock.patch.object(wt, 'ocr_text_lines', return_value='点选怪物或道具') as m_enc_txt:
+            e1 = wt.read_encounter_info(enc_img, prev_enc=enc_cache)
+        self.assertEqual(m_enc_txt.call_count, 1)
+        self.assertEqual(e1['text'], '点选怪物或道具')
+
+        with mock.patch.object(wt, 'ocr_text_lines', side_effect=AssertionError('should reuse encounter cache')):
+            e2 = wt.read_encounter_info(enc_img.copy(), prev_enc=enc_cache)
+        self.assertEqual(e2['text'], '点选怪物或道具')
+
+        enc_img2 = enc_img.copy()
+        enc_img2[250:266, 1040:1200] = 40
+        enc_img2[280:296, 1040:1200] = 220
+        with mock.patch.object(wt, 'ocr_text_lines', return_value='血迹已经干枯') as m_enc_txt2:
+            e3 = wt.read_encounter_info(enc_img2, prev_enc=enc_cache)
+        self.assertEqual(m_enc_txt2.call_count, 1)
+        self.assertTrue(e3['is_depleted'])
+
+        # 3. _step_board_explore passes HUD/encounter caches on plain walking, forces fresh HUD on interactive tap,
+        #    invalidates on floor change/combat, and _handle_floating_menu ALWAYS calls fresh OCR (never uses cache!)
+        board_img = _blank_frame(72)
+        task = wt_mod.ResonanceWinterTower.__new__(wt_mod.ResonanceWinterTower)
+        clicks = []
+        task.device = mock.Mock(
+            image=board_img,
+            click=lambda btn: clicks.append(btn.name),
+            stuck_record_clear=lambda: None,
+        )
+        task.appear = lambda *a, **kw: False
+        task._report_progress = lambda *a, **kw: None
+        task._save_run_memory = lambda *a, **kw: None
+        task._try_restore_floor_memory = lambda *a, **kw: None
+        task._clear_floor_failure = lambda *a, **kw: None
+
+        grid = [['floor'] * 8 for _ in range(8)]
+        grid[3][3] = 'player'
+        grid[3][5] = 'entity'
+        fmem = wt_mod._new_floor_mem()
+        fmem['tiles'] = {(r, c): grid[r][c] for r in range(8) for c in range(8)}
+        state = {
+            'current_depth': 3, 'deepest_depth': 3, 'frontier_deaths': 0,
+            'floors': {3: fmem}, 'pending_target': (3, 3, 'approach_target', (3, 2)),
+            'last_player_pos': (3, 2), 'prev_board': None, 'still_frames': 2,
+            'hud_ocr_cache': dict(hud_cache), 'enc_ocr_cache': dict(enc_cache),
+            'stall': wt_mod.Timer(90).start(), 'no_target_streak': 0,
+            'combat': wt_mod._new_combat_ctx(), 'was_in_combat': False,
+        }
+        hud_seen = []
+        enc_seen = []
+
+        def spy_hud(im, prev_hud=None):
+            hud_seen.append(bool(prev_hud and prev_hud.get('vals')))
+            if isinstance(prev_hud, dict):
+                prev_hud['vals'] = {'depth': 3}
+            return {
+                'depth': 3, 'hp': 220, 'max_hp': 300, 'hp_ratio': 0.73, 'atk': 60, 'def': 40,
+                'soul': 120, 'obs_soul': 50, 'orbs': 1, 'keys': {'bronze': 1, 'blood': 0, 'master': 0},
+            }
+
+        def spy_enc(im, prev_enc=None):
+            enc_seen.append(bool(prev_enc and prev_enc.get('info')))
+            if isinstance(prev_enc, dict):
+                prev_enc['info'] = {'text': ''}
+            return {'text': ''}
+
+        # Plain walking step (`approach_target`) reuses both HUD and encounter cache
+        with mock.patch.object(wt_mod, 'read_hud_stats', side_effect=spy_hud), \
+             mock.patch.object(wt_mod, 'read_encounter_info', side_effect=spy_enc), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid, (3, 3))):
+            task._step_board_explore(state)
+        self.assertEqual(hud_seen[-1], True)
+        self.assertEqual(enc_seen[-1], True)
+
+        # Interactive target (`explore_entity` on entity tile) forces fresh HUD OCR (prev_hud has no cached vals)
+        # Note: mock ocr_text_lines so obstacle-prompt check doesn't load live CnOcr in unit tests
+        state['pending_target'] = (3, 5, 'explore_entity', (3, 4))
+        state['still_frames'] = 2
+        state['prev_board'] = None
+        with mock.patch.object(wt_mod, 'read_hud_stats', side_effect=spy_hud), \
+             mock.patch.object(wt_mod, 'read_encounter_info', side_effect=spy_enc), \
+             mock.patch.object(wt_mod, 'ocr_text_lines', return_value=''), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid, (3, 4))):
+            task._step_board_explore(state)
+        self.assertEqual(hud_seen[-1], False)
+
+        # Post-combat (`_clear_post_combat_area`) wipes HUD/encounter/board caches
+        state['last_fight_pos'] = (3, 5)
+        task._clear_post_combat_area(state)
+        self.assertIsNone(state['hud_ocr_cache'])
+        self.assertIsNone(state['enc_ocr_cache'])
+        self.assertIsNone(state['board_scan_cache'])
+
+        # Floating menu (risky boss/challenge/shop decision) ALWAYS runs fresh HUD & encounter OCR (no prev_hud/prev_enc)
+        state['hud_ocr_cache'] = dict(hud_cache)
+        state['enc_ocr_cache'] = dict(enc_cache)
+        state['pending_target'] = (3, 5, 'explore_entity', (3, 4))
+        menu = {'x1': 500, 'y1': 200, 'x2': 700, 'y2': 320, 'rows': [(600, 230), (600, 290)]}
+        boss_enc = {'text': '首领 生命3000 攻击110 防御43', 'name': '首领', 'hp': 3000, 'atk': 110, 'def': 43, 'is_enemy': True}
+        fresh_hud = {
+            'depth': 3, 'hp': 50, 'max_hp': 300, 'hp_ratio': 0.17, 'atk': 60, 'def': 40,
+            'soul': 10, 'obs_soul': 50, 'orbs': 0, 'keys': {'bronze': 0, 'blood': 0, 'master': 0},
+        }
+        clicks.clear()
+        with mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['挑战', '离开']), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value=boss_enc) as m_menu_enc, \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=fresh_hud) as m_menu_hud:
+            task._handle_floating_menu(state, menu)
+        # No cached kwargs passed, lethal challenge rejected (`WT_MENU_ROW_1` = 离开), and caches wiped after menu click
+        self.assertEqual(m_menu_enc.call_args, mock.call(board_img))
+        self.assertEqual(m_menu_hud.call_args, mock.call(board_img))
+        self.assertEqual(clicks, ['WT_MENU_ROW_1'])
+        self.assertIsNone(state['hud_ocr_cache'])
+        self.assertIsNone(state['enc_ocr_cache'])
+
+        # Depth change inside _step_board_explore wipes HUD and encounter caches
+        state['hud_ocr_cache'] = dict(hud_cache)
+        state['enc_ocr_cache'] = dict(enc_cache)
+        state['still_frames'] = 2
+        state['prev_board'] = None
+        state['pending_target'] = None
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=dict(fresh_hud, depth=4)), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid, (3, 3))):
+            res_depth = task._step_board_explore(state)
+        self.assertEqual(res_depth, 'settling')
+        self.assertIsNone(state['hud_ocr_cache'])
+        self.assertIsNone(state['enc_ocr_cache'])
+
 
 if __name__ == '__main__':
     unittest.main()

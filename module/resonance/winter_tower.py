@@ -180,6 +180,8 @@ def _reset_run_state(state):
     state['last_enc_pos'] = None
     state['prev_board'] = None
     state['board_scan_cache'] = None
+    state['hud_ocr_cache'] = None
+    state['enc_ocr_cache'] = None
     state['tap_board_snap'] = None
     state['action_kind'] = None
     state['action_min'] = None
@@ -1234,6 +1236,8 @@ class ResonanceWinterTower(ResonanceUI):
             self.device.click(_box_button(box, 'WT_MENU_DISMISS'))  # alas-lint: allow - guarded by detect_floating_menu
         state['pending_target'] = None
         state['board_scan_cache'] = None
+        state['hud_ocr_cache'] = None
+        state['enc_ocr_cache'] = None
         # Chest sparkle, key-float, and delayed weapon/lore modals can take ~3.5s to appear; wait before next tap.
         if action == 'click' and any(k in chosen_text for k in ('打开宝箱', '调查', '搜刮', '阅读', '兑换')):
             return 3.5
@@ -1245,6 +1249,8 @@ class ResonanceWinterTower(ResonanceUI):
         """Recheck the combat target. Changed neighbouring sprites are reconciled by update_floor_tiles."""
         state.pop('bag_stock', None)
         state['board_scan_cache'] = None
+        state['hud_ocr_cache'] = None
+        state['enc_ocr_cache'] = None
         fmem = state['floors'].get(state.get('current_depth'))
         pos = state.pop('last_fight_pos', None)
         if fmem is None or pos is None:
@@ -1366,6 +1372,8 @@ class ResonanceWinterTower(ResonanceUI):
         if (img[310:369, 335:945].max(axis=2) < 40).mean() > 0.60:
             state['still_frames'] = 0
             state['board_scan_cache'] = None
+            state['hud_ocr_cache'] = None
+            state['enc_ocr_cache'] = None
             return 'settling'
         cur_board = self._board_snapshot(img)
         prev_board = state.get('prev_board')
@@ -1428,7 +1436,31 @@ class ResonanceWinterTower(ResonanceUI):
         state['walk_waits'] = 0
         state['last_walk_pos'] = None
 
-        hud = read_hud_stats(img)
+        hud_cache = state.get('hud_ocr_cache')
+        pend_kind = None
+        if pend_now is not None and state.get('current_depth') is not None:
+            cur_fmem = state['floors'].get(state['current_depth'])
+            if cur_fmem is not None:
+                pend_kind = cur_fmem.get('tiles', {}).get((pend_now[0], pend_now[1]))
+        plain_walk_step = (
+            pend_now is None
+            or pend_now[2] in ('approach_target', 'escape_prop')
+            or pend_kind in WALKABLE
+        )
+        allow_hud_cache = (
+            isinstance(hud_cache, dict)
+            and state.get('current_depth') is not None
+            and plain_walk_step
+            and not state.get('was_in_combat')
+            and state.get('inspect_after_menu') is None
+            and state.get('bag_heal_before') is None
+        )
+        hud_meta = dict(hud_cache) if allow_hud_cache else {}
+        hud = read_hud_stats(img, prev_hud=hud_meta)
+        if hud_meta.get('vals'):
+            state['hud_ocr_cache'] = hud_meta
+        else:
+            state['hud_ocr_cache'] = None
         state['last_hp_ratio'] = hud['hp_ratio']
         if hud.get('soul') is not None:
             state['last_soul'] = hud['soul']
@@ -1442,6 +1474,8 @@ class ResonanceWinterTower(ResonanceUI):
             state['next_depth'] = None
             state['no_target_streak'] = 0
             state['board_scan_cache'] = None
+            state['hud_ocr_cache'] = None
+            state['enc_ocr_cache'] = None
             return 'settling'
         scan_cache = state.get('board_scan_cache')
         use_inc = (
@@ -1501,6 +1535,8 @@ class ResonanceWinterTower(ResonanceUI):
             state['no_player_streak'] = 0
         if state['current_depth'] != depth:
             state['board_scan_cache'] = None
+            state['hud_ocr_cache'] = None
+            state['enc_ocr_cache'] = None
             if state.get('next_depth') != depth:
                 state['next_depth'] = depth
                 return 'settling'
@@ -1622,7 +1658,13 @@ class ResonanceWinterTower(ResonanceUI):
             pr, pc, preason, prev_pos = pend
             if prev_pos is not None and player_pos != prev_pos:
                 learn_crossing(grid, prev_pos, player_pos, fmem)
-            enc = read_encounter_info(img)
+            enc_cache = state.get('enc_ocr_cache')
+            enc_meta = dict(enc_cache) if isinstance(enc_cache, dict) else {}
+            enc = read_encounter_info(img, prev_enc=enc_meta)
+            if enc_meta.get('info') is not None:
+                state['enc_ocr_cache'] = enc_meta
+            else:
+                state['enc_ocr_cache'] = None
             enc_text = enc.get('text', '')
             enc_fresh = bool(enc_text) and not (
                 player_pos == prev_pos
@@ -2035,6 +2077,8 @@ class ResonanceWinterTower(ResonanceUI):
             prev_was_board = state.pop('last_loop_was_board', False)
             if not prev_was_board:
                 state['board_scan_cache'] = None
+                state['hud_ocr_cache'] = None
+                state['enc_ocr_cache'] = None
 
             # 2. Dedicated modal handlers
             if self.appear(assets.WINTER_TOWER_DEATH_MODAL, offset=OFFSET):
