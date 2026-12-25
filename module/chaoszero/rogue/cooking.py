@@ -17,8 +17,8 @@ import numpy as np
 from module.base.timer import Timer
 from module.chaoszero.assets import (
     ROGUE_COOK_ASSIGN, ROGUE_COOK_BOOKMARK_TITLE, ROGUE_COOK_CONFIRM, ROGUE_COOK_TITLE,
-    ROGUE_COOK_UPGRADE, ROGUE_DISPATCH_TITLE, ROGUE_GATHER_TITLE, ROGUE_REST_COOK,
-    ROGUE_SAVE_MATERIAL,
+    ROGUE_COOK_UPGRADE, ROGUE_DISPATCH_TITLE, ROGUE_GATHER_TITLE, ROGUE_MATERIAL_DETAIL,
+    ROGUE_REST_COOK, ROGUE_SAVE_MATERIAL,
 )
 from module.chaoszero.rogue import DATA_DIR, cards as rogue_cards
 from module.logger import logger
@@ -108,9 +108,10 @@ UPGRADE_COL_LEFTS = (360, 575, 790)
 UPGRADE_COL_CENTERS = (455, 670, 885)
 UPGRADE_LIST_DRAG = ((600, 560), (600, 220))
 
-# Save materials (`選擇保存材料`)
+# Save materials (`選擇保存材料`) & material detail popup (`可製作的料理`)
 SAVE_MATERIAL_AUTO_POINT = (676, 670)
 SAVE_MATERIAL_MAX_AUTO = 3
+MATERIAL_DETAIL_CLOSE_POINT = (1055, 199)
 
 # Dish rarities (blue -> orange -> purple)
 RARITY_NONE = 0
@@ -1186,6 +1187,13 @@ class RogueCooking:
 
     def handle_rogue_cooking(self, press):
         """Handle any active Season Chaos cooking screen before generic rogue actions."""
+        if self.appear(ROGUE_MATERIAL_DETAIL, offset=(20, 20), similarity=0.88):
+            if press.reached():
+                press.reset()
+                self.device.click_record_clear()
+                logger.info('Close cooking material detail popup')
+                self.tap_point(*MATERIAL_DETAIL_CLOSE_POINT, name='ROGUE_MATERIAL_DETAIL_CLOSE')
+            return True
         if self.handle_rogue_cook_confirm(press):
             return True
         # Let generic dialog confirmation (`rogue_dialog_point`) handle any modal opened by `跳過`.
