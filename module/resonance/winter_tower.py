@@ -948,13 +948,17 @@ class ResonanceWinterTower(ResonanceUI):
                 elif any(k in top_text for k in ('返回', '上一层', '阶梯')) or encounter.get('is_stairs'):
                     fmem['stairs'].add(pend_pos)
                     fmem['done'].add(pend_pos)
-                elif any(k in top_text for k in ('需要', '露要', '开门', '打开宝箱')):
+                elif any(k in top_text for k in ('需要', '露要', '开门', '打开宝箱')) or (
+                    encounter.get('is_locked') and ('门' in top_text or '宝箱' in top_text)
+                ):
                     fmem['locked_doors'].add(pend_pos)
                     fmem['lock_keys'][pend_pos] = key_requirement(top_text + ' ' + encounter.get('text', ''))
                 else:
                     fmem['done'].add(pend_pos)
             else:
-                if any(k in chosen_text for k in ('拾取', '拾', '开门', '破坏', '搜刮', '刮', '调查', '查', '蓝熊', '阅读', '读', '点燃', '燃', '打开宝箱')):
+                if any(k in chosen_text for k in ('拾取', '拾', '开门', '破坏', '搜刮', '刮', '调查', '查', '蓝熊', '阅读', '读', '点燃', '燃', '打开宝箱')) or (
+                    encounter.get('is_locked') and ('门' in chosen_text or '宝箱' in chosen_text)
+                ):
                     state['inspect_after_menu'] = (depth, pend_pos)
                 elif any(k in chosen_text for k in ('拉下', '铜柄', '兑换', '交换', '给予', '交谈', '喝')):
                     fmem['done'].add(pend_pos)

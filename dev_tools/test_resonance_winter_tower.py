@@ -794,6 +794,15 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         hud_k = {'atk': 85, 'def': 60, 'hp': 330, 'hp_ratio': 1.0, 'soul': 100, 'orbs': 1,
                  'keys': {'bronze': 1, 'blood': 0, 'master': 0}}
         self.assertEqual(wt.decide_floating_menu_action(['开`门', '离开'], {'text': '需要古铜钥匙'}, hud_k, 2, 2), ('click', 0))
+        self.assertEqual(
+            wt.decide_floating_menu_action(['丹门', '离开'], {'text': '{调E刀之个门 露要古铜。', 'is_locked': True}, hud_k, 24, 24),
+            ('click', 0),
+        )
+        hud_no_bronze = dict(hud_k, keys={'bronze': 0, 'blood': 0, 'master': 0})
+        self.assertEqual(
+            wt.decide_floating_menu_action(['丹门', '离开'], {'text': '{调E刀之个门 露要古铜。', 'is_locked': True}, hud_no_bronze, 24, 24),
+            ('leave', 1),
+        )
         self.assertEqual(wt.decide_floating_menu_action(['查蓝熊', '离开'], {}, hud_k, 2, 2), ('click', 0))
         self.assertEqual(wt.decide_floating_menu_action(['攫刮', '离开'], {}, hud_k, 1, 1), ('click', 0))
         self.assertEqual(wt.decide_floating_menu_action(['交谈', '魔法研修', '买道', '离开'], {}, hud_k, 1, 2, want_shop=True, allow_free_train=False), ('click', 2))

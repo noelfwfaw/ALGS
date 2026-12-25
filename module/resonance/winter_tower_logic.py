@@ -2074,9 +2074,13 @@ def decide_floating_menu_action(
     keys = hud.get('keys') or {}
     if '需要' in top or '露要' in top:
         return ('leave', leave_idx)
-    if '开门' in top or '打开宝箱' in top:
+    is_door_open = '开门' in top or (
+        bool(encounter and encounter.get('is_locked')) and leave_idx > 0
+        and ('门' in top or (len(top) <= 3 and any(k in top for k in ('开', '丹', '升', '井'))))
+    )
+    if is_door_open or '打开宝箱' in top or ('宝箱' in top and leave_idx > 0):
         key, count = key_requirement(top)
-        if not key and '开门' in top:
+        if not key and is_door_open:
             key, count = key_requirement((encounter or {}).get('text', ''))
         if key and (keys.get(key) or 0) < count:
             return ('leave', leave_idx)
