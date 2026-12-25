@@ -1118,8 +1118,9 @@ def _find_crimson_modal_buttons(image, x1=945, x2=1088, y_min=175, y_max=555):
     return bands
 
 
-def find_free_training_row(image):
-    """In `魔法研修`, return `(cx, cy)` of a FREE (`消耗 0 魂` / `免费学习`) spell row, or None."""
+def find_free_training_row(image, budget=0):
+    """In `魔法研修`, return `(cx, cy)` of a FREE (`消耗 0 魂` / `免费学习`) or affordable (`<= budget`) spell row, or None."""
+    paid_hit = None
     for cy in _find_crimson_modal_buttons(image):
         btn_txt = ocr_text_lines(image[max(0, cy - 20):min(720, cy + 20), 940:1095], scale=2, stretch=True)
         if '免费' in btn_txt:
@@ -1128,7 +1129,9 @@ def find_free_training_row(image):
         cost_val = ocr_int(cost_crop, scale=2, stretch=True)
         if cost_val == 0:
             return (1017, cy)
-    return None
+        if paid_hit is None and budget > 0 and cost_val is not None and 0 < cost_val <= budget:
+            paid_hit = (1017, cy)
+    return paid_hit
 
 
 def find_shop_buy_row(image, target_keywords):
@@ -2080,12 +2083,12 @@ def decide_floating_menu_action(
                 return ('click', fight_idx)
         return ('leave', leave_idx)
 
-    # 3. Fountain: confirm the price on the actual menu, including after a planned heal.
+    # 3. Fountain: in-run souls do not reduce take-home Observer Souls, so heal proactively below 85% HP.
     for i, opt in enumerate(options):
         if '泉水' in opt:
             price = fountain_price(opt)
             ratio = hud.get('hp_ratio', 1)
-            if price and (hud.get('soul') or 0) >= price and ratio < (1 if force_fountain else 0.72):
+            if price and (hud.get('soul') or 0) >= price and ratio < (1 if force_fountain else 0.85):
                 return ('click', i)
             return ('leave', leave_idx)
 

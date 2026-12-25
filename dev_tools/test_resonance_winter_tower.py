@@ -380,12 +380,17 @@ class TestWinterTowerGraphAndStrategy(unittest.TestCase):
         self.assertFalse(wt.estimate_encounter(hud, dragon)['winnable'])
 
     def test_reserve_forge_cost_for_optional_purchases(self):
+        # Without unforged Vorpal, in-run souls are spent freely (take-home Observer Soul tracks total earned).
+        self.assertTrue(wt_mod._can_buy_hp({}, wt_mod._shop_budget({}, 120)))
+        self.assertFalse(wt_mod._can_buy_hp({}, wt_mod._shop_budget({}, 80)))
+        # Holding an unforged Vorpal reserves forge cost until evolved to UR.
         state = dict(has_vorpal=True)
         self.assertEqual(wt_mod._shop_budget(state, 2800), 0)
         self.assertFalse(wt_mod._can_buy_hp(state, wt_mod._shop_budget(state, 3000)))
         self.assertTrue(wt_mod._can_buy_hp(state, wt_mod._shop_budget(state, 3271)))
         state.update(vorpal_ur=True)
         self.assertEqual(wt_mod._shop_budget(state, 3000), 3000)
+        self.assertTrue(wt_mod._can_buy_hp(state, 90))
         self.assertFalse(wt_mod._can_buy_hp(state, 0))
 
     def test_choose_next_board_target_priorities(self):

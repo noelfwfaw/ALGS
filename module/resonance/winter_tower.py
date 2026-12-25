@@ -185,9 +185,10 @@ def _shop_budget(state, soul):
 
 
 def _can_buy_hp(state, budget):
-    if state.get('vorpal_ur'):
-        return budget >= 90
-    return budget >= (400 if state.get('has_vorpal') else VORPAL_FORGE_SOUL_TARGET + 400)
+    """Spend in-run souls freely on Max HP upgrades (take-home Observer Soul counts total earned, not leftover)."""
+    if state.get('has_vorpal') and not state.get('vorpal_ur'):
+        return budget >= 400
+    return budget >= 90
 
 
 def _new_floor_mem():
@@ -946,16 +947,11 @@ class ResonanceWinterTower(ResonanceUI):
 
         soul = _shop_budget(state, hud.get('soul') or 0)
         max_d = max(depth or 0, state['deepest_depth'] or 0)
-        endgame_shop = bool(max_d >= 20 or state.get('want_restock_depth5') or state.get('want_restock_depth1'))
-        potion_cap = 15 if endgame_shop else (5 if state['frontier_deaths'] >= 1 else 3)
-        big_cap = 10 if endgame_shop else 4
+        potion_cap = 15
+        big_cap = 12
         want_forge = bool(state.get('want_forge_depth5') and depth == 5)
-        want_potions = bool(
-            ((depth or 0) >= 5 or state['frontier_deaths'] >= 1 or (depth == 1 and soul >= 30))
-            and soul >= 30
-            and state.get('shop_potions_bought', 0) < potion_cap
-        )
-        want_big_potions = bool(max_d >= 10 and soul >= 60 and state.get('shop_big_potions_bought', 0) < big_cap)
+        want_potions = bool(soul >= 30 and state.get('shop_potions_bought', 0) < potion_cap)
+        want_big_potions = bool(max_d >= 5 and soul >= 60 and state.get('shop_big_potions_bought', 0) < big_cap)
         want_shop = bool(
             not (depth == 27 and state.get('depth27_shop_done'))
             and (
@@ -963,7 +959,7 @@ class ResonanceWinterTower(ResonanceUI):
                 or (state.get('want_restock_depth5') and depth == 5)
                 or want_potions
                 or want_big_potions
-                or (depth in (5, 27) and (_can_buy_hp(state, soul) or (max_d >= 25 and soul >= 200)))
+                or _can_buy_hp(state, soul)
             )
         )
         allow_free_train = (depth or 0) not in state.setdefault('free_train_checked', set()) and any('研修' in o for o in options)
@@ -1981,11 +1977,19 @@ class ResonanceWinterTower(ResonanceUI):
                         self.device.click(_point_button(*modal['right_btn_xy'], name='WT_EXCHANGE_LEAVE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                 elif '研修' in title_zh:
                     state['free_train_checked'].add(state['current_depth'] or 0)
-                    free_xy = find_free_training_row(img)
+                    train_soul = ocr_int(img[108:145, 960:1075])
+                    if train_soul is None:
+                        train_soul = state.get('last_soul') or 0
+                    train_budget = _shop_budget(state, train_soul) if state.get('train_clicks', 0) < 3 else 0
+                    # Keep a small reserve for potions/fountains while spending surplus in-run souls on spells.
+                    spell_budget = min(400, max(0, train_budget - 90)) if train_budget >= 180 else 0
+                    free_xy = find_free_training_row(img, budget=spell_budget)
                     if free_xy is not None:
-                        logger.info('冬之塔魔法研修: 免费学习 0 魂法术')
+                        state['train_clicks'] = state.get('train_clicks', 0) + 1
+                        logger.info('冬之塔魔法研修: 学习法术 (预算=%d魂, 第%d次)', spell_budget, state['train_clicks'])
                         self.device.click(_point_button(*free_xy, name='WT_TRAIN_FREE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                     else:
+                        state['train_clicks'] = 0
                         self.device.click(_point_button(*modal['right_btn_xy'], name='WT_TRAIN_LEAVE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                 elif '认' in title_zh and '买' in title_zh and not any(k in title_zh for k in ('商店', '道具', '道县')):
                     self.device.click(_point_button(*modal['right_btn_xy'], name='WT_SHOP_CONFIRM'))  # alas-lint: allow - guarded by detect_generic_pink_modal
@@ -1998,10 +2002,9 @@ class ResonanceWinterTower(ResonanceUI):
                         shop_soul = hud_now.get('soul') or state.get('last_soul')
                     soul_now = _shop_budget(state, shop_soul or 0)
                     max_d = max(state.get('current_depth') or 0, state.get('deepest_depth') or 0)
-                    endgame_shop = bool(max_d >= 20 or state.get('want_restock_depth5') or state.get('want_restock_depth1'))
-                    big_cap = 10 if endgame_shop else 4
-                    potion_cap = 15 if endgame_shop else (5 if state['frontier_deaths'] >= 1 else 3)
-                    hp_cap = 12 if (max_d >= 25 or state.get('want_restock_depth5')) else 6
+                    big_cap = 12
+                    potion_cap = 15
+                    hp_cap = 15
                     if state.get('shop_last_soul') is not None and shop_soul is not None:
                         if shop_soul < state['shop_last_soul']:
                             state['shop_same_soul'] = 0
@@ -2020,7 +2023,6 @@ class ResonanceWinterTower(ResonanceUI):
                             hit is None
                             and not state.get('want_bronze_shop')
                             and not state.get('shop_scrolled')
-                            and ((state.get('current_depth') or 0) >= 5 or state['frontier_deaths'] >= 1 or (state.get('current_depth') == 1 and soul_now >= 30))
                             and soul_now >= 30
                             and state.get('shop_potions_bought', 0) < potion_cap
                             and not state.get('shop_small_done')
@@ -2035,7 +2037,7 @@ class ResonanceWinterTower(ResonanceUI):
                             and not state.get('want_bronze_shop')
                             and not state.get('shop_scrolled')
                             and state.get('shop_hp_bought', 0) < hp_cap
-                            and (_can_buy_hp(state, soul_now) or (max_d >= 25 and soul_now >= 200))
+                            and _can_buy_hp(state, soul_now)
                         ):
                             hit = find_shop_buy_row(img, ('生命上限', '提升生命'))
                             if hit is not None:
@@ -2043,7 +2045,7 @@ class ResonanceWinterTower(ResonanceUI):
                         if (
                             hit is None
                             and not state.get('want_bronze_shop')
-                            and max_d >= 10
+                            and max_d >= 5
                             and soul_now >= 60
                             and state.get('shop_big_potions_bought', 0) < big_cap
                             and not state.get('shop_big_done')
