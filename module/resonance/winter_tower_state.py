@@ -30,6 +30,7 @@ REASON_LABELS = {
     'pull_lever': '拉动机关拉杆',
     'mabel_forge_detour': '找梅贝尔锻造沃帕尔 UR',
     'mabel_restock_detour': '回深度 5 商店补给药水',
+    'finia_restock_detour': '回深度 1 商店补给药水',
     'bronze_key_shop_detour': '回深度 1 商店购买钥匙',
     'explore_entity': '探索棋盘事件',
     'approach_target': '移动接近目标',

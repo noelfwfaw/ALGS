@@ -137,6 +137,8 @@ def _reset_run_state(state):
     state['want_forge_depth5'] = False
     state['want_restock_depth5'] = False
     state['restock_depth5_done'] = False
+    state['want_restock_depth1'] = False
+    state['restock_depth1_done'] = False
     state['depth27_shop_done'] = False
     state['want_bronze_shop'] = False
     state['bronze_shop_tried'] = False
@@ -216,10 +218,16 @@ def _new_combat_ctx():
         'items_checked_empty': False,
         'watch_checked_empty': False,
         'want_watch': False,
+        'want_wine': False,
+        'wine_used': 0,
+        'wine_empty': False,
+        'wine_cd': 0,
         'slash_dmg': None,
         'just_broke': False,
         'try_defend': False,
+        'try_dodge': False,
         'defended_once': False,
+        'lethal_saves': 0,
         'selected_card': None,
         'last_hp_ratio': 1.0,
         'last_enemy_hp_ratio': 1.0,
@@ -786,16 +794,23 @@ class ResonanceWinterTower(ResonanceUI):
             cctx.pop('mabel_bad_taps', None)
             cctx['mabel_probe_idx'] = 0
 
+        if cctx.get('wine_cd', 0) > 0:
+            cctx['wine_cd'] -= 1
+        if hp_r >= 0.30:
+            cctx['lethal_saves'] = 0
+            cctx['defended_once'] = False
         if is_break_active(img):
             logger.info('冬之塔战斗 T%d: 触发金色击溃', cctx['turn_count'])
             cctx['just_broke'] = True
             cctx['defended_once'] = False
+            cctx['lethal_saves'] = 0
             self.device.click(_box_button(COMBAT_BREAK_BOX, 'WT_COMBAT_BREAK'))  # alas-lint: allow - guarded by combat_state == 'ready'
             return
 
         if low_hp and (enemy_r > 0.12 or slash == 0 or hp_r < 0.25) and not cctx['items_checked_empty']:
             logger.info('冬之塔战斗 T%d: HP=%s (%.0f%%)，打开战斗道具回血', cctx['turn_count'], hp_cur, hp_r * 100)
             cctx['want_watch'] = False
+            cctx['want_wine'] = False
             self.device.click(_box_button(COMBAT_ITEMS_BOX, 'WT_COMBAT_ITEMS'))  # alas-lint: allow - guarded by combat_state == 'ready'
             return
 
@@ -803,6 +818,7 @@ class ResonanceWinterTower(ResonanceUI):
         if slash == 0:
             if not cctx['watch_checked_empty']:
                 cctx['want_watch'] = True
+                cctx['want_wine'] = False
                 logger.info('冬之塔战斗 T%d: 斩击伤害为0，检查兔子的怀表重置击溃', cctx['turn_count'])
                 self.device.click(_box_button(COMBAT_ITEMS_BOX, 'WT_COMBAT_ITEMS'))  # alas-lint: allow - guarded by combat_state == 'ready'
                 return
@@ -821,6 +837,34 @@ class ResonanceWinterTower(ResonanceUI):
             cctx['just_broke'] = False
             logger.info('冬之塔战斗 T%d: 致命风险改用主动防御减伤', cctx['turn_count'])
             self.device.click(_box_button(COMBAT_DEFEND_BOX, 'WT_COMBAT_DEFEND'))  # alas-lint: allow - guarded by combat_state == 'ready'
+            return
+
+        if cctx.get('try_dodge'):
+            cctx['try_dodge'] = False
+            cctx['just_broke'] = False
+            logger.info('冬之塔战斗 T%d: 致命风险改用回避规避伤害', cctx['turn_count'])
+            self.device.click(_box_button(COMBAT_DODGE_BOX, 'WT_COMBAT_DODGE'))  # alas-lint: allow - guarded by combat_state == 'ready'
+            return
+
+        # Drink 海兰里斯酒 (permanent 5 uses/fight: 2 consecutive actions before enemy counterattacks) on major bosses.
+        is_major_boss = is_boss and (
+            (cctx.get('enemy_hp') or 0) >= 10000
+            or cctx['turn_count'] >= 6
+            or '齐格' in cur_name
+        )
+        if (
+            is_major_boss
+            and not cctx.get('wine_empty')
+            and cctx.get('wine_used', 0) < 5
+            and cctx.get('wine_cd', 0) <= 0
+            and enemy_r > 0.12
+            and hp_r >= 0.22
+            and (cctx['just_broke'] or orbs >= 4 or cctx['turn_count'] >= 8)
+        ):
+            logger.info('冬之塔战斗 T%d: 尝试饮用海兰里斯酒获取连续行动', cctx['turn_count'])
+            cctx['want_wine'] = True
+            cctx['want_watch'] = False
+            self.device.click(_box_button(COMBAT_ITEMS_BOX, 'WT_COMBAT_ITEMS'))  # alas-lint: allow - guarded by combat_state == 'ready'
             return
 
         # On bosses, hoard orbs to >= 5 for high-tier multi-orb spells; on regular mobs, 1-orb finishers suffice.
@@ -847,7 +891,7 @@ class ResonanceWinterTower(ResonanceUI):
     def _active_warp_target(self, state):
         if state.get('want_forge_depth5') or state.get('want_restock_depth5'):
             return 5
-        if state.get('want_bronze_shop'):
+        if state.get('want_bronze_shop') or state.get('want_restock_depth1'):
             return 1
         return None
 
@@ -902,8 +946,8 @@ class ResonanceWinterTower(ResonanceUI):
 
         soul = _shop_budget(state, hud.get('soul') or 0)
         max_d = max(depth or 0, state['deepest_depth'] or 0)
-        endgame_shop = bool(max_d >= 20 or state.get('want_restock_depth5'))
-        potion_cap = 10 if endgame_shop else (5 if state['frontier_deaths'] >= 1 else 3)
+        endgame_shop = bool(max_d >= 20 or state.get('want_restock_depth5') or state.get('want_restock_depth1'))
+        potion_cap = 15 if endgame_shop else (5 if state['frontier_deaths'] >= 1 else 3)
         big_cap = 10 if endgame_shop else 4
         want_forge = bool(state.get('want_forge_depth5') and depth == 5)
         want_potions = bool(
@@ -915,7 +959,7 @@ class ResonanceWinterTower(ResonanceUI):
         want_shop = bool(
             not (depth == 27 and state.get('depth27_shop_done'))
             and (
-                (state.get('want_bronze_shop') and depth == 1)
+                ((state.get('want_bronze_shop') or state.get('want_restock_depth1')) and depth == 1)
                 or (state.get('want_restock_depth5') and depth == 5)
                 or want_potions
                 or want_big_potions
@@ -1382,16 +1426,63 @@ class ResonanceWinterTower(ResonanceUI):
             else:
                 state['restock_depth5_done'] = True
 
-        # If currently on the detour destination floor, walk directly to the target NPC
+        # Backup Depth 1 Finia shop restock if Depth 5/27 Mabel shop is sold out and potions are still low (<4 units).
+        if (
+            not state.get('restock_depth1_done')
+            and not state.get('want_restock_depth1')
+            and not state.get('want_forge_depth5')
+            and not state.get('want_restock_depth5')
+            and (hud.get('soul') or 0) >= 60
+            and depth not in no_backtrack
+            and (depth == 28 or (depth == 26 and state.get('restock_depth5_done')))
+        ):
+            if state.get('bag_stock') is None:
+                logger.info('冬之塔终局核验行囊药水库存以决定是否前往深度 1 补给 (魂=%d)', hud['soul'])
+                self._report_progress(state, 'healing', '核验行囊药水库存', hud=hud)
+                state['want_bag_heal'] = False
+                state['bag_stock'] = 0
+                self.device.click(_box_button(BAG_ITEMS_BTN_BOX, 'WT_BAG_ITEMS'))  # alas-lint: allow - guarded by WINTER_TOWER_BACK
+                state['still_frames'] = 0
+                return 'bag_heal'
+            if state['bag_stock'] < 4:
+                logger.info('冬之塔药水耗尽 (%d单位，魂=%d)，折返深度 1 菲妮娅商店补给星屑泉水', state['bag_stock'], hud['soul'])
+                state['want_restock_depth1'] = True
+                for fm in state['floors'].values():
+                    for bpos, bkind in list(fm['tiles'].items()):
+                        if bkind == 'bonfire_lit':
+                            fm['done'].discard(bpos)
+            else:
+                state['restock_depth1_done'] = True
+
+        # If currently on the detour destination floor, route safely to the target NPC (preferring live `npc` tile).
         warp_target = self._active_warp_target(state)
         if warp_target is not None and depth == warp_target:
-            npc_pos = state.setdefault('npc_pos', {}).get(depth, (6, 3) if depth == 5 else (1, 5))
-            fmem['done'].discard(npc_pos)
-            reason = (
-                'mabel_forge_detour' if state.get('want_forge_depth5')
-                else ('mabel_restock_detour' if depth == 5 else 'bronze_key_shop_detour')
-            )
-            return self._tap_board(state, fmem, player_pos, npc_pos, reason)
+            extra_walk_npc = (fmem['walkable'] | fmem['fountains']) - fmem['locked_doors']
+            _, npc_touch = find_reachable(grid, player_pos, extra_walk_npc, fmem['walls'])
+            live_npcs = [(r, c) for r in range(8) for c in range(8) if grid[r][c] == 'npc' and (r, c) in npc_touch]
+            if live_npcs:
+                npc_pos = min(live_npcs, key=lambda p: npc_touch.get(p, 999))
+            else:
+                npc_pos = state.setdefault('npc_pos', {}).get(depth, (6, 3) if depth == 5 else (1, 5))
+            if npc_pos in npc_touch or abs(npc_pos[0] - player_pos[0]) + abs(npc_pos[1] - player_pos[1]) <= 1:
+                fmem['done'].discard(npc_pos)
+                reason = (
+                    'mabel_forge_detour' if state.get('want_forge_depth5')
+                    else ('mabel_restock_detour' if depth == 5 else ('finia_restock_detour' if state.get('want_restock_depth1') else 'bronze_key_shop_detour'))
+                )
+                if abs(npc_pos[0] - player_pos[0]) + abs(npc_pos[1] - player_pos[1]) > 1:
+                    adj = find_adjacent_walkable(grid, player_pos, npc_pos, extra_walk_npc, fmem['walls'])
+                    if adj is not None and adj != player_pos:
+                        wp = find_walk_waypoint(grid, player_pos, adj, extra_walk_npc, fmem['walls'], max_steps=4)
+                        hop = wp if (wp is not None and fmem['attempts'].get(wp, 0) < 2) else adj
+                        if hop != player_pos and fmem['attempts'].get(hop, 0) < 2:
+                            return self._tap_board(state, fmem, player_pos, hop, 'approach_target')
+                return self._tap_board(state, fmem, player_pos, npc_pos, reason)
+            if state.get('want_restock_depth1') and depth == 1:
+                logger.info('冬之塔深度 1 未发现可达商店 NPC，返回高层继续推进')
+                state['want_restock_depth1'] = False
+                state['restock_depth1_done'] = True
+                warp_target = None
 
         before = state.pop('bag_heal_before', None)
         if before is not None and hud['hp_ratio'] <= before:
@@ -1446,6 +1537,7 @@ class ResonanceWinterTower(ResonanceUI):
             no_backtrack.add(depth)
             state['want_forge_depth5'] = False
             state['want_restock_depth5'] = False
+            state['want_restock_depth1'] = False
             if state.get('want_bronze_shop'):
                 state['want_bronze_shop'] = False
                 state['bronze_shop_tried'] = True
@@ -1628,9 +1720,14 @@ class ResonanceWinterTower(ResonanceUI):
                 cctx = state['combat']
                 if not cctx['items_checked_empty']:
                     cctx['want_watch'] = False
+                    cctx['want_wine'] = False
                     self.device.click(_box_button(LETHAL_ITEM_BOX, 'WT_LETHAL_ITEMS'))
-                elif not cctx['defended_once']:
-                    cctx['try_defend'] = True
+                elif cctx.get('lethal_saves', 0) < 4:
+                    cctx['lethal_saves'] = cctx.get('lethal_saves', 0) + 1
+                    if not cctx['defended_once']:
+                        cctx['try_defend'] = True
+                    else:
+                        cctx['try_dodge'] = True
                     self.device.click(_box_button(LETHAL_CANCEL_BOX, 'WT_LETHAL_CANCEL'))
                 else:
                     self.device.click(assets.WINTER_TOWER_LETHAL_WARN)
@@ -1733,6 +1830,17 @@ class ResonanceWinterTower(ResonanceUI):
                         self.device.click(_point_button(*row_xy, name='WT_COMBAT_ITEM_WATCH'))  # alas-lint: allow - guarded by detect_combat_items_modal
                     else:
                         cctx['watch_checked_empty'] = True
+                        self.device.click(_point_button(*ci_modal['leave_xy'], name='WT_COMBAT_ITEM_LEAVE'))  # alas-lint: allow - guarded by detect_combat_items_modal
+                elif cctx.get('want_wine'):
+                    row_xy = find_combat_item_row(img, ci_modal, ('海兰', '里斯', '兰里'), exclude=('剩余0次', '剩0次', '0次'))
+                    cctx['want_wine'] = False
+                    if row_xy is not None:
+                        cctx['wine_used'] = cctx.get('wine_used', 0) + 1
+                        cctx['wine_cd'] = 4
+                        logger.info('冬之塔战斗道具: 饮用海兰里斯酒获得连续2次行动 (%d/5)', cctx['wine_used'])
+                        self.device.click(_point_button(*row_xy, name='WT_COMBAT_ITEM_WINE'))  # alas-lint: allow - guarded by detect_combat_items_modal
+                    else:
+                        cctx['wine_empty'] = True
                         self.device.click(_point_button(*ci_modal['leave_xy'], name='WT_COMBAT_ITEM_LEAVE'))  # alas-lint: allow - guarded by detect_combat_items_modal
                 else:
                     hp_now = cctx.get('last_hp_ratio', state.get('last_hp_ratio', 0.0))
@@ -1887,9 +1995,9 @@ class ResonanceWinterTower(ResonanceUI):
                         shop_soul = hud_now.get('soul') or state.get('last_soul')
                     soul_now = _shop_budget(state, shop_soul or 0)
                     max_d = max(state.get('current_depth') or 0, state.get('deepest_depth') or 0)
-                    endgame_shop = bool(max_d >= 20 or state.get('want_restock_depth5'))
+                    endgame_shop = bool(max_d >= 20 or state.get('want_restock_depth5') or state.get('want_restock_depth1'))
                     big_cap = 10 if endgame_shop else 4
-                    potion_cap = 10 if endgame_shop else (5 if state['frontier_deaths'] >= 1 else 3)
+                    potion_cap = 15 if endgame_shop else (5 if state['frontier_deaths'] >= 1 else 3)
                     hp_cap = 12 if (max_d >= 25 or state.get('want_restock_depth5')) else 6
                     if state.get('shop_last_soul') is not None and shop_soul is not None:
                         if shop_soul < state['shop_last_soul']:
@@ -1980,6 +2088,10 @@ class ResonanceWinterTower(ResonanceUI):
                         if state.get('want_restock_depth5'):
                             state['want_restock_depth5'] = False
                             state['restock_depth5_done'] = True
+                            state.pop('bag_stock', None)
+                        if state.get('want_restock_depth1'):
+                            state['want_restock_depth1'] = False
+                            state['restock_depth1_done'] = True
                             state.pop('bag_stock', None)
                         if state.get('current_depth') == 27:
                             state['depth27_shop_done'] = True

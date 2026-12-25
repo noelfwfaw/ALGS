@@ -1058,7 +1058,7 @@ def _find_combat_item_buttons(image, modal):
     return buttons
 
 
-def find_combat_item_row(image, modal, keywords):
+def find_combat_item_row(image, modal, keywords, exclude=()):
     """Find an active item row matching `keywords` inside the combat `道具` modal, returning `(cx, cy)` or None."""
     if modal is None:
         return None
@@ -1066,9 +1066,13 @@ def find_combat_item_row(image, modal, keywords):
     if buttons:
         for cx, cy in buttons:
             name = ocr_text_lines(image[max(0, cy - 48):max(1, cy - 14), 365:680], scale=2, stretch=True)
+            if exclude and _match_keywords(name, exclude):
+                continue
             if _match_keywords(name, keywords):
                 return (cx, cy)
             desc = ocr_text_lines(image[max(0, cy - 14):min(720, cy + 18), 365:760], scale=2, stretch=True)
+            if exclude and _match_keywords(name + ' ' + desc, exclude):
+                continue
             if _match_keywords(name + ' ' + desc, keywords):
                 return (cx, cy)
         return None
@@ -1084,6 +1088,8 @@ def find_combat_item_row(image, modal, keywords):
         if btn.size == 0 or float(btn[:, :, 0].mean()) <= 70.0:
             continue
         name = ocr_text_lines(image[ry:ry + 34, 365:680], scale=2, stretch=True)
+        if exclude and _match_keywords(name, exclude):
+            continue
         if _match_keywords(name, keywords):
             return (936, btn_cy)
     return None

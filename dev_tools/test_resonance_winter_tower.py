@@ -1656,6 +1656,42 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertIsNotNone(siegfried_est)
         self.assertTrue(siegfried_est['winnable'])
 
+        # 11. Combat uses 海兰里斯酒 on major bosses and routes repeated lethal warnings to dodge instead of suicide.
+        task_wine = self._make_task()
+        task_wine.device.image = np.full((720, 1280, 3), 20, dtype=np.uint8)
+        st_wine = {
+            'current_depth': 28, 'deepest_depth': 28, 'last_hp_ratio': 0.8, 'last_hud': {},
+            'combat': wt_mod._new_combat_ctx(),
+        }
+        st_wine['combat']['enemy_name'] = '齐格弗里德'
+        st_wine['combat']['enemy_hp'] = 52000
+        st_wine['combat']['turn_count'] = 8
+        with mock.patch.object(wt_mod, 'player_hp_ratio', return_value=0.80), \
+             mock.patch.object(wt_mod, 'enemy_hp_ratio', return_value=0.60), \
+             mock.patch.object(wt_mod, 'ocr_int', side_effect=[28, 672, 840]), \
+             mock.patch.object(wt_mod, 'count_orbs', return_value=5), \
+             mock.patch.object(wt_mod, 'is_mabel_body_targeted', return_value=False), \
+             mock.patch.object(wt_mod, 'is_slash_disabled', return_value=False), \
+             mock.patch.object(wt_mod, 'read_slash_damage', return_value=260), \
+             mock.patch.object(wt_mod, 'is_break_active', return_value=False):
+            task_wine._handle_combat_turn(st_wine)
+        self.assertTrue(st_wine['combat']['want_wine'])
+        self.assertEqual(task_wine.device.click.call_args[0][0].name, 'WT_COMBAT_ITEMS')
+        # Subsequent dodge flag clicks WT_COMBAT_DODGE
+        st_wine['combat']['want_wine'] = False
+        st_wine['combat']['try_dodge'] = True
+        with mock.patch.object(wt_mod, 'player_hp_ratio', return_value=0.05), \
+             mock.patch.object(wt_mod, 'enemy_hp_ratio', return_value=0.30), \
+             mock.patch.object(wt_mod, 'ocr_int', side_effect=[28, 40, 840]), \
+             mock.patch.object(wt_mod, 'count_orbs', return_value=1), \
+             mock.patch.object(wt_mod, 'is_mabel_body_targeted', return_value=False), \
+             mock.patch.object(wt_mod, 'is_slash_disabled', return_value=False), \
+             mock.patch.object(wt_mod, 'read_slash_damage', return_value=1), \
+             mock.patch.object(wt_mod, 'is_break_active', return_value=False):
+            st_wine['combat']['items_checked_empty'] = True
+            task_wine._handle_combat_turn(st_wine)
+        self.assertEqual(task_wine.device.click.call_args[0][0].name, 'WT_COMBAT_DODGE')
+
 
 if __name__ == '__main__':
     unittest.main()
