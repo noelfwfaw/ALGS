@@ -941,6 +941,7 @@ def update_floor_tiles(floor, grid, player):
         and not ({tiles[p], kind} == {'wall', 'entity'})
         and not ({tiles[p], kind} == {'door', 'entity'})
         and not ({tiles[p], kind} == {'fountain', 'entity'})
+        and not ({tiles[p], kind} == {'lever', 'entity'})
     }
     if changes and changes != floor['changes'] and floor.get('settle_waits', 0) < 2:
         floor['changes'] = changes

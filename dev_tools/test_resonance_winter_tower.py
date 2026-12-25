@@ -3609,6 +3609,30 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             if not has_deferred:
                 self.assertIsNone(t._wt_stall_depth)
 
+        # 4. Depth 9 regression: pulled lever flickering between `lever` and `entity` (e.g. when Grimm leaves (2,5))
+        #    must NOT wipe `(1, 5)` from `done` and cause a `(2,5) <-> (4,4) -> (1,5)` pull_lever ping-pong stall.
+        fm_lev = wt_mod._new_floor_mem()
+        g_lev = [['floor'] * 8 for _ in range(8)]
+        g_lev[2][5] = 'player'
+        g_lev[1][5] = 'lever'
+        self.assertTrue(wt.update_floor_tiles(fm_lev, g_lev, (2, 5)))
+        fm_lev['done'].add((1, 5))
+        g_lev[1][5] = 'entity'
+        self.assertTrue(wt.update_floor_tiles(fm_lev, g_lev, (2, 5)))
+        self.assertIn((1, 5), fm_lev['done'])
+        # Also when first recorded as `entity` (depleted) and then shifting to `lever` as Grimm walks away
+        fm_lev2 = wt_mod._new_floor_mem()
+        g_lev2 = [['floor'] * 8 for _ in range(8)]
+        g_lev2[2][5] = 'player'
+        g_lev2[1][5] = 'entity'
+        self.assertTrue(wt.update_floor_tiles(fm_lev2, g_lev2, (2, 5)))
+        fm_lev2['done'].add((1, 5))
+        g_lev2[2][5] = 'floor'
+        g_lev2[4][4] = 'player'
+        g_lev2[1][5] = 'lever'
+        self.assertTrue(wt.update_floor_tiles(fm_lev2, g_lev2, (4, 4)))
+        self.assertIn((1, 5), fm_lev2['done'])
+
 
 if __name__ == '__main__':
     unittest.main()
