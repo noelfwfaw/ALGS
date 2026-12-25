@@ -121,6 +121,82 @@ class EventPicksFileTest(unittest.TestCase):
                     with patch.object(rogue_event_ui, 'EVENT_PICKS_FILE', str(path)):
                         self.assertEqual(task.rogue_event_picks(), expected)
 
+    def test_webui_picks_endpoint_roundtrip_auth_validation_and_live_reload(self):
+        from starlette.applications import Starlette
+        from starlette.testclient import TestClient
+
+        from module.chaoszero.rogue import event_ui as rogue_event_ui, events as rogue_events
+        from module.webui.rogue_panel import rogue_selector_picks_endpoint
+
+        with TemporaryDirectory() as folder:
+            user_file = Path(folder) / 'rogue' / 'rogue_event_picks.json'
+            legacy_file = Path(folder) / 'legacy_picks.json'
+            default_file = Path(folder) / 'default_picks.json'
+            default_file.write_text(json.dumps({'version': 1, 'picks': {'uk_sys_s04_01': 1}}), encoding='utf-8')
+
+            app = Starlette()
+            app.add_route('/rogue-events/picks', rogue_selector_picks_endpoint(key=None), methods=['GET', 'POST'])
+            app.add_route('/rogue-events/auth-picks', rogue_selector_picks_endpoint(key='s3cr3t'), methods=['GET', 'POST'])
+            client = TestClient(app)
+
+            with patch.object(rogue_events, 'EVENT_PICKS_FILE', str(user_file)), \
+                    patch.object(rogue_events, 'EVENT_PICKS_LEGACY', str(legacy_file)), \
+                    patch.object(rogue_events, 'DEFAULT_EVENT_PICKS_FILE', default_file), \
+                    patch.object(rogue_event_ui, 'EVENT_PICKS_FILE', str(user_file)), \
+                    patch.object(rogue_event_ui, 'EVENT_PICKS_LEGACY', str(legacy_file)), \
+                    patch.object(rogue_event_ui, 'DEFAULT_EVENT_PICKS_FILE', default_file):
+                # Without user file, GET serves bundled defaults and task loads defaults.
+                res = client.get('/rogue-events/picks')
+                self.assertEqual(res.status_code, 200)
+                self.assertEqual(res.json()['source'], 'default')
+                self.assertEqual(res.json()['picks'], {'uk_sys_s04_01': 1})
+
+                task = make_task()
+                task.event_picks = None
+                self.assertEqual(task.rogue_event_picks(), {'uk_sys_s04_01': [1]})
+
+                # POST writes config/rogue/rogue_event_picks.json atomically and task auto-reloads it.
+                saved_payload = {
+                    'version': 1,
+                    'picks': {'uk_sys_s04_01': 2, 'uk_904_s01_06b': {'priority': [1, 2]}},
+                }
+                res = client.post('/rogue-events/picks', json=saved_payload)
+                self.assertEqual(res.status_code, 200)
+                self.assertTrue(user_file.exists())
+                self.assertEqual(res.json()['count'], 2)
+
+                res = client.get('/rogue-events/picks')
+                self.assertEqual(res.status_code, 200)
+                self.assertEqual(res.json()['source'], 'user')
+                self.assertEqual(res.json()['picks'], saved_payload['picks'])
+                self.assertEqual(
+                    task.rogue_event_picks(),
+                    {'uk_sys_s04_01': [2], 'uk_904_s01_06b': {'priority': [1, 2]}},
+                )
+
+                # Invalid payloads are rejected without touching the saved file.
+                for bad in (
+                    {'version': 2, 'picks': {}},
+                    {'version': 1, 'picks': []},
+                    {'version': 1, 'picks': {'uk_sys_s04_01': 9999}},
+                    {'version': 1, 'picks': {'uk_sys_s04_01': '1'}},
+                    {'version': 1, 'picks': {'': 1}},
+                ):
+                    with self.subTest(bad=bad):
+                        r = client.post('/rogue-events/picks', json=bad)
+                        self.assertEqual(r.status_code, 400)
+                self.assertEqual(json.loads(user_file.read_text(encoding='utf-8'))['picks'], saved_payload['picks'])
+
+                # Password-protected WebUI rejects missing/wrong X-Alas-Key and accepts matching key.
+                self.assertEqual(client.get('/rogue-events/auth-picks').status_code, 401)
+                self.assertEqual(client.post('/rogue-events/auth-picks', json=saved_payload).status_code, 401)
+                self.assertEqual(
+                    client.get('/rogue-events/auth-picks', headers={'X-Alas-Key': 'wrong'}).status_code, 401
+                )
+                ok = client.get('/rogue-events/auth-picks', headers={'X-Alas-Key': 's3cr3t'})
+                self.assertEqual(ok.status_code, 200)
+                self.assertEqual(ok.json()['picks'], saved_payload['picks'])
+
 
 class EventSelectionTest(unittest.TestCase):
     def setUp(self):
@@ -1209,7 +1285,7 @@ class EventSelectionTest(unittest.TestCase):
                 self.feed(['討伐'])
                 self.assertTrue(self.step())
         self.assertEqual(self.task.event_index, 1)
-        self.assertEqual(self.task.event_pending_choice['source'], 'configured')
+        self.assertEqual(self.task.event_pending_choice['source'], 'season_cooking_dispatch')
 
 
 if __name__ == '__main__':

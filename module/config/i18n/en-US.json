@@ -3004,7 +3004,7 @@
       "Events": "Event choices",
       "Settlement": "Settlement and schedule",
       "OpenSelector": "Open event selector ↗",
-      "SelectorHelp": "Event rules are shared across Chaos Zero Roguelike profiles. Export from the selector and place the file at config/rogue/rogue_event_picks.json in the script folder.",
+      "SelectorHelp": "Event rules are shared across Chaos Zero Roguelike profiles. Changes saved in the selector opened from here automatically overwrite config/rogue/rogue_event_picks.json.",
       "Left": "Left",
       "Middle": "Middle",
       "Right": "Right",

@@ -15,6 +15,7 @@ and an explicitly configured choice. Unavailable or uncertain choices stop for u
 import gzip
 import json
 import os
+from datetime import datetime
 from difflib import SequenceMatcher
 
 from filelock import FileLock, Timeout
@@ -29,6 +30,9 @@ SELECTOR_DATA_FILE = os.path.abspath(
     os.path.join(os.path.dirname(__file__), '..', '..', '..', 'dev_tools', 'rogue_events', 'events.json')
 )
 EVENT_SEEN_FILE = './config/rogue/rogue_event_seen.json'
+EVENT_PICKS_FILE = './config/rogue/rogue_event_picks.json'
+EVENT_PICKS_LEGACY = './config/rogue_event_picks.json'
+DEFAULT_EVENT_PICKS_FILE = DATA_DIR / 'rogue_event_picks.json'
 _CATALOG_CACHE = {}
 # These terminal pages have identical option conditions and outcomes in the raw data.
 SHARED_CHOICE_GROUPS = (
@@ -391,6 +395,94 @@ def resolve_root_event(event_id, selector_file=None):
     if event_id in root_ids:
         return event_id
     return parent_map.get(event_id, event_id)
+
+
+def parse_event_pick_value(value, strict=False):
+    """Validate one event pick rule; return normalized rule or None if invalid."""
+    if isinstance(value, dict) and value.keys() == {'priority'}:
+        orders = value['priority']
+        if (isinstance(orders, list) and orders
+                and all((type(order) is int and 0 < order < 9999)
+                        or (isinstance(order, str) and order and normalize(order) == order)
+                        for order in orders)
+                and len(set(orders)) == len(orders)):
+            return value
+        return None
+    sequence = value if isinstance(value, list) else [value]
+    if not sequence:
+        return None
+    if strict:
+        if all(type(step) is int and 0 < step < 9999 for step in sequence):
+            return list(sequence)
+        return None
+    try:
+        orders = [int(step) for step in sequence]
+        if orders and all(
+                0 < order < 9999 and (type(step) is not bool)
+                and (step == order or isinstance(step, str))
+                for step, order in zip(sequence, orders)):
+            return orders
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return None
+
+
+def resolve_event_picks_source(user_file=None, legacy_file=None, default_file=None):
+    """Return `(path, source)` for active picks: 'user', 'legacy', 'default', or 'empty'."""
+    user = EVENT_PICKS_FILE if user_file is None else user_file
+    legacy = EVENT_PICKS_LEGACY if legacy_file is None else legacy_file
+    default = DEFAULT_EVENT_PICKS_FILE if default_file is None else default_file
+    if os.path.exists(user):
+        return str(user), 'user'
+    if os.path.exists(legacy):
+        return str(legacy), 'legacy'
+    if os.path.exists(default):
+        return str(default), 'default'
+    return str(user), 'empty'
+
+
+def load_event_picks_payload(user_file=None, legacy_file=None, default_file=None):
+    """Load the raw active event picks JSON for the WebUI selector as `(source, payload)`."""
+    path, source = resolve_event_picks_source(user_file, legacy_file, default_file)
+    if source == 'empty':
+        return source, {'version': 1, 'picks': {}}
+    raw = atomic_read_bytes(path)
+    if not raw:
+        raise ValueError(f'Empty event picks file: {path}')
+    payload = json.loads(raw.decode('utf-8-sig'))
+    if not isinstance(payload, dict):
+        raise ValueError(f'Invalid event picks object in {path}')
+    picks = payload.get('picks', payload) if 'picks' in payload else payload
+    if not isinstance(picks, dict):
+        raise ValueError(f'Invalid event picks map in {path}')
+    return source, {'version': 1, 'picks': picks}
+
+
+def save_event_picks_payload(payload, path=None):
+    """Validate selector payload and atomically overwrite `config/rogue/rogue_event_picks.json`."""
+    if not isinstance(payload, dict):
+        raise ValueError('Payload must be a JSON object.')
+    if payload.get('version', 1) != 1:
+        raise ValueError('Unsupported event picks version.')
+    raw_picks = payload.get('picks')
+    if not isinstance(raw_picks, dict):
+        raise ValueError('`picks` must be an object.')
+    for event_id, value in raw_picks.items():
+        if not isinstance(event_id, str) or not event_id or event_id.strip() != event_id or len(event_id) > 128:
+            raise ValueError(f'Invalid event id: {event_id!r}')
+        if parse_event_pick_value(value, strict=True) is None:
+            raise ValueError(f'Invalid rule for event {event_id}')
+    generated = payload.get('generated')
+    if not isinstance(generated, str) or not generated:
+        generated = datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%S.000Z')
+    document = {'generated': generated, 'version': 1, 'picks': raw_picks}
+    target = EVENT_PICKS_FILE if path is None else str(path)
+    folder = os.path.dirname(target)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    with FileLock(f'{target}.lock', timeout=2):
+        atomic_write(target, json.dumps(document, ensure_ascii=False, indent=2) + '\n')
+    return len(raw_picks)
 
 
 def load_seen_events(path=None):

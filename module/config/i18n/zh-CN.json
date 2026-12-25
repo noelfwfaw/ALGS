@@ -3004,7 +3004,7 @@
       "Events": "事件选择",
       "Settlement": "结算与调度",
       "OpenSelector": "打开事件选择器 ↗",
-      "SelectorHelp": "事件规则由所有卡厄思肉鸽配置共用。在选择器中导出后，将文件放到脚本目录的 config/rogue/rogue_event_picks.json。",
+      "SelectorHelp": "事件规则由所有卡厄思肉鸽配置共用。从此处打开选择器修改并保存后，会自动覆盖到 config/rogue/rogue_event_picks.json。",
       "Left": "左侧",
       "Middle": "中间",
       "Right": "右侧",

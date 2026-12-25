@@ -3004,7 +3004,7 @@
       "Events": "イベント選択",
       "Settlement": "精算とスケジュール",
       "OpenSelector": "イベント選択ツールを開く ↗",
-      "SelectorHelp": "イベントルールは全プロファイルで共有されます。選択ツールから書き出したファイルをスクリプトフォルダの config/rogue/rogue_event_picks.json に配置してください。",
+      "SelectorHelp": "イベントルールは全プロファイルで共有されます。ここから開いた選択ツールで保存すると、config/rogue/rogue_event_picks.json に自動で上書きされます。",
       "Left": "左",
       "Middle": "中央",
       "Right": "右",

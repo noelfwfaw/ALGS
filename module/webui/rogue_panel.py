@@ -1,14 +1,19 @@
 """肉鸽选卡、删卡和事件记录的 WebUI 面板。"""
 
+import hmac
+import json
 import threading
 from functools import partial
 
+from filelock import Timeout
 from pywebio.output import put_buttons, put_collapse, put_html, put_text, toast, use_scope
 from pywebio.pin import pin, pin_on_change
+from starlette.responses import JSONResponse
 
 import module.webui.lang as lang
 from module.chaoszero.rogue import events as rogue_events, spark_catalog as rogue_cards
 from module.config.deep import deep_get
+from module.logger import logger
 from module.webui.lang import t
 from module.webui.rogue_settings import (
     ROGUE_CIRCLED_INDEX, ROGUE_SLOT_MEMBER_ARGS, ROGUE_SPARK_CUSTOM_OPTION,
@@ -349,3 +354,44 @@ class RogueSettingsPanel:
         rogue_events.clear_seen_events()
         self._render_rogue_event_recorder()
         toast(t("Gui.Rogue.EventRecorderCleared"), color="success")
+
+
+ROGUE_PICKS_MAX_BYTES = 2 * 1024 * 1024
+
+
+def rogue_selector_picks_endpoint(key=None):
+    """Return a Starlette GET/POST handler syncing the WebUI selector with `config/rogue/rogue_event_picks.json`."""
+
+    async def handle(request):
+        if key is not None:
+            supplied = request.headers.get("X-Alas-Key") or ""
+            if not hmac.compare_digest(supplied, str(key)):
+                return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
+        if request.method == "GET":
+            try:
+                source, payload = rogue_events.load_event_picks_payload()
+            except (OSError, ValueError) as error:
+                logger.warning("Failed to load rogue event picks for selector: %s", error)
+                return JSONResponse({"ok": False, "error": str(error)}, status_code=500)
+            return JSONResponse(
+                {"ok": True, "source": source, "version": payload["version"], "picks": payload["picks"]},
+                headers={"Cache-Control": "no-store"},
+            )
+        body = await request.body()
+        if len(body) > ROGUE_PICKS_MAX_BYTES:
+            return JSONResponse({"ok": False, "error": "Payload too large"}, status_code=413)
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as error:
+            return JSONResponse({"ok": False, "error": f"Invalid JSON: {error}"}, status_code=400)
+        try:
+            count = rogue_events.save_event_picks_payload(payload)
+        except ValueError as error:
+            return JSONResponse({"ok": False, "error": str(error)}, status_code=400)
+        except (OSError, Timeout) as error:
+            logger.warning("Failed to save rogue event picks from selector: %s", error)
+            return JSONResponse({"ok": False, "error": str(error)}, status_code=500)
+        logger.info("Saved %s rogue event pick(s) to %s via WebUI selector", count, rogue_events.EVENT_PICKS_FILE)
+        return JSONResponse({"ok": True, "count": count, "path": "config/rogue/rogue_event_picks.json"})
+
+    return handle

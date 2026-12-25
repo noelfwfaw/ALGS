@@ -65,10 +65,22 @@ def _priority_options(lang_idx):
 
 
 GUI_ROGUE = {
-    'zh-CN': {'Cooking': '赛季料理（播种进化）'},
-    'zh-TW': {'Cooking': '賽季料理（播種進化）'},
-    'en-US': {'Cooking': 'Season Cooking (Sowing Evolution)'},
-    'ja-JP': {'Cooking': 'シーズン料理（播種進化）'},
+    'zh-CN': {
+        'Cooking': '赛季料理（播种进化）',
+        'SelectorHelp': '事件规则由所有卡厄思肉鸽配置共用。从此处打开选择器修改并保存后，会自动覆盖到 config/rogue/rogue_event_picks.json。',
+    },
+    'zh-TW': {
+        'Cooking': '賽季料理（播種進化）',
+        'SelectorHelp': '所有卡厄思肉鴿設定共用事件規則。從此處開啟選擇器修改並儲存後，會自動覆蓋到 config/rogue/rogue_event_picks.json。',
+    },
+    'en-US': {
+        'Cooking': 'Season Cooking (Sowing Evolution)',
+        'SelectorHelp': 'Event rules are shared across Chaos Zero Roguelike profiles. Changes saved in the selector opened from here automatically overwrite config/rogue/rogue_event_picks.json.',
+    },
+    'ja-JP': {
+        'Cooking': 'シーズン料理（播種進化）',
+        'SelectorHelp': 'イベントルールは全プロファイルで共有されます。ここから開いた選択ツールで保存すると、config/rogue/rogue_event_picks.json に自動で上書きされます。',
+    },
 }
 
 COOKING_ARGS = {

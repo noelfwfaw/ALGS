@@ -162,6 +162,10 @@ let DATA = null;
 let PICKS = {};
 let ACTIVE = null;
 let MAP_GROUPS = [];
+let SERVER_SYNC = false;
+let dirtyBeforeSync = false;
+let saveTimer = null;
+let saveSeq = 0;
 // 标签与列表按游戏地图分组，而不是按数据包名。这里和运行时
 // module/chaoszero/rogue/events.py 的 PACK_WORLD / COMMON_PACKS 保持一致。
 const MAP_WORLDS = [
@@ -272,15 +276,134 @@ const eitherReturns = new Set(['uk_403_s01_01b', 'uk_403_s01_11c', 'uk_904_s01_0
 const repeatsLastStage = new Set(['uk_000_s01_02', 'uk_402_s01_12a', 'uk_905_s02_04c']);
 const caveId = 'uk_904_s01_09b';
 
-function save() {
+function serverHeaders(json = false) {
+  const headers = {};
+  if (json) headers['Content-Type'] = 'application/json';
+  try {
+    const pwd = localStorage.getItem('password');
+    if (pwd) headers['X-Alas-Key'] = pwd;
+  } catch (error) { /* ignore storage restrictions */ }
+  return headers;
+}
+
+function syncServerPicks(explicit = false, keepalive = false) {
+  let picks;
+  try {
+    picks = validatePicks(PICKS, true);
+  } catch (error) {
+    status.className = explicit ? 'hint err' : 'hint';
+    status.textContent = (explicit ? '无法保存：' : '草稿已暂存，尚未覆盖文件：') + error.message;
+    if (explicit) {
+      if (error.eventId && search) {
+        onlyPicked.checked = false;
+        search.value = error.eventId;
+        renderList(true);
+      }
+      if (typeof alert === 'function') alert('无法保存：' + error.message);
+    }
+    return Promise.resolve(false);
+  }
+  const payload = {
+    generated: new Date().toISOString(),
+    version: 1,
+    picks,
+  };
+  const seq = ++saveSeq;
+  return fetch('./picks', {
+    method: 'POST',
+    headers: serverHeaders(true),
+    body: JSON.stringify(payload),
+    keepalive,
+  }).then(async response => {
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok || !body.ok) {
+      throw new Error(body.error || ('HTTP ' + response.status));
+    }
+    if (seq === saveSeq) {
+      status.className = 'hint ok';
+      status.textContent = (explicit ? '已保存 ' : '已自动保存 ') + Object.keys(picks).length
+        + ' 条选择到 config/rogue/rogue_event_picks.json。';
+    }
+    return true;
+  }).catch(error => {
+    if (seq === saveSeq) {
+      status.className = 'hint err';
+      status.textContent = '保存到脚本失败（浏览器草稿已保留）：' + error.message;
+    }
+    if (explicit && typeof alert === 'function') alert('保存到脚本失败：' + error.message);
+    return false;
+  });
+}
+
+function save(sync = true) {
   status.className = 'hint';
   status.textContent = '';
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(PICKS));
   } catch (error) {
-    status.textContent = '浏览器无法保存草稿，请先导出。';
+    status.textContent = SERVER_SYNC ? '浏览器无法保存草稿，将直接写入脚本配置。' : '浏览器无法保存草稿，请先导出。';
   }
   updateStat();
+  if (!sync) return;
+  if (!SERVER_SYNC) {
+    dirtyBeforeSync = true;
+    return;
+  }
+  if (saveTimer !== null && typeof clearTimeout === 'function') clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    syncServerPicks(false);
+  }, 150);
+}
+
+function initServerSync() {
+  if (typeof fetch !== 'function' || typeof location === 'undefined' || !/^https?:$/.test(location.protocol || '')) {
+    return Promise.resolve(false);
+  }
+  return fetch('./picks', { headers: serverHeaders(false), cache: 'no-store' })
+    .then(async response => {
+      if (response.status === 401) {
+        status.className = 'hint err';
+        status.textContent = '未通过脚本 WebUI 登录校验，请先在脚本主页登录后刷新本页。';
+        return false;
+      }
+      if (!response.ok) return false;
+      const body = await response.json();
+      if (!body || !body.ok || !body.picks || typeof body.picks !== 'object') return false;
+      SERVER_SYNC = true;
+      const btn = document.getElementById('btn-export');
+      if (btn) btn.textContent = '保存到脚本';
+      const hint = document.getElementById('hint');
+      if (hint) {
+        hint.innerHTML = '已连接脚本服务：修改后会自动覆盖到 <code>config/rogue/rogue_event_picks.json</code>，也可点击「保存到脚本」立即校验并保存。';
+      }
+      const source = body.source || '';
+      const shouldLoad = !dirtyBeforeSync && (
+        source === 'user' || source === 'legacy'
+        || (source === 'default' && !Object.keys(PICKS).length)
+      );
+      if (shouldLoad) {
+        try {
+          PICKS = fillMissingEntries(validatePicks(body));
+          save(false);
+          renderNav();
+          renderList();
+          status.className = 'hint ok';
+          status.textContent = source === 'default'
+            ? '已加载内置默认配置（' + Object.keys(PICKS).length + ' 条选择），修改后会自动写入 config/rogue/rogue_event_picks.json。'
+            : '已加载脚本当前配置（' + Object.keys(PICKS).length + ' 条选择）。';
+        } catch (error) {
+          status.className = 'hint err';
+          status.textContent = '读取脚本配置需要检查：' + error.message;
+        }
+      } else if (Object.keys(PICKS).length) {
+        status.className = 'hint';
+        status.textContent = '检测到浏览器草稿（' + Object.keys(PICKS).length
+          + ' 条选择），点击「保存到脚本」即可覆盖到 config/rogue/rogue_event_picks.json。';
+      }
+      return true;
+    })
+    .catch(() => false);
 }
 
 function nextNode(option) {
@@ -990,6 +1113,13 @@ function renderList(resetScroll = false) {
 }
 
 function exportPicks() {
+  if (SERVER_SYNC) {
+    if (saveTimer !== null && typeof clearTimeout === 'function') {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    return syncServerPicks(true);
+  }
   let picks;
   try {
     picks = validatePicks(PICKS, true);
@@ -1076,7 +1206,7 @@ if (!doc) {
     if (!draft || typeof draft !== 'object' || Array.isArray(draft)) throw new Error('草稿格式错误');
     PICKS = draft;
     PICKS = fillMissingEntries(validatePicks(draft));
-    if (PICKS !== draft) save();
+    if (PICKS !== draft) save(false);
   } catch (error) {
     status.textContent = '浏览器草稿需要检查。' + error.message;
   }
@@ -1084,6 +1214,17 @@ if (!doc) {
     status.textContent = '检查草稿。' + sharedConflictHint;
   }
   renderNav(); renderList(); updateStat();
+  initServerSync();
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('pagehide', () => {
+    if (SERVER_SYNC && saveTimer !== null) {
+      if (typeof clearTimeout === 'function') clearTimeout(saveTimer);
+      saveTimer = null;
+      syncServerPicks(false, true);
+    }
+  });
 }
 
 search.oninput = () => renderList(true);

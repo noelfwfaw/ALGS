@@ -105,12 +105,12 @@ EVENT_LOG_DIR = './log/rogue_event_pages'
 # （`splitext(name)[1] == '.json' and mod_name == ''`），`rogue_event_picks.json`
 # 于是会被 GUI 列成一个配置、加载时格式不符就报错（用户 2026-11-15 指出）。
 # 子目录的 splitext 结果是 `('rogue', '')`，扩展名不是 `.json`，会被跳过。
-EVENT_PICKS_FILE = './config/rogue/rogue_event_picks.json'
+EVENT_PICKS_FILE = rogue_events.EVENT_PICKS_FILE
 # 老位置：曾经放在 config/ 根下，读不到新位置时兜底一次，避免用户白导一遍。
-EVENT_PICKS_LEGACY = './config/rogue_event_picks.json'
+EVENT_PICKS_LEGACY = rogue_events.EVENT_PICKS_LEGACY
 # 仓库内置默认事件配置：用户未在 `config/rogue/` 导出自定义配置时直接生效，
 # 既让新客户开箱可用，又避免用户自定义覆盖时与 git 更新产生冲突。
-DEFAULT_EVENT_PICKS_FILE = DATA_DIR / 'rogue_event_picks.json'
+DEFAULT_EVENT_PICKS_FILE = rogue_events.DEFAULT_EVENT_PICKS_FILE
 
 
 class RogueEventUI:
@@ -527,23 +527,32 @@ class RogueEventUI:
 
     def rogue_event_picks(self):
         """
-        Load `config/rogue/rogue_event_picks.json`（选择器导出的那份），只读一次。
+        Load `config/rogue/rogue_event_picks.json`（选择器保存的那份），并在磁盘文件变化时自动重载。
 
         Returns:
             dict: Event IDs mapped to visit sequences or same-page priority rules.
         """
+        path, source = rogue_events.resolve_event_picks_source(
+            EVENT_PICKS_FILE, EVENT_PICKS_LEGACY, DEFAULT_EVENT_PICKS_FILE
+        )
+        stamp = None
+        if source != 'empty':
+            try:
+                stat = os.stat(path)
+                stamp = (stat.st_mtime_ns, stat.st_size)
+            except OSError:
+                stamp = None
         if self.event_picks is not None:
-            return self.event_picks
+            meta = getattr(self, '_event_picks_meta', None)
+            if meta is None or meta == (path, stamp):
+                return self.event_picks
+        self._event_picks_meta = (path, stamp)
         self.event_picks = {}
-        path = EVENT_PICKS_FILE
-        if not os.path.exists(path) and os.path.exists(EVENT_PICKS_LEGACY):
-            path = EVENT_PICKS_LEGACY
+        if source == 'legacy':
             logger.warning('%s is deprecated and shows up as a bogus Alas config, '
                            'please move it to %s'
                            % (EVENT_PICKS_LEGACY, EVENT_PICKS_FILE))
-        if not os.path.exists(path) and os.path.exists(DEFAULT_EVENT_PICKS_FILE):
-            path = DEFAULT_EVENT_PICKS_FILE
-        if not os.path.exists(path):
+        if source == 'empty':
             logger.warning('No %s, event selection will stop for review' % path)
             return self.event_picks
         try:
@@ -557,28 +566,10 @@ class RogueEventUI:
             logger.warning('Invalid event picks object in %s' % path)
             return self.event_picks
         for key, value in picks.items():
-            if isinstance(value, dict) and value.keys() == {'priority'}:
-                orders = value['priority']
-                if (isinstance(orders, list) and orders
-                        and all((type(order) is int and 0 < order < 9999)
-                                or (isinstance(order, str) and order and rogue_cards.normalize(order) == order)
-                                for order in orders)
-                        and len(set(orders)) == len(orders)):
-                    self.event_picks[key] = value
-                    continue
-            else:
-                # A sequence is indexed by confirmed visit. Discard the whole rule if a step is invalid.
-                sequence = value if isinstance(value, list) else [value]
-                try:
-                    orders = [int(step) for step in sequence]
-                    if orders and all(
-                            0 < order < 9999 and (type(step) is not bool)
-                            and (step == order or isinstance(step, str))
-                            for step, order in zip(sequence, orders)):
-                        self.event_picks[key] = orders
-                        continue
-                except (TypeError, ValueError, OverflowError):
-                    pass
+            parsed = rogue_events.parse_event_pick_value(value)
+            if parsed is not None:
+                self.event_picks[key] = parsed
+                continue
             logger.warning('Ignoring invalid event pick %s in %s' % (key, path))
         logger.info('Loaded %s event pick(s) from %s' % (len(self.event_picks), path))
         return self.event_picks
@@ -866,7 +857,7 @@ class RogueEventUI:
                 world = self.config.ChaoszeroRogue_RogueWorld
                 message = (
                     f'{world}「{name}」({event_id}) 缺少选择。'
-                    f'请在事件选择器配置这个分支并导出到 {EVENT_PICKS_FILE}。')
+                    f'请在事件选择器配置并保存这个分支（自动写入 {EVENT_PICKS_FILE}）。')
                 logger.warning(message)
                 raise RequestHumanTakeover(message)
             raise TaskFailed('Event has no verified configured choice, stop for user review')

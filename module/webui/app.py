@@ -67,7 +67,7 @@ from module.webui.patch import fix_py37_subprocess_communicate, patch_executor, 
 from module.webui.pin import put_input, put_select
 from module.webui.process_manager import ProcessManager
 from module.webui.remote_access import RemoteAccess
-from module.webui.rogue_panel import RogueSettingsPanel
+from module.webui.rogue_panel import RogueSettingsPanel, rogue_selector_picks_endpoint
 from module.webui.rogue_settings import (
     ROGUE_BUILD_PICKERS, ROGUE_HIDDEN_BUILD_ARGS, ROGUE_PICKER_WATCH_ARGS,
     ROGUE_POSITION_LABELS, ROGUE_SECTIONS, ROGUE_SLOT_MEMBER_ARGS,
@@ -2748,12 +2748,18 @@ def app():
         ],
         on_shutdown=[clearup],
     )
-    # Expose only bundled selector assets, never the workspace or user configuration.
+    # Expose only bundled selector assets and the fixed rogue_event_picks endpoint.
     for filename in ("index.html", "events.js"):
         app.add_route(
             f"{ROGUE_SELECTOR_ROUTE}/{filename}",
             lambda request, filename=filename: FileResponse(str(ROGUE_SELECTOR_DIR / filename)),
             include_in_schema=False,
         )
+    app.add_route(
+        f"{ROGUE_SELECTOR_ROUTE}/picks",
+        rogue_selector_picks_endpoint(key=key),
+        methods=["GET", "POST"],
+        include_in_schema=False,
+    )
 
     return app

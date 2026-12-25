@@ -503,6 +503,100 @@ exportBlob.text().then(async text => {
   assert.deepEqual(draftPicks(), conflict);
   assert.match(control('status').textContent, /检查草稿.*有不同选项/);
 
+  // Bundled default picks pass complete selector validation cleanly.
+  const bundledDefault = JSON.parse(
+    fs.readFileSync(path.join(__dirname, '..', 'module', 'chaoszero', 'rogue', 'data', 'rogue_event_picks.json'), 'utf8')
+  );
+  assert.doesNotThrow(() => context.validatePicks(bundledDefault, true));
+
+  // WebUI server-sync mode auto-loads from ./picks and auto-overwrites via POST ./picks without downloading files.
+  const serverStorage = new Map([['password', 'pw123']]);
+  const serverControls = new Map();
+  const serverCtrl = id => {
+    if (!serverControls.has(id)) {
+      const element = new Element();
+      element.id = id;
+      serverControls.set(id, element);
+    }
+    return serverControls.get(id);
+  };
+  let serverDisk = { uk_sys_s04_01: 1 };
+  let serverPosts = [];
+  let serverDownloaded;
+  let lastAuthHeader = '';
+  const serverFetch = async (url, options = {}) => {
+    assert.equal(url, './picks');
+    lastAuthHeader = (options.headers && options.headers['X-Alas-Key']) || '';
+    if ((options.method || 'GET') === 'GET') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, source: 'user', version: 1, picks: serverDisk }),
+      };
+    }
+    const body = JSON.parse(options.body);
+    serverDisk = body.picks;
+    serverPosts.push(body);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, count: Object.keys(body.picks).length }),
+    };
+  };
+  const serverCtx = vm.createContext({
+    window: { EVENTS_DATA: data, addEventListener() {} },
+    location: { protocol: 'http:' },
+    fetch: serverFetch,
+    document: {
+      createElement: tag => {
+        const el = Object.assign(new Element(), { tagName: tag });
+        el.click = () => { if (el.download) serverDownloaded = el.download; };
+        return el;
+      },
+      getElementById: serverCtrl,
+    },
+    localStorage: {
+      getItem: key => serverStorage.get(key) ?? null,
+      setItem: (key, value) => serverStorage.set(key, value),
+    },
+    FileReader: class { readAsText(text) { this.result = text; this.onload(); } },
+    confirm: () => true,
+    Blob,
+    URL: { createObjectURL: () => 'blob:unused', revokeObjectURL() {} },
+    setTimeout: cb => { cb(); return 1; },
+    clearTimeout() {},
+  });
+  vm.runInContext(source, serverCtx);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(lastAuthHeader, 'pw123');
+  assert.equal(serverCtrl('btn-export').textContent, '保存到脚本');
+  assert.deepEqual(JSON.parse(serverStorage.get('czn_rogue_events_v1')), { uk_sys_s04_01: 1 });
+  assert.equal(serverPosts.length, 0, 'initial load does not overwrite disk');
+
+  // Changing an option auto-saves to server; incomplete guided step waits until completed.
+  const serverNode = id => vm.runInContext('eventsById.get(' + JSON.stringify(id) + ')', serverCtx);
+  serverCtx.setPick(serverNode('uk_sys_s04_01'), 2);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(serverPosts.length, 1);
+  assert.deepEqual(serverDisk, { uk_sys_s04_01: 2 });
+  assert.match(serverCtrl('status').textContent, /已自动保存 1 条选择到 config\/rogue\/rogue_event_picks\.json/);
+
+  serverCtx.setPick(serverNode(food), [2]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(serverPosts.length, 1, 'incomplete guided route must not overwrite disk');
+  assert.match(serverCtrl('status').textContent, /草稿已暂存，尚未覆盖文件/);
+
+  serverCtx.setPick(serverNode(food), [2, 6]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(serverPosts.length, 2);
+  assert.deepEqual(serverDisk, { uk_sys_s04_01: 2, [food]: [2, 6] });
+
+  // Clicking the primary button in WebUI mode saves to script instead of downloading a file.
+  await serverCtx.exportPicks();
+  assert.equal(serverDownloaded, undefined);
+  assert.equal(serverPosts.length, 3);
+  assert.match(serverCtrl('status').textContent, /已保存 2 条选择到 config\/rogue\/rogue_event_picks\.json/);
+
   console.log('Event selector classification, import, search, sequence and export checks passed');
 }).catch(error => {
   console.error(error);
