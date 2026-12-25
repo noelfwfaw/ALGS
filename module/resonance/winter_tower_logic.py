@@ -2336,16 +2336,19 @@ def choose_next_board_target(
         return (*min(risky)[-1], 'fight_boss_or_gatekeeper')
 
     # Never climb forward through a portal while actively backtracking to a shallower detour floor.
-    if portals and not (warp_target_depth is not None and depth is not None and warp_target_depth < depth):
+    backtracking = warp_target_depth is not None and depth is not None and warp_target_depth < depth
+    if portals and not backtracking:
         return (*min(portals, key=dist), 'portal_advance')
 
     # 9. Probe beyond a previously inspected prop (including levers/pickups/keys/books/portals behind an empty corpse),
-    # never crossing an unverified enemy/wall/locked door.
+    # never crossing an unverified enemy/wall/locked door, and never entering an upward portal while backtracking.
     attempts = floor_mem.get('attempts', {})
     escape_targets = {
         'floor', 'pickup', 'key', 'book', 'door_open', 'door',
-        'lever', 'portal_open', 'bonfire_unlit', 'bonfire_lit', 'chest', 'corpse', 'npc',
+        'lever', 'bonfire_unlit', 'bonfire_lit', 'chest', 'corpse', 'npc',
     }
+    if not backtracking:
+        escape_targets.add('portal_open')
     escape_cands = []
     for (er, ec), ed in touch.items():
         if grid[er][ec] in ('entity', 'corpse', 'chest', 'pickup', 'book') and (er, ec) in done and (er, ec) not in walls and (er, ec) not in locked:
@@ -2354,7 +2357,7 @@ def choose_next_board_target(
                     nr, nc = er + dr * step, ec + dc * step
                     if 0 <= nr < GRID_SIZE and 0 <= nc < GRID_SIZE:
                         np_pos = (nr, nc)
-                        if np_pos in walls or np_pos in locked:
+                        if np_pos in walls or np_pos in locked or (backtracking and np_pos in portals_mem):
                             break
                         kind = grid[nr][nc]
                         if kind in escape_targets and np_pos not in walk_dist and attempts.get(np_pos, 0) < 1:

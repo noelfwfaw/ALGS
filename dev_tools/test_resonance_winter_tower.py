@@ -1500,11 +1500,13 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             ('leave', 3),
         )
 
-        # 3. While backtracking (`warp_target_depth=5 < depth=18`), NEVER climb back up `portal_advance` (0,4)!
+        # 3. While backtracking (`warp_target_depth=5 < depth=18`), NEVER climb back up `portal_advance` or `escape_prop`!
         grid = [['floor'] * 8 for _ in range(8)]
+        grid[0][3] = 'chest'
         grid[0][4] = 'portal_open'
         grid[1][4] = 'player'
         fmem = wt_mod._new_floor_mem()
+        fmem['done'].add((0, 3))
         self.assertIsNone(wt.choose_next_board_target(grid, (1, 4), 18, 20, fmem, hud, warp_target_depth=5))
         # And fresh floor entry must NOT waste a `bonfire_warp_underfoot` tap on non-bonfire floor `(1, 4)`
         self.assertNotIn((1, 4), fmem['done'])
