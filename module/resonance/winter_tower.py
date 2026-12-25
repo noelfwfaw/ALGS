@@ -1292,7 +1292,7 @@ class ResonanceWinterTower(ResonanceUI):
                 elif top_text or encounter.get('is_depleted'):
                     fmem['done'].add(pend_pos)
             else:
-                if any(k in chosen_text for k in ('拾取', '拾', '开门', '破坏', '搜刮', '刮', '调查', '查', '蓝熊', '阅读', '读', '点燃', '燃', '打开宝箱')) or (
+                if any(k in chosen_text for k in ('拾取', '拾', '开门', '丹门', '升门', '井门', '破坏', '搜刮', '刮', '调查', '查', '蓝熊', '阅读', '读', '点燃', '燃', '打开宝箱')) or (
                     encounter.get('is_locked') and (idx == 0 or '门' in chosen_text or '宝箱' in chosen_text)
                 ):
                     is_corpse_loot = (
@@ -1330,12 +1330,12 @@ class ResonanceWinterTower(ResonanceUI):
         else:
             # Never turn a rejected or unreadable menu into a confirmed action.
             tries = state.get('menu_dismiss_tries', 0)
+            if tries >= 2:
+                return None
             pos = state.get('last_player_pos') or find_player_pos(img)
-            if tries >= 2 or pos is None:
-                return None
-            box = tile_box(*pos)
-            if not (box[2] < menu['x1'] or box[0] > menu['x2'] or box[3] < menu['y1'] or box[1] > menu['y2']):
-                return None
+            box = tile_box(*pos) if pos is not None else None
+            if box is None or not (box[2] < menu['x1'] or box[0] > menu['x2'] or box[3] < menu['y1'] or box[1] > menu['y2']):
+                box = (1030, 82, 1140, 108)
             state['menu_dismiss_tries'] = tries + 1
             self.device.click(_box_button(box, 'WT_MENU_DISMISS'))  # alas-lint: allow - guarded by detect_floating_menu
         state['pending_target'] = None

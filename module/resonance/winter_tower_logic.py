@@ -2483,7 +2483,7 @@ def decide_floating_menu_action(
     keys = hud.get('keys') or {}
     if '需要' in top or '露要' in top:
         return ('leave', leave_idx)
-    is_door_open = '开门' in top or (
+    is_door_open = any(k in top for k in ('开门', '丹门', '升门', '井门')) or (
         bool(encounter and encounter.get('is_locked')) and leave_idx > 0
         and ('门' in top or (len(top) <= 3 and any(k in top for k in ('开', '丹', '升', '井'))))
     )

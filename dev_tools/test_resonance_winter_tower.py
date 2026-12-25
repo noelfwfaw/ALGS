@@ -3522,14 +3522,20 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertIn((1, 4), mem['locked_doors'])
         self.assertEqual(mem['lock_keys'][(1, 4)], ('bronze', 1))
 
-        # 2. Garbled CnOcr door menu `['门', '开']` (`开门`/`离开` missing first chars) on Depth 1 bronze door:
+        # 2. Garbled CnOcr door menu `['门', '开']` (`开门`/`离开` missing first chars) on Depth 1 bronze door,
+        #    and `['丹门', 'a']` (`开门`/`离开` misread when bottom row is garbled) on Depth 2 blood door:
         enc_bronze = {'text': '{调E刀之个门 露要古铜。', 'is_locked': True}
         hud_has = {'depth': 1, 'hp': 330, 'max_hp': 330, 'hp_ratio': 1.0, 'keys': {'bronze': 1, 'blood': 0, 'master': 0}}
         hud_none = {'depth': 1, 'hp': 330, 'max_hp': 330, 'hp_ratio': 1.0, 'keys': {'bronze': 0, 'blood': 0, 'master': 0}}
         self.assertEqual(wt.decide_floating_menu_action(['门', '开'], enc_bronze, hud_has, 1, 1), ('click', 0))
         self.assertEqual(wt.decide_floating_menu_action(['门', '开'], enc_bronze, hud_none, 1, 1), ('leave', 1))
+        enc_blood = {'text': '血 EI门之个门 露要染血钥。', 'is_locked': True}
+        hud_blood = {'depth': 2, 'hp': 330, 'max_hp': 330, 'hp_ratio': 1.0, 'keys': {'bronze': 0, 'blood': 1, 'master': 0}}
+        self.assertEqual(wt.decide_floating_menu_action(['丹门', 'a'], enc_blood, hud_blood, 2, 2), ('click', 0))
+        self.assertEqual(wt.decide_floating_menu_action(['丹门', 'a'], enc_blood, hud_none, 2, 2), ('leave', -1))
 
-        # Even if both menu rows are completely unreadable (`leave[-1]`), never permanently lock a door when key is held!
+        # Even if both menu rows are completely unreadable (`leave[-1]`), never permanently lock a door when key is held,
+        # and when the menu overlaps Grimm's tile, fall back to dismissing on the safe non-board HUD margin up to 2 times.
         t_ocr = self._make_task()
         t_ocr.device.image = _blank_frame(72)
         fm_ocr = wt_mod._new_floor_mem()
@@ -3538,13 +3544,19 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             'floors': {1: fm_ocr}, 'pending_target': (1, 4, 'explore_entity', (0, 4)),
             'last_player_pos': (0, 4), 'stall': wt_mod.Timer(90).start(), 'combat': wt_mod._new_combat_ctx(),
         }
-        menu_ocr = {'x1': 500, 'y1': 200, 'x2': 680, 'y2': 300, 'rows': [(590, 230), (590, 275)]}
+        pbox = wt.tile_box(0, 4)
+        menu_ocr = {'x1': pbox[0] - 10, 'y1': pbox[1] - 10, 'x2': pbox[2] + 40, 'y2': pbox[3] + 40,
+                    'rows': [(pbox[0] + 40, pbox[1] + 20), (pbox[0] + 40, pbox[1] + 65)]}
         with mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['门', '???']), \
              mock.patch.object(wt_mod, 'read_encounter_info', return_value=enc_bronze), \
              mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud_has):
-            t_ocr._handle_floating_menu(st_ocr, menu_ocr)
+            self.assertIsNotNone(t_ocr._handle_floating_menu(st_ocr, menu_ocr))
+            self.assertIsNotNone(t_ocr._handle_floating_menu(st_ocr, menu_ocr))
+            self.assertIsNone(t_ocr._handle_floating_menu(st_ocr, menu_ocr))
         self.assertNotIn((1, 4), fm_ocr['locked_doors'])
         self.assertEqual(fm_ocr['attempts'].get((1, 4)), 1)
+        self.assertEqual([c[0][0].name for c in t_ocr.device.click.call_args_list], ['WT_MENU_DISMISS', 'WT_MENU_DISMISS'])
+        self.assertEqual(t_ocr.device.click.call_args_list[0][0][0].area, (1030, 82, 1140, 108))
 
         # 3. Pure navigation stall (`frontier_deaths=0`, `deferred_enemies={}`) must NEVER trigger 50-clarity restart,
         #    even when `fail_count` already reached 1 on that depth; combat-wall stalls (`deferred_enemies` non-empty) still can.
