@@ -1591,6 +1591,32 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             wt.choose_next_board_target(grid_bf26, (6, 3), 18, 20, wt_mod._new_floor_mem(), hud, warp_target_depth=5),
         )
 
+        # 8. Depleted corpses (`勇者尸体 / 卡尔的遗体 · 行囊已经空了`) become walkable so Depth 7 col-0 corridor opens.
+        task_d7 = self._make_task()
+        task_d7.device.image = np.full((720, 1280, 3), 80, dtype=np.uint8)
+        grid_d7 = [['wall'] * 8 for _ in range(8)]
+        for r in range(1, 8):
+            grid_d7[r][0] = 'floor'
+        grid_d7[1][0] = 'player'
+        grid_d7[4][0] = 'corpse'
+        grid_d7[6][0] = 'corpse'
+        grid_d7[7][1] = 'portal_open'
+        fmem_d7 = wt_mod._new_floor_mem()
+        fmem_d7['tiles'] = {(r, c): grid_d7[r][c] for r in range(8) for c in range(8) if (r, c) != (1, 0)}
+        state_d7 = {
+            'current_depth': 7, 'deepest_depth': 26, 'frontier_deaths': 0,
+            'floors': {7: fmem_d7}, 'pending_target': (4, 0, 'explore_entity', (1, 0)),
+            'last_player_pos': (1, 0), 'still_frames': 2, 'prev_board': None,
+            'stall': wt_mod.Timer(90).start(), 'no_target_streak': 0,
+        }
+        hud_d7 = {'depth': 7, 'hp': 540, 'max_hp': 540, 'hp_ratio': 1.0, 'atk': 317, 'def': 186, 'soul': 4965,
+                  'obs_soul': 401, 'orbs': 6, 'keys': {'bronze': 1, 'blood': 3, 'master': 7}}
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud_d7), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid_d7, (1, 0))), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={'text': '者尸1体 行己经空了。', 'is_depleted': True}):
+            task_d7._step_board_explore(state_d7)
+        self.assertIn((4, 0), fmem_d7['walkable'])
+
 
 if __name__ == '__main__':
     unittest.main()

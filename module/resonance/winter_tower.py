@@ -1269,9 +1269,11 @@ class ResonanceWinterTower(ResonanceUI):
             elif enc_fresh and enc.get('is_depleted') and grid[pr][pc] not in ('enemy', 'boss', 'door'):
                 fmem['done'].add((pr, pc))
                 if player_pos == (pr, pc) or (
-                    is_adj
-                    and grid[pr][pc] != 'wall'
-                    and any(k in enc_text for k in ('血痕', '血迹', '泉水', '干枯'))
+                    grid[pr][pc] != 'wall'
+                    and (
+                        any(k in enc_text for k in ('尸', '遗体', '遗1体'))
+                        or (is_adj and any(k in enc_text for k in ('血痕', '血迹', '泉水', '干枯')))
+                    )
                 ):
                     fmem['walkable'].add((pr, pc))
             elif enc_fresh and enc.get('is_locked') and grid[pr][pc] in ('door', 'chest', 'entity') and player_pos == prev_pos:
@@ -1856,7 +1858,9 @@ class ResonanceWinterTower(ResonanceUI):
                         self.device.click(_point_button(*free_xy, name='WT_TRAIN_FREE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                     else:
                         self.device.click(_point_button(*modal['right_btn_xy'], name='WT_TRAIN_LEAVE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
-                elif any(k in title_zh for k in ('购买', '买道', '买', '商店')):
+                elif '认' in title_zh and '买' in title_zh and not any(k in title_zh for k in ('商店', '道具', '道县')):
+                    self.device.click(_point_button(*modal['right_btn_xy'], name='WT_SHOP_CONFIRM'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                elif any(k in title_zh for k in ('购买', '买道', '商店')):
                     hud_now = read_hud_stats(img)
                     shop_soul = ocr_int(img[108:145, 960:1075])
                     if shop_soul is None:
@@ -1880,6 +1884,31 @@ class ResonanceWinterTower(ResonanceUI):
                             hit = find_shop_buy_row(img, ('古铜', '铜钥匙'))
                             if hit is not None:
                                 bought_kind = 'bronze'
+                        # Buy top-of-list small potions and max HP before scrolling down for 星屑泉水·大 so one swipe covers all items.
+                        if (
+                            hit is None
+                            and not state.get('want_bronze_shop')
+                            and not state.get('shop_scrolled')
+                            and ((state.get('current_depth') or 0) >= 5 or state['frontier_deaths'] >= 1 or (state.get('current_depth') == 1 and soul_now >= 30))
+                            and soul_now >= 30
+                            and state.get('shop_potions_bought', 0) < potion_cap
+                            and not state.get('shop_small_done')
+                        ):
+                            hit = find_shop_buy_row(img, ('星屑', '屑泉', '星泉', '泉水'))
+                            if hit is not None:
+                                bought_kind = 'small'
+                            else:
+                                state['shop_small_done'] = True
+                        if (
+                            hit is None
+                            and not state.get('want_bronze_shop')
+                            and not state.get('shop_scrolled')
+                            and state.get('shop_hp_bought', 0) < hp_cap
+                            and (_can_buy_hp(state, soul_now) or (max_d >= 25 and soul_now >= 200))
+                        ):
+                            hit = find_shop_buy_row(img, ('生命上限', '提升生命'))
+                            if hit is not None:
+                                bought_kind = 'hp'
                         if (
                             hit is None
                             and not state.get('want_bronze_shop')
@@ -1901,36 +1930,6 @@ class ResonanceWinterTower(ResonanceUI):
                                 continue
                             else:
                                 state['shop_big_done'] = True
-                        if (
-                            hit is None
-                            and not state.get('want_bronze_shop')
-                            and ((state.get('current_depth') or 0) >= 5 or state['frontier_deaths'] >= 1 or (state.get('current_depth') == 1 and soul_now >= 30))
-                            and soul_now >= 30
-                            and state.get('shop_potions_bought', 0) < potion_cap
-                            and not state.get('shop_small_done')
-                        ):
-                            hit = find_shop_buy_row(img, ('星屑', '屑泉', '星泉', '泉水'))
-                            if hit is not None:
-                                bought_kind = 'small'
-                            elif state.get('shop_scrolled') and hasattr(self.device, 'swipe'):
-                                logger.info('冬之塔商店向上滚动查找星屑泉水')
-                                self.device.swipe((700, 220), (700, 480), duration=0.45, name='WT_SHOP_SCROLL_UP')
-                                state['shop_scrolled'] = False
-                                state['shop_last_soul'] = None
-                                state['action'] = Timer(0.9).start()
-                                state['stall'].reset()
-                                continue
-                            else:
-                                state['shop_small_done'] = True
-                        if (
-                            hit is None
-                            and not state.get('want_bronze_shop')
-                            and state.get('shop_hp_bought', 0) < hp_cap
-                            and (_can_buy_hp(state, soul_now) or (max_d >= 25 and soul_now >= 200))
-                        ):
-                            hit = find_shop_buy_row(img, ('生命上限', '提升生命'))
-                            if hit is not None:
-                                bought_kind = 'hp'
                     if hit is not None:
                         cur_soul = shop_soul or 0
                         logger.info('冬之塔商店购买: %s (当前魂=%d)', hit[2], cur_soul)

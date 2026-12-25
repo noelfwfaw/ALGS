@@ -517,8 +517,11 @@ def classify_board(image, templates=None):
             kind = matches[r * GRID_SIZE + c]
             if kind == 'floor' and _tile_wall_or_floor(full, crimson_biome=crimson_biome) == 'wall':
                 kind = 'wall'
-            if kind == 'bonfire_lit' and _tile_sim(inner, tpls['bonfire_lit']) < 0.42:
-                kind = None
+            if kind == 'bonfire_lit':
+                i16 = inner.astype(np.int16)
+                fire_frac = float(((i16[:, :, 0] > 180) & (i16[:, :, 1] > 85) & (i16[:, :, 2] < 95) & (i16[:, :, 0] - i16[:, :, 2] > 100)).mean())
+                if fire_frac < 0.025:
+                    kind = None
             if kind is not None and kind not in ('portal_open', 'portal_closed'):
                 row.append(kind)
                 continue
