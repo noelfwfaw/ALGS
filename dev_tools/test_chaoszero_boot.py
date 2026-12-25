@@ -93,3 +93,19 @@ class ChaoszeroBootPassPageTest(unittest.TestCase):
         self.assertTrue(ui.ui_additional())
         ui.tap_point.assert_called_once_with(45, 33, name='CHAOSZERO_PASS_BACK')
         self.assertIsNotNone(assets.PASS_TITLE)
+
+    def test_boot_hands_off_rogue_resume_dialog_when_allowed(self):
+        from module.chaoszero.rogue.entry import RESUME_CONTINUE_POINT
+
+        ui = _new_ui()
+        resume_frame = load_image('assets/chaoszero/chaoszero/ROGUE_RESUME.png')
+        ui.device.image = resume_frame
+        ui.device.has_cached_image = True
+        ui.tap_point = Mock()
+        ui.ui_page_appear = Mock(return_value=False)
+        self.assertTrue(ui.handle_app_boot(allow_rogue_entry=True))
+        ui.tap_point.assert_not_called()
+        # Orange 繼續進行 button sits at y=524..580 (center 551).
+        r, g, b = resume_frame[RESUME_CONTINUE_POINT[1], RESUME_CONTINUE_POINT[0]]
+        self.assertGreater(int(r), 200)
+        self.assertLess(int(b), 140)

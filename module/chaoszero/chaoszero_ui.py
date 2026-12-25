@@ -43,7 +43,7 @@ from module.chaoszero.assets import (ANNOUNCE_CLOSE, ARK_TITLE, ARK_WAR_AUTO, AR
                                      PANEL_CLOSE, PASS_TITLE, POLICY_APPROVED, POLICY_TITLE,
                                      RESULT_CONFIRM, REWARD_HINT,
                                      ROGUE_CLICK_CLOSE, ROGUE_DEFEAT_TIP, ROGUE_DREAM_ON,
-                                     ROGUE_DISTORTION_LABEL, ROGUE_MODE_ENTRY,
+                                     ROGUE_DISTORTION_LABEL, ROGUE_MODE_ENTRY, ROGUE_RESUME,
                                      ROGUE_SEASON_HUB, ROGUE_SEASON_HUB_S6, ROGUE_SEASON_REROLL,
                                      ROGUE_SEASON_TITLE,
                                      ROGUE_TEAM_MODE, ROGUE_TEAM_MODE_DARK,
@@ -352,6 +352,10 @@ class ChaoszeroUI(Maintenance, UI):
 
             if allow_rogue_entry and self.rogue_team_appear():
                 logger.info('Already at the 卡厄思 team page')
+                return True
+
+            if allow_rogue_entry and self.appear(ROGUE_RESUME, offset=(30, 30), similarity=0.92):
+                logger.info('At the 卡厄思 reconnect dialog, hand off to Rogue')
                 return True
 
             if (self.appear(ROGUE_MODE_ENTRY, offset=(20, 20), similarity=0.92)
