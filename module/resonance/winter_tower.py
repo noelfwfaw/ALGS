@@ -601,9 +601,12 @@ class ResonanceWinterTower(ResonanceUI):
     def _handle_equip_compare(self, state, img, modal=None):
         """Apply Defense+Basic-Attack rules on `装备比较` and record Vorpal weapon milestones."""
         equip, l_name, r_name = evaluate_equip_comparison(img, modal=modal)
-        self._track_equipped_weapon(state, l_name)
+        if equip and any(k in l_name for k in ('沃帕尔', '沃柏尔', '帕尔之', '柏尔之')):
+            state['has_vorpal'] = False
+            state['vorpal_ur'] = False
+            state['want_forge_depth5'] = False
+        self._track_equipped_weapon(state, r_name if equip else l_name)
         if equip:
-            self._track_equipped_weapon(state, r_name)
             state['frontier_deaths'] = 0
             logger.info('冬之塔装备比较: %s -> %s (换上新装)', l_name or '?', r_name or '?')
             if modal is not None:
@@ -1788,6 +1791,9 @@ class ResonanceWinterTower(ResonanceUI):
                     else:
                         if finfo['is_vorpal_ur']:
                             logger.info('冬之塔梅贝尔锻造完成: 已进化为 %s', finfo['weapon'])
+                        elif finfo['weapon'] and not finfo['is_vorpal_target']:
+                            logger.info('冬之塔梅贝尔锻造: 当前装备 %s 非沃帕尔之刃，取消锻造折返', finfo['weapon'])
+                            state['has_vorpal'] = False
                         state['want_forge_depth5'] = False
                         self.device.click(_point_button(*modal['right_btn_xy'], name='WT_FORGE_LEAVE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                 elif '兑换' in title_zh:

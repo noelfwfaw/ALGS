@@ -1568,6 +1568,17 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             task_lock._handle_combat_turn(state_lock)
         self.assertEqual(task_lock.device.click.call_args[0][0].name, 'WT_COMBAT_ITEMS')
 
+        # 6. Replacing Vorpal Blade with another UR weapon (e.g. 玛丽苏的权杖) clears has_vorpal & want_forge_depth5
+        #    so Grimm never ping-pongs Depth 25 <-> Depth 5 Mabel Forge!
+        task_eq = self._make_task()
+        st_eq = {'has_vorpal': True, 'vorpal_ur': False, 'want_forge_depth5': True, 'frontier_deaths': 1}
+        modal_eq = {'left_btn_xy': (820, 620), 'right_btn_xy': (975, 620)}
+        with mock.patch.object(wt_mod, 'evaluate_equip_comparison', return_value=(True, '沃柏尔之刃', '玛丽苏的权杖')):
+            task_eq._handle_equip_compare(st_eq, _blank_frame(20), modal=modal_eq)
+        self.assertFalse(st_eq['has_vorpal'])
+        self.assertFalse(st_eq['want_forge_depth5'])
+        self.assertEqual(st_eq['frontier_deaths'], 0)
+
 
 if __name__ == '__main__':
     unittest.main()
