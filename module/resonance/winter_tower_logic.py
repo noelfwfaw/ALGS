@@ -942,6 +942,7 @@ def update_floor_tiles(floor, grid, player):
         and not ({tiles[p], kind} == {'door', 'entity'})
         and not ({tiles[p], kind} == {'fountain', 'entity'})
         and not ({tiles[p], kind} == {'lever', 'entity'})
+        and not (tiles[p] in ('floor', 'door_open') and kind == 'entity')
     }
     if changes and changes != floor['changes'] and floor.get('settle_waits', 0) < 2:
         floor['changes'] = changes
@@ -2669,8 +2670,16 @@ def choose_next_board_target(
     portals_mem = floor_mem.get('portals', set())
     deferred = floor_mem.get('deferred_enemies', {})
     fountains = floor_mem.get('fountains', set())
+    stable_tiles = floor_mem.get('tiles', {})
+    # Floating board toasts (e.g. `生命值已满，无需拾取`) hover above Grimm and briefly turn confirmed
+    # floor/open-door tiles into `entity`; keep them walkable and never chase them as interactive targets.
+    toast_floors = {
+        p for p, sk in stable_tiles.items()
+        if sk in ('floor', 'door_open') and grid[p[0]][p[1]] == 'entity'
+        and p not in walls and p not in locked
+    }
 
-    walk_dist, touch = find_reachable(grid, player_pos, extra_walkable=walkable | fountains, extra_blocked=walls)
+    walk_dist, touch = find_reachable(grid, player_pos, extra_walkable=walkable | fountains | toast_floors, extra_blocked=walls)
     if not touch:
         return None
     # Multi-tile bosses (2x3 / 3x3): if an edge tile (e.g. legs/wings) failed clicks without being a brick wall,
@@ -2768,8 +2777,6 @@ def choose_next_board_target(
         loot = sum(k in ('key', 'pickup', 'book', 'corpse', 'chest', 'npc') for k in new)
         return progress, loot
 
-    stable_tiles = floor_mem.get('tiles', {})
-
     def eff_kind(pos):
         k = grid[pos[0]][pos[1]]
         sk = stable_tiles.get(pos)
@@ -2779,7 +2786,7 @@ def choose_next_board_target(
 
     entities = [p for p in touch if grid[p[0]][p[1]] in INTERACTIVE
                 and p not in done and p not in stairs_mem and p not in portals_mem and p not in deferred
-                and p not in locked and p not in fountains]
+                and p not in locked and p not in fountains and p not in toast_floors]
     blood_events = [
         p for p in floor_mem.get('blood_events', set())
         if p in touch and p not in done and grid[p[0]][p[1]] in ('blood', 'player')

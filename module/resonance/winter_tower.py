@@ -2124,8 +2124,13 @@ class ResonanceWinterTower(ResonanceUI):
 
         # For distant targets (>4 steps) or non-adjacent interactables, relay via <=4-step floor waypoints / adjacent tile
         locked_chests = fmem.get('locked_chests', set())
-        extra_walk = (fmem['walkable'] | fmem['fountains'] | locked_chests) - (fmem['locked_doors'] - locked_chests)
-        pass_through_only = fmem.get('depleted_corpses', set()) | locked_chests
+        toast_floors = {
+            p for p, sk in fmem['tiles'].items()
+            if sk in ('floor', 'door_open') and grid[p[0]][p[1]] == 'entity'
+            and p not in fmem['walls'] and p not in (fmem['locked_doors'] - locked_chests)
+        }
+        extra_walk = (fmem['walkable'] | fmem['fountains'] | locked_chests | toast_floors) - (fmem['locked_doors'] - locked_chests)
+        pass_through_only = fmem.get('depleted_corpses', set()) | locked_chests | toast_floors
         if depth == 28:
             extra_walk = extra_walk | {
                 (4, 2), (4, 3), (4, 4), (5, 2), (5, 3), (5, 4), (6, 2), (6, 3), (6, 4),

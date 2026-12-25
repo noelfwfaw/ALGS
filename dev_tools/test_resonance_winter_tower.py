@@ -3633,6 +3633,34 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertTrue(wt.update_floor_tiles(fm_lev2, g_lev2, (4, 4)))
         self.assertIn((1, 5), fm_lev2['done'])
 
+        # 5. Depth 9 floating toast regression (`生命值已满，无需拾取` hovering over confirmed floor/door_open tiles):
+        #    a toast briefly turning `(6, 4)`/`(5, 4)` into `'entity'` must NOT trigger settle waits, must NOT be chased
+        #    as `explore_entity`, and must stay walkable so Grimm continues directly to `(1, 7)` instead of looping.
+        fm_toast = wt_mod._new_floor_mem()
+        g_toast = [['wall'] * 8 for _ in range(8)]
+        for p in ((4, 4), (6, 4), (7, 4), (7, 5), (7, 6), (5, 6), (5, 7), (4, 7), (3, 7), (2, 7)):
+            g_toast[p[0]][p[1]] = 'floor'
+        g_toast[5][4] = 'door_open'
+        g_toast[6][6] = 'door_open'
+        g_toast[1][7] = 'entity'
+        g_toast[4][4] = 'player'
+        self.assertTrue(wt.update_floor_tiles(fm_toast, g_toast, (4, 4)))
+        # Grimm steps to (7, 5); toast hovers over (6, 4) and (5, 4), flipping both to 'entity'
+        g_toast[4][4] = 'floor'
+        g_toast[7][5] = 'player'
+        g_toast[6][4] = 'entity'
+        g_toast[5][4] = 'entity'
+        self.assertTrue(wt.update_floor_tiles(fm_toast, g_toast, (7, 5)))
+        self.assertEqual(fm_toast['tiles'][(6, 4)], 'floor')
+        self.assertEqual(fm_toast['tiles'][(5, 4)], 'door_open')
+        hud_t = {'depth': 9, 'hp': 480, 'max_hp': 480, 'hp_ratio': 1.0, 'atk': 170, 'def': 117, 'soul': 701, 'orbs': 4}
+        self.assertEqual(wt.choose_next_board_target(g_toast, (7, 5), 9, 9, fm_toast, hud_t), (1, 7, 'explore_entity'))
+        # Meanwhile a real pickup drop on a floor tile still registers normally
+        g_toast[6][4] = 'pickup'
+        self.assertFalse(wt.update_floor_tiles(fm_toast, g_toast, (7, 5)))
+        self.assertTrue(wt.update_floor_tiles(fm_toast, g_toast, (7, 5)))
+        self.assertEqual(fm_toast['tiles'][(6, 4)], 'pickup')
+
 
 if __name__ == '__main__':
     unittest.main()
