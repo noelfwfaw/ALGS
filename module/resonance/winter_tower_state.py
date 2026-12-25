@@ -191,15 +191,25 @@ def deserialize_floor_memory(raw, live_grid, base_mem):
         return out
 
     base_mem['layout'] = raw['layout']
+    has_locked_chests_field = 'locked_chests' in raw
     for key in ('walls', 'walkable', 'stairs', 'portals', 'fountains', 'locked_doors', 'locked_chests'):
         base_mem.setdefault(key, set()).update(_read_pts(key))
+    # Legacy saves before `locked_chests` existed recorded sealed chests in `locked_doors` as hard blockers;
+    # drop non-door legacy entries so they re-verify on resume instead of permanently blocking levers behind them.
+    if not has_locked_chests_field:
+        legacy_non_doors = {pos for pos in base_mem['locked_doors'] if live_grid[pos[0]][pos[1]] != 'door'}
+        base_mem['locked_doors'].difference_update(legacy_non_doors)
+    else:
+        for pos in base_mem['locked_doors']:
+            if live_grid[pos[0]][pos[1]] in ('chest', 'book'):
+                base_mem['locked_chests'].add(pos)
     # Never treat a tile currently displaying a live enemy, pickup, key, or unlit bonfire as `done`.
     for pos in _read_pts('done'):
         if live_grid[pos[0]][pos[1]] not in ('enemy', 'boss', 'pickup', 'key', 'bonfire_unlit'):
             base_mem['done'].add(pos)
     for k, req in (raw.get('lock_keys') or {}).items():
         pos = _parse_pos_key(k)
-        if pos is not None and isinstance(req, (list, tuple)) and len(req) == 2:
+        if pos is not None and pos in base_mem['locked_doors'] and isinstance(req, (list, tuple)) and len(req) == 2:
             base_mem['lock_keys'][pos] = (req[0], int(req[1]))
     for k, price in (raw.get('fountain_prices') or {}).items():
         pos = _parse_pos_key(k)

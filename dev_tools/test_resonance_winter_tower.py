@@ -3498,6 +3498,88 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertEqual(res_shop, 'done')
         self.assertEqual(shop_clicks, ['WT_SHOP_BUY', 'WT_SHOP_LEAVE'])
 
+    def test_legacy_locked_chest_restore_garbled_door_menu_and_no_clarity_burn_on_nav_stall(self):
+        """Regression for 05:19/05:20 live logs: legacy locked_doors migration, ['门','开'] OCR, and no restart on nav stall."""
+        import module.base.timer as timer_mod
+        import module.resonance.winter_tower_state as wts
+
+        # 1. Legacy persisted floor memory (saved before `locked_chests` existed):
+        #    non-door entry `(7, 6)` ('entity' sealed chest) is dropped on restore; real `'door'` `(1, 4)` stays locked.
+        grid = [['wall'] * 8 for _ in range(8)]
+        grid[6][6] = 'player'
+        grid[7][6] = 'entity'
+        grid[1][4] = 'door'
+        raw_legacy = {
+            'layout': wts.floor_layout_fingerprint(grid),
+            'done': [], 'walls': [], 'walkable': [[6, 6]], 'stairs': [], 'portals': [], 'fountains': [],
+            'locked_doors': [[7, 6], [1, 4]],
+            'lock_keys': {'7,6': ['master', 1], '1,4': ['bronze', 1]},
+        }
+        mem = wt_mod._new_floor_mem()
+        self.assertTrue(wts.deserialize_floor_memory(raw_legacy, grid, mem))
+        self.assertNotIn((7, 6), mem['locked_doors'])
+        self.assertNotIn((7, 6), mem['lock_keys'])
+        self.assertIn((1, 4), mem['locked_doors'])
+        self.assertEqual(mem['lock_keys'][(1, 4)], ('bronze', 1))
+
+        # 2. Garbled CnOcr door menu `['门', '开']` (`开门`/`离开` missing first chars) on Depth 1 bronze door:
+        enc_bronze = {'text': '{调E刀之个门 露要古铜。', 'is_locked': True}
+        hud_has = {'depth': 1, 'hp': 330, 'max_hp': 330, 'hp_ratio': 1.0, 'keys': {'bronze': 1, 'blood': 0, 'master': 0}}
+        hud_none = {'depth': 1, 'hp': 330, 'max_hp': 330, 'hp_ratio': 1.0, 'keys': {'bronze': 0, 'blood': 0, 'master': 0}}
+        self.assertEqual(wt.decide_floating_menu_action(['门', '开'], enc_bronze, hud_has, 1, 1), ('click', 0))
+        self.assertEqual(wt.decide_floating_menu_action(['门', '开'], enc_bronze, hud_none, 1, 1), ('leave', 1))
+
+        # 3. Pure navigation stall (`frontier_deaths=0`, `deferred_enemies={}`) must NEVER trigger 50-clarity restart,
+        #    even when `fail_count` already reached 1 on that depth; combat-wall stalls (`deferred_enemies` non-empty) still can.
+        for has_deferred, expect_res, expect_clicks in (
+            (False, 'stalled', []),
+            (True, 'done', ['WT_OPEN_SETTINGS']),
+        ):
+            t = self._make_task()
+            clicks = []
+            now = [100.0]
+
+            def mk_loop(timeout=2400, skip_first=True):
+                for ms in (0, 700, 1800):
+                    now[0] = 100.0 + ms / 1000.0
+                    t.device.image = _blank_frame(50)
+                    yield
+
+            t.loop = mk_loop
+            t.device.click = lambda btn: clicks.append(btn.name)
+            t.appear = lambda btn, offset=None: btn is assets.WINTER_TOWER_BACK
+            t._handle_clarity_if_shown = lambda: None
+            t._save_run_memory = lambda st: None
+            t._report_progress = lambda *a, **kw: None
+            t._peek_floor_failure = lambda d: 2
+            t._can_start_new_run = lambda: True if len(clicks) == 0 else False
+            t._daily_run_limit = lambda: 1
+            t._load_daily_state = lambda: {'day': '2026-12-26', 'runs': 0, 'fail_depth': 2, 'fail_count': 1}
+
+            def fake_step(st, hd=has_deferred):
+                st['current_depth'] = 2
+                st['deepest_depth'] = 2
+                fm = st['floors'].setdefault(2, wt_mod._new_floor_mem())
+                if hd:
+                    fm['deferred_enemies'][(3, 3)] = {'name': '首领', 'hp': 3000, 'atk': 110, 'def': 43}
+                return 'stalled'
+
+            t._step_board_explore = fake_step
+            with mock.patch.object(timer_mod, 'time', side_effect=lambda: now[0]), \
+                 mock.patch.object(wt_mod, 'detect_combat_items_modal', return_value=None), \
+                 mock.patch.object(wt_mod, 'has_ending_screen', return_value=False), \
+                 mock.patch.object(wt_mod, 'detect_bottom_dialog', return_value=False), \
+                 mock.patch.object(wt_mod, 'has_story_skip_button', return_value=False), \
+                 mock.patch.object(wt_mod, 'detect_generic_pink_modal', return_value=None), \
+                 mock.patch.object(wt_mod, 'detect_floating_menu', return_value=None), \
+                 mock.patch.object(wt_mod, 'combat_state', return_value=None), \
+                 mock.patch.object(wt_mod, 'match_winter_tower_back', return_value=False):
+                res = t._run_tower_loop()
+            self.assertEqual(res, expect_res)
+            self.assertEqual(clicks, expect_clicks)
+            if not has_deferred:
+                self.assertIsNone(t._wt_stall_depth)
+
 
 if __name__ == '__main__':
     unittest.main()

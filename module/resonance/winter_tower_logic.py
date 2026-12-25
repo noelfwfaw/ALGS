@@ -2333,6 +2333,9 @@ def decide_floating_menu_action(
     for i, opt in enumerate(options):
         if '离开' in opt or '高开' in opt or '取消' in opt:
             leave_idx = i
+    # CnOcr occasionally drops the leading char on the bottom `离开` row (`['门', '开']` for `['开门', '离开']`).
+    if leave_idx < 0 and len(options) >= 2 and options[-1] in ('开', '离', '高'):
+        leave_idx = len(options) - 1
 
     # 1. Bonfire warp: warp to requested target (e.g. Depth 5 Mabel forge / Depth 1 key shop) or deeper floors
     warp_rows = _infer_bonfire_depths(options)

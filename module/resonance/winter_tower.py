@@ -1156,6 +1156,8 @@ class ResonanceWinterTower(ResonanceUI):
         depth = state['current_depth']
         if depth is None and state.get('pending_target') is None:
             leave_idx = next((i for i, o in enumerate(options) if '离开' in o or '高开' in o or '取消' in o), -1)
+            if leave_idx < 0 and len(options) >= 2 and options[-1].strip() in ('开', '离', '高'):
+                leave_idx = len(options) - 1
             if 0 <= leave_idx < len(menu['rows']):
                 cx, cy = menu['rows'][leave_idx]
                 self.device.click(_point_button(cx, cy, name=f'WT_MENU_ROW_{leave_idx}'))  # alas-lint: allow - guarded by detect_floating_menu
@@ -2975,13 +2977,17 @@ class ResonanceWinterTower(ResonanceUI):
                     continue
                 if step == 'stalled':
                     stall_depth = state.get('deepest_depth') or state.get('current_depth')
+                    cur_fmem = state['floors'].get(state.get('current_depth')) or {}
+                    is_combat_wall = state.get('frontier_deaths', 0) >= 1 or bool(cur_fmem.get('deferred_enemies'))
                     self._save_run_memory(state)
-                    if self._peek_floor_failure(stall_depth) >= MAX_FRONTIER_DEATHS and self._request_floor_fail_restart(
-                        state, stall_depth,
+                    if (
+                        is_combat_wall
+                        and self._peek_floor_failure(stall_depth) >= MAX_FRONTIER_DEATHS
+                        and self._request_floor_fail_restart(state, stall_depth)
                     ):
                         _set_action_wait(state, 0.6)
                         continue
-                    self._wt_stall_depth = stall_depth
+                    self._wt_stall_depth = stall_depth if is_combat_wall else None
                     self._report_progress(state, 'stalled', '棋盘推进受阻，已结算等待重试', force=True)
                     return 'stalled'
                 if step == 'done':
@@ -2994,13 +3000,17 @@ class ResonanceWinterTower(ResonanceUI):
                     _set_action_wait(state, 0.8)
                 if state['stall'].reached():
                     stall_depth = state.get('deepest_depth') or state.get('current_depth')
+                    cur_fmem = state['floors'].get(state.get('current_depth')) or {}
+                    is_combat_wall = state.get('frontier_deaths', 0) >= 1 or bool(cur_fmem.get('deferred_enemies'))
                     self._save_run_memory(state)
-                    if self._peek_floor_failure(stall_depth) >= MAX_FRONTIER_DEATHS and self._request_floor_fail_restart(
-                        state, stall_depth,
+                    if (
+                        is_combat_wall
+                        and self._peek_floor_failure(stall_depth) >= MAX_FRONTIER_DEATHS
+                        and self._request_floor_fail_restart(state, stall_depth)
                     ):
                         state['stall'].reset()
                         continue
-                    self._wt_stall_depth = stall_depth
+                    self._wt_stall_depth = stall_depth if is_combat_wall else None
                     self._report_progress(state, 'stalled', '棋盘等待超时，已结算等待重试', force=True)
                     return 'stalled'
                 continue
