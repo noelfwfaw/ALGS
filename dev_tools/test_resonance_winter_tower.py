@@ -78,6 +78,39 @@ class TestWinterTowerScreenshots(unittest.TestCase):
         self.assertEqual(len(menu['rows']), 1)
         self.assertTrue(635 < menu['rows'][0][0] < 810)
 
+    def test_crimson_wall_misclassification_p0_1(self):
+        # Depth 22 (`v2_batchV26_end.png`): candle-lit stone wall F7=(6,5) must be `wall` while E6=(5,4) stays `fountain`.
+        g22, p22 = wt.classify_board(self.frame('d22_crimson_f7_wall'))
+        self.assertEqual(p22, (2, 0))
+        self.assertEqual(g22[6][5], 'wall')
+        self.assertEqual(g22[5][4], 'fountain')
+        self.assertEqual(g22[1][0], 'lever')
+        self.assertEqual(g22[7][2], 'bonfire_lit')
+        g22_sim = [list(r) for r in g22]
+        g22_sim[2][0] = 'floor'
+        g22_sim[6][4] = 'player'
+        wd22, td22 = wt.find_reachable(g22_sim, (6, 4))
+        self.assertNotIn((6, 5), wd22)
+        self.assertNotIn((6, 5), td22)
+        self.assertIn((5, 4), td22)
+
+        # Depth 23 (`v2_live_d23.png`): stone wall H6=(5,7) must be `wall`; raw frame has no player (must wait),
+        # while simulated H7=(6,7) start neither traverses nor targets H6=(5,7).
+        g23, p23 = wt.classify_board(self.frame('d23_crimson_h6_wall'))
+        self.assertIsNone(p23)
+        self.assertEqual(g23[5][7], 'wall')
+        self.assertEqual(g23[7][7], 'lever')
+        self.assertEqual(g23[7][0], 'portal_open')
+        g23_sim = [list(r) for r in g23]
+        g23_sim[6][7] = 'player'
+        wd23, td23 = wt.find_reachable(g23_sim, (6, 7))
+        self.assertNotIn((5, 7), wd23)
+        self.assertNotIn((5, 7), td23)
+        hud23 = {'depth': 23, 'hp': 630, 'max_hp': 630, 'hp_ratio': 1.0, 'atk': 286, 'def': 175, 'soul': 3541, 'keys': {}}
+        tgt23 = wt.choose_next_board_target(g23_sim, (6, 7), 23, 23, wt_mod._new_floor_mem(), hud23)
+        self.assertIsNotNone(tgt23)
+        self.assertNotEqual(tgt23[:2], (5, 7))
+
 
 class TestWinterTowerGraphAndStrategy(unittest.TestCase):
     def test_find_reachable_respects_walls_and_overrides(self):

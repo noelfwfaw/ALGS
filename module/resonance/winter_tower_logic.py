@@ -438,6 +438,25 @@ def _tile_wall_or_floor(full, crimson_biome=False):
         if 18.0 <= std <= 27.5 and grad >= 7.0 and rc_diff < 22.0 and float(ctr_m.mean()) >= 28.0:
             if cool_rock >= 0.52 or (float(gv.mean()) >= 36.0 and float(bv.mean()) >= 48.0 and float(rv.mean()) >= 55.0):
                 return 'wall'
+        # Craggy crimson-biome stone walls whose outer ring catches candle glow or crimson web vines:
+        # center interior stays cool/neutral stone (`c_stone >= 0.70`) with rock texture (`grad <= 13.0`) and no bright sprite highlights.
+        c_stone = float((
+            (ctr[:, :, 2] >= ctr[:, :, 0] - 4)
+            & (ctr[:, :, 2] >= ctr[:, :, 1] - 2)
+            & (ctr[:, :, 0] >= 22)
+            & (ctr[:, :, 2] <= 155)
+            & (np.abs(ctr[:, :, 0] - ctr[:, :, 1]) <= 18)
+        ).mean())
+        bright = float((tf.max(axis=2) > 165).mean())
+        if (
+            c_stone >= 0.70
+            and bright < 0.02
+            and 18.0 <= std <= 31.0
+            and 7.0 <= grad <= 13.0
+            and rc_diff < 22.0
+            and float(ctr_m.mean()) >= 45.0
+        ):
+            return 'wall'
 
     # 5. Floors: slate/blood (Depth 1-10, 16-20), green library (11-15), crimson web (21-25), uniform hall (26-27)
     cr, cg, cb = ctr[:, :, 0], ctr[:, :, 1], ctr[:, :, 2]
