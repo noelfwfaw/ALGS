@@ -2264,6 +2264,60 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertEqual(res, 'tapped')
         self.assertEqual(state['pending_target'][:2], (5, 2))
 
+    def test_session_checkpoint_yields_only_on_board_and_resumes_in_one_minute(self):
+        import types
+        from unittest import mock
+
+        # 1. Even when 30-min session timer expires during combat, loop finishes combat first and yields on board.
+        board = _blank_frame(40)
+        combat_states = iter(['ready', None, None])
+        calls = []
+
+        class FakeTimer:
+            def __init__(self, limit, count=0):
+                self.limit = limit
+            def start(self):
+                return self
+            def reset(self):
+                return self
+            def reached(self):
+                # Session timer (1800) already expired; stall timer (90) never expires; action timer always ready.
+                return self.limit != 90
+
+        t = wt_mod.ResonanceWinterTower.__new__(wt_mod.ResonanceWinterTower)
+        t.device = types.SimpleNamespace(image=board, click=lambda b: calls.append(b.name), stuck_record_clear=lambda: None)
+        t.loop = lambda timeout=2400, skip_first=True: iter([None, None, None])
+        t.appear = lambda btn, offset=None: btn is assets.WINTER_TOWER_BACK
+        t._handle_clarity_if_shown = lambda: None
+        t._handle_combat_turn = lambda st: calls.append('combat_turn')
+        t._clear_post_combat_area = lambda st: calls.append('post_combat')
+        t._save_run_memory = lambda st: calls.append('save_mem')
+        t._report_progress = lambda *a, **kw: None
+        with mock.patch.object(wt_mod, 'Timer', FakeTimer), \
+             mock.patch.object(wt_mod, 'detect_combat_items_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'has_ending_screen', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_bottom_dialog', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_generic_pink_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'detect_floating_menu', return_value=None), \
+             mock.patch.object(wt_mod, 'combat_state', side_effect=lambda img: next(combat_states)):
+            res = t._run_tower_loop()
+        self.assertEqual(res, 'yield')
+        self.assertEqual(calls, ['combat_turn', 'post_combat', 'save_mem'])
+
+        # 2. run() schedules a 1-minute resume (not server_update) when _run_tower_loop returns 'yield'.
+        delays = []
+        t2 = wt_mod.ResonanceWinterTower.__new__(wt_mod.ResonanceWinterTower)
+        t2.config = types.SimpleNamespace(task_delay=lambda **kw: delays.append(kw))
+        t2.ui_ensure = lambda *a, **kw: None
+        t2.ui_goto_main = lambda *a, **kw: None
+        t2._open_winter_tower_hub = lambda: True
+        t2._enter_winter_tower = lambda: True
+        t2._report_progress = lambda *a, **kw: None
+        t2._run_tower_loop = lambda: 'yield'
+        t2._exit_tower = lambda: True
+        t2.run()
+        self.assertEqual(delays, [{'minute': 1}])
+
 
 if __name__ == '__main__':
     unittest.main()

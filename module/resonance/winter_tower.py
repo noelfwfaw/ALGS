@@ -533,6 +533,9 @@ class ResonanceWinterTower(ResonanceUI):
         if result == 'stalled':
             self.config.task_delay(minute=15)
             raise TaskFailed('冬之塔棋盘推进受阻，已保存进度并结算观测者之魂')
+        if result == 'yield':
+            self.config.task_delay(minute=1)
+            return
         self.config.task_delay(server_update=True)
 
     def _open_winter_tower_hub(self):
@@ -1835,10 +1838,11 @@ class ResonanceWinterTower(ResonanceUI):
             'empty_modal_waits': 0,
             'no_target_streak': 0,
             'stall': Timer(90).start(),
+            'session': Timer(1800).start(),
             'action': Timer(0.6),
         }
 
-        for _ in self.loop(timeout=1800, skip_first=True):
+        for _ in self.loop(timeout=2400, skip_first=True):
             img = self.device.image
 
             # 1. Loading & Clarity recovery
@@ -2505,6 +2509,11 @@ class ResonanceWinterTower(ResonanceUI):
                         continue
                     state['want_restart'] = False
                     return 'done'
+                if state['session'].reached() and not state.get('pending_fight'):
+                    self._save_run_memory(state)
+                    logger.info('冬之塔达到单次 30 分钟保存点，结算观测者之魂并在 1 分钟后自动续跑')
+                    self._report_progress(state, 'settled', '到达阶段保存点，已结算待续跑', force=True)
+                    return 'yield'
                 step = self._step_board_explore(state)
                 if step == 'restart':
                     state['action'] = Timer(0.6).start()
@@ -2549,6 +2558,6 @@ class ResonanceWinterTower(ResonanceUI):
                 return 'stalled'
 
         self._save_run_memory(state)
-        logger.info('冬之塔达到单次 30 分钟运行上限，保存进度并结算观测者之魂')
-        self._report_progress(state, 'settled', '达到单次时长上限，已结算保存', force=True)
-        return 'done'
+        logger.info('冬之塔达到单次运行时长上限，保存进度并结算观测者之魂，1 分钟后自动续跑')
+        self._report_progress(state, 'settled', '达到单次时长上限，已结算待续跑', force=True)
+        return 'yield'
