@@ -227,6 +227,11 @@ class RogueCookingTest(unittest.TestCase):
         self.assertTrue(task.handle_rogue_cooking(press))
         self.assertEqual(task.taps[-1], ('ROGUE_COOK_CRAFT', *rogue_cooking.COOK_CRAFT_BTN_POINT))
         self.assertEqual(task.cook_last_crafted_dish, '播種之籽三明治')
+        # Cooldown blocks re-clicking craft during the pot animation
+        taps_before = len(task.taps)
+        self.assertTrue(task.handle_rogue_cooking(press))
+        self.assertEqual(len(task.taps), taps_before)
+        task.cook_craft_wait = Timer(0)
 
         # Once Slot 2 reaches Mythic for Dish2 -> switches to Slot 1's Dish1 (row 0)!
         task.cook_slot_dishes[2]['播種之籽三明治'] = rogue_cooking.RARITY_MYTHIC

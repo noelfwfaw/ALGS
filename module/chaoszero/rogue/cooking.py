@@ -268,6 +268,7 @@ class RogueCooking:
         self.cook_crafts = 0
         self.cook_done_here = False
         self.cook_scrolls = 0
+        self.cook_craft_wait = Timer(0)
         self.cook_last_crafted_dish = None
         self.cook_hide_confirm_clicked = False
         self.cook_assign_card = None
@@ -833,6 +834,7 @@ class RogueCooking:
             self.tap_point(*COOK_CONFIRM_HIDE_POINT, name='ROGUE_COOK_CONFIRM_HIDE')
             return True
         logger.info('Confirm cooking craft')
+        self.cook_craft_wait = Timer(3.0, count=1).start()
         self.tap_point(*COOK_CONFIRM_OK_POINT, name='ROGUE_COOK_CONFIRM_OK')
         return True
 
@@ -879,7 +881,7 @@ class RogueCooking:
         """Craft target dishes up to Mythic (`3`) in party-slot priority order."""
         if not self.rogue_cook_page_appear():
             return False
-        if not press.reached():
+        if not press.reached() or not getattr(self, 'cook_craft_wait', Timer(0)).reached():
             return True
         press.reset()
         self.device.click_record_clear()
@@ -942,6 +944,7 @@ class RogueCooking:
         if sel and sel['idx'] == pick['idx'] and lit:
             self.cook_crafts = crafts + 1
             self.cook_last_crafted_dish = pick['dish']
+            self.cook_craft_wait = Timer(3.0, count=1).start()
             logger.info('Craft %s toward Mythic (%s/%s, needed=%s)'
                         % (pick['dish'], self.cook_crafts, COOK_MAX_CRAFTS_PER_VISIT, needed))
             self.tap_point(*COOK_CRAFT_BTN_POINT, name='ROGUE_COOK_CRAFT')
@@ -972,6 +975,10 @@ class RogueCooking:
         self.device.click_record_clear()
 
         image = self.device.image
+        # Wait out pot-to-assign fade-in before reading rarity or tapping a combatant row.
+        x1, y1, x2, y2 = ASSIGN_CARD_NAME_AREA
+        if int(np.count_nonzero(image[y1:y2, x1:x2].max(axis=2) > 170)) < 10:
+            return True
         reader = self._cook_reader()
         dish = (match_dish_name(reader.read_name(image, ASSIGN_CARD_NAME_AREA, scale=2, raw=True))
                 or getattr(self, 'cook_last_crafted_dish', None))

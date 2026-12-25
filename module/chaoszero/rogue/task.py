@@ -1579,13 +1579,13 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
         而且没有 `跳過`，不选战斗就不往下走（2026-11-14 01:37 实测被当成关闭弹窗
         误点了三次）。
 
-        判据是标题 `請選擇靈光一閃效果。`（500,78,780,116），167 帧样本里
-        只有这一页 1.000，其余最高 0.328。
+        判据是标题 `請選擇靈光一閃效果。`（500,78,780,116），暗底 1.000、亮底战利品背景 0.784，
+        其余非灵光页最高 0.458，阈值取 0.72 避开半透明亮底漏检。
 
         Returns:
             bool: If this frame is the flash chooser.
         """
-        return self.appear(ROGUE_FLASH, offset=(10, 6), similarity=0.85)
+        return self.appear(ROGUE_FLASH, offset=(10, 6), similarity=0.72)
 
     def rogue_god_text(self):
         """
