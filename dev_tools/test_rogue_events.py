@@ -1163,6 +1163,54 @@ class EventSelectionTest(unittest.TestCase):
         self.assertEqual([x for x, _ in pts], [306, 640])
         self.assertTrue(task._is_season_floor3_event(pts, ['站在席格身旁', '站在羅斯薇瑟身旁'], []))
 
+    def test_season_cooking_dispatch_events_auto_pick_normal_option(self):
+        self.task.config.ChaoszeroRogue_RogueWorld = '賽季卡厄思'
+        self.task.event_library = EventLibrary()
+
+        # User picks missing uk_e05_* (existing older config): auto-pick NORMAL option.
+        self.task.event_picks = {'uk_sys_s04_01': [1]}
+        for titles, expected_pos, expected_target in (
+            (['詢問研究員', '協助拆解'], 2, '協助拆解'),
+            (['觀察路堤', '摘下花朵'], 2, '摘下花朵'),
+            (['討伐'], 1, '討伐'),
+        ):
+            with self.subTest(titles=titles):
+                self.task.option_pending = None
+                self.task.event_page = None
+                self.task.event_index = None
+                self.task.event_pending_choice = None
+                self.feed(titles)
+                self.assertTrue(self.step())
+                self.assertEqual(self.task.event_index, expected_pos)
+                self.assertEqual(self.task.event_pending_choice['source'], 'season_cooking_dispatch')
+                self.assertEqual(self.task.event_pending_choice['target'], expected_target)
+
+        # Explicit user override still wins over cooking_hub auto-pick.
+        self.task.event_picks = {'uk_e05_s01_04a': [1]}
+        self.task.option_pending = None
+        self.task.event_page = None
+        self.task.event_index = None
+        self.task.event_pending_choice = None
+        self.feed(['詢問研究員', '協助拆解'])
+        self.assertTrue(self.step())
+        self.assertEqual(self.task.event_index, 1)
+        self.assertEqual(self.task.event_pending_choice['source'], 'configured')
+
+        # Bundled default picks also resolve all 9 uk_e05_s02 subjugations cleanly.
+        self.task.event_picks = None
+        self.task.option_pending = None
+        self.task.event_page = None
+        self.task.event_index = None
+        self.task.event_pending_choice = None
+        with TemporaryDirectory() as directory:
+            missing = Path(directory) / 'none.json'
+            with patch('module.chaoszero.rogue.event_ui.EVENT_PICKS_FILE', str(missing)), \
+                    patch('module.chaoszero.rogue.event_ui.EVENT_PICKS_LEGACY', str(missing)):
+                self.feed(['討伐'])
+                self.assertTrue(self.step())
+        self.assertEqual(self.task.event_index, 1)
+        self.assertEqual(self.task.event_pending_choice['source'], 'configured')
+
 
 if __name__ == '__main__':
     unittest.main()

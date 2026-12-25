@@ -376,7 +376,17 @@ class RogueEventUI:
             self.event_unknown = False
             return manual
 
-        ranked = self.event_library.candidates(texts, packs) if self.event_library.records else []
+        ranked = self.event_library.candidates(texts, packs, limit=None) if self.event_library.records else []
+        dispatch = self._season_cooking_dispatch_pick(texts, ranked)
+        if dispatch is not None:
+            self.event_unknown = False
+            self.event_missing_pick = None
+            self.event_last_enc = dispatch['id']
+            self.event_choice = dispatch
+            logger.info('Season cooking dispatch %s (%s) -> card %s `%s`'
+                        % (dispatch['id'], dispatch['name'], dispatch['position'], dispatch['target']))
+            return dispatch['position']
+
         if self._is_season_floor3_event(points, texts, ranked):
             self.event_unknown = False
             self.event_missing_pick = None
@@ -425,6 +435,41 @@ class RogueEventUI:
         self.event_unknown = True
         logger.warning('Event has candidates but no matching configured option; stop for review')
         return None
+
+    def _season_cooking_dispatch_pick(self, texts, ranked):
+        """Auto-pick the NORMAL dispatch option for Season 6 cooking_hub events (`uk_e05_s01`/`uk_e05_s02`)."""
+        if not ranked or not texts:
+            return None
+        top_score = ranked[0][0]
+        strongest = [item for item in ranked if item[0] == top_score]
+        if not all(pack in ('uk_e05_s01', 'uk_e05_s02') for _, _, _, pack in strongest):
+            return None
+        resolved = []
+        for _, enc_id, name, _ in strongest:
+            options = self.event_library.records[enc_id].get('options') or ()
+            normal = [opt for opt in options if opt.get('option_type') == 'NORMAL']
+            if len(normal) != 1:
+                return None
+            target = rogue_cards.normalize(normal[0].get('flavor'))
+            scores = [rogue_events.ratio(text, target) for text in texts]
+            best = max(scores, default=0.0)
+            if best < rogue_events.OPTION_MATCH or scores.count(best) != 1:
+                return None
+            pos = scores.index(best) + 1
+            resolved.append((pos, target, enc_id, name, normal[0].get('order')))
+        if len({(r[0], r[1]) for r in resolved}) != 1:
+            return None
+        pos, target, enc_id, name, order = resolved[0]
+        return {
+            'source': 'season_cooking_dispatch',
+            'id': enc_id,
+            'name': name,
+            'round': self.event_visit.get(enc_id, 0) + 1,
+            'order': order,
+            'target': target,
+            'position': pos,
+            'text': texts[pos - 1],
+        }
 
     def _is_season_floor3_event(self, points, texts, ranked):
         """
