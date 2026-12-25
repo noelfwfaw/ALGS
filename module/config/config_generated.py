@@ -177,7 +177,7 @@ class GeneratedConfig:
 
     # Group `ChaoszeroRogue`
     ChaoszeroRogue_RogueWorld = '霧之城市'  # 霧之城市, 雙星之影, 審判之沼, 藍壺, 降臨的混沌, 賽季卡厄思
-    ChaoszeroRogue_RogueSeasonDifficulty = 9  # 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11
+    ChaoszeroRogue_RogueSeasonDifficulty = 9  # 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 災害
     ChaoszeroRogue_RogueSeasonSavePt = '關閉'  # 關閉, 170pt, 160pt, 150pt, 140pt, 130pt, 120pt
     ChaoszeroRogue_RogueDreamMode = '開啟'  # 開啟, 關閉, 保持不變
     ChaoszeroRogue_RogueDistortionAdapt = True

@@ -606,6 +606,18 @@ REMOVE_HEADER_AREA = (105, 12, 430, 58)
 REMOVE_SUFFIX_AREA = (230, 4, 440, 66)
 REMOVE_SUFFIX_CROP = (4, 42, 140, 320)
 REMOVE_SUFFIX_SIM = 0.90
+GRID_HEADER_AREA = (105, 12, 620, 62)
+GRID_COUNTER_AREA = (690, 645, 825, 695)
+FLASH_SUFFIX_AREA = (235, 8, 500, 62)
+FLASH_SUFFIX_CROP = (2, 36, 190, 420)
+FLASH_SUFFIX_SIM = 0.85
+GOD_SUFFIX_AREA = (235, 10, 555, 68)
+GOD_SUFFIX_CROP = (2, 40, 120, 400)
+GOD_SUFFIX_SIM = 0.85
+COPY2_SUFFIX_AREA = (235, 8, 420, 72)
+COPY2_SUFFIX_CROP = (4, 44, 140, 290)
+COPY2_SUFFIX_SIM = 0.90
+COPY_CONFIRM_WAIT = 4
 
 # 删卡页一屏只有 2 行 x 4 列 = 8 张；3 号位的卡在第 3 行（y≳690），被底部按钮条
 # (y≈640~700) 挡死。右缘 x≈1254 是滚动条、卡片右缘≈1197，所以贴着卡区右侧 1220
@@ -3124,7 +3136,8 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
             list[tuple]: (x, y, left, top, width, height) 卡框与中心，行优先从左到右。
         """
         image = self.device.image
-        if ROGUE_COPY_TITLE2.match(image, offset=(16, 10), similarity=0.93):
+        if (ROGUE_COPY_TITLE2.match(image, offset=(16, 10), similarity=0.93)
+                or self._rogue_copy2_suffix_appear()):
             small = [(x, y, left, top, width, height)
                      for x, y, top, left, width, height in self._flash_points_merged()]
             if small:
@@ -3183,48 +3196,89 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
         return (self.appear(ROGUE_CARD_REWARD, offset=(16, 12), similarity=0.85)
                 or self.appear(ROGUE_CARD_REWARD_NEUTRAL, offset=(16, 12), similarity=0.85))
 
+    def _rogue_header_suffix_appear(self, button, suffix_area, suffix_crop, similarity):
+        """Match the invariant right-hand header text so 1/2/3-card multi-select headers all match."""
+        image = getattr(getattr(self, 'device', None), 'image', None)
+        if image is None or getattr(image, 'ndim', 0) != 3:
+            return False
+        x1, y1, x2, y2 = suffix_area
+        if image.shape[0] < y2 or image.shape[1] < x2:
+            return False
+        button.ensure_template()
+        t1, t2, l1, l2 = suffix_crop
+        tpl = button.image[t1:t2, l1:l2]
+        roi = image[y1:y2, x1:x2, :3]
+        if roi.shape[0] < tpl.shape[0] or roi.shape[1] < tpl.shape[1]:
+            return False
+        return float(cv2.matchTemplate(roi, tpl, cv2.TM_CCOEFF_NORMED).max()) >= similarity
+
+    def _rogue_flash_suffix_appear(self):
+        return self._rogue_header_suffix_appear(
+            ROGUE_FLASH_CARD_TITLE, FLASH_SUFFIX_AREA, FLASH_SUFFIX_CROP, FLASH_SUFFIX_SIM)
+
+    def _rogue_god_suffix_appear(self):
+        return self._rogue_header_suffix_appear(
+            ROGUE_GOD_CARD_TITLE, GOD_SUFFIX_AREA, GOD_SUFFIX_CROP, GOD_SUFFIX_SIM)
+
+    def _rogue_copy2_suffix_appear(self):
+        return self._rogue_header_suffix_appear(
+            ROGUE_COPY_TITLE2, COPY2_SUFFIX_AREA, COPY2_SUFFIX_CROP, COPY2_SUFFIX_SIM)
+
+    def _rogue_grid_selected_progress(self):
+        """Read `(selected, total)` from the bottom `所選卡牌 X/N` counter, or `(None, None)`."""
+        image = getattr(getattr(self, 'device', None), 'image', None)
+        if image is None or getattr(image, 'ndim', 0) != 3:
+            return None, None
+        if self.card_reader is None:
+            self.card_reader = rogue_cards.CardReader()
+        text = self.card_reader.read_name(image, GRID_COUNTER_AREA, scale=2, raw=True) or ''
+        match = re.search(r'(\d+)\s*/\s*(\d+)', text)
+        if match:
+            return int(match.group(1)), int(match.group(2))
+        return None, None
+
+    def _rogue_grid_required(self, header_area=GRID_HEADER_AREA):
+        """Read max card count `N` from header `請選擇N張...` or bottom `所選卡牌 X/N`."""
+        image = getattr(getattr(self, 'device', None), 'image', None)
+        if image is None or getattr(image, 'ndim', 0) != 3:
+            return None
+        if self.card_reader is None:
+            self.card_reader = rogue_cards.CardReader()
+        text = self.card_reader.read_name(image, header_area, scale=2, raw=True) or ''
+        match = re.search(r'(\d+)\s*張', text) or re.search(r'(\d+)', text)
+        if match and int(match.group(1)) >= 1:
+            return int(match.group(1))
+        _, total = self._rogue_grid_selected_progress()
+        return total if total and total >= 1 else None
+
+    def rogue_flash_card_required(self):
+        """Return how many cards the flash / god-flash card picker allows selecting."""
+        image = getattr(getattr(self, 'device', None), 'image', None)
+        if image is not None and getattr(image, 'ndim', 0) == 3:
+            if (ROGUE_FLASH_CARD_TITLE.match(image, offset=(16, 10), similarity=0.93)
+                    or ROGUE_GOD_CARD_TITLE.match(image, offset=(16, 10), similarity=0.93)):
+                return 1
+        req = self._rogue_grid_required(GRID_HEADER_AREA)
+        return req if req and req >= 1 else 1
+
     def rogue_flash_card_appear(self):
         """
-        Whether this is the 「請選擇1張欲觸發靈光一閃的卡牌。」page.
-
-        ❗**和 `rogue_flash_appear()` 不是同一页**：
-        - 这一页「請選擇**1張欲觸發靈光一閃的卡牌**」——先挑一张卡，再点底部
-          「靈光一閃」才进形态选择；
-        - `ROGUE_FLASH` 那页是「請選擇**靈光一閃效果**」——三张同卡不同形态。
-
-        这页以前**没有判据**，落到"未知页"分支：先盲点画面中部、再点橙色主按钮
-        `(1153,666)`，凑巧把「靈光一閃」按掉了（2026-11-16 02:40 实测，
-        日志里是 `Unknown rogue page` + `Cutscene frame` + `ROGUE_PRIMARY`）。
-        能用，但完全是碰运气的，一旦卡没被选中就白点。
-
-        判据取顶部绿色标题 `(60,16)-(720,54)`：命中帧 1.000，
-        形态选择页 0.049/0.110、事件页 0.145、BOSS 战利品 0.387，阈值 0.85 很稳。
-
-        ❗**还有一版「神之靈光一閃」**（2026-11-17 06:50 实机截图）：
-        `請選擇1張要賦予**神之靈光一閃**的卡牌。`，橙色标题条 `(130,18)-(900,60)`，
-        布局和这一页一样（2 行 x 4 列 + 底部「跳過」/「選擇」），只是标题文字不同。
-        两个模板都认：`ROGUE_FLASH_CARD_TITLE`（绿条）/ `ROGUE_GOD_CARD_TITLE`（橙条）。
-        实测神闪那版：自身 1.000、灵光选卡页 0.610、其它页 ≤0.369，阈值 0.85 够。
+        Whether this is the 「請選擇 N 張欲觸發靈光一閃的卡牌。」or神之靈光一閃 picker page.
 
         Returns:
             bool: If the flash-target card picker is on screen.
         """
-        for button in (ROGUE_FLASH_CARD_TITLE, ROGUE_GOD_CARD_TITLE):
-            if self.appear(button, offset=(16, 10), similarity=0.85):
-                return True
-        return False
+        if self.appear(ROGUE_FLASH_CARD_TITLE, offset=(16, 10), similarity=0.85):
+            return True
+        if self._rogue_flash_suffix_appear():
+            return True
+        return self.rogue_god_card_appear()
 
     def rogue_god_card_appear(self):
-        """Whether this is the **神之靈光一閃** variant of the card picker.
-
-        `請選擇1張要賦予神之靈光一閃的卡牌。` —— 橙色标题条，和绿色那版（欲觸發）
-        只差标题文字。两版共用一套"点卡 → 点底部橙色按钮"的流程，只有选哪张卡不同：
-        神闪这版按 `GOD_CARD_NAME` 找指定卡，找不到点第一张。
-
-        Returns:
-            bool: If the god-flash card picker is on screen.
-        """
-        return self.appear(ROGUE_GOD_CARD_TITLE, offset=(16, 10), similarity=0.85)
+        """Whether this is the **神之靈光一閃** variant of the card picker (`1張` or `2張`)."""
+        if self.appear(ROGUE_GOD_CARD_TITLE, offset=(16, 10), similarity=0.85):
+            return True
+        return self._rogue_god_suffix_appear()
 
     @staticmethod
     def _card_grad_blur(patch):
@@ -3309,22 +3363,13 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
             return 9
         return 6 if (is_copy and has_pref) else (7 if has_pref else 8)
 
-    def rogue_god_card_pick(self, points=None):
-        """Pick a card on the god-flash card picker by tier, copy target, and god-spark rules.
-
-        Without `RogueGodSparkFilter`: no flash (0) > normal flash (1) > already god-flashed (2),
-        breaking ties by `RogueCopyCard` (default `GOD_CARD_NAME`).
-        With `RogueGodSparkFilter`: promotes core copy card (`RogueCopyCard`) carrying a god-spark
-        rule ahead of plain cards when not already god-flashed, and demotes `tier == 2` cards
-        that already hold one of their desired god sparks behind ordinary unflashed cards.
-
-        Returns:
-            tuple | None: (x, y, name, score), or None when no card boxes are detected.
-        """
+    def rogue_god_card_picks(self, points=None, count=1):
+        """Return up to `count` best distinct cards `(x, y, name, score)` on the god-flash picker."""
         if points is None:
             points = self.rogue_flash_card_points(opening=11) or self.rogue_flash_card_points()
         if not points:
-            return None
+            return []
+        count = max(1, min(int(count or 1), len(points)))
         image = self.device.image
         tiers = [self.rogue_card_flash_tier(image, top, left, width, height)
                  for _, _, top, left, width, height in points]
@@ -3333,28 +3378,37 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
         god_rules = self.rogue_god_spark_filter()
 
         if not god_rules:
-            best_tier = min(tiers)
-            candidates = [point for point, tier in zip(points, tiers) if tier == best_tier]
-            if len(candidates) > 1 and copy_card:
-                if self.card_reader is None:
-                    self.card_reader = rogue_cards.CardReader()
-                best = None
-                for x, y, top, left, width, height in candidates:
-                    area = (left + 20, top + 6, left + width - 10, top + 40)
-                    text = self.card_reader.read_name(image, area)
-                    if not text:
-                        continue
-                    score = rogue_cards.name_score(text, copy_card)
-                    if best is None or score > best[3]:
-                        best = (x, y, copy_card, score, text)
-                if best is not None and best[3] >= GOD_CARD_MATCH:
-                    logger.info('God-card picker: tier %s %s at (%s, %s) %.2f OCR=%r'
-                                % (best_tier, best[2], best[0], best[1], best[3], best[4][:12]))
-                    return best[0], best[1], best[2], best[3]
-            first = candidates[0]
-            logger.info('God-card picker: tier %s (%s/%s cards) -> (%s, %s)'
-                        % (best_tier, len(candidates), len(points), first[0], first[1]))
-            return first[0], first[1], '', 0.0
+            by_tier = {}
+            for idx, (box, tier) in enumerate(zip(points, tiers)):
+                by_tier.setdefault(tier, []).append((idx, box))
+            chosen = []
+            for tier in sorted(by_tier):
+                group = by_tier[tier]
+                need = count - len(chosen)
+                if need <= 0:
+                    break
+                if len(group) > need and copy_card:
+                    if self.card_reader is None:
+                        self.card_reader = rogue_cards.CardReader()
+                    scored = []
+                    for idx, box in group:
+                        x, y, top, left, width, height = box
+                        area = (left + 20, top + 6, left + width - 10, top + 40)
+                        text = self.card_reader.read_name(image, area)
+                        sc = rogue_cards.name_score(text, copy_card) if text else 0.0
+                        scored.append((-(sc if sc >= GOD_CARD_MATCH else 0.0), idx, x, y,
+                                       copy_card if sc >= GOD_CARD_MATCH else '', sc, text or ''))
+                    scored.sort()
+                    for _, _, x, y, name, sc, text in scored[:need]:
+                        logger.info('God-card picker: tier %s %s at (%s, %s) %.2f OCR=%r'
+                                    % (tier, name or '-', x, y, sc, text[:12]))
+                        chosen.append((x, y, name, sc if name else 0.0))
+                else:
+                    for _, box in group[:need]:
+                        logger.info('God-card picker: tier %s (%s/%s cards) -> (%s, %s)'
+                                    % (tier, len(group), len(points), box[0], box[1]))
+                        chosen.append((box[0], box[1], '', 0.0))
+            return chosen
 
         if self.card_reader is None:
             self.card_reader = rogue_cards.CardReader()
@@ -3363,7 +3417,7 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
         if self.card_library is None:
             self.card_library = rogue_cards.CardLibrary()
 
-        best = None
+        ranked = []
         for idx, (box, tier) in enumerate(zip(points, tiers)):
             x, y, top, left, width, height = box
             area = (left + 20, top + 6, left + width - 10, top + 40)
@@ -3377,15 +3431,52 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
             match_name = rule_name or (copy_card if is_copy else '')
             match_score = max(rule_score, copy_score if is_copy else 0.0)
             key = (rank, -match_score, idx)
-            if best is None or key < best[0]:
-                best = (key, x, y, match_name, match_score, tier, is_copy, already_desired, ocr_name)
+            ranked.append((key, x, y, match_name, match_score, tier, is_copy, already_desired, ocr_name))
 
-        _key, x, y, match_name, match_score, tier, is_copy, already_desired, ocr_name = best
-        logger.info(
-            'God-card picker: rank %s tier %s %s (copy=%s, satisfied=%s) at (%s, %s) %.2f OCR=%r'
-            % (_key[0], tier, match_name or '-', is_copy, already_desired, x, y, match_score, (ocr_name or '')[:12])
-        )
-        return x, y, match_name, match_score
+        ranked.sort(key=lambda item: item[0])
+        chosen = []
+        for key, x, y, match_name, match_score, tier, is_copy, already_desired, ocr_name in ranked[:count]:
+            logger.info(
+                'God-card picker: rank %s tier %s %s (copy=%s, satisfied=%s) at (%s, %s) %.2f OCR=%r'
+                % (key[0], tier, match_name or '-', is_copy, already_desired, x, y, match_score, (ocr_name or '')[:12])
+            )
+            chosen.append((x, y, match_name, match_score))
+        return chosen
+
+    def rogue_god_card_pick(self, points=None):
+        """Pick the highest-priority card on the god-flash card picker."""
+        picks = self.rogue_god_card_picks(points, count=1)
+        return picks[0] if picks else None
+
+    def rogue_flash_card_picks(self, points, count=1):
+        """Return up to `count` distinct card points `(x, y, ...)` on the normal spark picker."""
+        if not points:
+            return []
+        count = max(1, min(int(count or 1), len(points)))
+        if count == 1:
+            index = min(self.rogue_pick_index(), len(points))
+            return [points[index - 1]]
+        # Multi-card spark (e.g. Disaster 3-card spark): prioritize copy target & spark-filtered cards,
+        # then fill remaining slots in row-major order (Slot 1 is the top row).
+        cfg = getattr(self, 'config', None)
+        copy_card = str(getattr(cfg, 'ChaoszeroRogue_RogueCopyCard', '') or '').strip()
+        spark_rules = self.rogue_spark_filter() if hasattr(self, 'rogue_spark_filter') else {}
+        image = getattr(getattr(self, 'device', None), 'image', None)
+        if not (copy_card or spark_rules) or image is None or getattr(image, 'ndim', 0) != 3:
+            return list(points[:count])
+        if self.card_reader is None:
+            self.card_reader = rogue_cards.CardReader()
+        scored = []
+        for idx, box in enumerate(points):
+            x, y, top, left, width, height = box
+            area = (left + 20, top + 6, left + width - 10, top + 36)
+            ocr_name = self.card_reader.read_name(image, area, 1.5 if width < 230 else 1.0) or ''
+            is_copy = bool(copy_card and rogue_cards.name_score(ocr_name, copy_card) >= GOD_CARD_MATCH)
+            rule_name, _ = self._match_rule_card(ocr_name, spark_rules) if spark_rules else ('', 0.0)
+            prio = 0 if is_copy else (1 if rule_name else 2)
+            scored.append((prio, idx, box))
+        scored.sort(key=lambda item: (item[0], item[1]))
+        return [item[2] for item in scored[:count]]
 
 
     def rogue_flash_card_points(self, opening=0):
@@ -3453,17 +3544,19 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
                            width, height))
         return points
 
-    def rogue_copy_card_pick(self):
+    def rogue_copy_card_picks(self, count=1):
         """
-        Find the configured card on the 「請選擇欲複製的卡牌」page.
+        Find up to `count` distinct slots matching `RogueCopyCard` on the copy-card page.
 
-        Returns:
-            tuple | None: (x, y, name, score), or None if the caller should retry.
+        In Disaster 2-card copy, a card slot cannot be selected twice, so when the
+        deck already holds 2+ copies of `RogueCopyCard` we pick the 2 best-flashed
+        distinct slots; if only 1 copy exists, return that 1 slot so we confirm
+        partial copy (popup handled by `# 0.05`) without polluting the deck.
         """
         target = self.config.ChaoszeroRogue_RogueCopyCard.strip()
         points = self.rogue_copy_card_points()
         if not points:
-            return None
+            return []
         if self.card_reader is None:
             self.card_reader = rogue_cards.CardReader()
         image = self.device.image
@@ -3483,33 +3576,68 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
             scored.append((rogue_cards.name_score(text, target), tier, -idx, target, x, y, text))
         if not scored:
             logger.info('Copy-card page, no card name readable')
-            return None
+            return []
         scored.sort(reverse=True)
         best = scored[0]
         second = scored[1][0] if len(scored) > 1 else 0.0
         logger.info('Copy-card page, best match %s (%.2f vs %.2f) OCR=%r'
                     % (best[3], best[0], second, best[6][:14]))
         if best[0] < COPY_CARD_MATCH:
-            return None
-        # Only reject on small margin when the runner-up is below match threshold
-        # (two copies of the same target card both score >= COPY_CARD_MATCH).
-        if best[0] - second < COPY_CARD_MARGIN and second < COPY_CARD_MATCH:
-            return None
-        return best[4], best[5], best[3], best[0]
+            return []
+        if count <= 1:
+            # Only reject on small margin when the runner-up is below match threshold
+            # (two copies of the same target card both score >= COPY_CARD_MATCH).
+            if best[0] - second < COPY_CARD_MARGIN and second < COPY_CARD_MATCH:
+                return []
+            return [(best[4], best[5], best[3], best[0])]
+        matches = [item for item in scored if item[0] >= COPY_CARD_MATCH]
+        matches.sort(key=lambda item: (item[1], item[0], item[2]), reverse=True)
+        return [(item[4], item[5], item[3], item[0]) for item in matches[:count]]
+
+    def rogue_copy_card_pick(self):
+        """Find the best matching copy target card, or None."""
+        picks = self.rogue_copy_card_picks(count=1)
+        return picks[0] if picks else None
+
+    def rogue_copy_grid_appear(self):
+        """Whether the left-aligned scrollable deck copy grid (`1張` or `2張`) is up."""
+        return (self.appear(ROGUE_COPY_TITLE2, offset=(16, 10), similarity=0.93)
+                or self._rogue_copy2_suffix_appear())
+
+    def rogue_copy_card_required(self):
+        """Return how many cards the current copy-card page allows selecting."""
+        image = getattr(getattr(self, 'device', None), 'image', None)
+        if image is not None and getattr(image, 'ndim', 0) == 3:
+            if (ROGUE_COPY_CARD_TITLE.match(image, offset=(16, 10), similarity=0.72)
+                    or ROGUE_COPY_TITLE2.match(image, offset=(16, 10), similarity=0.93)):
+                return 1
+        req = self._rogue_grid_required(GRID_HEADER_AREA)
+        return req if req and req >= 1 else 1
 
     def rogue_handle_copy_card_pick(self, press, label, record=False):
-        """Select the configured copy target card, waiting silently on fade-in frames."""
+        """Select 1 or more configured copy target cards, waiting silently on fade-in frames."""
         if record:
             self.rogue_card_page_record('copy')
-        is_grid = self.appear(ROGUE_COPY_TITLE2, offset=(16, 10), similarity=0.93)
+        is_grid = self.rogue_copy_grid_appear()
         if is_grid and getattr(self, 'copy_grid_picked', False):
+            pending = getattr(self, 'copy_grid_pending', None) or []
+            if pending:
+                if press.reached():
+                    press.reset()
+                    x, y, name, score = pending.pop(0)
+                    self.copy_grid_pending = pending
+                    logger.info('%s, pick next copy target %s at (%s, %s) score %.2f'
+                                % (label, name, x, y, score))
+                    self.tap_point(x, y, name='ROGUE_COPY_CARD')
+                return
             confirm = self.rogue_primary_point()
             if confirm:
                 if press.reached():
                     press.reset()
                     self.copy_grid_picked = False
+                    self.copy_grid_pending = []
                     self.card_tries = 0
-                    self.copy_pending = None
+                    self.copy_pending = Timer(COPY_CONFIRM_WAIT, count=1).start()
                     logger.info('%s, confirm copy at (%s, %s)' % (label, confirm[0], confirm[1]))
                     self.tap_point(confirm[0], confirm[1], name='ROGUE_COPY_CONFIRM')
                 return
@@ -3523,12 +3651,21 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
         press.reset()
         if record:
             self.card_tries = 0
-        if self.copy_target is None:
-            self.copy_target = self.rogue_copy_card_pick()
-        if self.copy_target:
-            x, y, name, score = self.copy_target
-            logger.info('%s, pick %s at (%s, %s) score %.2f' % (label, name, x, y, score))
+        required = self.rogue_copy_card_required() if is_grid else 1
+        picks = None
+        if self.copy_target is not None:
+            picks = [self.copy_target]
+        elif required > 1:
+            picks = self.rogue_copy_card_picks(required)
+        else:
+            single = self.rogue_copy_card_pick()
+            picks = [single] if single else []
+        if picks:
+            x, y, name, score = picks[0]
+            logger.info('%s, pick %s at (%s, %s) score %.2f (1/%s)'
+                        % (label, name, x, y, score, len(picks)))
             self.copy_grid_picked = is_grid
+            self.copy_grid_pending = list(picks[1:]) if is_grid else []
             self.tap_point(x, y, name='ROGUE_COPY_CARD')
             self.copy_target = None
             self.copy_miss = 0
@@ -3547,6 +3684,7 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
                         % (label, self.config.ChaoszeroRogue_RogueCopyCard,
                            self.copy_miss, x, y))
             self.copy_grid_picked = is_grid
+            self.copy_grid_pending = []
             self.tap_point(x, y, name='ROGUE_COPY_CARD')
         else:
             logger.info('%s, no card detected at all, wait' % label)
@@ -3554,29 +3692,9 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
         self.copy_pending = None
 
     def rogue_copy_card_appear(self):
-        """
-        Whether this is the 「請選擇欲複製的卡牌」page (2 张卡 + 底部「跳過」).
-
-        ❗和 BOSS 结算的「複製卡牌」不是一回事：那个是**先选角色**（`ROGUE_COPY`，
-        三张大立绘），这个是**直接给两三张卡让你挑**，底部**没有「複製」按钮**，
-        只有「跳過」。
-
-        ❗以前没有判据，被 `rogue_meditate_appear()` 误吃：它按冥想页的逻辑去点
-        `(134, 616)`（左下角图标区，不是卡），连点十几次没反应，还撞上
-        `Too many presses of the same button`（2026-11-16 02:24 实测）。
-
-        ❗**标题有两版布局**，要两个模板都认：
-        - 居中版 `(500,58)-(790,112)`（02:24 那次，3 张卡）
-        - 靠左版 `(110,16)-(730,64)`（2026-11-16 19:20 那次，8 张卡，标题顶在左上角）
-        只认居中版时，靠左版命中 **False**，整页掉进未知页 → 40 秒后停任务。
-        靠左版实测与删卡/转化共用同一条顶部标题栏，后者在该模板上可到 0.85~0.86，
-        因此靠左版同样要用 0.93 才和「轉換」「移除」互斥（实测自匹配 ≥0.99）。
-
-        Returns:
-            bool: If the copy-card picker is on screen.
-        """
+        """Whether this is the 「請選擇(N張)欲複製的卡牌」page (big-card or scrollable deck grid)."""
         return (self.appear(ROGUE_COPY_CARD_TITLE, offset=(16, 10), similarity=0.72)
-                or self.appear(ROGUE_COPY_TITLE2, offset=(16, 10), similarity=0.93))
+                or self.rogue_copy_grid_appear())
 
     def rogue_transform_appear(self):
         """
@@ -3694,13 +3812,13 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
             return points
         return self.rogue_flash_card_points(opening=11)
 
-    def _scan_remove_picks(self, count=1):
+    def _scan_remove_picks(self, count=1, allow_partial=False):
         """Scan the removal grid from top to bottom and pick up to `count` cards.
 
         Returns:
             tuple[list[tuple], int] | None: `(picks, last_page)` where each pick
-            is `(page, (x, y), name, score, ocr)`, or None if fewer than `count`
-            verified targets were found.
+            is `(page, (x, y), name, score, ocr)`, or None if no target was found
+            (or fewer than `count` when `allow_partial=False`).
         """
         targets = self.rogue_remove_targets()
         if not targets:
@@ -3788,6 +3906,10 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
                 break
         if scanned_to_end and seen and not matched_names:
             self._mark_absent_keep_slot_cards()
+        if allow_partial and picked:
+            logger.info('Removal pick: found %s/%s target(s), will confirm partial removal'
+                        % (len(picked), count))
+            return picked, last_page
         logger.info('Removal pick: only %s/%s configured target(s) (%s) found on %s card(s)'
                     % (len(picked), count, ', '.join(targets), len(points)))
         return None
@@ -3810,9 +3932,9 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
         result = self._scan_remove_picks(1)
         return result[0][0][1:] if result else None
 
-    def rogue_remove_picks(self, count):
-        """Return `count` ordered picks `(page, (x, y), name, score, OCR)`, re-homing if scrolled."""
-        result = self._scan_remove_picks(count)
+    def rogue_remove_picks(self, count, allow_partial=True):
+        """Return up to `count` ordered picks `(page, (x, y), name, score, OCR)`, re-homing if scrolled."""
+        result = self._scan_remove_picks(count, allow_partial=allow_partial)
         if not result:
             return None
         picks, last_page = result
@@ -3910,6 +4032,17 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
                             % self.remove_done)
                 self.rogue_remove_cancel(point, name='ROGUE_REMOVE_SKIP_CONFIRM')
             return True
+        # Partial multi-card removal (`最多可移除N張。確定只移除M張嗎？`): the dimmed header
+        # still matches ROGUE_REMOVE, so confirm this dialog before waiting on stage 2.
+        if self.remove_stage == 2:
+            dialog = self.rogue_dialog_point()
+            if dialog:
+                if press.reached():
+                    press.reset()
+                    logger.info('Confirm partial multi-card removal dialog at (%s, %s)' % dialog)
+                    self.tap_point(dialog[0], dialog[1], name='ROGUE_REMOVE_PARTIAL_OK')
+                    self.remove_wait = Timer(REMOVE_WAIT, count=1).start()
+                return True
         if self.remove_stage == 1:
             close = None
             if self.appear(ROGUE_FLASH_DETAIL, offset=(14, 10), similarity=0.85):
@@ -3963,10 +4096,7 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
                     raise TaskFailed('Card removal result was not confirmed, stop for review')
             return True
         if self.remove_stage == 1:
-            if ready:
-                self.remove_pending_picks = []
-                self.rogue_remove_submit(ready)
-            elif getattr(self, 'remove_pending_picks', None):
+            if getattr(self, 'remove_pending_picks', None):
                 page, point, name, score, ocr = self.remove_pending_picks.pop(0)
                 cur_page = getattr(self, 'remove_scroll_page', 0)
                 while cur_page < page:
@@ -3981,6 +4111,8 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
                 logger.info('Remove next card %s at %s (score %.2f, OCR=%r)'
                             % (name, point, score, ocr))
                 self.tap_point(*point, name='ROGUE_REMOVE_CARD')
+            elif ready:
+                self.rogue_remove_submit(ready)
             elif self.remove_wait.reached():
                 logger.info('Removal card was not selected, retry recognition')
                 self.remove_stage = 0
@@ -4011,9 +4143,9 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
             self.rogue_remove_cancel(skip_node=skip_node)
             return True
         remaining = self.rogue_delete_times() - self.remove_done
-        if remaining < required:
-            logger.info('Removal quota %s left, less than %s required; leave the page'
-                        % (remaining, required))
+        want = min(required, remaining)
+        if want <= 0:
+            logger.info('Removal quota reached (%s), leave the page' % self.remove_done)
             self.rogue_remove_cancel()
             return True
         # Re-home before each full scan so retries never start stranded at the bottom.
@@ -4044,10 +4176,10 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
                             % (picked[1], picked[0], picked[2], picked[3]))
             self.tap_point(*picked[0], name='ROGUE_REMOVE_CARD')
             return True
-        picks = self.rogue_remove_picks(required)
+        picks = self.rogue_remove_picks(want)
         if not picks:
             logger.info('Removal recognition missed for %s cards (%s/%s), quota unchanged'
-                        % (required, self.remove_tries, REMOVE_MAX_TRIES))
+                        % (want, self.remove_tries, REMOVE_MAX_TRIES))
             return True
         self.remove_targets = [(pt, name, score, ocr) for _, pt, name, score, ocr in picks]
         self.remove_target = self.remove_targets[0]
@@ -4063,40 +4195,23 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
                                   threshold=REMOVE_STILL_THRESHOLD,
                                   skip_first_screenshot=False)
             self.remove_scroll_page += 1
-        logger.info('Remove %s at %s (1/%s, score %.2f, OCR=%r)'
-                    % (name0, pt0, required, score0, ocr0))
+        logger.info('Remove %s at %s (1/%s, max %s, score %.2f, OCR=%r)'
+                    % (name0, pt0, len(picks), required, score0, ocr0))
         self.tap_point(*pt0, name='ROGUE_REMOVE_CARD')
         return True
 
     def _rogue_remove_suffix_appear(self):
-        """Match the invariant `欲移除的卡牌。` header suffix so 2-card removal pages match too."""
-        image = getattr(getattr(self, 'device', None), 'image', None)
-        if image is None or getattr(image, 'ndim', 0) != 3:
-            return False
-        x1, y1, x2, y2 = REMOVE_SUFFIX_AREA
-        if image.shape[0] < y2 or image.shape[1] < x2:
-            return False
-        ROGUE_REMOVE.ensure_template()
-        t1, t2, l1, l2 = REMOVE_SUFFIX_CROP
-        tpl = ROGUE_REMOVE.image[t1:t2, l1:l2]
-        roi = image[y1:y2, x1:x2, :3]
-        if roi.shape[0] < tpl.shape[0] or roi.shape[1] < tpl.shape[1]:
-            return False
-        return float(cv2.matchTemplate(roi, tpl, cv2.TM_CCOEFF_NORMED).max()) >= REMOVE_SUFFIX_SIM
+        """Match the invariant `欲移除的卡牌。` header suffix so 2/3-card removal pages match too."""
+        return self._rogue_header_suffix_appear(
+            ROGUE_REMOVE, REMOVE_SUFFIX_AREA, REMOVE_SUFFIX_CROP, REMOVE_SUFFIX_SIM)
 
     def rogue_remove_required(self):
-        """Return how many cards the current removal page requires selecting."""
+        """Return how many cards the current removal page allows selecting."""
         if self.appear(ROGUE_REMOVE, offset=(12, 8), similarity=0.93):
             return 1
         if not self._rogue_remove_suffix_appear():
             return 1
-        if self.card_reader is None:
-            self.card_reader = rogue_cards.CardReader()
-        text = self.card_reader.read_name(self.device.image, REMOVE_HEADER_AREA, scale=2, raw=True)
-        match = re.search(r'(\d+)\s*張', text) or re.search(r'(\d+)', text)
-        if match and int(match.group(1)) >= 1:
-            return int(match.group(1))
-        return None
+        return self._rogue_grid_required(REMOVE_HEADER_AREA)
 
     def rogue_remove_appear(self):
         """
@@ -4844,6 +4959,7 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
         # 复制卡页：认到的目标（一旦认到就锁定，别被后续帧的 OCR 抖动覆盖）
         self.copy_target = None
         self.copy_miss = 0
+        self.copy_grid_pending = []
         self.meditate_stage = 0
         self.meditate_tries = 0
         self.member_stage = 0
@@ -4883,8 +4999,9 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
         self.memory_selected_col = None
         self.memory_assign_picked = False
         self.memory_assign_tries = 0
-        # 灵光选卡页：0 = 还没选卡，1 = 已选卡、等着点「靈光一閃」
+        # 灵光选卡页：0 = 还没选卡，1 = 已选卡/继续多选、等着点「靈光一閃」
         self.flash_card_stage = 0
+        self.flash_card_pending = []
         self.flash_card_wait = Timer(1, count=1).start()
         # 卡牌奖励页：0 = 还没选卡，1 = 已选卡、等着按「確認」
         self.card_reward_wait = Timer(1, count=1).start()
@@ -5330,6 +5447,7 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
             copying = self.copy_pending is not None
             copy_page = self.rogue_copy_appear()
             copy_card_page = self.rogue_copy_card_appear()
+            flash_card_page = self.rogue_flash_card_appear()
             point = self.rogue_primary_point()
 
             # 2.0 BOSS 战利品页 = 第一面结束的信号（用户 2026-11-15）：
@@ -5340,17 +5458,15 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
             # 途中误触发 `BOSS loot page after 8 step(s)`，导致提前清零并在一面后半段耗光
             # 读图次数，进核心后反而不再规划新路线。
             if (not self.core_started and point and not copy_page
-                    and not copy_card_page and not copying
+                    and not copy_card_page and not flash_card_page and not copying
                     and self.rogue_loot_appear()
                     and self.route_step >= LOOT_MIN_STEP):
                 self.rogue_reset_for_core_map('BOSS loot page after %s step(s)' % self.route_step)
 
             # 2. 橙色主按钮：確認 / 繼續進行 / 獲得 / 進入。
-            # ❗必须排除「複製卡牌」的选人页及切入選卡頁过渡期：选人页 `確認` 没选人也是橙的，
-            # 而点完 `確認` 后刚切走那两帧 `copy_page` 先灭、渐变动画里主按钮还在亮
-            # （2026-11-23 15:31:17 实机在 (1133, 663) 连按 `ROGUE_PRIMARY`，直接点中
-            # 刚切入的選卡頁右下角 `跳過`，整轮复制白白浪费）。
-            if point and not copy_page and not copy_card_page and not copying:
+            # ❗必须排除「複製卡牌」的选人页、切入選卡頁过渡期及多选灵光/神闪选卡页：
+            # 选人页 `確認` 没选人也是橙的；多选灵光/神闪选 1 张后底部橙键即亮，放进这里会抢跑提交。
+            if point and not copy_page and not copy_card_page and not flash_card_page and not copying:
                 if press.reached():
                     press.reset()
                     self.card_tries = 0   # 按到主按钮说明上一页已经过了
@@ -5423,59 +5539,62 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
                     self.tap_point(ACQUIRE_POINT[0], ACQUIRE_POINT[1], name='ROGUE_ACQUIRE')
                 continue
 
-            # 2.002 **「請選擇1張欲觸發靈光一閃的卡牌。」页**：先点第一张卡，
-            #        再点底部橙色「靈光一閃」。以前没有判据，靠"未知页盲点 +
-            #        橙色主按钮"碰巧按中（2026-11-16 02:40 实测）。
-            if self.rogue_flash_card_appear():
+            # 2.002 **「請選擇 N 張欲觸發靈光一閃 / 神之靈光一閃的卡牌。」页**：
+            #        支持单选与灾害多选（3张灵闪 / 2张神闪），依次点选后按底部橙色确认键。
+            if flash_card_page:
                 if self.flash_card_stage == 0:
-                    # ❗坐标**动态检测**：这页有 4 张大卡 / 6 张小卡两种布局，
-                    # 固定的 (320,400) 在 6 卡布局里落在卡下方空白处，
-                    # 点五轮都选不中（2026-11-16 18:30 实测）。
                     is_god = self.rogue_god_card_appear()
                     points = (self.rogue_flash_card_points(opening=11) or self.rogue_flash_card_points()
                               if is_god else self.rogue_flash_card_points())
+                    if not points:
+                        points = self.rogue_remove_card_points()
                     if not points:
                         if press.reached():
                             press.reset()
                             logger.info('Flash-card picker, no card detected yet, wait')
                         continue
-                    # ❗两版选卡页的"选哪张"不一样：
-                    #   神之靈光一閃（要賦予）→ 无灵闪 > 无神闪 > 已神闪，同级优先 `GOD_CARD_NAME`
-                    #   欲觸發靈光一閃        → 按 `RoguePick` 号位
+                    required = self.rogue_flash_card_required()
                     if is_god:
-                        target = self.rogue_god_card_pick(points) or points[0]
+                        picked = self.rogue_god_card_picks(points, count=required) or list(points[:required])
                         label = 'god-card'
                     else:
-                        index = min(self.rogue_pick_index(), len(points))
-                        target = points[index - 1]
+                        picked = self.rogue_flash_card_picks(points, count=required)
                         label = 'flash-card'
                     if press.reached():
                         press.reset()
                         self.card_tries = 0
-                        logger.info('%s picker, pick (%s, %s)', label, target[0], target[1])
-                        self.tap_point(target[0], target[1], name='ROGUE_CARD')
+                        first = picked[0]
+                        self.flash_card_pending = list(picked[1:])
+                        logger.info('%s picker, pick (%s, %s) (1/%s, max %s)',
+                                    label, first[0], first[1], len(picked), required)
+                        self.tap_point(first[0], first[1], name='ROGUE_CARD')
                         self.flash_card_stage = 1
                         self.flash_card_wait = Timer(1, count=1).start()
                     continue
                 if self.flash_card_stage == 1:
+                    pending = getattr(self, 'flash_card_pending', None) or []
+                    if pending:
+                        if press.reached():
+                            press.reset()
+                            nxt = pending.pop(0)
+                            self.flash_card_pending = pending
+                            logger.info('Flash-card picker, pick next (%s, %s) (%s left)',
+                                        nxt[0], nxt[1], len(pending))
+                            self.tap_point(nxt[0], nxt[1], name='ROGUE_CARD')
+                            self.flash_card_wait = Timer(1, count=1).start()
+                        continue
                     if self.flash_card_wait.reached() and press.reached():
                         press.reset()
-                        # 底部按钮两页不同名字（「靈光一閃」/「選擇」），但都是橙色，
-                        # 所以优先用通用主按钮检测，检不到才用固定坐标兜底。
                         point = self.rogue_primary_point() or FLASH_CONFIRM_POINT
                         logger.info('Press the orange button at (%s, %s)' % point)
                         self.tap_point(point[0], point[1], name='ROGUE_PRIMARY')
-                        # ❗**不能立刻回 stage 0**：点完「靈光一閃」页面要 1~2 秒
-                        # 才切走，这段过渡期判据仍然命中 —— 一回 0 就又去点卡，
-                        # 而卡早就选好了，于是「点卡→点确认→点卡→点确认」无限兜圈
-                        # （2026-11-16 18:29 实测刷了 5 轮，还触发连点保护）。
-                        # 进 stage 2 只等不点，页面消失后由下面的 `= 0` 归位。
                         self.flash_card_stage = 2
                         self.flash_card_wait = Timer(FLASH_SUBMIT_WAIT, count=1).start()
                     continue
-                # stage 2：已提交，等页面自己切走，一个字都不点
+                # stage 2：已提交，等页面切走（未选满时的確認弹窗由 # 0.05 自动处理）
                 continue
             self.flash_card_stage = 0
+            self.flash_card_pending = []
 
             # 2.015 **卡牌轉換页**「請選擇 N 張欲轉換的卡牌」：**整页跳过**，一张都不选。
             #       ❗必须排在**所有**"会误命中这页"的判断之前（实测塔罗命运页和靠左版
@@ -5505,6 +5624,7 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
                 self.copy_target = None
                 self.copy_miss = 0
                 self.copy_grid_picked = False
+                self.copy_grid_pending = []
 
             # 2.02 塔罗命运页：先点一张卡，再点确认。
             #      必须排在 `跳過` 之前：那页右下有颗白色 ▶ 圆钮，正好落在跳过判据

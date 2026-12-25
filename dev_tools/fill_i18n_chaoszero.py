@@ -45,6 +45,25 @@ SLOT_PREF_OPTIONS = (
 )
 OBSOLETE_KEYS = ('RogueCookingMode',)
 
+SEASON_DIFF_DISASTER = {
+    'zh-CN': {
+        'help': '仅在选择「赛季卡厄思」时生效。1~11 档为一般模式；选择「灾厄模式」会切换到灾害标签（固定 180pt、无需再次观测、强制梦境模式且无扭曲适应）。',
+        '災害': '灾厄模式（固定 180pt）',
+    },
+    'zh-TW': {
+        'help': '僅在選擇「賽季卡厄思」時生效。1~11 檔為一般模式；選擇「災害模式」會切換至災害分頁（固定 180pt、無需再次觀測、強制夢境模式且無扭曲適應）。',
+        '災害': '災害模式（固定 180pt）',
+    },
+    'en-US': {
+        'help': 'Applies only to Season Chaos. Tiers 1-11 enter Normal mode; Disaster Mode switches to the Disaster tab (fixed 180pt, no reroll, forced Dream Mode, no Distortion Adaptation).',
+        '災害': 'Disaster Mode (Fixed 180pt)',
+    },
+    'ja-JP': {
+        'help': '「シーズンカオス」選択時のみ有効です。1～11は通常モード、「災害モード」は災害タブへ切替（180pt固定・再観測不要・夢境モード強制・歪曲適応なし）。',
+        '災害': '災害モード（180pt固定）',
+    },
+}
+
 
 def _dish_options(lang_idx, include_none=False):
     out = {'自動': ('自动', '自動', 'Auto', '自動')[lang_idx]}
@@ -227,6 +246,8 @@ def main():
             group.pop(old, None)
         for key, value in COOKING_ARGS[lang].items():
             group[key] = value
+        diff = group.setdefault('RogueSeasonDifficulty', {})
+        diff.update(SEASON_DIFF_DISASTER[lang])
         atomic_write(path, json.dumps(data, ensure_ascii=False, indent=2))
         print('updated', path)
 

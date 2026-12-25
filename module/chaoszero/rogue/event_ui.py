@@ -49,6 +49,11 @@ GLOW_BORDER_LIGHT = 180
 OPTION_CHECK_LIGHT = 170
 OPTION_CHECK_SIZE = ((18, 80), (10, 40), (80, 500))
 OPTION_CHECK_OFFSET = 90
+# 災害模式紅色選項卡邊框檢出：實測無損原圖紅卡底邊 strict_red_edge≈655、底暈 red_glow≈1800~2000，普通金卡為 0。
+DISASTER_CARD_HALF_W = 155
+DISASTER_CARD_EDGE_MIN = 150
+DISASTER_CARD_EDGE_STRONG = 300
+DISASTER_CARD_GLOW_MIN = 350
 
 # 选项卡上那枚金色 ∨（已选中标记）：33x24、面积 120~160、亮部 RGB≈(249,244,195)。
 # 战斗页手牌小徽标最小 27x20/19x20，亮部 b≈236~253，所以用宽高+面积+「暖色」三重过滤。
@@ -265,9 +270,40 @@ class RogueEventUI:
         max_glow = max_140 if len(max_140) > len(max_180) else max_180
         return max_glow if len(max_glow) > len(best) else best
 
+    def rogue_option_disaster_indices(self, points):
+        """Return 1-based indices of option cards drawn with the crimson Disaster Mode border."""
+        image = getattr(getattr(self, 'device', None), 'image', None)
+        if not isinstance(image, np.ndarray) or image.ndim != 3 or not points:
+            return []
+        h_img, w_img = image.shape[:2]
+        found = []
+        for idx, (cx, cy) in enumerate(points, 1):
+            x1 = max(0, int(cx) - DISASTER_CARD_HALF_W)
+            x2 = min(w_img, int(cx) + DISASTER_CARD_HALF_W)
+            ey1 = max(0, int(cy) - 2)
+            ey2 = min(h_img, int(cy) + 16)
+            if x2 <= x1 or ey2 <= ey1:
+                continue
+            bot = image[ey1:ey2, x1:x2, :3].astype(int)
+            br, bg, bb = bot[:, :, 0], bot[:, :, 1], bot[:, :, 2]
+            red_edge = int(np.count_nonzero((br > 150) & (br - bg > 55) & (br > bb + 15)))
+            if red_edge < DISASTER_CARD_EDGE_MIN:
+                continue
+            if red_edge >= DISASTER_CARD_EDGE_STRONG:
+                found.append(idx)
+                continue
+            gy1 = max(0, int(cy) - 130)
+            gy2 = min(h_img, int(cy) + 12)
+            body = image[gy1:gy2, x1:x2, :3].astype(int)
+            r, g, b = body[:, :, 0], body[:, :, 1], body[:, :, 2]
+            red_glow = int(np.count_nonzero((r > 90) & (r - g > 45) & (r >= b)))
+            if red_glow >= DISASTER_CARD_GLOW_MIN:
+                found.append(idx)
+        return found
+
     def rogue_option_check_point(self, x):
         """
-        Locate the gold checkmark under the option card we just selected.
+        Locate the gold/bright checkmark under the option card we just selected.
 
         Args:
             x (int): x of the selected card, the checkmark sits under the same column.
@@ -280,17 +316,21 @@ class RogueEventUI:
         left = max(OPTION_BAND[0], x - OPTION_CHECK_OFFSET)
         right = min(OPTION_BAND[2], x + OPTION_CHECK_OFFSET)
         band = image[y1:y2, left:right].astype(int)
-        mask = (band.min(axis=2) > OPTION_CHECK_LIGHT).astype('uint8')
-        count, _, stats, centroids = cv2.connectedComponentsWithStats(mask, 8)
         (w_min, w_max), (h_min, h_max), (a_min, a_max) = OPTION_CHECK_SIZE
-
-        for i in range(1, count):
-            width, height, area = stats[i][2], stats[i][3], stats[i][4]
-            if not w_min <= width <= w_max or not h_min <= height <= h_max:
-                continue
-            if not a_min <= area <= a_max:
-                continue
-            return int(centroids[i][0] + left), int(centroids[i][1] + y1)
+        masks = (
+            (band.min(axis=2) > OPTION_CHECK_LIGHT).astype('uint8'),
+            # Crimson Disaster cards may tint the selected checkmark warm pink-white.
+            ((band[:, :, 0] > 195) & (band[:, :, 1] > 120) & (band[:, :, 2] > 145)).astype('uint8'),
+        )
+        for mask in masks:
+            count, _, stats, centroids = cv2.connectedComponentsWithStats(mask, 8)
+            for i in range(1, count):
+                width, height, area = stats[i][2], stats[i][3], stats[i][4]
+                if not w_min <= width <= w_max or not h_min <= height <= h_max:
+                    continue
+                if not a_min <= area <= a_max:
+                    continue
+                return int(centroids[i][0] + left), int(centroids[i][1] + y1)
         return None
 
     def rogue_option_check_any(self):
@@ -364,19 +404,28 @@ class RogueEventUI:
             texts.append(rogue_cards.normalize(self.card_reader.read_name(image, area)))
         self.event_texts = texts
 
+        disaster_cards = self.rogue_option_disaster_indices(points)
+        has_disaster = bool(disaster_cards)
+        if has_disaster:
+            logger.info('Disaster crimson option card(s) detected at slot(s): %s' % disaster_cards)
+
         # 记录这一页的原始 OCR 文本与候选排名，用来统计识别正确率
         # （2026-11-15 用户：把整局的事件都匹配一遍看正确率）。
-        self.rogue_event_record(points, texts, packs)
+        self.rogue_event_record(points, texts, packs, disaster_cards=disaster_cards)
 
         # The pending selection protects a lifted card from re-identification.
         # A completed option clears the cache, even if the next page has the
         # same card positions. Do not lock a choice to an entire map node.
-        manual = self.rogue_event_manual_index(texts, packs)
+        manual = self.rogue_event_manual_index(
+            texts, packs, disaster=has_disaster, disaster_cards=disaster_cards)
         if manual is not None:
             self.event_unknown = False
             return manual
 
-        ranked = self.event_library.candidates(texts, packs, limit=None) if self.event_library.records else []
+        ranked = (
+            self.event_library.candidates(texts, packs, limit=None, disaster=has_disaster)
+            if self.event_library.records else []
+        )
         dispatch = self._season_cooking_dispatch_pick(texts, ranked)
         if dispatch is not None:
             self.event_unknown = False
@@ -401,7 +450,8 @@ class RogueEventUI:
             return 2
 
         bodies = self.rogue_event_body_texts(points)
-        fallback = self.event_library.fallback_pick(texts, packs, body_texts=bodies)
+        fallback = self.event_library.fallback_pick(
+            texts, packs, body_texts=bodies, disaster=has_disaster)
         if fallback is not None:
             if self.rogue_event_capture():
                 self.rogue_dump_unknown()
@@ -426,7 +476,7 @@ class RogueEventUI:
         # 也会被 `rogue_option_points()` 检出卡框，以前会掉进 `RoguePick` 按位置乱选一张，
         # 等于把这些素材白给了（用户 2026-11-16：「就怕遇到了直接跳过了，那样永远
         # 拿不到这个素材」）。这里标出来，让调用方停住 + 存帧。
-        ranked = self.event_library.candidates(texts, packs)
+        ranked = self.event_library.candidates(texts, packs, disaster=has_disaster)
         if not ranked:
             self.event_unknown = True
             logger.warning('No event matches this page (%s card(s)), maybe a card grid. '
@@ -574,9 +624,9 @@ class RogueEventUI:
         logger.info('Loaded %s event pick(s) from %s' % (len(self.event_picks), path))
         return self.event_picks
 
-    def rogue_event_candidates(self, texts, packs):
+    def rogue_event_candidates(self, texts, packs, disaster=False):
         """Return strongest matching encounters after followup and required-option filters."""
-        ranked = self.event_library.candidates(texts, packs, limit=None)
+        ranked = self.event_library.candidates(texts, packs, limit=None, disaster=disaster)
         if not ranked:
             return []
         strongest = [candidate for candidate in ranked if candidate[0] == ranked[0][0]]
@@ -630,7 +680,7 @@ class RogueEventUI:
                 return True
         return False
 
-    def _rogue_resolve_event_choice(self, enc_id, name, texts, picks, shared=True):
+    def _rogue_resolve_event_choice(self, enc_id, name, texts, picks, shared=True, disaster_cards=None):
         """Resolve one candidate event against `picks`, returning `(choice, missing)`."""
         group = self.event_library.shared_choice_ids(enc_id) if shared else (enc_id,)
         rules = [picks[key] for key in group if key in picks]
@@ -646,6 +696,7 @@ class RogueEventUI:
         options = self.event_library.records[enc_id]['options']
         titles = [rogue_cards.normalize(option.get('flavor')) for option in options]
         stages = EVENT_GUIDED_VARIANTS.get(enc_id, ())
+        disaster_set = set(disaster_cards or ())
         for key in orders:
             if isinstance(key, str):
                 order, target = None, key
@@ -669,19 +720,25 @@ class RogueEventUI:
                                  or 'ATTACK' in (option.get('select_type'), option.get('option_type'))
                                  for option in matching):
                 continue
+            is_disaster_opt = any(option.get('disaster') for option in matching)
             other_titles = [title for title in set(titles) if title != target]
             scores = []
-            for text in texts:
+            for idx, text in enumerate(texts, 1):
                 sc = rogue_events.ratio(text, target)
                 # Filter per-card competition first so a noisy sibling card tying
                 # another title does not hide an unambiguous card for `target`.
-                if sc >= rogue_events.OPTION_MATCH and not any(
+                # A crimson Disaster border positively identifies the disaster option
+                # even when rare Traditional characters (`汙漬`) dip OCR ratio to 0.50.
+                floor = (rogue_events.ENCOUNTER_MATCH
+                         if is_disaster_opt and idx in disaster_set
+                         else rogue_events.OPTION_MATCH)
+                if sc >= floor and not any(
                         rogue_events.ratio(text, title) >= sc for title in other_titles):
                     scores.append(sc)
                 else:
                     scores.append(0.0)
             score = max(scores, default=0.0)
-            if score < rogue_events.OPTION_MATCH or scores.count(score) != 1:
+            if score <= 0.0 or scores.count(score) != 1:
                 continue
             position = scores.index(score)
             return {
@@ -692,13 +749,13 @@ class RogueEventUI:
         logger.warning('No verified configured option %s for event %s; stop for review' % (orders, enc_id))
         return None, False
 
-    def rogue_event_manual_index(self, texts, packs):
+    def rogue_event_manual_index(self, texts, packs, disaster=False, disaster_cards=None):
         """Return a configured card when the event is unique or all candidates agree."""
         self.event_choice = None
         self.event_last_enc = None
         self.event_missing_pick = None
 
-        strongest = self.rogue_event_candidates(texts, packs)
+        strongest = self.rogue_event_candidates(texts, packs, disaster=disaster)
         if not strongest:
             return None
         picks = self.rogue_event_picks()
@@ -712,7 +769,8 @@ class RogueEventUI:
             enc_id = event_id0 if len(strongest) == 1 else shared[0]
             if len(strongest) > 1:
                 logger.info('Equivalent event pages for %s, use shared choice %s', name0, enc_id)
-            choice, missing = self._rogue_resolve_event_choice(enc_id, name0, texts, picks, shared=True)
+            choice, missing = self._rogue_resolve_event_choice(
+                enc_id, name0, texts, picks, shared=True, disaster_cards=disaster_cards)
             if missing:
                 self.event_missing_pick = (enc_id, name0)
             if choice is None:
@@ -727,7 +785,8 @@ class RogueEventUI:
 
         resolved = []
         for _, enc_id, name, _ in strongest:
-            choice, _ = self._rogue_resolve_event_choice(enc_id, name, texts, picks, shared=False)
+            choice, _ = self._rogue_resolve_event_choice(
+                enc_id, name, texts, picks, shared=False, disaster_cards=disaster_cards)
             if choice is None:
                 resolved = []
                 break
@@ -962,7 +1021,7 @@ class RogueEventUI:
             self.tap_point(point[0], point[1], name='ROGUE_EVENT_BADGE')
         return True
 
-    def rogue_event_record(self, points, texts, packs):
+    def rogue_event_record(self, points, texts, packs, disaster_cards=None):
         """
         Dump one event page for later accuracy review.
 
@@ -973,12 +1032,13 @@ class RogueEventUI:
             points (list[tuple]): Card centres from `rogue_option_points()`.
             texts (list[str]): Normalized OCR titles, same length as `points`.
             packs (tuple[str]): Packs searched (this map + common).
+            disaster_cards (list[int] | None): 1-based slots with crimson Disaster border.
         """
         try:
             if not os.path.exists(EVENT_LOG_DIR):
                 os.makedirs(EVENT_LOG_DIR)
             stamp = time.strftime('%H%M%S')
-            ranked = self.event_library.candidates(texts, packs)
+            ranked = self.event_library.candidates(texts, packs, disaster=bool(disaster_cards))
             record = {
                 'time': time.strftime('%Y-%m-%d %H:%M:%S'),
                 'world': self.config.ChaoszeroRogue_RogueWorld,
@@ -988,6 +1048,7 @@ class RogueEventUI:
                 # texts/candidates 全丢）。必须逐个转 int。
                 'points': [[int(v) for v in point] for point in points],
                 'texts': texts,
+                'disaster_cards': list(disaster_cards or ()),
                 'candidates': [
                     {'mean': round(mean, 3), 'id': key, 'name': name, 'pack': pack}
                     for mean, key, name, pack in ranked

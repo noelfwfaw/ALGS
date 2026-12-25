@@ -350,7 +350,7 @@ const headings = () => list.children.filter(element => element.tagName === 'h2')
 const maps = [
   ['藍壺', 30], ['雙星之影', 40], ['霧之城市', 38], ['審判之沼', 32], ['降臨的混沌', 36],
   ['第0研究所', 45], ['燃燒的生命', 46], ['虛像劇場', 47], ['萬花筒孵化場', 43], ['天上防護牆', 37],
-  ['播種進化', 36],
+  ['播種進化', 40],
   ['其他', 13],
 ];
 assert.deepEqual(nav.children.map(link => [link.textContent, Number(link.children[0].textContent.split('/')[1])]), maps);
@@ -366,6 +366,23 @@ const labIds = [...walk(list)].filter(element => element.className === 'id').map
 for (const id of ['uk_400_s01_18a', 'uk_400_s01_18b', 'uk_e01_s01_99a']) {
   assert.ok(labIds.includes(id), id);
 }
+control('search').value = '【災害】';
+control('search').oninput();
+const disasterIds = [...walk(list)].filter(element => element.className === 'id').map(element => element.textContent);
+assert.deepEqual(disasterIds.sort(), [
+  'uk_405_s01_03c_disaster',
+  'uk_405_s01_04c_disaster',
+  'uk_405_s01_11c_disaster',
+  'uk_405_s01_15a_disaster',
+]);
+const disasterTags = [...walk(list)].filter(element => element.className === 'tag disaster');
+assert.equal(disasterTags.length, 4);
+assert.doesNotThrow(() => context.validatePicks({
+  uk_405_s01_03c_disaster: 3,
+  uk_405_s01_04c_disaster: 3,
+  uk_405_s01_11c_disaster: 1,
+  uk_405_s01_15a_disaster: 1,
+}, true));
 control('search').value = 'uk_904_s01_05a';
 control('search').oninput();
 assert.deepEqual(headings(), ['霧之城市　1 / 38']);

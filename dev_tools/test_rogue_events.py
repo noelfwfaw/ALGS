@@ -1287,6 +1287,53 @@ class EventSelectionTest(unittest.TestCase):
         self.assertEqual(self.task.event_index, 1)
         self.assertEqual(self.task.event_pending_choice['source'], 'season_cooking_dispatch')
 
+    def test_disaster_events_disambiguate_by_red_border_and_keep_normal_separate(self):
+        self.task.config.ChaoszeroRogue_RogueWorld = '賽季卡厄思'
+        self.task.event_library = EventLibrary()
+
+        def paint_red_slot(cx):
+            img = np.zeros((720, 1280, 3), dtype=np.uint8)
+            img[675:690, cx - 140:cx + 140] = (230, 80, 145)
+            img[560:675, cx - 140:cx + 140] = (140, 35, 75)
+            return img
+
+        cases = [
+            ('uk_405_s01_03c', 'uk_405_s01_03c_disaster', ['摘走果實', '分享力量', '幫忙種下果實'], 3, 1, 3),
+            ('uk_405_s01_04c', 'uk_405_s01_04c_disaster', ['取下火種', '分享生命力', '清除天潰'], 3, 2, 3),
+            ('uk_405_s01_11c', 'uk_405_s01_11c_disaster', ['分享力量', '搶走果實', '犧牲森林代理人'], 1, 2, 1),
+            ('uk_405_s01_15a', 'uk_405_s01_15a_disaster', ['奪走火種', '移除細胞', '參與進化'], 1, 3, 1),
+        ]
+        self.task.event_picks = {
+            'uk_405_s01_03c': [1], 'uk_405_s01_03c_disaster': [3],
+            'uk_405_s01_04c': [2], 'uk_405_s01_04c_disaster': [3],
+            'uk_405_s01_11c': [2], 'uk_405_s01_11c_disaster': [1],
+            'uk_405_s01_15a': [3], 'uk_405_s01_15a_disaster': [1],
+        }
+        xs = (308, 640, 974)
+        for base_id, dis_id, titles, red_slot, norm_pick, dis_pick in cases:
+            with self.subTest(event=dis_id):
+                # Normal frame (no crimson border): matches ONLY base event and uses base pick.
+                self.task.device.image = np.zeros((720, 1280, 3), dtype=np.uint8)
+                self.task.option_pending = None
+                self.task.event_page = None
+                self.task.event_index = None
+                self.task.event_pending_choice = None
+                self.feed(titles)
+                self.assertTrue(self.step())
+                self.assertEqual(self.task.event_pending_choice['id'], base_id)
+                self.assertEqual(self.task.event_index, norm_pick)
+
+                # Disaster frame (crimson border on modified slot): matches ONLY *_disaster event.
+                self.task.device.image = paint_red_slot(xs[red_slot - 1])
+                self.task.option_pending = None
+                self.task.event_page = None
+                self.task.event_index = None
+                self.task.event_pending_choice = None
+                self.feed(titles)
+                self.assertTrue(self.step())
+                self.assertEqual(self.task.event_pending_choice['id'], dis_id)
+                self.assertEqual(self.task.event_index, dis_pick)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -520,16 +520,60 @@ class ConfiguredRemovalTest(unittest.TestCase):
         task.rogue_state_save.assert_called_once_with(
             remove_done=2, remove_counts={'劍幕': 1, '劍光': 1})
 
-    def test_two_card_removal_skips_when_remaining_quota_is_one(self):
+    def test_multi_card_removal_allows_partial_selection_and_confirms_dialog(self):
+        # 1. Quota remaining (1) < required (2): picks 1 card, submits 移除, confirms partial popup.
         task = self._configured_task('劍幕 = 1\n劍光 = 1', remove_counts={'劍幕': 1})
         task.remove_done = 1
-        task.rogue_remove_ready = Mock(return_value=None)
+        task.rogue_remove_to_top = Mock()
+        task.rogue_remove_ready = Mock(side_effect=[None, (1150, 669)])
         task.rogue_remove_required = Mock(return_value=2)
-        task.rogue_remove_picks = Mock()
+        task.rogue_dialog_point = Mock(side_effect=[(849, 454), None])
+        task.rogue_flash_card_points = Mock(return_value=[
+            (454, 222, 83, 360, 188, 276),
+            (667, 222, 83, 573, 188, 276),
+        ])
+        task.card_reader = SimpleNamespace(read_name=Mock(side_effect=['劍光', '劍之雨']))
 
         self.assertTrue(task.handle_rogue_remove(Timer(0)))
-        task.tap_point.assert_called_once_with(913, 673, name='ROGUE_REMOVE_CANCEL')
-        task.rogue_remove_picks.assert_not_called()
+        task.tap_point.assert_called_once_with(454, 222, name='ROGUE_REMOVE_CARD')
+        task.tap_point.reset_mock()
+
+        self.assertTrue(task.handle_rogue_remove(Timer(0)))
+        task.tap_point.assert_called_once_with(1150, 669, name='ROGUE_REMOVE_OK')
+        task.tap_point.reset_mock()
+
+        # Partial removal confirmation modal (`最多可移除2張。確定只移除1張嗎？`)
+        self.assertTrue(task.handle_rogue_remove(Timer(0)))
+        task.tap_point.assert_called_once_with(849, 454, name='ROGUE_REMOVE_PARTIAL_OK')
+        task.tap_point.reset_mock()
+
+        task.appear = Mock(side_effect=lambda button, **kwargs: button is ROGUE_REMOVE_DONE)
+        self.assertTrue(task.handle_rogue_remove(Timer(0)))
+        self.assertEqual(task.remove_done, 2)
+        self.assertEqual(task.remove_counts, {'劍幕': 1, '劍光': 1})
+
+    def test_three_card_removal_selects_all_picks_even_when_button_lights_early(self):
+        # Disaster 3-card removal lights 移除 orange as soon as 1/3 is picked; must click all targets first.
+        task = self._configured_task('劍擊 = 3')
+        task.rogue_remove_to_top = Mock()
+        task.rogue_remove_ready = Mock(side_effect=[None, (1150, 669), (1150, 669), (1150, 669)])
+        task.rogue_remove_required = Mock(return_value=3)
+        task.rogue_dialog_point = Mock(return_value=None)
+        task.rogue_flash_card_points = Mock(return_value=[
+            (454, 222, 83, 360, 188, 276),
+            (667, 222, 83, 573, 188, 276),
+            (878, 222, 83, 784, 188, 276),
+        ])
+        task.card_reader = SimpleNamespace(read_name=Mock(side_effect=['劍擊', '劍擊', '劍擊']))
+
+        for expected_x in (454, 667, 878):
+            task.tap_point.reset_mock()
+            self.assertTrue(task.handle_rogue_remove(Timer(0)))
+            task.tap_point.assert_called_once_with(expected_x, 222, name='ROGUE_REMOVE_CARD')
+
+        task.tap_point.reset_mock()
+        self.assertTrue(task.handle_rogue_remove(Timer(0)))
+        task.tap_point.assert_called_once_with(1150, 669, name='ROGUE_REMOVE_OK')
 
     def test_two_card_removal_header_distinguished_from_transform_and_copy(self):
         from module.chaoszero.assets import ROGUE_COPY_TITLE2, ROGUE_REMOVE, ROGUE_TRANSFORM

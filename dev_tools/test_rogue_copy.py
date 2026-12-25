@@ -259,6 +259,57 @@ class RogueCopyTest(unittest.TestCase):
         self.assertFalse(task.copy_grid_picked)
         self.assertEqual(task.tap_point.call_args[1]['name'], 'ROGUE_COPY_CONFIRM')
 
+    def test_disaster_two_card_copy_selects_two_distinct_slots_or_partial_single_copy(self):
+        # 1. Two copies of target card in deck -> selects both distinct slots before confirming 複製.
+        task = ChaoszeroRogue.__new__(ChaoszeroRogue)
+        task.config = GeneratedConfig()
+        task.config.ChaoszeroRogue_RogueCopyCard = '劍之共鳴'
+        task.device = SimpleNamespace(image=None)
+        task.rogue_copy_grid_appear = Mock(return_value=True)
+        task.rogue_copy_card_required = Mock(return_value=2)
+        task.rogue_copy_card_points = Mock(return_value=[
+            (454, 222, 360, 82, 188, 280),
+            (667, 222, 573, 82, 188, 280),
+            (878, 222, 784, 82, 188, 280),
+        ])
+        task.card_reader = SimpleNamespace(read_name=Mock(side_effect=['明滅劍', '劍之共鳴', '劍之共鳴']))
+        task.rogue_primary_point = Mock(return_value=(1150, 669))
+        task.tap_point = Mock()
+        task.copy_target = None
+        task.copy_miss = 0
+        task.copy_pending = None
+        task.copy_grid_picked = False
+        task.copy_grid_pending = []
+
+        press = SimpleNamespace(reached=Mock(return_value=True), reset=Mock())
+        task.rogue_handle_copy_card_pick(press, 'Copy-card page', record=False)
+        task.rogue_handle_copy_card_pick(press, 'Copy-card page', record=False)
+        task.rogue_handle_copy_card_pick(press, 'Copy-card page', record=False)
+        self.assertEqual(
+            [(c[0], c[1]['name']) for c in task.tap_point.call_args_list],
+            [
+                ((667, 222), 'ROGUE_COPY_CARD'),
+                ((878, 222), 'ROGUE_COPY_CARD'),
+                ((1150, 669), 'ROGUE_COPY_CONFIRM'),
+            ],
+        )
+
+        # 2. Only one copy of target card exists -> selects ONLY that 1 slot (never duplicates or picks junk), then confirms.
+        task.tap_point.reset_mock()
+        task.copy_grid_picked = False
+        task.copy_grid_pending = []
+        task.copy_pending = None
+        task.card_reader = SimpleNamespace(read_name=Mock(side_effect=['明滅劍', '劍之共鳴', '光之劍路']))
+        task.rogue_handle_copy_card_pick(press, 'Copy-card page', record=False)
+        task.rogue_handle_copy_card_pick(press, 'Copy-card page', record=False)
+        self.assertEqual(
+            [(c[0], c[1]['name']) for c in task.tap_point.call_args_list],
+            [
+                ((667, 222), 'ROGUE_COPY_CARD'),
+                ((1150, 669), 'ROGUE_COPY_CONFIRM'),
+            ],
+        )
+
 
 if __name__ == '__main__':
     unittest.main()

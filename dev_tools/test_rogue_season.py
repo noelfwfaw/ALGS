@@ -808,6 +808,67 @@ class SeasonRunReplayTest(unittest.TestCase):
         self.assertTrue(task.handle_rogue_memory_choose(press))
         self.assertEqual(task.device.click_record_clear.call_count, 2)
 
+    def test_disaster_mode_entry_switches_tab_and_skips_reroll_dream_and_distortion(self):
+        from module.chaoszero.assets import ROGUE_DISASTER_TEAM_BADGE, ROGUE_DISASTER_TEAM_TITLE
+        from module.chaoszero.rogue.entry import (
+            SEASON_TAB_DISASTER_AREA,
+            SEASON_TAB_NORMAL_AREA,
+        )
+
+        # Build synthetic Disaster diff & Disaster team frames from bundled fixtures & assets.
+        diff_normal = frame('s6_diff').copy()
+        diff_disaster = diff_normal.copy()
+        x1, y1, x2, y2 = SEASON_TAB_NORMAL_AREA
+        diff_disaster[y1:y2, x1:x2] = (15, 5, 10)
+        x1, y1, x2, y2 = SEASON_TAB_DISASTER_AREA
+        diff_disaster[y1:y2, x1:x2] = (212, 166, 198)
+
+        team_disaster = np.zeros((720, 1280, 3), dtype=np.uint8)
+        for btn in (ROGUE_DISASTER_TEAM_TITLE, ROGUE_DISASTER_TEAM_BADGE):
+            btn.ensure_template()
+            bx1, by1, bx2, by2 = btn.area
+            team_disaster[by1:by2, bx1:bx2] = btn.image
+
+        task = make_task(
+            's6_hub',
+            ChaoszeroRogue_RogueSeasonDifficulty='災害',
+            ChaoszeroRogue_RogueSeasonSavePt='170pt',
+            ChaoszeroRogue_RogueDreamMode='開啟',
+            ChaoszeroRogue_RogueDistortionAdapt=True,
+        )
+        task.rogue_dream_set = Mock(side_effect=AssertionError('Disaster mode locks Dream Mode'))
+        task.rogue_distortion_set = Mock(side_effect=AssertionError('Disaster mode has no Distortion Adaptation'))
+        task.rogue_season_reroll_pt = Mock(side_effect=AssertionError('Disaster mode needs no reroll'))
+        task.rogue_season_read_team_save_pt = Mock(side_effect=AssertionError('Disaster mode has fixed 180pt'))
+
+        def on_click(button):
+            if button.name == 'ROGUE_SEASON_CHAOS':
+                task.device.image = diff_normal.copy()
+            elif button.name == 'ROGUE_SEASON_TAB_DISASTER':
+                task.device.image = diff_disaster.copy()
+            elif button.name == 'ROGUE_SEASON_ENTER':
+                task.device.image = team_disaster.copy()
+
+        task.device.on_click = on_click
+        self.assertTrue(task.rogue_enter_team(timeout=15))
+        names = [name for name, _ in task.device.clicks]
+        self.assertEqual(names, ['ROGUE_SEASON_CHAOS', 'ROGUE_SEASON_TAB_DISASTER', 'ROGUE_SEASON_ENTER'])
+        self.assertTrue(task.rogue_disaster_team_appear())
+        self.assertTrue(task.rogue_team_appear())
+
+        # Switching back to Normal mode (tier 8) when screen starts on Disaster tab clicks 一般 tab first.
+        task_norm = make_task('s6_diff', ChaoszeroRogue_RogueSeasonDifficulty=8)
+        task_norm.device.image = diff_disaster.copy()
+        task_norm.wait_until_still = Mock(return_value=True)
+
+        def on_click_norm(button):
+            if button.name == 'ROGUE_SEASON_TAB_NORMAL':
+                task_norm.device.image = paint_glow_at(diff_normal.copy(), SEASON_TIER_Y[8])
+
+        task_norm.device.on_click = on_click_norm
+        self.assertTrue(task_norm.rogue_season_difficulty_set(8))
+        self.assertEqual([name for name, _ in task_norm.device.clicks], ['ROGUE_SEASON_TAB_NORMAL'])
+
 
 if __name__ == '__main__':
     unittest.main()

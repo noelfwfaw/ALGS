@@ -255,6 +255,12 @@ COMMON_PACKS = (
 )
 
 SEASON_WORLDS = ('賽季卡厄思', '赛季卡厄思')
+DISASTER_EVENT_SUFFIX = '_disaster'
+
+
+def is_disaster_event_id(event_id):
+    """Whether `event_id` is a standalone Disaster Mode event variant."""
+    return isinstance(event_id, str) and event_id.endswith(DISASTER_EVENT_SUFFIX)
 
 # 事件包 = 地图。只遍历当前地图的事件，能大幅降低 OCR 标题撞到别张图同名事件的概率
 # （2026-11-15 用户要求；霧之城市 = uk_904_s01 共 38 个事件，与网站数字一致）。
@@ -767,7 +773,7 @@ class EventLibrary:
                     best = min(best, self.option_priority_tier(child, depth=depth + 1, seen=next_seen))
         return best
 
-    def fallback_pick(self, texts, packs=None, body_texts=None):
+    def fallback_pick(self, texts, packs=None, body_texts=None, disaster=False):
         """
         Choose an option card by the 13-tier keyword/reward priority when rules fail.
 
@@ -777,9 +783,9 @@ class EventLibrary:
         """
         if not texts:
             return None
-        ranked = self.candidates(texts, packs, limit=None) if self.records else []
+        ranked = self.candidates(texts, packs, limit=None, disaster=disaster) if self.records else []
         if not ranked and packs and self.records:
-            ranked = self.candidates(texts, None, limit=None)
+            ranked = self.candidates(texts, None, limit=None, disaster=disaster)
         top_candidates = []
         if ranked:
             top_mean = ranked[0][0]
@@ -870,7 +876,7 @@ class EventLibrary:
                 best = (key, record.get('name'), mean)
         return best
 
-    def candidates(self, texts, packs=None, limit=5):
+    def candidates(self, texts, packs=None, limit=5, disaster=False):
         """
         Rank every encounter whose distinct options can cover all on-screen titles.
 
@@ -881,6 +887,10 @@ class EventLibrary:
             texts (list[str]): Normalized option titles, one per card.
             packs (tuple[str]): Only look at these event packs, or None for all.
             limit (int): How many to return.
+            disaster (bool): Whether a crimson Disaster option card was detected on screen.
+                When False, standalone `*_disaster` records are excluded so normal runs never
+                collide with them; when True, matching `*_disaster` variants supersede their
+                normal base records.
 
         Returns:
             list[tuple]: [(mean ratio, encounter id, name, pack), ...], best first.
@@ -889,11 +899,21 @@ class EventLibrary:
             return []
         found = []
         for key, record in self.records.items():
+            if not disaster and is_disaster_event_id(key):
+                continue
             if packs and record.get('pack') not in packs:
                 continue
             mean = self._encounter_match_score(texts, record.get('options') or [])
             if mean > 0.0:
                 found.append((mean, key, record.get('name'), record.get('pack')))
+        if disaster and found:
+            disaster_bases = {
+                key[:-len(DISASTER_EVENT_SUFFIX)]
+                for _, key, _, _ in found
+                if is_disaster_event_id(key)
+            }
+            if disaster_bases:
+                found = [item for item in found if item[1] not in disaster_bases]
         found.sort(key=lambda item: -item[0])
         return found[:limit]
 

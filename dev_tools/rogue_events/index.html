@@ -55,6 +55,7 @@
     background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
     padding: 12px 14px; margin-bottom: 12px;
   }
+  .event.disaster-event { border-color: #8c2648; }
   .event.picked { border-color: var(--ok); }
   .event h3 { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
   .event h3 .id { color: var(--dim); font-size: 12px; font-weight: 400; margin-left: 8px; }
@@ -69,7 +70,10 @@
     border-radius: 6px; border: 1px solid transparent;
   }
   .pick:hover { background: #1d2531; }
+  .pick.disaster-opt { background: rgba(185, 36, 92, 0.14); border-color: rgba(235, 68, 128, 0.55); }
+  .pick.disaster-opt:hover { background: rgba(185, 36, 92, 0.24); }
   .pick.on { background: #14301f; border-color: #2c6b45; }
+  .pick.disaster-opt.on { background: #232b24; border-color: var(--ok); }
   .pick:disabled { cursor: default; color: #aab5c6; background: transparent; border-color: transparent; }
   .pick .body { flex: 1; min-width: 0; }
   .pick .txt { font-weight: 500; }
@@ -81,6 +85,7 @@
   .tag.preferred { background: #244232; color: #a9efbf; }
   .tag.cond { background: #3d1f1f; color: #ff9c9c; }
   .tag.attack { background: #4a1f1f; color: #ff8f8f; }
+  .tag.disaster { background: #6b1438; color: #ff9ec4; border: 1px solid #d93877; }
   .eff, .pick .fu-desc { display: block; }
   .eff { color: #aab5c6; font-size: 12px; margin-top: 2px; }
   .eff .s { color: #7ede9d; }
@@ -802,7 +807,7 @@ function renderOption(node, option, sequence, loop, path, depth, query, referenc
   button.id = path;
   const rank = sequence.indexOf(option.order);
   const picked = !reference && (groups ? rank !== -1 : sequence[sequence.length - 1] === option.order);
-  button.className = 'pick' + (picked ? ' on' : '');
+  button.className = 'pick' + (option.disaster ? ' disaster-opt' : '') + (picked ? ' on' : '');
   button.disabled = reference || !canPick(option) || Boolean(groups && !groups.has(option.order));
   if (!loop || groups) button.setAttribute('aria-pressed', String(picked));
   if (!button.disabled) {
@@ -818,6 +823,7 @@ function renderOption(node, option, sequence, loop, path, depth, query, referenc
   title.textContent = (guided && !showDetails.checked ? '' : option.order + '. ') + (option.text || '（空）');
   body.appendChild(title);
   for (const [kind, text] of [
+    ['disaster', option.disaster && '災害紅框選項'],
     ['preferred', groups && picked && (rank === 0 ? '首选' : '备选 ' + rank)],
     ['dice', option.dice && '骰 ' + option.dice],
     ['cond', option.condition],
@@ -928,7 +934,7 @@ function renderFollowup(node, option, path, depth, query, parentPath) {
 
 function renderEvent(node, path, depth, query, parentPath = []) {
   const box = document.createElement('div');
-  box.className = depth ? 'fu-event' : 'event' + (hasPick(node) ? ' picked' : '');
+  box.className = depth ? 'fu-event' : 'event' + (node.disaster ? ' disaster-event' : '') + (hasPick(node) ? ' picked' : '');
   const title = document.createElement(depth ? 'div' : 'h3');
   title.className = depth ? 'fu-title' : '';
   title.textContent = node.name || node.id;

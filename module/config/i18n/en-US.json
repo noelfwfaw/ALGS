@@ -1310,7 +1310,7 @@
     },
     "RogueSeasonDifficulty": {
       "name": "Season Chaos difficulty",
-      "help": "Used only when RogueWorld is Season Chaos (tiers 1 to 11).",
+      "help": "Applies only to Season Chaos. Tiers 1-11 enter Normal mode; Disaster Mode switches to the Disaster tab (fixed 180pt, no reroll, forced Dream Mode, no Distortion Adaptation).",
       "1": "Tier 1",
       "2": "Tier 2",
       "3": "Tier 3",
@@ -1321,7 +1321,8 @@
       "8": "Tier 8",
       "9": "Tier 9",
       "10": "Tier 10",
-      "11": "Tier 11"
+      "11": "Tier 11",
+      "災害": "Disaster Mode (Fixed 180pt)"
     },
     "RogueSeasonSavePt": {
       "name": "Season save cap reroll",

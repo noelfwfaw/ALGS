@@ -42,7 +42,8 @@ from module.chaoszero.assets import (ANNOUNCE_CLOSE, ARK_TITLE, ARK_WAR_AUTO, AR
                                      CHECKIN_CLAIM, CHECKIN_CLOSE,
                                      PANEL_CLOSE, PASS_TITLE, POLICY_APPROVED, POLICY_TITLE,
                                      RESULT_CONFIRM, REWARD_HINT,
-                                     ROGUE_CLICK_CLOSE, ROGUE_DEFEAT_TIP, ROGUE_DREAM_ON,
+                                     ROGUE_CLICK_CLOSE, ROGUE_DEFEAT_TIP, ROGUE_DISASTER_TEAM_BADGE,
+                                     ROGUE_DISASTER_TEAM_TITLE, ROGUE_DREAM_ON,
                                      ROGUE_DISTORTION_LABEL, ROGUE_MODE_ENTRY, ROGUE_RESUME,
                                      ROGUE_SEASON_HUB, ROGUE_SEASON_HUB_S6, ROGUE_SEASON_REROLL,
                                      ROGUE_SEASON_TITLE,
@@ -233,8 +234,15 @@ class ChaoszeroUI(Maintenance, UI):
         delta = image.max(axis=2) - image.min(axis=2)
         return float(np.count_nonzero(delta > threshold)) / delta.size
 
+    def rogue_disaster_team_appear(self):
+        """Whether the Season Chaos Disaster 配置隊伍 screen (【災害】) is up."""
+        return (self.appear(ROGUE_DISASTER_TEAM_TITLE, offset=(20, 20), similarity=0.88)
+                and self.appear(ROGUE_DISASTER_TEAM_BADGE, offset=(20, 20), similarity=0.88))
+
     def rogue_team_appear(self):
-        # 模擬也用「配置隊伍」；卡厄思的深色队伍页有时不显示梦境开关；赛季卡厄思带「扭曲適應」且梦境开关右移。
+        # 模擬也用「配置隊伍」；卡厄思的深色队伍页有时不显示梦境开关；赛季卡厄思带「扭曲適應」或灾厄【災害】队伍页。
+        if self.rogue_disaster_team_appear():
+            return True
         return self.appear(TEAM_TITLE, offset=(20, 20), similarity=0.9) and (
             self.appear(ROGUE_TEAM_MODE, offset=(20, 20), similarity=0.9)
             or self.appear(ROGUE_TEAM_MODE_DARK, offset=(20, 20), similarity=0.9)

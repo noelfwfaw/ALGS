@@ -137,3 +137,29 @@ class GodCardPriorityTest(unittest.TestCase):
         for x1, y1, x2, y2 in FLASH_BODY_BOXES:
             burst[y1:y2, x1:x2] = (252, 245, 255)
         self.assertTrue(ChaoszeroRogue._flash_cards_washed_out(burst))
+
+    def test_multi_card_god_spark_and_normal_spark_pick_distinct_cards(self):
+        points = [
+            (454, 222, 82, 360, 188, 280),
+            (667, 222, 82, 573, 188, 280),
+            (878, 222, 82, 784, 188, 280),
+            (454, 507, 384, 360, 188, 245),
+        ]
+        # Disaster 2-card god spark picks top 2 distinct cards by tier & copy/god-filter priority.
+        task = make_task(copy_card='劍之共鳴', god_filter='劍之共鳴 = 獲得AP1\n光之劍路 = 費用-1')
+        task.rogue_card_flash_tier = Mock(side_effect=[2, 1, 0, 0])
+        task.card_reader = SimpleNamespace(
+            read_name=Mock(side_effect=['明滅劍', '劍之共鳴', '光之劍路', '綻放蓄勢']),
+        )
+        picks2 = task.rogue_god_card_picks(points, count=2)
+        # copy target with god rule (tier 1 -> rank 1) beats non-copy tier 0 (rank 2)
+        self.assertEqual([p[:2] for p in picks2], [(667, 222), (878, 222)])
+
+        # Disaster 3-card normal spark prioritizes copy card & spark rules, then row-major order.
+        task_spark = make_task(copy_card='劍之共鳴')
+        task_spark.rogue_spark_filter = Mock(return_value={'綻放蓄勢': ['1']})
+        task_spark.card_reader = SimpleNamespace(
+            read_name=Mock(side_effect=['明滅劍', '光之劍路', '劍之共鳴', '綻放蓄勢']),
+        )
+        picks3 = task_spark.rogue_flash_card_picks(points, count=3)
+        self.assertEqual([p[:2] for p in picks3], [(878, 222), (454, 507), (454, 222)])
