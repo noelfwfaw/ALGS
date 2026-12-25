@@ -1274,10 +1274,21 @@ class ResonanceWinterTower(ResonanceUI):
                     fmem['stairs'].add(pend_pos)
                     fmem['done'].add(pend_pos)
                 elif any(k in top_text for k in ('需要', '露要', '开门', '打开宝箱')) or encounter.get('is_locked'):
-                    fmem['locked_doors'].add(pend_pos)
-                    fmem['lock_keys'][pend_pos] = key_requirement(top_text + ' ' + encounter.get('text', ''))
-                    if is_locked_chest_encounter(top_text, encounter.get('text', ''), fmem['tiles'].get(pend_pos)):
-                        fmem.setdefault('locked_chests', set()).add(pend_pos)
+                    req_k, req_n = key_requirement(top_text + ' ' + encounter.get('text', ''))
+                    if (
+                        idx < 0
+                        and not any(k in top_text for k in ('需要', '露要'))
+                        and req_k
+                        and (hud['keys'].get(req_k) or 0) >= req_n
+                    ):
+                        # Menu OCR was unreadable (`leave[-1]`) even though we already hold the key;
+                        # count an attempt instead of permanently locking the door in `locked_doors`.
+                        fmem['attempts'][pend_pos] = fmem['attempts'].get(pend_pos, 0) + 1
+                    else:
+                        fmem['locked_doors'].add(pend_pos)
+                        fmem['lock_keys'][pend_pos] = (req_k, req_n)
+                        if is_locked_chest_encounter(top_text, encounter.get('text', ''), fmem['tiles'].get(pend_pos)):
+                            fmem.setdefault('locked_chests', set()).add(pend_pos)
                 elif top_text or encounter.get('is_depleted'):
                     fmem['done'].add(pend_pos)
             else:

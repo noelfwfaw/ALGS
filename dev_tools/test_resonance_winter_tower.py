@@ -3529,6 +3529,23 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertEqual(wt.decide_floating_menu_action(['门', '开'], enc_bronze, hud_has, 1, 1), ('click', 0))
         self.assertEqual(wt.decide_floating_menu_action(['门', '开'], enc_bronze, hud_none, 1, 1), ('leave', 1))
 
+        # Even if both menu rows are completely unreadable (`leave[-1]`), never permanently lock a door when key is held!
+        t_ocr = self._make_task()
+        t_ocr.device.image = _blank_frame(72)
+        fm_ocr = wt_mod._new_floor_mem()
+        st_ocr = {
+            'current_depth': 1, 'deepest_depth': 1, 'frontier_deaths': 0,
+            'floors': {1: fm_ocr}, 'pending_target': (1, 4, 'explore_entity', (0, 4)),
+            'last_player_pos': (0, 4), 'stall': wt_mod.Timer(90).start(), 'combat': wt_mod._new_combat_ctx(),
+        }
+        menu_ocr = {'x1': 500, 'y1': 200, 'x2': 680, 'y2': 300, 'rows': [(590, 230), (590, 275)]}
+        with mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['门', '???']), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value=enc_bronze), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud_has):
+            t_ocr._handle_floating_menu(st_ocr, menu_ocr)
+        self.assertNotIn((1, 4), fm_ocr['locked_doors'])
+        self.assertEqual(fm_ocr['attempts'].get((1, 4)), 1)
+
         # 3. Pure navigation stall (`frontier_deaths=0`, `deferred_enemies={}`) must NEVER trigger 50-clarity restart,
         #    even when `fail_count` already reached 1 on that depth; combat-wall stalls (`deferred_enemies` non-empty) still can.
         for has_deferred, expect_res, expect_clicks in (
