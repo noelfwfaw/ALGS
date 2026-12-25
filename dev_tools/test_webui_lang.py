@@ -170,6 +170,107 @@ class WebuiLangReloadTest(unittest.TestCase):
             self.assertEqual(lang._t('new_key', 'zh-CN'), 'new value')
             self.assertEqual(lang._loaded_at['zh-CN'], 2.0)
 
+    def test_changing_serial_in_webui_resets_stale_emulator_info(self):
+        from module.config.config_updater import ConfigUpdater
+        from module.webui.app import AlasGUI
+
+        args = {
+            'Alas': {
+                'Emulator': {
+                    'Serial': {'type': 'input', 'value': 'auto', 'valuetype': 'str'},
+                },
+                'EmulatorInfo': {
+                    'Emulator': {'type': 'select', 'value': 'auto'},
+                    'name': {'type': 'textarea', 'value': None},
+                    'path': {'type': 'textarea', 'value': None},
+                },
+            }
+        }
+        stored = {
+            'Alas': {
+                'Emulator': {'Serial': '127.0.0.1:16576'},
+                'EmulatorInfo': {
+                    'Emulator': 'MuMuPlayer12',
+                    'name': 'MuMuPlayer-15.0-6',
+                    'path': 'E:/MuMu/nx_main/MuMuNxMain.exe',
+                },
+            }
+        }
+        written = []
+        updater = ConfigUpdater.__new__(ConfigUpdater)
+        updater.read_file = Mock(side_effect=lambda name: deepcopy(stored))
+
+        def write_file(name, data):
+            stored.clear()
+            stored.update(deepcopy(data))
+            written.append(deepcopy(data))
+
+        updater.write_file = Mock(side_effect=write_file)
+
+        gui = AlasGUI.__new__(AlasGUI)
+        gui.ALAS_ARGS = args
+        gui.alas_name = 'TEST'
+        gui.page = 'Alas'
+        gui.pin_remove_invalid_mark = Mock()
+        gui.pin_set_invalid_mark = Mock()
+
+        pins = {}
+        with patch('module.webui.app.pin', pins), \
+                patch('module.webui.app.toast') as toast_mock, \
+                patch('module.webui.app.t', side_effect=lambda k: k):
+            # 1. Re-submitting identical serial keeps EmulatorInfo intact.
+            gui._save_config({'Alas.Emulator.Serial': '127.0.0.1:16576'}, 'TEST', updater)
+            self.assertEqual(stored['Alas']['EmulatorInfo']['name'], 'MuMuPlayer-15.0-6')
+            self.assertEqual(pins, {})
+
+            # 2. Changing serial resets EmulatorInfo and sends '' (not None) to CodeMirror pins.
+            gui._save_config({'Alas.Emulator.Serial': '127.0.0.1:16608'}, 'TEST', updater)
+            self.assertEqual(stored['Alas']['Emulator']['Serial'], '127.0.0.1:16608')
+            self.assertEqual(stored['Alas']['EmulatorInfo'], {'Emulator': 'auto', 'name': None, 'path': None})
+            self.assertEqual(pins, {
+                'Alas_EmulatorInfo_Emulator': 'auto',
+                'Alas_EmulatorInfo_name': '',
+                'Alas_EmulatorInfo_path': '',
+            })
+
+            # 3. Echoed '' from CodeMirror after clearing nullable fields is ignored cleanly.
+            writes_before = len(written)
+            toasts_before = toast_mock.call_count
+            pins.clear()
+            gui._save_config({'Alas.EmulatorInfo.name': '', 'Alas.EmulatorInfo.path': ''}, 'TEST', updater)
+            self.assertEqual(len(written), writes_before)
+            self.assertEqual(toast_mock.call_count, toasts_before)
+            self.assertEqual(pins, {})
+
+            # 4. Explicit simultaneous EmulatorInfo edit in same batch is preserved.
+            stored['Alas']['EmulatorInfo'] = {
+                'Emulator': 'MuMuPlayer12',
+                'name': 'MuMuPlayer-12.0-7',
+                'path': 'E:/MuMu/nx_main/MuMuNxMain.exe',
+            }
+            pins.clear()
+            gui._save_config({
+                'Alas.Emulator.Serial': '127.0.0.1:16640',
+                'Alas.EmulatorInfo.name': 'MuMuPlayer-12.0-8',
+            }, 'TEST', updater)
+            self.assertEqual(stored['Alas']['Emulator']['Serial'], '127.0.0.1:16640')
+            self.assertEqual(stored['Alas']['EmulatorInfo']['name'], 'MuMuPlayer-12.0-8')
+            self.assertEqual(stored['Alas']['EmulatorInfo']['Emulator'], 'auto')
+            self.assertIsNone(stored['Alas']['EmulatorInfo']['path'])
+
+            # 5. Clearing serial back to default 'auto' also resets EmulatorInfo.
+            stored['Alas']['EmulatorInfo'] = {
+                'Emulator': 'MuMuPlayer12',
+                'name': 'MuMuPlayer-12.0-8',
+                'path': 'E:/MuMu/nx_main/MuMuNxMain.exe',
+            }
+            pins.clear()
+            gui._save_config({'Alas.Emulator.Serial': ''}, 'TEST', updater)
+            self.assertEqual(stored['Alas']['Emulator']['Serial'], 'auto')
+            self.assertEqual(stored['Alas']['EmulatorInfo'], {'Emulator': 'auto', 'name': None, 'path': None})
+            self.assertEqual(pins['Alas_Emulator_Serial'], 'auto')
+            self.assertEqual(pins['Alas_EmulatorInfo_name'], '')
+
 
 if __name__ == '__main__':
     unittest.main()

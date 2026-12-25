@@ -133,6 +133,7 @@ class PlatformBase(Connection, EmulatorManagerBase):
         Returns:
             EmulatorInstanceBase: Emulator instance or None
         """
+        self._emulator_instance_mismatch = None
         data = self.emulator_info
         old_info = dict(
             emulator=data.emulator,
@@ -158,7 +159,12 @@ class PlatformBase(Connection, EmulatorManagerBase):
                 or (data.name and instance.name != data.name)
                 or (data.path and instance.path != data.path)
         ):
-            logger.warning(f'Emulator instance does not match configured target: {instance}')
+            self._emulator_instance_mismatch = (instance, data)
+            logger.warning(
+                f'Emulator instance does not match configured target: found {instance}, '
+                f'configured EmulatorInfo(emulator="{data.emulator}", name="{data.name}", path="{data.path}"). '
+                f'If you changed Emulator.Serial, reset EmulatorInfo to auto/empty.'
+            )
             return None
 
         # Write complete emulator data

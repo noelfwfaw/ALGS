@@ -192,6 +192,19 @@ def _read_instance_emulator_target(config_name: str, config_dir: str = 'config')
     }
 
 
+def _mumu12_serial_to_id(serial: str) -> Optional[int]:
+    """Predict MuMu 12 instance index from a local 16384+32*i ADB serial, or None."""
+    m = re.match(r'^(?:127\.0\.0\.1|localhost):(\d+)$', str(serial or '').strip())
+    if not m:
+        return None
+    port = int(m.group(1))
+    index, offset = divmod(port - 16384 + 16, 32)
+    offset -= 16
+    if 0 <= index < 32 and offset in (-2, -1, 0, 1, 2):
+        return index
+    return None
+
+
 def _mumu12_console_and_id(target: Dict) -> Tuple[str, Optional[int]]:
     """Return `(MuMuManager.exe path, instance_id)` for a MuMuPlayer12 target, or `('', None)`."""
     if not isinstance(target, dict) or target.get('emulator') != 'MuMuPlayer12':
@@ -209,7 +222,11 @@ def _mumu12_console_and_id(target: Dict) -> Tuple[str, Optional[int]]:
     m = re.search(r'-(\d+)$', name)
     if not m:
         return '', None
-    return console, int(m.group(1))
+    mumu_id = int(m.group(1))
+    serial_id = _mumu12_serial_to_id(target.get('serial', ''))
+    if serial_id is not None and serial_id != mumu_id:
+        return '', None
+    return console, mumu_id
 
 
 def _query_mumu12_info_all(console: str, timeout: int = 10) -> Optional[Dict]:

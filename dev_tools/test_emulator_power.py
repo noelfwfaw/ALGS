@@ -45,6 +45,48 @@ class EmulatorIdentityTest(unittest.TestCase):
 
                 self.assertIsNone(platform.emulator_instance)
                 self.assertEqual(value, getattr(config, field))
+                self.assertIsNotNone(platform._emulator_instance_mismatch)
+
+    def test_device_init_reports_emulator_info_mismatch_clearly(self):
+        from module.exception import RequestHumanTakeover
+
+        serial = '127.0.0.1:16608'
+        found = SimpleNamespace(
+            serial=serial,
+            type='MuMuPlayer12',
+            name='MuMuPlayer-12.0-7',
+            path='E:/MuMu/nx_main/MuMuNxMain.exe',
+        )
+        configured = SimpleNamespace(
+            emulator='MuMuPlayer12',
+            name='MuMuPlayer-15.0-6',
+            path='E:/MuMu/nx_main/MuMuNxMain.exe',
+        )
+        device = Device.__new__(Device)
+        device.config = SimpleNamespace(Emulator_Serial=serial)
+        device._emulator_instance_mismatch = (found, configured)
+
+        with patch.object(Screenshot, '__init__', side_effect=EmulatorNotRunningError('offline')), \
+                patch.object(Device, 'emulator_instance', new_callable=PropertyMock, return_value=None), \
+                patch('module.device.device.logger.critical') as critical:
+            with self.assertRaises(RequestHumanTakeover):
+                device.__init__()
+
+        msg = critical.call_args[0][0]
+        self.assertIn('MuMuPlayer-15.0-6', msg)
+        self.assertIn('EmulatorInfo', msg)
+
+    def test_mumu12_default_instance_zero_without_forward_rule_is_yielded(self):
+        emu = Emulator('E:/MuMu/nx_main/MuMuNxMain.exe')
+        with patch.object(Emulator, 'list_folder', return_value=['E:/MuMu/vms/MuMuPlayer-12.0-0']), \
+                patch('module.device.platform.emulator_windows.iter_folder',
+                      return_value=['E:/MuMu/vms/MuMuPlayer-12.0-0/MuMuPlayer-12.0-0.nemu']), \
+                patch.object(Emulator, 'vbox_file_to_serial', return_value=''):
+            instances = list(emu.iter_instances())
+
+        self.assertEqual(1, len(instances))
+        self.assertEqual('MuMuPlayer-12.0-0', instances[0].name)
+        self.assertEqual('127.0.0.1:16384', instances[0].serial)
 
 
 class DeviceInitTest(unittest.TestCase):

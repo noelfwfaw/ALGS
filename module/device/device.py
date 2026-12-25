@@ -84,10 +84,20 @@ class Device(Screenshot, Control, AppControl):
                 if self.emulator_instance is not None:
                     self.emulator_start()
                 else:
-                    logger.critical(
-                        f'No emulator with serial "{self.config.Emulator_Serial}" found, '
-                        f'please set a correct serial'
-                    )
+                    mismatch = getattr(self, '_emulator_instance_mismatch', None)
+                    if mismatch is not None:
+                        found, configured = mismatch
+                        logger.critical(
+                            f'Emulator serial "{self.config.Emulator_Serial}" matched {found}, '
+                            f'but EmulatorInfo is configured as '
+                            f'(emulator="{configured.emulator}", name="{configured.name}", path="{configured.path}"). '
+                            f'Reset EmulatorInfo to auto/empty if you switched emulators.'
+                        )
+                    else:
+                        logger.critical(
+                            f'No emulator with serial "{self.config.Emulator_Serial}" found, '
+                            f'please set a correct serial'
+                        )
                     raise RequestHumanTakeover
 
         # Auto-fill emulator info

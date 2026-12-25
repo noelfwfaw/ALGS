@@ -467,6 +467,10 @@ class ConfigUpdater:
             key = key.split(".")
             key[-1] = key[-1].replace("Value", "Record")
             yield ".".join(key), datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        elif key == 'Alas.Emulator.Serial':
+            yield 'Alas.EmulatorInfo.Emulator', 'auto'
+            yield 'Alas.EmulatorInfo.name', None
+            yield 'Alas.EmulatorInfo.path', None
         # Oh no, dynamic dropdown update can only be used on pywebio > 1.8.0
         # elif key == 'Alas.Emulator.ScreenshotMethod' and value == 'nemu_ipc':
         #     yield 'Alas.Emulator.ControlMethod', 'nemu_ipc'

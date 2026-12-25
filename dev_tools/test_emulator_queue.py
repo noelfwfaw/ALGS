@@ -831,6 +831,26 @@ class PreScanIdleEmulatorTest(unittest.TestCase):
         device_access.assert_not_called()
         self.assertTrue(self.queue.is_halted_by('alas'))
 
+    def test_mumu12_console_and_id_rejects_mismatched_serial(self):
+        from module.webui.emulator_queue import _mumu12_console_and_id
+
+        base = {
+            'emulator': 'MuMuPlayer12',
+            'path': 'E:/MuMu/nx_main/MuMuNxMain.exe',
+        }
+        self.assertEqual(
+            _mumu12_console_and_id(dict(base, serial='127.0.0.1:16608', name='MuMuPlayer-12.0-7')),
+            ('E:/MuMu/nx_main/MuMuManager.exe', 7),
+        )
+        self.assertEqual(
+            _mumu12_console_and_id(dict(base, serial='127.0.0.1:7555', name='MuMuPlayer-12.0-0')),
+            ('E:/MuMu/nx_main/MuMuManager.exe', 0),
+        )
+        self.assertEqual(
+            _mumu12_console_and_id(dict(base, serial='127.0.0.1:16608', name='MuMuPlayer-15.0-6')),
+            ('', None),
+        )
+
 
 if __name__ == '__main__':
     unittest.main()

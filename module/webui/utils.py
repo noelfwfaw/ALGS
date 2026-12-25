@@ -430,12 +430,14 @@ def parse_pin_value(val, valuetype: str = None):
 
 def to_pin_value(val):
     """
-    Convert bool to checkbox
+    Convert config value to pywebio pin value
     """
     if val is True:
         return [True]
     elif val is False:
         return []
+    elif val is None:
+        return ""
     else:
         return val
 

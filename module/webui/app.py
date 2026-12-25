@@ -664,26 +664,45 @@ class AlasGUI(RogueSettingsPanel, Frame):
                 if p[-1].endswith('un') and not isinstance(v, bool):
                     if (v - n).days >= 31:
                         deep_set(config, p, '')
+            original_keys = set(modified.keys())
+
+            def apply_save_callback(key, value, old):
+                if key == 'Alas.Emulator.Serial' and value == old:
+                    return
+                for set_key, set_value in config_updater.save_callback(key, value):
+                    if set_key in original_keys:
+                        continue
+                    if key == 'Alas.Emulator.Serial' and deep_get(config, set_key) == set_value:
+                        continue
+                    modified[set_key] = set_value
+                    deep_set(config, set_key, set_value)
+                    valid.append(set_key)
+                    pin["_".join(set_key.split("."))] = to_pin_value(set_value)
+
             for k, v in modified.copy().items():
                 valuetype = deep_get(self.ALAS_ARGS, k + ".valuetype")
                 v = parse_pin_value(v, valuetype)
                 validate = deep_get(self.ALAS_ARGS, k + ".validate")
+                old_value = deep_get(config, k)
                 if not len(str(v)):
                     default = deep_get(self.ALAS_ARGS, k + ".value")
+                    pin_default = to_pin_value(default)
+                    if old_value == default and pin_default == v:
+                        modified.pop(k, None)
+                        valid.append(k)
+                        continue
                     modified[k] = default
                     deep_set(config, k, default)
                     valid.append(k)
-                    pin["_".join(k.split("."))] = default
+                    if pin_default != v:
+                        pin["_".join(k.split("."))] = pin_default
+                    apply_save_callback(k, default, old_value)
 
                 elif not validate or re_fullmatch(validate, v):
                     deep_set(config, k, v)
                     modified[k] = v
                     valid.append(k)
-                    for set_key, set_value in config_updater.save_callback(k, v):
-                        modified[set_key] = set_value
-                        deep_set(config, set_key, set_value)
-                        valid.append(set_key)
-                        pin["_".join(set_key.split("."))] = to_pin_value(set_value)
+                    apply_save_callback(k, v, old_value)
                 else:
                     modified.pop(k)
                     invalid.append(k)
