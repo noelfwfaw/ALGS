@@ -477,6 +477,7 @@ class RogueEntry:
         confirm_pt = None
         last_card = None
         unchanged = 0
+        self.dialog_hide_clicked = False
 
         for _ in self.loop(timeout=Timer(timeout, count=20)):
             self.device.stuck_record_clear()
@@ -485,9 +486,11 @@ class RogueEntry:
             if dialog:
                 if press.reached():
                     press.reset()
-                    logger.info('Confirm Season Chaos reroll dialog at (%s, %s)' % dialog)
-                    self.tap_point(dialog[0], dialog[1], name='ROGUE_SEASON_REROLL_OK')
+                    self.rogue_confirm_dialog(
+                        dialog, name='ROGUE_SEASON_REROLL_OK',
+                        label='Confirm Season Chaos reroll dialog')
                 continue
+            self.dialog_hide_clicked = False
             if not self.rogue_season_diff_appear():
                 confirm_pt = None
                 if miss_wait.reached():

@@ -37,8 +37,8 @@ FIXTURES = Path(__file__).parent / 'fixtures' / 'chaoszero'
 LOCAL_FRAMES = Path(__file__).resolve().parents[1] / 'screenshots' / 'chaoszero' / 'season'
 ENTRY_FRAMES = {
     'lobby', 'season_hub', 'season_diff', 'team_on', 'team_off', 'locked', 'save_130',
-    's6_hub', 's6_diff', 's6_reroll_dialog', 's6_task_complete', 's6_explore_unlock',
-    's6_guide_confirm', 's6_guide_next',
+    's6_hub', 's6_diff', 's6_reroll_dialog', 's6_reroll_hide_dialog', 's6_task_complete',
+    's6_explore_unlock', 's6_guide_confirm', 's6_guide_next',
 }
 
 
@@ -387,7 +387,30 @@ class SeasonEntryOcrTest(unittest.TestCase):
 
         dlg_task = make_task('s6_reroll_dialog')
         self.assertIsNotNone(dlg_task.rogue_dialog_point())
+        self.assertIsNone(dlg_task.rogue_dialog_hide_point(dlg_task.rogue_dialog_point()))
         self.assertFalse(dlg_task.rogue_season_diff_appear())
+
+        # Normal `再次觀測` modal with `下次登入前不再顯示` ticks the checkbox before confirming
+        hide_task = make_task('s6_diff', ChaoszeroRogue_RogueSeasonSavePt='170pt')
+        reroll_state = {'pt': 130}
+        hide_task.rogue_season_read_save_pt = lambda: reroll_state['pt']
+
+        def on_reroll_modal_click(btn):
+            if btn.name == 'ROGUE_SEASON_REROLL':
+                hide_task.device.image = frame('s6_reroll_hide_dialog').copy()
+            elif btn.name == 'ROGUE_SEASON_REROLL_OK':
+                reroll_state['pt'] = 170
+                hide_task.device.image = frame('s6_diff').copy()
+
+        hide_task.device.on_click = on_reroll_modal_click
+        self.assertTrue(hide_task.rogue_season_reroll_pt(170))
+        self.assertEqual(
+            [name for name, _ in hide_task.device.clicks],
+            ['ROGUE_SEASON_REROLL', 'ROGUE_DIALOG_HIDE', 'ROGUE_SEASON_REROLL_OK'],
+        )
+        hide_btn = hide_task.device.clicks[1][1]
+        self.assertTrue(525 <= (hide_btn[0] + hide_btn[2]) // 2 <= 555)
+        self.assertTrue(389 <= (hide_btn[1] + hide_btn[3]) // 2 <= 420)
 
         for key in ('s6_task_complete', 's6_explore_unlock'):
             t = make_task(key)
