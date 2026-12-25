@@ -1617,6 +1617,18 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             task_d7._step_board_explore(state_d7)
         self.assertIn((4, 0), fmem_d7['walkable'])
 
+        # 9. Depth 27 Mabel rematch NPC menu (`邀舞（挑战）`, `is_enemy=False`): shop first if wanted, then challenge!
+        mabel_opts = ['交谈', '魔法研修', '购买道具', '锻造', '邀舞（挑战）', '离开']
+        mabel_enc = {'name': '梅尔', 'text': '梅尔 孔闪亮光的神秘少交。', 'is_enemy': False}
+        self.assertEqual(
+            wt.decide_floating_menu_action(mabel_opts, mabel_enc, hud_d7, depth=27, deepest_depth=27, want_shop=True),
+            ('click', 2),
+        )
+        self.assertEqual(
+            wt.decide_floating_menu_action(mabel_opts, mabel_enc, hud_d7, depth=27, deepest_depth=27, want_shop=False),
+            ('click', 4),
+        )
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -2016,6 +2016,26 @@ def decide_floating_menu_action(
     ):
         fight_idx = 0
     if fight_idx is not None:
+        # Depth 27 Mabel rematch NPC menu (`['交谈', '魔法研修', '购买道具', '锻造', '邀舞（挑战）', '离开']`):
+        # Her encounter card has no enemy stats (`is_enemy=False`). Shop first if wanted, then accept `邀舞（挑战）`.
+        ename_raw = (encounter or {}).get('name') or ''
+        is_mabel_invite = (
+            (depth or 0) >= 15
+            and (
+                '邀舞' in options[fight_idx]
+                or (
+                    '挑战' in options[fight_idx]
+                    and (any(k in ename_raw for k in ('梅贝尔', '梅贝', '梅尔', '梅Q'))
+                         or ('梅' in ename_raw and not any(k in ename_raw for k in ('丽', '菲', '利'))))
+                )
+            )
+        )
+        if is_mabel_invite:
+            if want_shop:
+                for i, opt in enumerate(options):
+                    if '购买' in opt or '买道' in opt:
+                        return ('click', i)
+            return ('click', fight_idx)
         if encounter and encounter.get('is_enemy') and not is_deferred_endgame_boss(encounter, hud, depth):
             # Depth 2 portal ambush (`梅丽菲利亚`, 1-row `['接受挑战']`) cannot be dismissed by clicking outside.
             if (

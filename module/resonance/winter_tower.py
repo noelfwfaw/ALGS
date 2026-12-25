@@ -135,6 +135,7 @@ def _reset_run_state(state):
     state['want_forge_depth5'] = False
     state['want_restock_depth5'] = False
     state['restock_depth5_done'] = False
+    state['depth27_shop_done'] = False
     state['want_bronze_shop'] = False
     state['bronze_shop_tried'] = False
     state['shop_potions_bought'] = 0
@@ -910,11 +911,14 @@ class ResonanceWinterTower(ResonanceUI):
         )
         want_big_potions = bool(max_d >= 10 and soul >= 60 and state.get('shop_big_potions_bought', 0) < big_cap)
         want_shop = bool(
-            (state.get('want_bronze_shop') and depth == 1)
-            or (state.get('want_restock_depth5') and depth == 5)
-            or want_potions
-            or want_big_potions
-            or (depth == 5 and (_can_buy_hp(state, soul) or (max_d >= 25 and soul >= 200)))
+            not (depth == 27 and state.get('depth27_shop_done'))
+            and (
+                (state.get('want_bronze_shop') and depth == 1)
+                or (state.get('want_restock_depth5') and depth == 5)
+                or want_potions
+                or want_big_potions
+                or (depth in (5, 27) and (_can_buy_hp(state, soul) or (max_d >= 25 and soul >= 200)))
+            )
         )
         allow_free_train = (depth or 0) not in state.setdefault('free_train_checked', set()) and any('研修' in o for o in options)
 
@@ -975,20 +979,23 @@ class ResonanceWinterTower(ResonanceUI):
                     state['inspect_after_menu'] = (depth, pend_pos)
                 elif any(k in chosen_text for k in ('拉下', '铜柄', '兑换', '交换', '给予', '交谈', '喝')):
                     fmem['done'].add(pend_pos)
-                elif any(k in chosen_text for k in ('战斗', '挑战')) or (idx == 0 and encounter.get('is_enemy')):
+                elif any(k in chosen_text for k in ('战斗', '挑战', '邀舞')) or (idx == 0 and encounter.get('is_enemy')):
                     fmem['deferred_enemies'].pop(pend_pos, None)
                     state['combat'] = _new_combat_ctx()
                     state['combat']['last_hp_ratio'] = hud['hp_ratio']
                     state['combat']['enemy_name'] = encounter.get('name') or ''
                     state['combat']['enemy_hp'] = encounter.get('hp')
                     state['combat']['enemy_pos'] = pend_pos
+                    if (depth or 0) >= 15 and ('邀舞' in chosen_text or any(k in (encounter.get('name') or '') for k in ('梅贝', '梅尔', '梅Q'))):
+                        state['combat']['is_mabel_fight'] = True
                     state['pending_fight'] = (pend_pos, pend_reason)
                     state['last_fight_pos'] = pend_pos
                 elif '研修' in chosen_text:
                     state['free_train_checked'].add(depth or 0)
                     fmem['done'].add(pend_pos)
                 elif any(k in chosen_text for k in ('购买', '买道', '买', '锻造')):
-                    fmem['done'].add(pend_pos)
+                    if not any('邀舞' in o for o in options):
+                        fmem['done'].add(pend_pos)
 
         if 0 <= idx < len(menu['rows']):
             state['menu_dismiss_tries'] = 0
@@ -1598,6 +1605,7 @@ class ResonanceWinterTower(ResonanceUI):
                     state['combat']['enemy_name'] = prev_cctx.get('enemy_name', '')
                     state['combat']['enemy_hp'] = prev_cctx.get('enemy_hp')
                     state['combat']['enemy_pos'] = prev_cctx.get('enemy_pos')
+                    state['combat']['is_mabel_fight'] = bool(prev_cctx.get('is_mabel_fight'))
                     self.device.click(assets.WINTER_TOWER_BOSS_WARN)
                 else:
                     logger.info('冬之塔暂缓挑战强敌，先探索其他区域')
@@ -1863,8 +1871,10 @@ class ResonanceWinterTower(ResonanceUI):
                 elif any(k in title_zh for k in ('购买', '买道', '商店')):
                     hud_now = read_hud_stats(img)
                     shop_soul = ocr_int(img[108:145, 960:1075])
-                    if shop_soul is None:
-                        shop_soul = hud_now.get('soul')
+                    if shop_soul is None or (state.get('shop_last_soul') is not None and shop_soul < 50 and state['shop_last_soul'] >= 300):
+                        shop_soul = ocr_int(img[108:145, 960:1075], stretch=True)
+                    if shop_soul is None or (state.get('shop_last_soul') is not None and shop_soul < 50 and state['shop_last_soul'] >= 300):
+                        shop_soul = hud_now.get('soul') or state.get('last_soul')
                     soul_now = _shop_budget(state, shop_soul or 0)
                     max_d = max(state.get('current_depth') or 0, state.get('deepest_depth') or 0)
                     endgame_shop = bool(max_d >= 20 or state.get('want_restock_depth5'))
@@ -1961,6 +1971,8 @@ class ResonanceWinterTower(ResonanceUI):
                             state['want_restock_depth5'] = False
                             state['restock_depth5_done'] = True
                             state.pop('bag_stock', None)
+                        if state.get('current_depth') == 27:
+                            state['depth27_shop_done'] = True
                         self.device.click(_point_button(*modal['right_btn_xy'], name='WT_SHOP_LEAVE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                 elif '选择难度' in title_zh or '难度' in title_zh:
                     tries = state.get('difficulty_start_tries', 0)
