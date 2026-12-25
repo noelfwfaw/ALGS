@@ -133,11 +133,18 @@ def _reset_run_state(state):
     state['has_vorpal'] = False
     state['vorpal_ur'] = False
     state['want_forge_depth5'] = False
+    state['want_restock_depth5'] = False
+    state['restock_depth5_done'] = False
     state['want_bronze_shop'] = False
     state['bronze_shop_tried'] = False
     state['shop_potions_bought'] = 0
     state['shop_big_potions_bought'] = 0
+    state['shop_hp_bought'] = 0
     state['shop_scrolled'] = False
+    state['shop_big_done'] = False
+    state['shop_small_done'] = False
+    state['shop_last_soul'] = None
+    state['shop_same_soul'] = 0
     state['combat'] = _new_combat_ctx()
     state['was_in_combat'] = False
     state['pending_target'] = None
@@ -835,7 +842,7 @@ class ResonanceWinterTower(ResonanceUI):
         self.device.click(_box_button(COMBAT_SLASH_BOX, 'WT_COMBAT_SLASH'))  # alas-lint: allow - guarded by combat_state == 'ready'
 
     def _active_warp_target(self, state):
-        if state.get('want_forge_depth5'):
+        if state.get('want_forge_depth5') or state.get('want_restock_depth5'):
             return 5
         if state.get('want_bronze_shop'):
             return 1
@@ -892,19 +899,22 @@ class ResonanceWinterTower(ResonanceUI):
 
         soul = _shop_budget(state, hud.get('soul') or 0)
         max_d = max(depth or 0, state['deepest_depth'] or 0)
-        potion_cap = 5 if state['frontier_deaths'] >= 1 else 3
+        endgame_shop = bool(max_d >= 20 or state.get('want_restock_depth5'))
+        potion_cap = 10 if endgame_shop else (5 if state['frontier_deaths'] >= 1 else 3)
+        big_cap = 10 if endgame_shop else 4
         want_forge = bool(state.get('want_forge_depth5') and depth == 5)
         want_potions = bool(
             ((depth or 0) >= 5 or state['frontier_deaths'] >= 1 or (depth == 1 and soul >= 30))
             and soul >= 30
             and state.get('shop_potions_bought', 0) < potion_cap
         )
-        want_big_potions = bool(max_d >= 10 and soul >= 60 and state.get('shop_big_potions_bought', 0) < 4)
+        want_big_potions = bool(max_d >= 10 and soul >= 60 and state.get('shop_big_potions_bought', 0) < big_cap)
         want_shop = bool(
             (state.get('want_bronze_shop') and depth == 1)
+            or (state.get('want_restock_depth5') and depth == 5)
             or want_potions
             or want_big_potions
-            or (depth == 5 and _can_buy_hp(state, soul))
+            or (depth == 5 and (_can_buy_hp(state, soul) or (max_d >= 25 and soul >= 200)))
         )
         allow_free_train = (depth or 0) not in state.setdefault('free_train_checked', set()) and any('研修' in o for o in options)
 
@@ -1328,12 +1338,44 @@ class ResonanceWinterTower(ResonanceUI):
                     if bkind == 'bonfire_lit':
                         fm['done'].discard(bpos)
 
+        # Trigger Depth 5 Mabel shop restock once at endgame (Depth >= 25) or after a frontier death if potions < 10.
+        max_d_now = max(depth or 0, state.get('deepest_depth') or 0)
+        if (
+            not state.get('restock_depth5_done')
+            and not state.get('want_restock_depth5')
+            and not state.get('want_forge_depth5')
+            and (max_d_now >= 25 or state['frontier_deaths'] >= 1)
+            and (hud.get('soul') or 0) >= 180
+            and depth not in no_backtrack
+            and depth in (1, 5, 25, 26, 28)
+        ):
+            if state.get('bag_stock') is None:
+                logger.info('冬之塔终局/阵亡前检查行囊药水库存 (魂=%d)', hud['soul'])
+                self._report_progress(state, 'healing', '核验行囊药水库存', hud=hud)
+                state['want_bag_heal'] = False
+                state['bag_stock'] = 0
+                self.device.click(_box_button(BAG_ITEMS_BTN_BOX, 'WT_BAG_ITEMS'))  # alas-lint: allow - guarded by WINTER_TOWER_BACK
+                state['still_frames'] = 0
+                return 'bag_heal'
+            if state['bag_stock'] < 10:
+                logger.info('冬之塔药水库存偏低 (%d单位，魂=%d)，折返深度 5 商店补给药水与生命上限', state['bag_stock'], hud['soul'])
+                state['want_restock_depth5'] = True
+                for fm in state['floors'].values():
+                    for bpos, bkind in list(fm['tiles'].items()):
+                        if bkind == 'bonfire_lit':
+                            fm['done'].discard(bpos)
+            else:
+                state['restock_depth5_done'] = True
+
         # If currently on the detour destination floor, walk directly to the target NPC
         warp_target = self._active_warp_target(state)
         if warp_target is not None and depth == warp_target:
             npc_pos = state.setdefault('npc_pos', {}).get(depth, (6, 3) if depth == 5 else (1, 5))
             fmem['done'].discard(npc_pos)
-            reason = 'mabel_forge_detour' if depth == 5 else 'bronze_key_shop_detour'
+            reason = (
+                'mabel_forge_detour' if state.get('want_forge_depth5')
+                else ('mabel_restock_detour' if depth == 5 else 'bronze_key_shop_detour')
+            )
             return self._tap_board(state, fmem, player_pos, npc_pos, reason)
 
         before = state.pop('bag_heal_before', None)
@@ -1388,6 +1430,7 @@ class ResonanceWinterTower(ResonanceUI):
             logger.info('冬之塔深度 %s 暂无折返深度 %s 的路径，恢复正常推进', depth, warp_target)
             no_backtrack.add(depth)
             state['want_forge_depth5'] = False
+            state['want_restock_depth5'] = False
             if state.get('want_bronze_shop'):
                 state['want_bronze_shop'] = False
                 state['bronze_shop_tried'] = True
@@ -1820,50 +1863,105 @@ class ResonanceWinterTower(ResonanceUI):
                         shop_soul = hud_now.get('soul')
                     soul_now = _shop_budget(state, shop_soul or 0)
                     max_d = max(state.get('current_depth') or 0, state.get('deepest_depth') or 0)
-                    potion_cap = 5 if state['frontier_deaths'] >= 1 else 3
-                    targets = ()
-                    want_big = False
-                    if state.get('want_bronze_shop'):
-                        if (shop_soul or 0) >= 25 and hud_now['keys']['bronze'] == 0:
-                            targets = ('古铜', '铜钥匙')
-                    elif max_d >= 10 and soul_now >= 60 and state.get('shop_big_potions_bought', 0) < 4:
-                        targets = (('泉', '大'), ('星', '大'))
-                        want_big = True
-                    elif (
-                        ((state.get('current_depth') or 0) >= 5 or state['frontier_deaths'] >= 1 or (state.get('current_depth') == 1 and soul_now >= 30))
-                        and soul_now >= 30
-                        and state.get('shop_potions_bought', 0) < potion_cap
-                    ):
-                        targets = ('星屑', '屑泉', '星泉', '泉水')
-                    elif _can_buy_hp(state, soul_now):
-                        targets = ('生命上限', '提升生命')
-                    hit = find_shop_buy_row(img, targets) if targets else None
-                    if hit is None and want_big and not state.get('shop_scrolled') and hasattr(self.device, 'swipe'):
-                        logger.info('冬之塔商店向下滚动查找星屑泉水·大')
-                        self.device.swipe((700, 480), (700, 220), duration=0.45, name='WT_SHOP_SCROLL')
-                        state['shop_scrolled'] = True
-                        state['action'] = Timer(0.9).start()
-                        state['stall'].reset()
-                        continue
+                    endgame_shop = bool(max_d >= 20 or state.get('want_restock_depth5'))
+                    big_cap = 10 if endgame_shop else 4
+                    potion_cap = 10 if endgame_shop else (5 if state['frontier_deaths'] >= 1 else 3)
+                    hp_cap = 12 if (max_d >= 25 or state.get('want_restock_depth5')) else 6
+                    if state.get('shop_last_soul') is not None and shop_soul is not None:
+                        if shop_soul < state['shop_last_soul']:
+                            state['shop_same_soul'] = 0
+                            self.device.click_record_clear()
+                        else:
+                            state['shop_same_soul'] = state.get('shop_same_soul', 0) + 1
+                    hit = None
+                    bought_kind = None
+                    if state.get('shop_same_soul', 0) < 2:
+                        if state.get('want_bronze_shop') and (shop_soul or 0) >= 25 and hud_now['keys']['bronze'] == 0:
+                            hit = find_shop_buy_row(img, ('古铜', '铜钥匙'))
+                            if hit is not None:
+                                bought_kind = 'bronze'
+                        if (
+                            hit is None
+                            and not state.get('want_bronze_shop')
+                            and max_d >= 10
+                            and soul_now >= 60
+                            and state.get('shop_big_potions_bought', 0) < big_cap
+                            and not state.get('shop_big_done')
+                        ):
+                            hit = find_shop_buy_row(img, (('泉', '大'), ('星', '大'), ('泉', '六'), ('星', '六'), ('泉', '·')))
+                            if hit is not None:
+                                bought_kind = 'big'
+                            elif not state.get('shop_scrolled') and hasattr(self.device, 'swipe'):
+                                logger.info('冬之塔商店向下滚动查找星屑泉水·大')
+                                self.device.swipe((700, 480), (700, 220), duration=0.45, name='WT_SHOP_SCROLL')
+                                state['shop_scrolled'] = True
+                                state['shop_last_soul'] = None
+                                state['action'] = Timer(0.9).start()
+                                state['stall'].reset()
+                                continue
+                            else:
+                                state['shop_big_done'] = True
+                        if (
+                            hit is None
+                            and not state.get('want_bronze_shop')
+                            and ((state.get('current_depth') or 0) >= 5 or state['frontier_deaths'] >= 1 or (state.get('current_depth') == 1 and soul_now >= 30))
+                            and soul_now >= 30
+                            and state.get('shop_potions_bought', 0) < potion_cap
+                            and not state.get('shop_small_done')
+                        ):
+                            hit = find_shop_buy_row(img, ('星屑', '屑泉', '星泉', '泉水'))
+                            if hit is not None:
+                                bought_kind = 'small'
+                            elif state.get('shop_scrolled') and hasattr(self.device, 'swipe'):
+                                logger.info('冬之塔商店向上滚动查找星屑泉水')
+                                self.device.swipe((700, 220), (700, 480), duration=0.45, name='WT_SHOP_SCROLL_UP')
+                                state['shop_scrolled'] = False
+                                state['shop_last_soul'] = None
+                                state['action'] = Timer(0.9).start()
+                                state['stall'].reset()
+                                continue
+                            else:
+                                state['shop_small_done'] = True
+                        if (
+                            hit is None
+                            and not state.get('want_bronze_shop')
+                            and state.get('shop_hp_bought', 0) < hp_cap
+                            and (_can_buy_hp(state, soul_now) or (max_d >= 25 and soul_now >= 200))
+                        ):
+                            hit = find_shop_buy_row(img, ('生命上限', '提升生命'))
+                            if hit is not None:
+                                bought_kind = 'hp'
                     if hit is not None:
                         cur_soul = shop_soul or 0
                         logger.info('冬之塔商店购买: %s (当前魂=%d)', hit[2], cur_soul)
                         self._report_progress(state, 'shopping', f'商店采购 · {hit[2]}', hud={'soul': cur_soul})
-                        if '铜' in hit[2]:
+                        state['shop_last_soul'] = cur_soul
+                        if bought_kind == 'bronze' or '铜' in hit[2]:
                             state['want_bronze_shop'] = False
                             state['bronze_shop_tried'] = True
-                        if want_big:
+                        elif bought_kind == 'big':
                             state['shop_big_potions_bought'] = state.get('shop_big_potions_bought', 0) + 1
                             state['last_soul'] = max(0, cur_soul - 60)
-                        elif any(k in hit[2] for k in ('星屑', '星泉', '泉水')):
+                        elif bought_kind == 'small':
                             state['shop_potions_bought'] = state.get('shop_potions_bought', 0) + 1
                             state['last_soul'] = max(0, cur_soul - 30)
+                        elif bought_kind == 'hp':
+                            state['shop_hp_bought'] = state.get('shop_hp_bought', 0) + 1
+                            state['last_soul'] = max(0, cur_soul - 90)
                         self.device.click(_point_button(hit[0], hit[1], name='WT_SHOP_BUY'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                     else:
                         state['shop_scrolled'] = False
+                        state['shop_big_done'] = False
+                        state['shop_small_done'] = False
+                        state['shop_last_soul'] = None
+                        state['shop_same_soul'] = 0
                         if state.get('want_bronze_shop'):
                             state['want_bronze_shop'] = False
                             state['bronze_shop_tried'] = True
+                        if state.get('want_restock_depth5'):
+                            state['want_restock_depth5'] = False
+                            state['restock_depth5_done'] = True
+                            state.pop('bag_stock', None)
                         self.device.click(_point_button(*modal['right_btn_xy'], name='WT_SHOP_LEAVE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                 elif '选择难度' in title_zh or '难度' in title_zh:
                     tries = state.get('difficulty_start_tries', 0)

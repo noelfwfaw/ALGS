@@ -1579,6 +1579,18 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertFalse(st_eq['want_forge_depth5'])
         self.assertEqual(st_eq['frontier_deaths'], 0)
 
+        # 7. Resuming underfoot on a known bonfire floor (Depth 26) supports `bonfire_warp_underfoot` to Depth 5
+        #    while non-bonfire floors (Depth 18) still refuse underfoot bonfire taps.
+        grid_bf26 = [['floor'] * 8 for _ in range(8)]
+        grid_bf26[6][3] = 'player'
+        self.assertEqual(
+            wt.choose_next_board_target(grid_bf26, (6, 3), 26, 26, wt_mod._new_floor_mem(), hud, warp_target_depth=5),
+            (6, 3, 'bonfire_warp_underfoot'),
+        )
+        self.assertIsNone(
+            wt.choose_next_board_target(grid_bf26, (6, 3), 18, 20, wt_mod._new_floor_mem(), hud, warp_target_depth=5),
+        )
+
 
 if __name__ == '__main__':
     unittest.main()

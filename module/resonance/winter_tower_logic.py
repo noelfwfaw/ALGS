@@ -517,6 +517,8 @@ def classify_board(image, templates=None):
             kind = matches[r * GRID_SIZE + c]
             if kind == 'floor' and _tile_wall_or_floor(full, crimson_biome=crimson_biome) == 'wall':
                 kind = 'wall'
+            if kind == 'bonfire_lit' and _tile_sim(inner, tpls['bonfire_lit']) < 0.42:
+                kind = None
             if kind is not None and kind not in ('portal_open', 'portal_closed'):
                 row.append(kind)
                 continue
@@ -2197,7 +2199,13 @@ def choose_next_board_target(
         if bonfires:
             p = min(bonfires, key=dist)
             return (p[0], p[1], 'bonfire_warp')
-        if player_pos not in done and floor_mem.get('tiles', {}).get(player_pos) == 'bonfire_lit':
+        if player_pos not in done and (
+            floor_mem.get('tiles', {}).get(player_pos) == 'bonfire_lit'
+            or (
+                floor_mem.get('tiles', {}).get(player_pos) is None
+                and depth in (1, 5, 25, 26, 28)
+            )
+        ):
             return (player_pos[0], player_pos[1], 'bonfire_warp_underfoot')
         unlit_bf = [p for p in touch if grid[p[0]][p[1]] == 'bonfire_unlit' and p not in done]
         if unlit_bf:
