@@ -2146,6 +2146,51 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
                 self.assertEqual(st_real['fail_count'], 1)
                 self.assertEqual(st_real['fail_depth'], 1)
 
+    def test_one_shot_recovery_for_transiently_skipped_blocker_before_portal(self):
+        # Depth 2 scenario: adjacent wolf at (0,3) was swallowed by a post-spell-learn animation and skipped,
+        # blocking the lever/portal_closed at (6,7). Before stalling, one-shot recovery re-tries (0,3) once,
+        # and still stalls cleanly if (0,3) remains unresponsive after recovery.
+        task = self._make_task()
+        task.device.image = _blank_frame(80)
+        grid = [['wall'] * 8 for _ in range(8)]
+        grid[0][4] = 'player'
+        grid[0][3] = 'entity'
+        grid[6][7] = 'portal_closed'
+        fmem = wt_mod._new_floor_mem()
+        wt.update_floor_tiles(fmem, grid, (0, 4))
+        fmem['skipped'].add((0, 3))
+        fmem['attempts'][(0, 3)] = 2
+        state = {
+            'current_depth': 2, 'deepest_depth': 2, 'frontier_deaths': 0,
+            'floors': {2: fmem}, 'pending_target': None, 'last_player_pos': (0, 4),
+            'still_frames': 2, 'prev_board': None, 'stall': wt_mod.Timer(90).start(),
+            'no_target_streak': 4, 'empty_snapshot': (2, (0, 4)),
+            'combat': wt_mod._new_combat_ctx(),
+        }
+        hud = {'depth': 2, 'hp': 360, 'max_hp': 360, 'hp_ratio': 1.0, 'atk': 76, 'def': 66, 'soul': 113,
+               'obs_soul': 113, 'orbs': 2, 'keys': {'bronze': 0, 'blood': 0, 'master': 0}}
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid, (0, 4))), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={'text': ''}), \
+             mock.patch.object(wt_mod, 'ocr_text_lines', return_value=''):
+            # 5th empty frame triggers one-shot recovery instead of immediate stall
+            res_recover = task._step_board_explore(state)
+            self.assertEqual(res_recover, 'confirm_done')
+            self.assertTrue(fmem['skipped_recovery_done'])
+            self.assertNotIn((0, 3), fmem['skipped'])
+            # Next step retries (0,3)
+            state['still_frames'] = 2
+            res_tap = task._step_board_explore(state)
+            self.assertEqual(res_tap, 'tapped')
+            self.assertEqual(state['pending_target'][:2], (0, 3))
+            # If (0,3) still fails after one-shot recovery, it is NOT recovered a second time -> stalls cleanly
+            fmem['skipped'].add((0, 3))
+            state['pending_target'] = None
+            state['no_target_streak'] = 4
+            state['empty_snapshot'] = (2, (0, 4))
+            state['still_frames'] = 2
+            self.assertEqual(task._step_board_explore(state), 'stalled')
+
 
 if __name__ == '__main__':
     unittest.main()

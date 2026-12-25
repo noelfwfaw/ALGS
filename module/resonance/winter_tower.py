@@ -1698,6 +1698,25 @@ class ResonanceWinterTower(ResonanceUI):
             if state['no_target_streak'] < 5:
                 state['still_frames'] = 0
                 return 'confirm_done'
+            if (
+                fmem['skipped']
+                and not fmem.get('skipped_recovery_done')
+                and any('portal_closed' in row or 'portal_open' in row for row in grid)
+            ):
+                live_skipped = [
+                    p for p in fmem['skipped']
+                    if fmem['attempts'].get(p, 0) >= 2
+                    and grid[p[0]][p[1]] in ('enemy', 'boss', 'chest', 'door', 'lever', 'entity', 'pickup', 'key', 'book', 'npc', 'corpse')
+                ]
+                if live_skipped:
+                    fmem['skipped_recovery_done'] = True
+                    for p in live_skipped:
+                        fmem['skipped'].discard(p)
+                        fmem['attempts'].pop(p, None)
+                    state['no_target_streak'] = 0
+                    state['still_frames'] = 0
+                    logger.info('冬之塔深度 %s 画面稳定后复试暂跳目标: %s', depth, sorted(live_skipped))
+                    return 'confirm_done'
             if (any('portal_open' in row or 'portal_closed' in row for row in grid)
                     or fmem['skipped'] or fmem['locked_doors'] or fmem['deferred_enemies']
                     or not any('stairs' in row or 'bonfire_lit' in row for row in grid)):
@@ -1896,7 +1915,9 @@ class ResonanceWinterTower(ResonanceUI):
                 else:
                     self.device.click(assets.WINTER_TOWER_SPELL_CHOOSE)
                     state['spell_card_picked'] = False
-                    state['action'] = Timer(1.2).start()
+                    state['prev_board'] = None
+                    state['still_frames'] = 0
+                    state['action'] = Timer(3.2).start()
                 state['stall'].reset()
                 continue
             state['spell_card_picked'] = False
