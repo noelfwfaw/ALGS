@@ -1629,6 +1629,33 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             ('click', 4),
         )
 
+        # 10. Depth 28 (`深度 ???`) crimson floor at (4,2)/(4,3) classified as `wall` still routes from (7,3) to Siegfried (3,3),
+        #     and once `boss_defeated=True`, clears straight through (2,3)/(3,3) to iron maiden (1,3).
+        grid_d28 = [['entity'] * 8 for _ in range(8)]
+        grid_d28[1][3] = 'wall'
+        grid_d28[4][2] = grid_d28[4][3] = 'wall'
+        grid_d28[5][2] = grid_d28[5][3] = grid_d28[6][2] = 'floor'
+        grid_d28[7][3] = 'player'
+        fmem_d28 = wt_mod._new_floor_mem()
+        fmem_d28['done'] = {(5, 4), (6, 4), (5, 3), (5, 2), (6, 2), (6, 3), (7, 3), (4, 4)}
+        hud_d28 = dict(hud_d7, depth=28, hp=503, max_hp=840, hp_ratio=0.60, bag_stock=2)
+        self.assertEqual(
+            wt.choose_next_board_target(grid_d28, (7, 3), 28, 28, fmem_d28, hud_d28),
+            (3, 3, 'explore_entity'),
+        )
+        fmem_d28['boss_defeated'] = True
+        for r in range(1, 5):
+            for c in range(2, 6):
+                if (r, c) != (1, 3):
+                    grid_d28[r][c] = 'floor'
+        self.assertEqual(
+            wt.choose_next_board_target(grid_d28, (4, 3), 28, 28, fmem_d28, hud_d28),
+            (1, 3, 'explore_entity'),
+        )
+        siegfried_est = wt.estimate_encounter(hud_d28, {'name': '齐格弗里德', 'hp': 45000, 'atk': 240, 'def': 70})
+        self.assertIsNotNone(siegfried_est)
+        self.assertTrue(siegfried_est['winnable'])
+
 
 if __name__ == '__main__':
     unittest.main()

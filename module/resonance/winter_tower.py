@@ -58,6 +58,7 @@ from module.resonance.winter_tower_logic import (
     combat_state,
     count_orbs,
     decide_floating_menu_action,
+    depth28_boss_alive,
     detect_bottom_dialog,
     detect_combat_items_modal,
     detect_floating_menu,
@@ -87,6 +88,7 @@ from module.resonance.winter_tower_logic import (
     key_requirement,
     learn_crossing,
     match_winter_tower_back,
+    normalize_depth28_grid,
     ocr_int,
     ocr_text_lines,
     pick_best_magic_card,
@@ -1181,6 +1183,10 @@ class ResonanceWinterTower(ResonanceUI):
             self._report_progress(state, 'exploring', '探索棋盘中', hud=hud, force=True)
         state['next_depth'] = None
         fmem = state['floors'].setdefault(depth, _new_floor_mem())
+        if depth == 28:
+            if not depth28_boss_alive(img):
+                fmem['boss_defeated'] = True
+            grid, _ = normalize_depth28_grid(grid, fmem)
         if not update_floor_tiles(fmem, grid, player_pos):
             if player_pos != state.get('last_player_pos'):
                 state['no_target_streak'] = 0
@@ -1356,7 +1362,7 @@ class ResonanceWinterTower(ResonanceUI):
             and (max_d_now >= 25 or state['frontier_deaths'] >= 1)
             and (hud.get('soul') or 0) >= 180
             and depth not in no_backtrack
-            and depth in (1, 5, 25, 26, 28)
+            and (depth in (1, 5, 25, 26) or (depth == 28 and state['frontier_deaths'] >= 1))
         ):
             if state.get('bag_stock') is None:
                 logger.info('冬之塔终局/阵亡前检查行囊药水库存 (魂=%d)', hud['soul'])
@@ -1493,6 +1499,10 @@ class ResonanceWinterTower(ResonanceUI):
             extra_walk = extra_walk | {
                 (4, 2), (4, 3), (4, 4), (5, 2), (5, 3), (5, 4), (6, 2), (6, 3), (6, 4),
             }
+            if fmem.get('boss_defeated'):
+                extra_walk = extra_walk | {
+                    (1, 2), (1, 4), (2, 2), (2, 3), (2, 4), (2, 5), (3, 2), (3, 3), (3, 4), (3, 5),
+                }
         failed = {p for p, count in fmem['attempts'].items()
                   if count >= 2 and p != (tr, tc) and grid[p[0]][p[1]] in WALKABLE}
         blocked = fmem['walls'] | failed
@@ -1973,6 +1983,7 @@ class ResonanceWinterTower(ResonanceUI):
                             state.pop('bag_stock', None)
                         if state.get('current_depth') == 27:
                             state['depth27_shop_done'] = True
+                            state['restock_depth5_done'] = True
                         self.device.click(_point_button(*modal['right_btn_xy'], name='WT_SHOP_LEAVE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                 elif '选择难度' in title_zh or '难度' in title_zh:
                     tries = state.get('difficulty_start_tries', 0)

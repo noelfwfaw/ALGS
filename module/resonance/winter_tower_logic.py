@@ -1556,21 +1556,26 @@ def estimate_encounter(hud, enemy):
     # General boss/gatekeeper potion credit: drinking a potion uses Grimm's turn so the enemy still hits.
     # Require verified bag stock to out-heal with net healing (`heal - enemy_dmg`) before approving.
     net_heal = max(0, heal - est['enemy_dmg'])
+    is_final_boss = hud.get('depth') == 28 or '齐格' in (enemy.get('name') or '')
     is_late_boss = (
         (hud.get('depth') or 0) >= 22
         or any(k in (enemy.get('name') or '') for k in ('齐格', '古王', '黑山羊', '玛丽'))
     )
-    turns_cap = 320 if is_late_boss else 240
+    turns_cap = 500 if is_final_boss else (320 if is_late_boss else 240)
     if net_heal > 0 and est['turns'] <= turns_cap and est['enemy_dmg'] < maximum * 0.45:
         cap = 20
         # Late-floor gimmick/spell-burst bosses (Depth 22 古王 mirror-sword breaks, Depth 24-28 黑山羊/玛丽·苏/齐格弗里德
         # 5-orb high-tier spells) drain far less HP than basic-slash-only math predicts once Grimm can net-heal
-        # and carries verified bag potions (`stock >= 3`).
+        # and carries verified bag potions (`stock >= 3`, or final boss Depth 28 with any heal/full HP).
         if stock is None:
             if est['est_hp_loss'] >= maximum * 0.95 or est['turns'] > 60:
                 est['check_bag'] = is_late_boss or (est['est_hp_loss'] < (maximum + cap * net_heal) * 0.92)
         else:
-            est['winnable'] = (is_late_boss and stock >= 3) or (est['est_hp_loss'] < (eff_hp + min(stock, cap) * net_heal) * 0.92)
+            est['winnable'] = (
+                (is_late_boss and stock >= 3)
+                or (is_final_boss and (stock >= 1 or eff_hp >= 700))
+                or (est['est_hp_loss'] < (eff_hp + min(stock, cap) * net_heal) * 0.92)
+            )
     return est
 
 
@@ -2130,6 +2135,43 @@ def decide_floating_menu_action(
     return ('leave', leave_idx)
 
 
+def depth28_boss_alive(image):
+    """Return True if Siegfried's glowing orange iris is still visible on Depth 28 tiles (2,3)/(3,3)."""
+    if image is None or image.shape[0] < 360 or image.shape[1] < 660:
+        return True
+    eye_px = 0
+    for pos in ((2, 3), (3, 3)):
+        t = tile_crop(image, *pos)
+        eye_px += int(((t[:, :, 0] > 185) & (t[:, :, 1] > 100) & (t[:, :, 2] < 105)).sum())
+    return eye_px >= 35
+
+
+def normalize_depth28_grid(grid, floor_mem=None):
+    """Normalize fixed Depth 28 (深度 ???) crimson arena tiles so blood-tendril floors never block BFS."""
+    g = [list(row) for row in grid]
+    boss_defeated = bool((floor_mem or {}).get('boss_defeated'))
+    boss_alive = (not boss_defeated) and (g[2][3] != 'floor' or g[3][3] != 'floor')
+    center_walk = {(4, 2), (4, 3), (4, 4), (5, 2), (5, 3), (5, 4), (6, 2), (6, 3), (6, 4)}
+    if not boss_alive:
+        center_walk = center_walk | {
+            (1, 2), (1, 4), (2, 2), (2, 3), (2, 4), (2, 5), (3, 2), (3, 3), (3, 4), (3, 5),
+        }
+    for r, c in center_walk:
+        if g[r][c] == 'wall':
+            g[r][c] = 'floor'
+    if not boss_alive:
+        for r, c in ((2, 3), (3, 3)):
+            if g[r][c] != 'player':
+                g[r][c] = 'floor'
+    else:
+        for r, c in ((2, 3), (3, 3)):
+            if g[r][c] in ('wall', 'floor'):
+                g[r][c] = 'boss'
+    if g[1][3] == 'wall':
+        g[1][3] = 'entity'
+    return g, boss_alive
+
+
 def choose_next_board_target(
     grid, player_pos, depth, deepest_depth, floor_mem, hud,
     warp_target_depth=None, frontier_deaths=0, no_backtrack_depths=(),
@@ -2166,7 +2208,7 @@ def choose_next_board_target(
     # and decorative meat/candle props are non-walkable walls. While Siegfried is alive, his 2x3 eye body
     # occupies (2,2)..(3,4); once defeated, the center clears straight to the iron maiden (1,3) and portal (0,3).
     if depth == 28:
-        boss_alive = grid[2][3] != 'floor' or grid[3][3] != 'floor'
+        grid, boss_alive = normalize_depth28_grid(grid, floor_mem)
         fixed_walls = {
             (r, c) for r in range(GRID_SIZE) for c in range(GRID_SIZE)
             if (r in (0, GRID_SIZE - 1) or c in (0, GRID_SIZE - 1)) and (r, c) not in ((0, 3), (7, 3))
@@ -2185,9 +2227,6 @@ def choose_next_board_target(
         if not boss_alive:
             center_walk = center_walk | {(1, 2), (1, 3), (1, 4), (2, 2), (2, 3), (2, 4), (2, 5), (3, 2), (3, 3), (3, 4), (3, 5)}
         walkable = (walkable | center_walk) - fixed_walls - ({(1, 3), (2, 3), (3, 3), (4, 5)} if boss_alive else {(0, 3), (4, 5)})
-        if grid[1][3] == 'wall':
-            grid = [list(row) for row in grid]
-            grid[1][3] = 'entity'
     stairs_mem = floor_mem.get('stairs', set())
     portals_mem = floor_mem.get('portals', set())
     deferred = floor_mem.get('deferred_enemies', {})
