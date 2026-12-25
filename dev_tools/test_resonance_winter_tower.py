@@ -2018,6 +2018,58 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
                 self.assertFalse(mem_path.exists())
                 self.assertEqual(wts.load_winter_tower_state('inst_A', state_dir=tmp_path)['runs'], 2)
 
+    def test_p1_2_layout_hint_matching_and_conservative_fallback(self):
+        from module.resonance import winter_tower_state as wts
+
+        # 1. Depth 4, 10, 11 match their verified templates; Depth 23-28 never return a solidified template.
+        g4, p4 = wt.classify_board(TestWinterTowerScreenshots.frame('154_depth4_clean'))
+        self.assertEqual(wt.match_floor_layout_hint(4, g4)['id'], 'd4_boss_vault')
+        g10, _ = wt.classify_board(TestWinterTowerScreenshots.frame('live_end_17'))
+        self.assertEqual(wt.match_floor_layout_hint(10, g10)['id'], 'd10_boss_vault')
+        g11, p11 = wt.classify_board(TestWinterTowerScreenshots.frame('live_d11'))
+        self.assertEqual(wt.match_floor_layout_hint(11, g11)['id'], 'd11_symmetry_hall')
+        g23, _ = wt.classify_board(TestWinterTowerScreenshots.frame('d23_crimson_h6_wall'))
+        for d in (23, 24, 25, 26, 27, 28):
+            self.assertIsNone(wt.match_floor_layout_hint(d, g23))
+
+        # 2. Depth 11 layout hint orders repeated combat spots conservatively via `explore_entity` (never skips stat check).
+        g11_combat = [list(row) for row in g11]
+        g11_combat[1][6] = 'floor'
+        g11_combat[3][1] = 'floor'
+        g11_combat[5][2] = 'floor'
+        g11_combat[5][3] = 'floor'
+        g11_combat[6][1] = 'floor'
+        g11_combat[6][5] = 'floor'
+        g11_combat[4][0] = 'enemy'
+        g11_combat[4][7] = 'enemy'
+        fm11 = wt_mod._new_floor_mem()
+        fm11['done'].update({(7, 3), (7, 4), (4, 3), (0, 2)})
+        hud11 = {'depth': 11, 'hp': 450, 'max_hp': 450, 'hp_ratio': 1.0, 'atk': 180, 'def': 110, 'soul': 500, 'keys': {}}
+        tgt11 = wt.choose_next_board_target(g11_combat, p11, 11, 11, fm11, hud11)
+        self.assertIsNotNone(tgt11)
+        self.assertEqual(tgt11[2], 'explore_entity')  # Must still inspect live enemy stats before fighting!
+
+        # 3. Depth 1 same-exit (`H1=(0,7)`) different-wall layouts are clearly distinguishable.
+        g1_a, _ = wt.classify_board(TestWinterTowerScreenshots.frame('fresh_batch3_end'))
+        g1_b = [['floor'] * 8 for _ in range(8)]
+        g1_b[0][7] = 'portal_open'
+        for r in range(1, 7):
+            g1_b[r][2] = 'wall'
+            g1_b[r][5] = 'wall'
+        self.assertFalse(wts.layout_matches(wts.floor_layout_fingerprint(g1_a), g1_b))
+
+        # 4. Depth 21 B4=(3,1) is handled dynamically as combat OR door purely from live encounter/menu (no hardcoding).
+        hud21 = {'depth': 21, 'hp': 540, 'max_hp': 540, 'hp_ratio': 1.0, 'atk': 240, 'def': 155, 'soul': 1000,
+                 'keys': {'bronze': 1, 'blood': 1, 'master': 1}}
+        self.assertEqual(
+            wt.decide_floating_menu_action(['战斗', '离开'], {'is_enemy': True, 'hp': 600, 'atk': 150, 'def': 50}, hud21, 21, 21),
+            ('click', 0),
+        )
+        self.assertEqual(
+            wt.decide_floating_menu_action(['开门·消耗古铜钥匙×1', '离开'], {'is_locked': True}, hud21, 21, 21),
+            ('click', 0),
+        )
+
 
 if __name__ == '__main__':
     unittest.main()

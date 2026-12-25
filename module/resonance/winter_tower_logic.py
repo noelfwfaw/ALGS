@@ -11,6 +11,7 @@ from module.base.utils import load_image
 from module.ocr.ocr import Ocr as CnOcr
 from module.resonance import assets
 from module.resonance.ocr import ResonanceOcr
+from module.resonance.winter_tower_state import floor_layout_fingerprint, layout_matches
 
 
 # 8x8 dungeon board geometry on 1280x720
@@ -2291,6 +2292,56 @@ def normalize_depth28_grid(grid, floor_mem=None):
     return g, boss_alive
 
 
+# Independently verified structural layouts (Depth 4, 10, 11 only; Depth 23-28 intentionally omitted).
+# Hints ONLY influence inspection tie-break ordering inside `touch`; they NEVER authorize clicks, combat, or spending.
+_VERIFIED_FLOOR_LAYOUTS = {
+    4: (
+        {
+            'id': 'd4_boss_vault',
+            'fingerprint': '###P#####.#..#.##.#..#.##.#..#.##D#D##D#..F.....#......##.#S....',
+            'inspect_order': ((7, 7), (5, 4), (5, 5), (5, 6), (5, 7), (6, 4), (6, 6), (4, 1), (4, 3), (4, 6)),
+        },
+    ),
+    10: (
+        {
+            'id': 'd10_boss_vault',
+            'fingerprint': '###P#####.#..#.##.#..#.##.#..#.##D#D##D##.F....#..#..#....#S.#..',
+            'inspect_order': ((7, 7), (5, 5), (6, 2), (6, 4), (6, 6), (6, 7), (4, 1), (4, 3), (4, 6)),
+        },
+    ),
+    11: (
+        {
+            'id': 'd11_symmetry_hall',
+            'fingerprint': '##P#####.......###....###..##.#....F.....##..##...#...#.###BS.##',
+            'inspect_order': ((1, 6), (3, 1), (1, 0), (4, 2), (5, 4), (4, 0), (1, 1), (2, 2), (1, 4), (1, 5), (4, 5), (4, 7)),
+        },
+    ),
+}
+
+
+def match_floor_layout_hint(depth, grid):
+    """Return a unique matching structural layout hint for Depth 4/10/11, or None on conflict/ambiguity."""
+    candidates = _VERIFIED_FLOOR_LAYOUTS.get(depth)
+    if not candidates:
+        return None
+    live_fp = floor_layout_fingerprint(grid)
+    if len(live_fp) != 64:
+        return None
+    hits = []
+    for tpl in candidates:
+        if layout_matches(tpl['fingerprint'], grid):
+            s_w = {i for i, ch in enumerate(tpl['fingerprint']) if ch == '#'}
+            l_w = {i for i, ch in enumerate(live_fp) if ch == '#'}
+            score = len(s_w & l_w) / float(len(s_w | l_w)) if (s_w | l_w) else 0.0
+            hits.append((score, tpl))
+    if not hits:
+        return None
+    hits.sort(key=lambda pair: pair[0], reverse=True)
+    if len(hits) >= 2 and (hits[0][0] - hits[1][0]) < 0.08:
+        return None
+    return hits[0][1]
+
+
 def choose_next_board_target(
     grid, player_pos, depth, deepest_depth, floor_mem, hud,
     warp_target_depth=None, frontier_deaths=0, no_backtrack_depths=(),
@@ -2373,6 +2424,12 @@ def choose_next_board_target(
 
     def dist(pos):
         return touch.get(pos, 999)
+
+    layout_hint = match_floor_layout_hint(depth, grid)
+    hint_rank = {pos: i for i, pos in enumerate(layout_hint['inspect_order'])} if layout_hint else {}
+
+    def hint_idx(pos):
+        return hint_rank.get(pos, 999)
 
     # 0. Deliberate bonfire warp back (e.g. Depth 5 Mabel forge for 勇剑沃帕尔 UR or Depth 1 bronze key)
     if warp_target_depth is not None and depth is not None and depth != warp_target_depth:
@@ -2472,14 +2529,14 @@ def choose_next_board_target(
     portals = [p for p in touch if grid[p[0]][p[1]] == 'portal_open' or p in portals_mem]
     gates = [p for p in entities if eff_kind(p) in ('door', 'chest')]
     if gates:
-        p = max(gates, key=lambda pos: (unlocks(pos), eff_kind(pos) == 'door', -dist(pos)))
+        p = max(gates, key=lambda pos: (unlocks(pos), eff_kind(pos) == 'door', -hint_idx(pos), -dist(pos)))
         return (*p, 'explore_entity')
 
     # Full-clear policy: inspect every reachable enemy/boss and clear all safe & worthwhile winnable guards
     # BEFORE stepping into an open portal so no souls, keys, orbs, or chests are left behind.
     unknown = [p for p in entities if eff_kind(p) in ('enemy', 'boss')]
     if unknown:
-        p = max(unknown, key=lambda pos: (unlocks(pos), eff_kind(pos) != 'boss', -dist(pos)))
+        p = max(unknown, key=lambda pos: (unlocks(pos), eff_kind(pos) != 'boss', -hint_idx(pos), -dist(pos)))
         return (*p, 'explore_entity')
 
     # Compare known guards on the same HUD. Never treat an unreadable or lethal fight as a fallback.
