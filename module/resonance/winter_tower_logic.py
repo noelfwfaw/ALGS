@@ -1519,8 +1519,10 @@ def estimate_encounter(hud, enemy):
     if not est or est['winnable']:
         return est
     maximum = hud.get('max_hp') or 0
-    if maximum <= 0 or hud['hp'] > maximum:
+    # Allow mild overheal / 1-digit pixel-OCR drift (e.g. 514/510); reject only gross OCR spikes.
+    if maximum <= 0 or hud['hp'] > maximum * 1.5:
         return est
+    eff_hp = min(hud['hp'], maximum)
     heal = maximum * 30 // 100
     stock = hud.get('bag_stock')
     if dragon:
@@ -1528,7 +1530,7 @@ def estimate_encounter(hud, enemy):
             if stock is None:
                 est['check_bag'] = est['est_hp_loss'] < (maximum + 2 * heal) * 0.95
             else:
-                est['winnable'] = est['est_hp_loss'] < (hud['hp'] + min(stock, 2) * heal) * 0.95
+                est['winnable'] = est['est_hp_loss'] < (eff_hp + min(stock, 2) * heal) * 0.95
         return est
     # General boss/gatekeeper potion credit: drinking a potion uses Grimm's turn so the enemy still hits.
     # Require verified bag stock to out-heal with net healing (`heal - enemy_dmg`) before approving.
@@ -1542,7 +1544,7 @@ def estimate_encounter(hud, enemy):
             if est['est_hp_loss'] >= maximum * 0.95 or est['turns'] > 60:
                 est['check_bag'] = is_final_boss or (est['est_hp_loss'] < (maximum + cap * net_heal) * 0.92)
         else:
-            est['winnable'] = (is_final_boss and stock >= 3) or (est['est_hp_loss'] < (hud['hp'] + min(stock, cap) * net_heal) * 0.92)
+            est['winnable'] = (is_final_boss and stock >= 3) or (est['est_hp_loss'] < (eff_hp + min(stock, cap) * net_heal) * 0.92)
     return est
 
 

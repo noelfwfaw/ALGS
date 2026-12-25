@@ -816,6 +816,14 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         zero_dmg = {'is_enemy': True, 'name': '铁甲', 'hp': 20000, 'atk': 150, 'def': 66}
         self.assertTrue(wt.estimate_encounter(dict(hud, bag_stock=None), zero_dmg)['winnable'])
 
+        # Mild overheal / 1-digit HP OCR drift (e.g. 514/510 on Depth 18 Oni Warrior) must still verify bag potions
+        # and approve winnable boss fights instead of stalling, while gross OCR spikes (> 1.5x max_hp) stay rejected.
+        overheal_hud = {'depth': 18, 'hp': 514, 'max_hp': 510, 'hp_ratio': 1.0, 'atk': 228, 'def': 150, 'orbs': 0, 'bag_stock': None}
+        d18_oni = {'is_enemy': True, 'name': '鬼者', 'hp': 16000, 'atk': 163, 'def': 57}
+        self.assertTrue(wt.estimate_encounter(overheal_hud, d18_oni).get('check_bag'))
+        self.assertTrue(wt.estimate_encounter(dict(overheal_hud, bag_stock=2), d18_oni)['winnable'])
+        self.assertFalse(wt.estimate_encounter(dict(overheal_hud, hp=5140, bag_stock=2), d18_oni)['winnable'])
+
     def test_difficulty_modal_selection_and_locked_fallback(self):
         img = _blank_frame(20)
         # Highlight tab 1 (mizui: x=478..626, y=184..238) with gold border
