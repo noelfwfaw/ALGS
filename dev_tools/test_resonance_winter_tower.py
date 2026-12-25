@@ -828,6 +828,18 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertTrue(wt.estimate_encounter(dict(overheal_hud, bag_stock=2), d18_oni)['winnable'])
         self.assertFalse(wt.estimate_encounter(dict(overheal_hud, hp=5140, bag_stock=2), d18_oni)['winnable'])
 
+        # Late-floor gimmick/spell-burst bosses (Depth 22 古王 30k HP, Depth 28 齐格弗里德 52k HP) must request bag check
+        # and approve combat once Grimm can net-heal and holds >= 3 potion units, while rejecting un-tankable damage.
+        d22_hud = {'depth': 22, 'hp': 458, 'max_hp': 540, 'hp_ratio': 0.85, 'atk': 253, 'def': 163, 'orbs': 3, 'bag_stock': None}
+        guwang = {'is_enemy': True, 'name': '古王', 'hp': 30000, 'atk': 215, 'def': 64}
+        self.assertTrue(wt.estimate_encounter(d22_hud, guwang).get('check_bag'))
+        self.assertTrue(wt.estimate_encounter(dict(d22_hud, bag_stock=3), guwang)['winnable'])
+        self.assertFalse(wt.estimate_encounter(dict(d22_hud, bag_stock=2), guwang)['winnable'])
+        self.assertFalse(wt.estimate_encounter(dict(d22_hud, **{'def': 50, 'bag_stock': 10}), guwang)['winnable'])
+        siegfried = {'is_enemy': True, 'name': '齐格弗里德', 'hp': 52000, 'atk': 230, 'def': 85}
+        self.assertTrue(wt.estimate_encounter(dict(d22_hud, depth=28), siegfried).get('check_bag'))
+        self.assertTrue(wt.estimate_encounter(dict(d22_hud, depth=28, bag_stock=3), siegfried)['winnable'])
+
     def test_difficulty_modal_selection_and_locked_fallback(self):
         img = _blank_frame(20)
         # Highlight tab 1 (mizui: x=478..626, y=184..238) with gold border

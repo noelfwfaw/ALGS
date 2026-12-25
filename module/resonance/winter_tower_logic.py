@@ -1544,16 +1544,21 @@ def estimate_encounter(hud, enemy):
     # General boss/gatekeeper potion credit: drinking a potion uses Grimm's turn so the enemy still hits.
     # Require verified bag stock to out-heal with net healing (`heal - enemy_dmg`) before approving.
     net_heal = max(0, heal - est['enemy_dmg'])
-    if net_heal > 0 and est['turns'] <= 240 and est['enemy_dmg'] < maximum * 0.45:
+    is_late_boss = (
+        (hud.get('depth') or 0) >= 22
+        or any(k in (enemy.get('name') or '') for k in ('齐格', '古王', '黑山羊', '玛丽'))
+    )
+    turns_cap = 320 if is_late_boss else 240
+    if net_heal > 0 and est['turns'] <= turns_cap and est['enemy_dmg'] < maximum * 0.45:
         cap = 20
-        # Depth 27 final boss (`齐格弗里德`, weak to Light) melts rapidly to 5-orb Light spells (~10k dmg)
-        # that basic-slash math ignores; allow challenging once bag potions are verified (>= 3 units).
-        is_final_boss = (hud.get('depth') or 0) >= 27 or '齐格' in (enemy.get('name') or '')
+        # Late-floor gimmick/spell-burst bosses (Depth 22 古王 mirror-sword breaks, Depth 24-28 黑山羊/玛丽·苏/齐格弗里德
+        # 5-orb high-tier spells) drain far less HP than basic-slash-only math predicts once Grimm can net-heal
+        # and carries verified bag potions (`stock >= 3`).
         if stock is None:
             if est['est_hp_loss'] >= maximum * 0.95 or est['turns'] > 60:
-                est['check_bag'] = is_final_boss or (est['est_hp_loss'] < (maximum + cap * net_heal) * 0.92)
+                est['check_bag'] = is_late_boss or (est['est_hp_loss'] < (maximum + cap * net_heal) * 0.92)
         else:
-            est['winnable'] = (is_final_boss and stock >= 3) or (est['est_hp_loss'] < (eff_hp + min(stock, cap) * net_heal) * 0.92)
+            est['winnable'] = (is_late_boss and stock >= 3) or (est['est_hp_loss'] < (eff_hp + min(stock, cap) * net_heal) * 0.92)
     return est
 
 
