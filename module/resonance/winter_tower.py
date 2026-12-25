@@ -1323,35 +1323,35 @@ class ResonanceWinterTower(ResonanceUI):
             or detect_generic_pink_modal(img) is not None
         )
 
-    def _should_release_action_wait(self, state, img):
-        """Event-driven early release for action waits without shortening underlying timers."""
+    def _action_release_mode(self, state, img):
+        """Return `'full'` when the waited action finished, `'overlay'` when only a popup/menu/combat appeared, or None."""
         kind = state.get('action_kind')
         if not kind:
-            return False
+            return None
         min_t = state.get('action_min')
         if min_t is not None and not min_t.reached():
             if kind == 'combat_turn' and combat_state(img) == 'animating':
                 state['combat_saw_animating'] = True
                 self.device.stuck_record_clear()
-            return False
+            return None
         if kind == 'combat_turn':
             cst = combat_state(img)
             if cst == 'animating':
                 state['combat_saw_animating'] = True
                 self.device.stuck_record_clear()
-                return False
+                return None
             if self._has_modal_or_dialog(img):
-                return True
-            return bool(state.get('combat_saw_animating') and cst == 'ready')
+                return 'overlay'
+            return 'full' if (state.get('combat_saw_animating') and cst == 'ready') else None
         if kind == 'combat_end':
             # Keep full 2.2s protection for death animations / delayed floor drops; only take over confirmed modals/dialogs.
-            return self._has_modal_or_dialog(img)
+            return 'overlay' if self._has_modal_or_dialog(img) else None
         if kind == 'menu_click':
             # Take over immediately once a modal, dialog, or combat appears; menu disappearance alone never ends protection.
-            return self._has_modal_or_dialog(img) or combat_state(img) == 'ready'
+            return 'overlay' if (self._has_modal_or_dialog(img) or combat_state(img) == 'ready') else None
         if kind == 'board_tap':
             if self._has_modal_or_dialog(img) or combat_state(img) == 'ready' or detect_floating_menu(img) is not None:
-                return True
+                return 'overlay'
             pend = state.get('pending_target')
             if pend is not None and pend[3] != (pend[0], pend[1]):
                 cur_board = self._board_snapshot(img)
@@ -1361,9 +1361,13 @@ class ResonanceWinterTower(ResonanceUI):
                     if cur_p == (pend[0], pend[1]):
                         state['early_player_pos'] = cur_p
                         state['early_player_img_id'] = id(img)
-                        return True
-            return False
-        return False
+                        return 'full'
+            return None
+        return None
+
+    def _should_release_action_wait(self, state, img):
+        """Event-driven early release for action waits without shortening underlying timers."""
+        return self._action_release_mode(state, img) is not None
 
     def _step_board_explore(self, state):
         """Plan and execute the next board tile interaction on the active 8x8 floor."""
@@ -2068,12 +2072,19 @@ class ResonanceWinterTower(ResonanceUI):
                 self._report_progress(state, 'paused', f'澄明度不足，{clarity_res} 分钟后继续', force=True)
                 return ('no_clarity', clarity_res)
 
+            overlay_guard = None
             if not state['action'].reached():
-                if not self._should_release_action_wait(state, img):
+                release_mode = self._action_release_mode(state, img)
+                if not release_mode:
                     continue
-                state['action'].clear()
-                state['action_kind'] = None
-                state['action_min'] = None
+                if release_mode == 'overlay':
+                    overlay_guard = (state['action'], state.get('action_kind'), state.get('action_min'))
+                    state['action_kind'] = None
+                    state['action_min'] = None
+                else:
+                    state['action'].clear()
+                    state['action_kind'] = None
+                    state['action_min'] = None
             else:
                 state['action_kind'] = None
                 state['action_min'] = None
@@ -2399,7 +2410,11 @@ class ResonanceWinterTower(ResonanceUI):
                 # Wait briefly if modal is mid-fade (empty title) so Equip Compare / Forge renders cleanly
                 if not title and state['empty_modal_waits'] < 2:
                     state['empty_modal_waits'] += 1
-                    state['action'] = Timer(0.5).start()
+                    if overlay_guard is not None and (overlay_guard[0].limit - overlay_guard[0].current_time()) > 0.5:
+                        state['action'], state['action_kind'], _ = overlay_guard
+                        state['action_min'] = Timer(0.5).start()
+                    else:
+                        state['action'] = Timer(0.5).start()
                     continue
                 state['empty_modal_waits'] = 0
                 title_zh = re.sub(r'[^\u4e00-\u9fff]+', '', title)
@@ -2715,6 +2730,12 @@ class ResonanceWinterTower(ResonanceUI):
                     logger.warning('冬之塔无法安全关闭菜单，停止本轮探索')
                     return 'stalled'
                 _set_action_wait(state, wait_s, 'menu_click')
+                continue
+
+            if overlay_guard is not None:
+                # Overlay-only early release was not taken over by any modal/combat/menu handler;
+                # restore the original protection deadline instead of falling through to board exploration.
+                state['action'], state['action_kind'], state['action_min'] = overlay_guard
                 continue
 
             state['menu_dismiss_tries'] = 0

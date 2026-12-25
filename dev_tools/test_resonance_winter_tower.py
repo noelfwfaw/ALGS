@@ -3049,6 +3049,309 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertEqual(times_l, [0, 850])
         self.assertEqual(saw_prev_board_cleared, [True])
 
+    def test_p1_overlay_takeover_guard_and_sequence_regressions(self):
+        """P1: overlay-only early releases never drop wait protection on unhandled/mid-fade flashes; full sequence checks."""
+        import module.base.timer as timer_mod
+
+        pink_modal = {'x1': 300, 'y1': 160, 'x2': 980, 'y2': 560, 'left_btn_xy': (470, 520), 'right_btn_xy': (810, 520), 'close_xy': (950, 180)}
+        chest_menu = {'x1': 650, 'y1': 260, 'x2': 820, 'y2': 360, 'rows': [(730, 290), (730, 330)]}
+        hud_d3 = {
+            'depth': 3, 'hp': 240, 'max_hp': 300, 'hp_ratio': 0.80, 'atk': 60, 'def': 40,
+            'soul': 100, 'obs_soul': 50, 'orbs': 1, 'keys': {'bronze': 1, 'blood': 0, 'master': 0},
+        }
+
+        def make_clock_task(rel_ms_list, appear_fn=None):
+            now = [100.0]
+            task = self._make_task()
+            clicks = []
+            task.device.click = lambda btn: clicks.append(btn.name)
+
+            def fake_loop(timeout=2400, skip_first=True):
+                for ms in rel_ms_list:
+                    now[0] = 100.0 + ms / 1000.0
+                    task.device.image = _blank_frame(50)
+                    yield
+
+            task.loop = fake_loop
+            if appear_fn is None:
+                task.appear = lambda btn, offset=None: btn is assets.WINTER_TOWER_BACK
+            else:
+                task.appear = lambda btn, offset=None: appear_fn(btn, int(round((now[0] - 100.0) * 1000)))
+            task._handle_clarity_if_shown = lambda: None
+            task._save_run_memory = lambda st: None
+            task._report_progress = lambda *a, **kw: None
+            return task, now, clicks
+
+        # 1. Transient unhandled modal flash during 3.5s chest menu_click preserves 3.5s deadline; real delayed loot at 1800ms takes over
+        task1, now1, clicks1 = make_clock_task([0, 400, 1000, 1800, 2200, 2900])
+        explore_ms1 = []
+        orig_has_modal = task1._has_modal_or_dialog
+
+        def step1(st):
+            explore_ms1.append(int(round((now1[0] - 100.0) * 1000)))
+            return 'done'
+
+        task1._step_board_explore = step1
+        flash_used = [False]
+
+        def has_modal_flash(img):
+            rel = int(round((now1[0] - 100.0) * 1000))
+            if rel == 400 and not flash_used[0]:
+                flash_used[0] = True
+                return True  # Transient flash that sections 2-5 do NOT match
+            return orig_has_modal(img)
+
+        task1._has_modal_or_dialog = has_modal_flash
+        with mock.patch.object(timer_mod, 'time', side_effect=lambda: now1[0]), \
+             mock.patch.object(wt_mod, 'detect_combat_items_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'has_ending_screen', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_bottom_dialog', return_value=False), \
+             mock.patch.object(wt_mod, 'has_story_skip_button', return_value=False), \
+             mock.patch.object(wt_mod, 'combat_state', return_value=None), \
+             mock.patch.object(wt_mod, 'match_winter_tower_back', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_floating_menu', side_effect=lambda im: chest_menu if int(round((now1[0] - 100.0) * 1000)) == 0 else None), \
+             mock.patch.object(wt_mod, 'detect_generic_pink_modal', side_effect=lambda im: pink_modal if int(round((now1[0] - 100.0) * 1000)) == 1800 else None), \
+             mock.patch.object(wt_mod, 'detect_confirm_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'read_modal_title', return_value='战利品'), \
+             mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['打开宝箱', '离开']), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={'text': '宝箱'}), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud_d3), \
+             mock.patch.object(task1, '_handle_floating_menu', side_effect=lambda st, m: (clicks1.append('WT_MENU_ROW_0'), 3.5)[1]):
+            res1 = task1._run_tower_loop()
+        self.assertEqual(res1, 'done')
+        self.assertEqual(clicks1, ['WT_MENU_ROW_0', 'WT_LOOT_CLOSE'])
+        self.assertEqual(explore_ms1, [2900])
+
+        # 2. Mid-fade empty-title pink modal flash during 3.5s chest wait keeps original 3.5s deadline (never shrinks to 0.5s!)
+        task2, now2, clicks2 = make_clock_task([0, 400, 700, 1100, 2500, 3600])
+        explore_ms2 = []
+        task2._step_board_explore = lambda st: (explore_ms2.append(int(round((now2[0] - 100.0) * 1000))), 'done')[1]
+        with mock.patch.object(timer_mod, 'time', side_effect=lambda: now2[0]), \
+             mock.patch.object(wt_mod, 'detect_combat_items_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'has_ending_screen', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_bottom_dialog', return_value=False), \
+             mock.patch.object(wt_mod, 'has_story_skip_button', return_value=False), \
+             mock.patch.object(wt_mod, 'combat_state', return_value=None), \
+             mock.patch.object(wt_mod, 'match_winter_tower_back', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_floating_menu', side_effect=lambda im: chest_menu if int(round((now2[0] - 100.0) * 1000)) == 0 else None), \
+             mock.patch.object(wt_mod, 'detect_generic_pink_modal', side_effect=lambda im: pink_modal if int(round((now2[0] - 100.0) * 1000)) == 400 else None), \
+             mock.patch.object(wt_mod, 'detect_confirm_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'read_modal_title', return_value=''), \
+             mock.patch.object(task2, '_handle_floating_menu', side_effect=lambda st, m: (clicks2.append('WT_MENU_ROW_0'), 3.5)[1]):
+            res2 = task2._run_tower_loop()
+        self.assertEqual(res2, 'done')
+        self.assertEqual(clicks2, ['WT_MENU_ROW_0'])
+        self.assertEqual(explore_ms2, [3600])
+
+        # 3. Delayed Equip Compare during 3.5s chest wait takes over immediately at 1200ms and protects next 1.2s
+        task3, now3, clicks3 = make_clock_task(
+            [0, 500, 1200, 1800, 2500],
+            appear_fn=lambda btn, rel: (
+                btn is assets.WINTER_TOWER_EQUIP_COMPARE if rel == 1200 else btn is assets.WINTER_TOWER_BACK
+            ),
+        )
+        explore_ms3 = []
+        task3._step_board_explore = lambda st: (explore_ms3.append(int(round((now3[0] - 100.0) * 1000))), 'done')[1]
+        task3._handle_equip_compare = lambda st, im: clicks3.append('WT_EQUIP_KEEP')
+        with mock.patch.object(timer_mod, 'time', side_effect=lambda: now3[0]), \
+             mock.patch.object(wt_mod, 'detect_combat_items_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'has_ending_screen', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_bottom_dialog', return_value=False), \
+             mock.patch.object(wt_mod, 'has_story_skip_button', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_generic_pink_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'combat_state', return_value=None), \
+             mock.patch.object(wt_mod, 'match_winter_tower_back', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_floating_menu', side_effect=lambda im: chest_menu if int(round((now3[0] - 100.0) * 1000)) == 0 else None), \
+             mock.patch.object(task3, '_handle_floating_menu', side_effect=lambda st, m: (clicks3.append('WT_MENU_ROW_0'), 3.5)[1]):
+            res3 = task3._run_tower_loop()
+        self.assertEqual(res3, 'done')
+        self.assertEqual(clicks3, ['WT_MENU_ROW_0', 'WT_EQUIP_KEEP'])
+        self.assertEqual(explore_ms3, [2500])
+
+        # 4. Combat animation sequence (ready->ready blocked, animating->ready releases, new turn timer protected,
+        #    then combat_end 2.2s protects quiet/transient flash and yields to delayed loot modal)
+        task4, now4, clicks4 = make_clock_task([0, 100, 350, 450, 600, 750, 1800, 2200, 2600, 3200, 3800, 4400])
+        combat_ms4 = []
+        explore_ms4 = []
+        cstate_by_ms = {0: 'ready', 100: 'ready', 350: 'ready', 450: 'animating', 600: 'ready', 750: 'ready'}
+        task4._handle_combat_turn = lambda st: (combat_ms4.append(int(round((now4[0] - 100.0) * 1000))), clicks4.append('WT_COMBAT_SLASH'))
+        task4._step_board_explore = lambda st: (explore_ms4.append(int(round((now4[0] - 100.0) * 1000))), 'done')[1]
+        orig_has_modal4 = task4._has_modal_or_dialog
+        ce_flash = [False]
+
+        def has_modal4(img):
+            rel = int(round((now4[0] - 100.0) * 1000))
+            if rel == 2200 and not ce_flash[0]:
+                ce_flash[0] = True
+                return True  # Transient flash during 2.2s combat_end
+            return orig_has_modal4(img)
+
+        task4._has_modal_or_dialog = has_modal4
+        with mock.patch.object(timer_mod, 'time', side_effect=lambda: now4[0]), \
+             mock.patch.object(wt_mod, 'detect_combat_items_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'has_ending_screen', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_bottom_dialog', return_value=False), \
+             mock.patch.object(wt_mod, 'has_story_skip_button', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_floating_menu', return_value=None), \
+             mock.patch.object(wt_mod, 'match_winter_tower_back', return_value=False), \
+             mock.patch.object(wt_mod, 'combat_state', side_effect=lambda im: cstate_by_ms.get(int(round((now4[0] - 100.0) * 1000)))), \
+             mock.patch.object(wt_mod, 'detect_generic_pink_modal', side_effect=lambda im: pink_modal if int(round((now4[0] - 100.0) * 1000)) == 3200 else None), \
+             mock.patch.object(wt_mod, 'detect_confirm_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'read_modal_title', return_value='战利品'):
+            res4 = task4._run_tower_loop()
+        self.assertEqual(res4, 'done')
+        self.assertEqual(combat_ms4, [0, 600])
+        self.assertEqual(clicks4, ['WT_COMBAT_SLASH', 'WT_COMBAT_SLASH', 'WT_LOOT_CLOSE'])
+        self.assertEqual(explore_ms4, [4400])
+
+        # 5. Refused challenge, single-row challenge menu, and verified story battles (Mabel dialog + Melifilia ambush)
+        # 5a. Lethal 2-row challenge menu refuses via WT_MENU_ROW_1 and never accepts on retry
+        task5a, now5a, clicks5a = make_clock_task([0, 1100, 2200])
+        boss_enc = {'text': '首领 生命3000 攻击110 防御43', 'name': '首领', 'hp': 3000, 'atk': 110, 'def': 43, 'is_enemy': True}
+        low_hud = dict(hud_d3, hp=50, hp_ratio=0.17)
+        step5a_n = [0]
+
+        def step5a(st):
+            step5a_n[0] += 1
+            if step5a_n[0] == 1:
+                st['current_depth'] = 6
+                st['deepest_depth'] = 6
+                st['pending_target'] = (3, 3, 'explore_entity', (4, 3))
+                return 'tapped'
+            return 'done'
+
+        task5a._step_board_explore = step5a
+        with mock.patch.object(timer_mod, 'time', side_effect=lambda: now5a[0]), \
+             mock.patch.object(wt_mod, 'detect_combat_items_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'has_ending_screen', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_bottom_dialog', return_value=False), \
+             mock.patch.object(wt_mod, 'has_story_skip_button', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_generic_pink_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'combat_state', return_value=None), \
+             mock.patch.object(wt_mod, 'match_winter_tower_back', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_floating_menu', side_effect=lambda im: chest_menu if int(round((now5a[0] - 100.0) * 1000)) == 1100 else None), \
+             mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['挑战', '离开']), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value=boss_enc), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=dict(low_hud, depth=6)):
+            res5a = task5a._run_tower_loop()
+        self.assertEqual(res5a, 'done')
+        self.assertEqual(clicks5a, ['WT_MENU_ROW_1'])
+
+        # 5b. Unverified single-row challenge menu ('接受挑战') dismisses via WT_MENU_DISMISS (never clicks row 0!)
+        task5b, now5b, clicks5b = make_clock_task([0, 1100, 2200])
+        single_menu = {'x1': 650, 'y1': 260, 'x2': 820, 'y2': 315, 'rows': [(730, 290)]}
+        step5b_n = [0]
+
+        def step5b(st):
+            step5b_n[0] += 1
+            if step5b_n[0] == 1:
+                st['current_depth'] = 12
+                st['deepest_depth'] = 12
+                st['pending_target'] = (6, 5, 'approach_target', (6, 6))
+                st['last_player_pos'] = (1, 1)  # Far from menu box so dismiss tap is unobstructed
+                return 'tapped'
+            return 'done'
+
+        task5b._step_board_explore = step5b
+        with mock.patch.object(timer_mod, 'time', side_effect=lambda: now5b[0]), \
+             mock.patch.object(wt_mod, 'detect_combat_items_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'has_ending_screen', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_bottom_dialog', return_value=False), \
+             mock.patch.object(wt_mod, 'has_story_skip_button', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_generic_pink_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'combat_state', return_value=None), \
+             mock.patch.object(wt_mod, 'match_winter_tower_back', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_floating_menu', side_effect=lambda im: single_menu if int(round((now5b[0] - 100.0) * 1000)) == 1100 else None), \
+             mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['接受挑战']), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={'text': '未知敌人', 'is_enemy': True}), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=dict(hud_d3, depth=12)):
+            res5b = task5b._run_tower_loop()
+        self.assertEqual(res5b, 'done')
+        self.assertEqual(clicks5b, ['WT_MENU_DISMISS'])
+
+        # 5c. Verified story battles preserved: Mabel bottom-dialog ('赴约') AND Depth 2 Melifilia mandatory ambush ('挑战')
+        task5c, now5c, clicks5c = make_clock_task([0, 1300])
+        task5c._step_board_explore = lambda st: 'done'
+        with mock.patch.object(timer_mod, 'time', side_effect=lambda: now5c[0]), \
+             mock.patch.object(wt_mod, 'detect_combat_items_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'has_ending_screen', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_bottom_dialog', side_effect=lambda im: int(round((now5c[0] - 100.0) * 1000)) == 0), \
+             mock.patch.object(wt_mod, 'has_story_skip_button', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_generic_pink_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'combat_state', return_value=None), \
+             mock.patch.object(wt_mod, 'match_winter_tower_back', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_floating_menu', side_effect=lambda im: chest_menu if int(round((now5c[0] - 100.0) * 1000)) == 0 else None), \
+             mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['赴约', '离开']), \
+             mock.patch.object(wt_mod, 'ocr_text_lines', return_value='梅贝尔'):
+            res5c = task5c._run_tower_loop()
+        self.assertEqual(res5c, 'done')
+        self.assertEqual(clicks5c, ['WT_DIALOG_CHOICE_0'])
+
+        task5d, now5d, clicks5d = make_clock_task([0, 1100])
+        task5d._step_board_explore = lambda st: 'done'
+        ambush_enc = {'text': '梅丽菲利亚 生命120 攻击35 防御5', 'name': '梅丽菲利亚', 'hp': 120, 'atk': 35, 'def': 5, 'is_enemy': True}
+        with mock.patch.object(timer_mod, 'time', side_effect=lambda: now5d[0]), \
+             mock.patch.object(wt_mod, 'detect_combat_items_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'has_ending_screen', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_bottom_dialog', return_value=False), \
+             mock.patch.object(wt_mod, 'has_story_skip_button', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_generic_pink_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'combat_state', return_value=None), \
+             mock.patch.object(wt_mod, 'match_winter_tower_back', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_floating_menu', side_effect=lambda im: single_menu if int(round((now5d[0] - 100.0) * 1000)) == 0 else None), \
+             mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['挑战']), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value=ambush_enc), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=dict(hud_d3, depth=2)):
+            res5d = task5d._run_tower_loop()
+        self.assertEqual(res5d, 'done')
+        self.assertEqual(clicks5d, ['WT_MENU_ROW_0'])
+
+        # 6. Floor-change path through _run_tower_loop: depth 3 -> depth 4 settles & clears stale caches without premature tap
+        task6, now6, clicks6 = make_clock_task([0, 200, 1000, 1200, 1400])
+        grid_f = [['wall'] * 8 for _ in range(8)]
+        grid_f[1][1] = 'player'
+        grid_f[1][2] = 'floor'
+        grid_f[1][3] = 'pickup'
+        hud_seq = [dict(hud_d3, depth=3), dict(hud_d3, depth=4), dict(hud_d3, depth=4)]
+        hud_i = [0]
+        seen_prev_scan_grids = []
+
+        def fake_hud6(im, prev_hud=None):
+            idx = min(hud_i[0], len(hud_seq) - 1)
+            hud_i[0] += 1
+            if isinstance(prev_hud, dict):
+                prev_hud['vals'] = {'depth': hud_seq[idx]['depth']}
+            return hud_seq[idx]
+
+        def fake_cls6(im, player_pos=None, prev_scan=None):
+            seen_prev_scan_grids.append(prev_scan.get('grid') if isinstance(prev_scan, dict) else None)
+            if isinstance(prev_scan, dict):
+                prev_scan['board'] = im[int(wt.BOARD_Y0):wt.BOARD_Y1, int(wt.BOARD_X0):wt.BOARD_X1]
+                prev_scan['grid'] = [list(r) for r in grid_f]
+                prev_scan['crimson_biome'] = False
+            return [list(r) for r in grid_f], (1, 1)
+
+        with mock.patch.object(timer_mod, 'time', side_effect=lambda: now6[0]), \
+             mock.patch.object(wt_mod, 'detect_combat_items_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'has_ending_screen', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_bottom_dialog', return_value=False), \
+             mock.patch.object(wt_mod, 'has_story_skip_button', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_generic_pink_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'detect_floating_menu', return_value=None), \
+             mock.patch.object(wt_mod, 'combat_state', return_value=None), \
+             mock.patch.object(wt_mod, 'match_winter_tower_back', return_value=False), \
+             mock.patch.object(wt_mod, 'find_player_pos', return_value=(1, 1)), \
+             mock.patch.object(wt_mod, 'read_hud_stats', side_effect=fake_hud6), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={'text': ''}), \
+             mock.patch.object(wt_mod, 'classify_board', side_effect=fake_cls6), \
+             mock.patch.object(task6, '_try_restore_floor_memory', return_value=None), \
+             mock.patch.object(task6, '_clear_floor_failure', return_value=None):
+            task6._run_tower_loop()
+        # Depth transition 3 -> 4 must invalidate cached grid (no stale depth-3 grid passed on depth-4 scan),
+        # settle on first depth-4 frame, tap depth-4 pickup exactly once after confirmation, and hold 1400ms behind new timer.
+        self.assertEqual(seen_prev_scan_grids, [None, None, None])
+        self.assertEqual(clicks6, ['WT_TILE_1_3'])
+
 
 if __name__ == '__main__':
     unittest.main()
