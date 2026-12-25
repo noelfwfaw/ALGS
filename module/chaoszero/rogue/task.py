@@ -2080,11 +2080,14 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
         edges = []
         offset = 0
         empty = 0
+        self.route_pin_seen = False
         for index in range(ROUTE_SCANS):
             self.device.screenshot()
             if index == 0 and self.device.image is not None:
                 self.route_last_preview = self.device.image.copy()
             current = rogue_route.read_nodes(self.device.image)
+            if rogue_route.LAST_PIN_X is not None:
+                self.route_pin_seen = True
             # 连线也要读：只有白线相通的格子才能走（用户 2026-11-15 指出）。
             # read_edges 返回的是**当前屏 nodes 的下标对**，等 merge_nodes 给出
             # mapping 之后再转成全局下标，避免依赖坐标（拖动位移有误差）。
@@ -2156,12 +2159,16 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
         else:
             logger.info('Already in the 2D preview')
 
+        self.route_pin_seen = False
         nodes = self.rogue_route_read()
         style = self.rogue_route_style()
         self.route_nodes = nodes
         # 连线不足时不生成计划，等待重读或按 3D 节点评分。
         self.route_plan = rogue_route.plan(nodes, style, self.rogue_route_state(),
                                            getattr(self, 'route_edges', None))
+        if not nodes and getattr(self, 'route_pin_seen', False):
+            logger.info('No selectable nodes ahead of pin (boss only), skip route retry')
+            self.route_retry = ROUTE_RETRY
         # ❗这里只归零**层内索引**，不动 `route_step`（那是整面累计的步数，
         # 日志里的 `step N` 就是它）。两者混用会让步数每层被清零、看不出走到哪。
         self.plan_index = 0
@@ -5853,7 +5860,12 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
                         self.rogue_dump_unknown()
                         self.stopped_by_stuck = True
                         return
-                    # 只在本面缺少可用计划时读图，不按步数反复打开预览。
+                    cards = rogue_route.read_cards(self.device.image)
+                    if not cards:
+                        self.route_mismatch = None
+                        self.rogue_map_fallback()
+                        continue
+                    # 只在本面缺少可用计划且 3D 地图存在可选立卡时读图（BOSS 等无卡单平台不白开 2D 预览）。
                     if not self.route_plan:
                         if self.route_reads >= ROUTE_READS:
                             # 本面的读图机会已用完，按当前可走节点的分数选择。
@@ -5869,11 +5881,6 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
                         else:
                             logger.warning('No route plan after %s tries, walk by card type only'
                                            % ROUTE_RETRY)
-                    cards = rogue_route.read_cards(self.device.image)
-                    if not cards:
-                        self.route_mismatch = None
-                        self.rogue_map_fallback()
-                        continue
                     card, reread = self.rogue_route_choose_card(cards)
                     if reread:
                         continue

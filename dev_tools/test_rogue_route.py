@@ -587,6 +587,92 @@ class TestRoute(unittest.TestCase):
         self.assertIs(chosen, live[0])
         self.assertIsNone(task.route_plan)
 
+    def test_boss_platform_without_cards_does_not_open_2d_route_preview(self):
+        # 1. Facing BOSS on 3D map (read_cards == []): skips 2D preview and taps NODE_FALLBACK.
+        task = ChaoszeroRogue.__new__(ChaoszeroRogue)
+        task.config = SimpleNamespace(
+            data={},
+            ChaoszeroRogue_RogueCure=False,
+            ChaoszeroRogue_RogueSave=False,
+            ChaoszeroRogue_RogueAvoidElite=True,
+            ChaoszeroRogue_RogueMeditate=False,
+        )
+        blank = np.zeros((720, 1280, 3), dtype=np.uint8)
+        task.device = Mock(image=blank, click_record=[])
+        task.loop = Mock(return_value=range(3))
+        task.tap_point = Mock()
+        task.rogue_state_load = lambda key, default: default
+        task.rogue_stuck_check = Mock(return_value=False)
+        task.rogue_outside_appear = Mock(return_value=False)
+        task.rogue_route_confirm_move = Mock(return_value=False)
+        task.rogue_cook_reset_visit = Mock()
+        task.rogue_spark_confirm = Mock()
+        task.rogue_spark_restart_on_core_map = Mock(return_value=False)
+        task.rogue_update_credits = Mock()
+        task.rogue_route_plan = Mock(side_effect=AssertionError('Should not open 2D map before boss'))
+        for name in (
+            'rogue_handle_save_prompt', 'rogue_handle_cook_save_materials', 'rogue_handle_equip',
+            'rogue_handle_cook_upgrade', 'rogue_handle_cook_gather', 'rogue_handle_cook_dispatch',
+            'rogue_handle_cook_recipe_modal', 'rogue_handle_cook_modal', 'rogue_handle_cook_dish_pick',
+            'rogue_handle_battle_settings', 'rogue_handle_battle_auto', 'rogue_handle_card_select',
+            'rogue_handle_event_option', 'rogue_handle_rest_area', 'rogue_handle_copy_card',
+            'rogue_handle_remove_card', 'rogue_handle_meditate', 'rogue_handle_memory_choose',
+            'rogue_handle_sculpt', 'rogue_handle_herald', 'rogue_handle_flash',
+            'rogue_handle_god_card', 'rogue_handle_fate', 'rogue_handle_dice',
+            'rogue_handle_treasure', 'rogue_handle_story', 'rogue_handle_shop',
+            'rogue_popup_appear', 'rogue_dialog_point', 'rogue_reward_appear',
+            'rogue_primary_point', 'rogue_prompt_appear', 'rogue_map_preview_appear',
+            'rogue_battle_appear', 'rogue_rest_appear', 'rogue_copy_appear',
+            'rogue_remove_appear', 'rogue_choice_appear', 'rogue_story_appear',
+            'rogue_herald_appear', 'rogue_option_points', 'rogue_equip_appear',
+            'rogue_beacon_stage', 'rogue_beacon_transition', 'rogue_engrave_stage',
+            'rogue_spark_appear', 'rogue_dice_appear', 'rogue_dice_result_appear',
+            'rogue_treasure_card_appear', 'rogue_card_reward_appear', 'rogue_flash_appear',
+            'rogue_god_appear', 'rogue_settlement_point', 'rogue_loot_appear',
+            'rogue_loading_appear', 'rogue_confirm_point', 'rogue_handle_dream_notice',
+            'appear',
+        ):
+            if hasattr(task, name):
+                setattr(task, name, Mock(return_value=False))
+        task.rogue_map_appear = Mock(return_value=True)
+        task.rogue_primary_point = Mock(return_value=None)
+        task.rogue_dialog_point = Mock(return_value=None)
+        task.rogue_confirm_point = Mock(return_value=None)
+        task.rogue_settlement_point = Mock(return_value=None)
+        task.rogue_option_points = Mock(return_value=[])
+        task.rogue_beacon_stage = Mock(return_value=0)
+        task.rogue_engrave_stage = Mock(return_value=0)
+
+        real_timer = rogue.Timer
+        with patch.object(
+                rogue, 'Timer',
+                side_effect=lambda limit, count=0: (
+                    real_timer(0, count=0) if limit == 1.2 else real_timer(limit, count=count)
+                )), \
+                patch.object(route, 'read_cards', return_value=[]):
+            task.rogue_run()
+
+        task.rogue_route_plan.assert_not_called()
+        task.tap_point.assert_called_once_with(*rogue.NODE_FALLBACK, name='ROGUE_NODE')
+
+        # 2. If 2D preview IS opened and pin was rendered with 0 nodes ahead, stop retrying immediately.
+        for pin_x, expected_retry in ((178, rogue.ROUTE_RETRY), (None, 1)):
+            with self.subTest(pin_x=pin_x):
+                plan_task = ChaoszeroRogue.__new__(ChaoszeroRogue)
+                plan_task.device = Mock(image=blank)
+                plan_task.route_retry = 1
+                plan_task.rogue_map_preview_appear = Mock(return_value=True)
+                plan_task.tap_point = Mock()
+                plan_task.wait_until_disappear = Mock(return_value=True)
+                plan_task.rogue_route_style = Mock(return_value=route.ROUTE_EVENT)
+                plan_task.rogue_route_state = Mock(return_value={})
+                def fake_read_nodes(_img, px=pin_x):
+                    route.LAST_PIN_X = px
+                    return []
+                with patch.object(route, 'read_nodes', side_effect=fake_read_nodes):
+                    self.assertFalse(plan_task.rogue_route_plan())
+                self.assertEqual(plan_task.route_retry, expected_retry)
+
 
 if __name__ == '__main__':
     unittest.main()
