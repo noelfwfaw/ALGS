@@ -68,7 +68,7 @@ ENDING_BACK_BOX = (28, 32, 58, 60)
 ENDING_RESTART_BOX = (1095, 632, 1228, 665)
 
 # Defense + Basic Attack (防御普攻流) equipment preference tiers
-_PROTECTED_BIS_NAMES = ('夜空', '神秘', '终焉')
+_PROTECTED_BIS_NAMES = ('夜空', '神秘', '终焉', '勇剑')
 _WEAPON_BUILD_TIERS = (
     ('勇剑', 100),
     ('沃帕尔之剑', 95),
@@ -1929,10 +1929,27 @@ def evaluate_equip_comparison(image, modal=None):
         return (False, left_name, right_name)
 
     # 2. Explicit Defense+Basic-Attack weapon, shield, helmet & ring tier progression
-    is_weapon = '武器' in left_hdr or '武器' in right_hdr
-    is_shield = '盾' in left_hdr or '盾' in right_hdr
-    is_helmet = '头盔' in left_hdr or '头盔' in right_hdr
-    is_ring = '戒指' in left_hdr or '戒指' in right_hdr
+    #    Match both header text (tolerating dropped leading chars like `武器` -> `器`) and tier tables.
+    is_weapon = (
+        any(k in left_hdr or k in right_hdr for k in ('武器', '器'))
+        or _tier_lookup(left_name, _WEAPON_BUILD_TIERS) is not None
+        or _tier_lookup(right_name, _WEAPON_BUILD_TIERS) is not None
+    )
+    is_shield = (
+        any(k in left_hdr or k in right_hdr for k in ('盾',))
+        or _tier_lookup(left_name, _SHIELD_BUILD_TIERS) is not None
+        or _tier_lookup(right_name, _SHIELD_BUILD_TIERS) is not None
+    )
+    is_helmet = (
+        any(k in left_hdr or k in right_hdr for k in ('头盔', '盔'))
+        or _tier_lookup(left_name, _HELMET_BUILD_TIERS) is not None
+        or _tier_lookup(right_name, _HELMET_BUILD_TIERS) is not None
+    )
+    is_ring = (
+        any(k in left_hdr or k in right_hdr for k in ('戒指', '戒'))
+        or _tier_lookup(left_name, _RING_BUILD_TIERS) is not None
+        or _tier_lookup(right_name, _RING_BUILD_TIERS) is not None
+    )
     if is_weapon:
         l_tier = _tier_lookup(left_name, _WEAPON_BUILD_TIERS)
         r_tier = _tier_lookup(right_name, _WEAPON_BUILD_TIERS)

@@ -2375,6 +2375,22 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertEqual(state.get('inspect_after_menu'), (20, (4, 3), False))
         self.assertNotIn((4, 3), fmem2['done'])
 
+    def test_forged_vorpal_ur_protected_even_when_weapon_header_drops_char(self):
+        # Depth 22 regression: `left_hdr='器UR***★'`, `right_hdr='t器ssR**★*'`, `left_name='勇剑沃柏尔'`,
+        # `right_name='之剑'` (镜之剑 SSR) with green diff pixels must NEVER replace forged `勇剑沃柏尔 UR`.
+        img = _blank_frame(20)
+        # Paint green diff pills on the right card to simulate a green secondary stat
+        img[250:320, 900:1010] = (40, 200, 60)
+        modal = {'x1': 260, 'y1': 40, 'x2': 1020, 'y2': 680}
+        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['器UR***★', 't器ssR**★*', '勇剑沃柏尔', '之剑']):
+            equip, l_name, r_name = wt.evaluate_equip_comparison(img, modal=modal)
+        self.assertFalse(equip)
+        self.assertEqual((l_name, r_name), ('勇剑沃柏尔', '之剑'))
+        # Unforged `沃柏尔之刃` (SR) must also stay protected against SSR even when `武` is dropped from header
+        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['器SR***', 't器ssR**★*', '沃柏尔之刃', '之剑']):
+            equip2, _, _ = wt.evaluate_equip_comparison(img, modal=modal)
+        self.assertFalse(equip2)
+
 
 if __name__ == '__main__':
     unittest.main()
