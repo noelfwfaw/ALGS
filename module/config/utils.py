@@ -160,6 +160,21 @@ def alas_template():
     return out
 
 
+def _is_alas_instance_file(path):
+    """Reject non-instance runtime JSON files accidentally placed under `./config`."""
+    try:
+        raw = atomic_read_bytes(path)
+    except OSError:
+        return True
+    if not raw.strip():
+        return True
+    try:
+        data = json.loads(raw.decode('utf-8'))
+    except (UnicodeDecodeError, ValueError):
+        return True
+    return isinstance(data, dict) and (not data or isinstance(data.get('Alas'), dict))
+
+
 def alas_instance():
     """
     Returns:
@@ -171,7 +186,8 @@ def alas_instance():
         config_name, mod_name = os.path.splitext(name)
         mod_name = mod_name[1:]
         if name != 'template' and extension == '.json' and mod_name == '':
-            out.append(name)
+            if _is_alas_instance_file(os.path.join('./config', file)):
+                out.append(name)
 
     out.extend(list_mod_instance())
 

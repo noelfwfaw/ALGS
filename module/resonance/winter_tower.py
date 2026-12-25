@@ -104,7 +104,8 @@ OFFSET = (5, 5)
 CLARITY_COST_NEW_RUN = 50
 # Failing the same frontier floor twice triggers auto-restart (within DailyRuns limit).
 MAX_FRONTIER_DEATHS = 2
-WINTER_TOWER_STATE_DIR = Path('./config')
+# Top-level config/*.json is enumerated as a scheduler instance by alas_instance().
+WINTER_TOWER_STATE_DIR = Path('config/state')
 
 
 def _reset_run_state(state):

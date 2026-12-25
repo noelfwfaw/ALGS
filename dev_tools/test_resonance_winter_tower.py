@@ -968,6 +968,31 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
 
         self.assertTrue(hasattr(AlGS, 'resonance_winter_tower'))
         self.assertIn('ResonanceWinterTower', ManualConfig.SCHEDULER_PRIORITY)
+        self.assertEqual(wt_mod.WINTER_TOWER_STATE_DIR, Path('config/state'))
+
+        # Verify alas_instance() skips stray runtime JSON files placed under ./config
+        import os
+        import tempfile
+        from module.config.utils import alas_instance
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_dir = Path(tmpdir) / 'config'
+            cfg_dir.mkdir()
+            (cfg_dir / 'template.json').write_text('{"Alas": {}}', encoding='utf-8')
+            (cfg_dir / 'real_inst.json').write_text('{"Alas": {"Emulator": {}}}', encoding='utf-8')
+            (cfg_dir / 'empty_inst.json').write_text('{}', encoding='utf-8')
+            (cfg_dir / 'broken_inst.json').write_text('{bad', encoding='utf-8')
+            (cfg_dir / 'resonance_winter_tower_TEST.json').write_text(
+                '{"day": "2026-12-24", "runs": 1}', encoding='utf-8'
+            )
+            (cfg_dir / 'stray_list.json').write_text('[1, 2, 3]', encoding='utf-8')
+            cwd = os.getcwd()
+            try:
+                os.chdir(tmpdir)
+                instances = sorted(alas_instance())
+            finally:
+                os.chdir(cwd)
+            self.assertEqual(instances, ['broken_inst', 'empty_inst', 'real_inst'])
 
         with open('module/config/argument/args.json', encoding='utf-8') as f:
             args_data = json.load(f)
