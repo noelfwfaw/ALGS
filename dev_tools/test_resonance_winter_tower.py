@@ -1692,6 +1692,28 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             task_wine._handle_combat_turn(st_wine)
         self.assertEqual(task_wine.device.click.call_args[0][0].name, 'WT_COMBAT_DODGE')
 
+        # 12. Active Depth 1 Finia restock must NOT be hijacked by Depth 5 Mabel restock upon landing on Depth 1.
+        task_d1 = self._make_task()
+        task_d1.device.image = np.full((720, 1280, 3), 80, dtype=np.uint8)
+        grid_d1 = [['floor'] * 8 for _ in range(8)]
+        grid_d1[7][2] = 'player'
+        grid_d1[6][2] = 'npc'
+        fmem_d1 = wt_mod._new_floor_mem()
+        fmem_d1['tiles'] = {(r, c): grid_d1[r][c] for r in range(8) for c in range(8) if (r, c) != (7, 2)}
+        st_d1 = {
+            'current_depth': 1, 'deepest_depth': 28, 'frontier_deaths': 1,
+            'want_restock_depth1': True, 'want_restock_depth5': False, 'restock_depth5_done': False,
+            'floors': {1: fmem_d1}, 'pending_target': None, 'last_player_pos': (7, 2),
+            'still_frames': 2, 'prev_board': None, 'stall': wt_mod.Timer(90).start(),
+            'no_target_streak': 0, 'bag_stock': 0,
+        }
+        hud_d1 = dict(hud_d28, depth=1, soul=262)
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud_d1), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid_d1, (7, 2))):
+            task_d1._step_board_explore(st_d1)
+        self.assertFalse(st_d1['want_restock_depth5'])
+        self.assertEqual(st_d1['pending_target'][:3], (6, 2, 'finia_restock_detour'))
+
 
 if __name__ == '__main__':
     unittest.main()

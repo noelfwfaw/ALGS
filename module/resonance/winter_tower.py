@@ -1402,6 +1402,7 @@ class ResonanceWinterTower(ResonanceUI):
         if (
             not state.get('restock_depth5_done')
             and not state.get('want_restock_depth5')
+            and not state.get('want_restock_depth1')
             and not state.get('want_forge_depth5')
             and (max_d_now >= 25 or state['frontier_deaths'] >= 1)
             and (hud.get('soul') or 0) >= 180
@@ -1598,6 +1599,8 @@ class ResonanceWinterTower(ResonanceUI):
         failed = {p for p, count in fmem['attempts'].items()
                   if count >= 2 and p != (tr, tc) and grid[p[0]][p[1]] in WALKABLE}
         blocked = fmem['walls'] | failed
+        if depth == 28 and not fmem.get('boss_defeated'):
+            blocked = blocked | {(1, 2), (1, 4), (2, 2), (2, 4), (2, 5), (3, 2), (3, 4), (3, 5)}
         need_approach = (
             reason in ('fight_boss_or_gatekeeper', 'fight_safe_deferred', 'fountain_heal', 'fountain_heal_boss', 'pull_lever', 'bonfire_light', 'bonfire_warp')
             or (reason == 'explore_entity' and fmem['attempts'].get((tr, tc), 0) >= 1)
@@ -1610,9 +1613,9 @@ class ResonanceWinterTower(ResonanceUI):
                 hop = wp if (wp is not None and fmem['attempts'].get(wp, 0) < 2) else adj
         else:
             wp = find_walk_waypoint(grid, player_pos, (tr, tc), extra_walk, blocked, max_steps=4)
-            if wp is not None and wp != player_pos:
+            if wp is not None and wp != player_pos and wp != (tr, tc):
                 hop = wp
-        if hop is not None and hop != player_pos and fmem['attempts'].get(hop, 0) < 2:
+        if hop is not None and hop != player_pos and hop != (tr, tc) and fmem['attempts'].get(hop, 0) < 2:
             return self._tap_board(state, fmem, player_pos, hop, 'approach_target')
         if failed and reason != 'escape_prop' and (tr, tc) not in find_reachable(grid, player_pos, extra_walk, blocked)[1]:
             # Try a 1-step hop along the unblocked path first so transient input locks (e.g. delayed loot modal)
@@ -2085,11 +2088,11 @@ class ResonanceWinterTower(ResonanceUI):
                         if state.get('want_bronze_shop'):
                             state['want_bronze_shop'] = False
                             state['bronze_shop_tried'] = True
-                        if state.get('want_restock_depth5'):
+                        if state.get('want_restock_depth5') and (state.get('current_depth') == 5 or '梅' in title_zh):
                             state['want_restock_depth5'] = False
                             state['restock_depth5_done'] = True
                             state.pop('bag_stock', None)
-                        if state.get('want_restock_depth1'):
+                        if state.get('want_restock_depth1') and (state.get('current_depth') == 1 or '菲' in title_zh):
                             state['want_restock_depth1'] = False
                             state['restock_depth1_done'] = True
                             state.pop('bag_stock', None)

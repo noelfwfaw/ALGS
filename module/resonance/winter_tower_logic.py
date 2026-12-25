@@ -2226,7 +2226,7 @@ def choose_next_board_target(
             (6, 1), (6, 5), (6, 6),
         }
         if boss_alive:
-            fixed_walls = fixed_walls | {(1, 2), (1, 4), (2, 2), (2, 4), (3, 2), (3, 4)}
+            fixed_walls = fixed_walls | {(1, 2), (1, 4), (2, 2), (2, 4), (2, 5), (3, 2), (3, 4), (3, 5)}
         walls = (walls | fixed_walls) - {(0, 3), (1, 3), (2, 3), (3, 3), (7, 3)}
         done = done | fixed_walls
         center_walk = {(4, 2), (4, 3), (4, 4), (5, 2), (5, 3), (5, 4), (6, 2), (6, 3), (6, 4)}
