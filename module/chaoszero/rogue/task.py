@@ -30,7 +30,7 @@ from module.chaoszero.assets import (
     ROGUE_EXPLORE_RESULT, ROGUE_EXPLORE_UNLOCK, ROGUE_FATE, ROGUE_FLASH, ROGUE_FLASH_CARD_TITLE,
     ROGUE_FLASH_DETAIL, ROGUE_GET_BUFF_POPUP, ROGUE_GET_CARD_POPUP, ROGUE_GOD, ROGUE_GOD_CARD_TITLE,
     ROGUE_GUIDE_CONFIRM, ROGUE_GUIDE_NEXT, ROGUE_HERALD,
-    ROGUE_ITEM, ROGUE_MAP_BTN, ROGUE_MEDITATE, ROGUE_MEDITATE_OFF, ROGUE_MEMBER,
+    ROGUE_ITEM, ROGUE_MAP_BTN, ROGUE_MEDITATE, ROGUE_MEDITATE_OFF, ROGUE_MEDITATE_S6, ROGUE_MEMBER,
     ROGUE_MEMORY_CHOOSE, ROGUE_MEMORY_END, ROGUE_MEMORY_EVOLVE, ROGUE_MODAL, ROGUE_MODE_ENTRY,
     ROGUE_PANEL, ROGUE_PREVIEW, ROGUE_PROMPT, ROGUE_PURE_WHITE_MEMORY, ROGUE_REMOVE,
     ROGUE_REMOVE_DONE, ROGUE_REMOVE_SKIP, ROGUE_REST, ROGUE_REST_SHOP, ROGUE_RESUME,
@@ -2570,15 +2570,14 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
 
     def rogue_meditate_appear(self):
         """
-        Whether the screen is the 冥想 card grid: `請選擇1張再次靈光一閃卡牌。`.
-
-        判据是顶部那条橙色标题栏 (130,18,470,52)，取自 2026-11-15 09:2x 的实机帧：
-        存盘里 1200+ 帧只有那一帧命中 1.000，其余都低于 0.6。
+        Whether the screen is the 冥想 card grid (`請選擇1張再次靈光一閃卡牌。` or
+        new-season `請選擇1張欲賦予靈光一閃的卡牌。`).
 
         Returns:
             bool: If this frame is the meditation card grid.
         """
-        return self.appear(ROGUE_MEDITATE, offset=(20, 12), similarity=0.9)
+        return (self.appear(ROGUE_MEDITATE, offset=(20, 12), similarity=0.9)
+                or self.appear(ROGUE_MEDITATE_S6, offset=(20, 12), similarity=0.9))
 
     def rogue_member_spark_cards(self):
         """Return allowed spark-card names for `RogueMember`, or `None` if slots are unconfigured."""
