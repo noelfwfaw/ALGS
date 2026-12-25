@@ -181,9 +181,12 @@ class GeneratedConfig:
     ChaoszeroRogue_RogueSeasonSavePt = '關閉'  # 關閉, 170pt, 160pt, 150pt, 140pt, 130pt, 120pt
     ChaoszeroRogue_RogueDreamMode = '開啟'  # 開啟, 關閉, 保持不變
     ChaoszeroRogue_RogueDistortionAdapt = True
-    ChaoszeroRogue_RogueCookingMode = '研究為主'  # 研究為主, 刷取卡牌
     ChaoszeroRogue_RogueCookingDish1 = '自動'  # 自動, 播種之籽沙拉, 清蒸百歲蘭, 播種之籽三明治, 不死鳥之卵歐姆蛋, 火蜥蜴布丁, 凱福克斯漢堡排, 火蜥蜴生肉, 杜拉漢角跳牆, 暗星式早午餐, 凱福克斯香辣熱炒, 暗星式烤飯糰, 酥炸深淵蟲, 阿比圖姆烤串, 侵略者能量棒, 甲蟲拌飯
     ChaoszeroRogue_RogueCookingDish2 = '自動'  # 自動, 無, 播種之籽沙拉, 清蒸百歲蘭, 播種之籽三明治, 不死鳥之卵歐姆蛋, 火蜥蜴布丁, 凱福克斯漢堡排, 火蜥蜴生肉, 杜拉漢角跳牆, 暗星式早午餐, 凱福克斯香辣熱炒, 暗星式烤飯糰, 酥炸深淵蟲, 阿比圖姆烤串, 侵略者能量棒, 甲蟲拌飯
+    ChaoszeroRogue_RogueCookingPriority = '1 > 2 > 3'  # 1 > 2 > 3, 1 > 3 > 2, 2 > 1 > 3, 2 > 3 > 1, 3 > 1 > 2, 3 > 2 > 1
+    ChaoszeroRogue_RogueCookingSlot1 = '兩者都要'  # 兩者都要, 料理1, 料理2, 不要
+    ChaoszeroRogue_RogueCookingSlot2 = '兩者都要'  # 兩者都要, 料理1, 料理2, 不要
+    ChaoszeroRogue_RogueCookingSlot3 = '兩者都要'  # 兩者都要, 料理1, 料理2, 不要
     ChaoszeroRogue_RoguePick = 1
     ChaoszeroRogue_RogueFateMainFilter = '回想 > 靈感 > 虐待 > 友情 > 感應'
     ChaoszeroRogue_RogueFateCoreFilter = '開朗 > 共情 > 擁有 > 嫉妒'

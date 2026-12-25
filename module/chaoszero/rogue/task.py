@@ -6230,6 +6230,8 @@ class ChaoszeroRogue(RogueEntry, RogueSaveCap, RogueTreatment, RogueEventUI, Rog
                     keep_slot_cleared_cards=[],
                     credits=None,
                     last_shop_remove_price=None,
+                    cook_active_dishes=[],
+                    cook_slot_dishes={},
                 )
             else:
                 logger.info('Not on an entry page, take over the run in progress')

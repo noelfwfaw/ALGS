@@ -30,6 +30,21 @@ DISH_NAMES = {
     '甲蟲拌飯': ('甲虫拌饭', '甲蟲拌飯', 'Beetle Bibimbap', '甲虫ビビンバ'),
 }
 
+PRIORITY_KEYS = ('1 > 2 > 3', '1 > 3 > 2', '2 > 1 > 3', '2 > 3 > 1', '3 > 1 > 2', '3 > 2 > 1')
+SLOT_LABELS = (
+    {1: '1号位', 2: '2号位', 3: '3号位'},
+    {1: '1號位', 2: '2號位', 3: '3號位'},
+    {1: 'Slot 1', 2: 'Slot 2', 3: 'Slot 3'},
+    {1: '1番枠', 2: '2番枠', 3: '3番枠'},
+)
+SLOT_PREF_OPTIONS = (
+    {'兩者都要': '两者都要（2 张）', '料理1': '仅要目标料理 1', '料理2': '仅要目标料理 2', '不要': '不要料理卡'},
+    {'兩者都要': '兩者都要（2 張）', '料理1': '僅要目標料理 1', '料理2': '僅要目標料理 2', '不要': '不要料理卡'},
+    {'兩者都要': 'Both Dishes (2 cards)', '料理1': 'Target Dish 1 Only', '料理2': 'Target Dish 2 Only', '不要': 'No Dish Cards'},
+    {'兩者都要': '両方とも（2枚）', '料理1': '目標料理 1 のみ', '料理2': '目標料理 2 のみ', '不要': '料理カード不要'},
+)
+OBSOLETE_KEYS = ('RogueCookingMode',)
+
 
 def _dish_options(lang_idx, include_none=False):
     out = {'自動': ('自动', '自動', 'Auto', '自動')[lang_idx]}
@@ -37,6 +52,15 @@ def _dish_options(lang_idx, include_none=False):
         out['無'] = ('无', '無', 'None', 'なし')[lang_idx]
     for key, labels in DISH_NAMES.items():
         out[key] = labels[lang_idx]
+    return out
+
+
+def _priority_options(lang_idx):
+    labels = SLOT_LABELS[lang_idx]
+    out = {}
+    for key in PRIORITY_KEYS:
+        nums = [int(ch) for ch in key if ch.isdigit()]
+        out[key] = ' > '.join(labels[n] for n in nums)
     return out
 
 
@@ -49,75 +73,131 @@ GUI_ROGUE = {
 
 COOKING_ARGS = {
     'zh-CN': {
-        'RogueCookingMode': {
-            'name': '料理模式',
-            'help': '仅在赛季卡厄思「播种进化」生效。「研究为主」优先制作仍可获得研究资料的料理以解锁新食谱，研究满后再制作书签目标；「刷取卡牌」只制作已加入书签的目标料理。',
-            '研究為主': '研究为主',
-            '刷取卡牌': '刷取卡牌',
-        },
         'RogueCookingDish1': {
             'name': '目标料理 1（书签 1）',
-            'help': '开局自动加入书签 1，采集与派遣支援会优先寻找带「1」标记的食材；设为「自动」时保留或自动选择已解锁料理。',
+            'help': '开局自动加入书签 1，采集与派遣支援会优先寻找带「1」标记的食材，并在休息点一直刷到最高稀有度（神话/紫）。设为「自动」时沿用或自动选择已解锁料理。',
             **_dish_options(0),
         },
         'RogueCookingDish2': {
             'name': '目标料理 2（书签 2）',
-            'help': '开局自动加入书签 2，采集与派遣支援会优先寻找带「2」标记的食材；设为「自动」时保留或自动选择已解锁料理，设为「无」则只用书签 1。',
+            'help': '开局自动加入书签 2，采集与派遣支援会优先寻找带「2」标记的食材，并一直刷到最高稀有度（神话/紫）。设为「无」则只用书签 1。',
             **_dish_options(0, include_none=True),
+        },
+        'RogueCookingPriority': {
+            'name': '料理优先顺序',
+            'help': '同时控制「先给谁刷料理」与「高稀有度（神话/传说）料理卡先给谁」。脚本会按此顺位先把顺位靠前角色需要的料理刷到神话，再刷下一顺位；升级料理卡页面同样按此顺位优先。',
+            **_priority_options(0),
+        },
+        'RogueCookingSlot1': {
+            'name': '1号位料理需求',
+            'help': '每名战斗员最多可装备 2 张不同料理卡（同名卡仅 1 张，高稀有度自动覆盖低稀有度）。设为「不要料理卡」时绝不把料理卡分配给该号位。',
+            **SLOT_PREF_OPTIONS[0],
+        },
+        'RogueCookingSlot2': {
+            'name': '2号位料理需求',
+            'help': '设置队伍 2号位战斗员需要目标料理 1、目标料理 2、两者都要或不要料理卡。',
+            **SLOT_PREF_OPTIONS[0],
+        },
+        'RogueCookingSlot3': {
+            'name': '3号位料理需求',
+            'help': '设置队伍 3号位战斗员需要目标料理 1、目标料理 2、两者都要或不要料理卡。',
+            **SLOT_PREF_OPTIONS[0],
         },
     },
     'zh-TW': {
-        'RogueCookingMode': {
-            'name': '料理模式',
-            'help': '僅在賽季卡厄思「播種進化」生效。「研究為主」優先製作仍可獲得研究資料的料理以解鎖新食譜，研究滿後再製作書籤目標；「刷取卡牌」只製作已加入書籤的目標料理。',
-            '研究為主': '研究為主',
-            '刷取卡牌': '刷取卡牌',
-        },
         'RogueCookingDish1': {
             'name': '目標料理 1（書籤 1）',
-            'help': '開局自動加入書籤 1，採集與派遣支援會優先尋找帶「1」標記的食材；設為「自動」時保留或自動選擇已解鎖料理。',
+            'help': '開局自動加入書籤 1，採集與派遣支援會優先尋找帶「1」標記的食材，並在休息點一直刷到最高稀有度（神話/紫）。設為「自動」時沿用或自動選擇已解鎖料理。',
             **_dish_options(1),
         },
         'RogueCookingDish2': {
             'name': '目標料理 2（書籤 2）',
-            'help': '開局自動加入書籤 2，採集與派遣支援會優先尋找帶「2」標記的食材；設為「自動」時保留或自動選擇已解鎖料理，設為「無」則只用書籤 1。',
+            'help': '開局自動加入書籤 2，採集與派遣支援會優先尋找帶「2」標記的食材，並一直刷到最高稀有度（神話/紫）。設為「無」則只用書籤 1。',
             **_dish_options(1, include_none=True),
+        },
+        'RogueCookingPriority': {
+            'name': '料理優先順序',
+            'help': '同時控制「先給誰刷料理」與「高稀有度（神話/傳說）料理卡先給誰」。腳本會按此順位先把順位靠前角色需要的料理刷到神話，再刷下一順位；升級料理卡頁面同樣按此順位優先。',
+            **_priority_options(1),
+        },
+        'RogueCookingSlot1': {
+            'name': '1號位料理需求',
+            'help': '每名戰鬥員最多可裝備 2 張不同料理卡（同名卡僅 1 張，高稀有度自動覆蓋低稀有度）。設為「不要料理卡」時絕不把料理卡分配給該號位。',
+            **SLOT_PREF_OPTIONS[1],
+        },
+        'RogueCookingSlot2': {
+            'name': '2號位料理需求',
+            'help': '設置隊伍 2號位戰鬥員需要目標料理 1、目標料理 2、兩者都要或不要料理卡。',
+            **SLOT_PREF_OPTIONS[1],
+        },
+        'RogueCookingSlot3': {
+            'name': '3號位料理需求',
+            'help': '設置隊伍 3號位戰鬥員需要目標料理 1、目標料理 2、兩者都要或不要料理卡。',
+            **SLOT_PREF_OPTIONS[1],
         },
     },
     'en-US': {
-        'RogueCookingMode': {
-            'name': 'Cooking Mode',
-            'help': 'Applies to Season Chaos "Sowing Evolution". Research Priority crafts unlocked dishes that still grant Research Data before bookmarked targets; Card Farming crafts only bookmarked dishes.',
-            '研究為主': 'Research Priority',
-            '刷取卡牌': 'Card Farming',
-        },
         'RogueCookingDish1': {
             'name': 'Target Dish 1 (Bookmark 1)',
-            'help': 'Bookmarked in Slot 1 at run start so gathering and dispatch prioritize its marked ingredients. Auto keeps or selects an unlocked dish.',
+            'help': 'Bookmarked in Slot 1 at run start and crafted up to Mythic (purple) rarity. Auto keeps or selects an unlocked dish.',
             **_dish_options(2),
         },
         'RogueCookingDish2': {
             'name': 'Target Dish 2 (Bookmark 2)',
-            'help': 'Bookmarked in Slot 2 at run start so gathering and dispatch prioritize its marked ingredients. Set to None to use only Bookmark 1.',
+            'help': 'Bookmarked in Slot 2 at run start and crafted up to Mythic (purple) rarity. Set to None to use only Bookmark 1.',
             **_dish_options(2, include_none=True),
+        },
+        'RogueCookingPriority': {
+            'name': 'Cooking Priority Order',
+            'help': 'Controls both which combatant gets crafted first and who receives higher-rarity (Mythic/Legendary) dish cards and upgrades first.',
+            **_priority_options(2),
+        },
+        'RogueCookingSlot1': {
+            'name': 'Slot 1 Dish Preference',
+            'help': 'Each combatant can hold up to 2 different dish cards (higher rarity replaces lower). Select No Dish Cards to never assign dish cards to this slot.',
+            **SLOT_PREF_OPTIONS[2],
+        },
+        'RogueCookingSlot2': {
+            'name': 'Slot 2 Dish Preference',
+            'help': 'Choose whether Slot 2 wants Target Dish 1, Target Dish 2, Both Dishes, or No Dish Cards.',
+            **SLOT_PREF_OPTIONS[2],
+        },
+        'RogueCookingSlot3': {
+            'name': 'Slot 3 Dish Preference',
+            'help': 'Choose whether Slot 3 wants Target Dish 1, Target Dish 2, Both Dishes, or No Dish Cards.',
+            **SLOT_PREF_OPTIONS[2],
         },
     },
     'ja-JP': {
-        'RogueCookingMode': {
-            'name': '料理モード',
-            'help': 'シーズンカオス「播種進化」で有効。「研究優先」は研究資料を得られる料理を優先作成し、完了後はブックマーク目標を作成します。「カード周回」はブックマークした目標料理のみ作成します。',
-            '研究為主': '研究優先',
-            '刷取卡牌': 'カード周回',
-        },
         'RogueCookingDish1': {
             'name': '目標料理 1（ブックマーク 1）',
-            'help': '開始時にブックマーク 1 へ登録し、採集や派遣支援で「1」マーク付き食材を優先します。「自動」は解放済み料理を自動選択します。',
+            'help': '開始時にブックマーク 1 へ登録し、神話（紫）レアリティまで作成します。「自動」は解放済み料理を自動選択します。',
             **_dish_options(3),
         },
         'RogueCookingDish2': {
             'name': '目標料理 2（ブックマーク 2）',
-            'help': '開始時にブックマーク 2 へ登録し、採集や派遣支援で「2」マーク付き食材を優先します。「なし」の場合はブックマーク 1 のみ使用します。',
+            'help': '開始時にブックマーク 2 へ登録し、神話（紫）レアリティまで作成します。「なし」はブックマーク 1 のみ使用します。',
             **_dish_options(3, include_none=True),
+        },
+        'RogueCookingPriority': {
+            'name': '料理優先順位',
+            'help': '「誰の料理を先に作るか」と「高レアリティ（神話/伝説）や強化を誰に優先して渡すか」の両方を制御します。',
+            **_priority_options(3),
+        },
+        'RogueCookingSlot1': {
+            'name': '1番枠の料理希望',
+            'help': '各戦闘員は異なる料理カードを最大2枚まで装備可能です。「料理カード不要」にするとこの枠には割り当てません。',
+            **SLOT_PREF_OPTIONS[3],
+        },
+        'RogueCookingSlot2': {
+            'name': '2番枠の料理希望',
+            'help': '2番枠の戦闘員が希望する料理カード（目標料理1・目標料理2・両方・不要）を設定します。',
+            **SLOT_PREF_OPTIONS[3],
+        },
+        'RogueCookingSlot3': {
+            'name': '3番枠の料理希望',
+            'help': '3番枠の戦闘員が希望する料理カード（目標料理1・目標料理2・両方・不要）を設定します。',
+            **SLOT_PREF_OPTIONS[3],
         },
     },
 }
@@ -131,6 +211,8 @@ def main():
             data = json.load(handle)
         data.setdefault('Gui', {}).setdefault('Rogue', {}).update(GUI_ROGUE[lang])
         group = data.setdefault('ChaoszeroRogue', {})
+        for old in OBSOLETE_KEYS:
+            group.pop(old, None)
         for key, value in COOKING_ARGS[lang].items():
             group[key] = value
         atomic_write(path, json.dumps(data, ensure_ascii=False, indent=2))

@@ -3349,14 +3349,6 @@
         "type": "checkbox",
         "value": true
       },
-      "RogueCookingMode": {
-        "type": "select",
-        "value": "研究為主",
-        "option": [
-          "研究為主",
-          "刷取卡牌"
-        ]
-      },
       "RogueCookingDish1": {
         "type": "select",
         "value": "自動",
@@ -3400,6 +3392,48 @@
           "阿比圖姆烤串",
           "侵略者能量棒",
           "甲蟲拌飯"
+        ]
+      },
+      "RogueCookingPriority": {
+        "type": "select",
+        "value": "1 > 2 > 3",
+        "option": [
+          "1 > 2 > 3",
+          "1 > 3 > 2",
+          "2 > 1 > 3",
+          "2 > 3 > 1",
+          "3 > 1 > 2",
+          "3 > 2 > 1"
+        ]
+      },
+      "RogueCookingSlot1": {
+        "type": "select",
+        "value": "兩者都要",
+        "option": [
+          "兩者都要",
+          "料理1",
+          "料理2",
+          "不要"
+        ]
+      },
+      "RogueCookingSlot2": {
+        "type": "select",
+        "value": "兩者都要",
+        "option": [
+          "兩者都要",
+          "料理1",
+          "料理2",
+          "不要"
+        ]
+      },
+      "RogueCookingSlot3": {
+        "type": "select",
+        "value": "兩者都要",
+        "option": [
+          "兩者都要",
+          "料理1",
+          "料理2",
+          "不要"
         ]
       },
       "RoguePick": {

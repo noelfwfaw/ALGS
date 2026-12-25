@@ -1345,15 +1345,9 @@
       "name": "Distortion Adaptation",
       "help": "Used only on the Season Chaos team page, enabled by default."
     },
-    "RogueCookingMode": {
-      "name": "Cooking Mode",
-      "help": "Applies to Season Chaos \"Sowing Evolution\". Research Priority crafts unlocked dishes that still grant Research Data before bookmarked targets; Card Farming crafts only bookmarked dishes.",
-      "研究為主": "Research Priority",
-      "刷取卡牌": "Card Farming"
-    },
     "RogueCookingDish1": {
       "name": "Target Dish 1 (Bookmark 1)",
-      "help": "Bookmarked in Slot 1 at run start so gathering and dispatch prioritize its marked ingredients. Auto keeps or selects an unlocked dish.",
+      "help": "Bookmarked in Slot 1 at run start and crafted up to Mythic (purple) rarity. Auto keeps or selects an unlocked dish.",
       "自動": "Auto",
       "播種之籽沙拉": "Sowing Seed Salad",
       "清蒸百歲蘭": "Steamed Welwitschia",
@@ -1373,7 +1367,7 @@
     },
     "RogueCookingDish2": {
       "name": "Target Dish 2 (Bookmark 2)",
-      "help": "Bookmarked in Slot 2 at run start so gathering and dispatch prioritize its marked ingredients. Set to None to use only Bookmark 1.",
+      "help": "Bookmarked in Slot 2 at run start and crafted up to Mythic (purple) rarity. Set to None to use only Bookmark 1.",
       "自動": "Auto",
       "無": "None",
       "播種之籽沙拉": "Sowing Seed Salad",
@@ -1391,6 +1385,40 @@
       "阿比圖姆烤串": "Abitum Skewers",
       "侵略者能量棒": "Invader Energy Bar",
       "甲蟲拌飯": "Beetle Bibimbap"
+    },
+    "RogueCookingPriority": {
+      "name": "Cooking Priority Order",
+      "help": "Controls both which combatant gets crafted first and who receives higher-rarity (Mythic/Legendary) dish cards and upgrades first.",
+      "1 > 2 > 3": "Slot 1 > Slot 2 > Slot 3",
+      "1 > 3 > 2": "Slot 1 > Slot 3 > Slot 2",
+      "2 > 1 > 3": "Slot 2 > Slot 1 > Slot 3",
+      "2 > 3 > 1": "Slot 2 > Slot 3 > Slot 1",
+      "3 > 1 > 2": "Slot 3 > Slot 1 > Slot 2",
+      "3 > 2 > 1": "Slot 3 > Slot 2 > Slot 1"
+    },
+    "RogueCookingSlot1": {
+      "name": "Slot 1 Dish Preference",
+      "help": "Each combatant can hold up to 2 different dish cards (higher rarity replaces lower). Select No Dish Cards to never assign dish cards to this slot.",
+      "兩者都要": "Both Dishes (2 cards)",
+      "料理1": "Target Dish 1 Only",
+      "料理2": "Target Dish 2 Only",
+      "不要": "No Dish Cards"
+    },
+    "RogueCookingSlot2": {
+      "name": "Slot 2 Dish Preference",
+      "help": "Choose whether Slot 2 wants Target Dish 1, Target Dish 2, Both Dishes, or No Dish Cards.",
+      "兩者都要": "Both Dishes (2 cards)",
+      "料理1": "Target Dish 1 Only",
+      "料理2": "Target Dish 2 Only",
+      "不要": "No Dish Cards"
+    },
+    "RogueCookingSlot3": {
+      "name": "Slot 3 Dish Preference",
+      "help": "Choose whether Slot 3 wants Target Dish 1, Target Dish 2, Both Dishes, or No Dish Cards.",
+      "兩者都要": "Both Dishes (2 cards)",
+      "料理1": "Target Dish 1 Only",
+      "料理2": "Target Dish 2 Only",
+      "不要": "No Dish Cards"
     },
     "RoguePick": {
       "name": "Default card position",
