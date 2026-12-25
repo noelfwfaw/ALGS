@@ -456,6 +456,12 @@ class ResonanceWinterTower(ResonanceUI):
         logger.info('冬之塔今日已开启新棋局 (%d/%d)', data['runs'], self._daily_run_limit())
         return data['runs']
 
+    def _peek_floor_failure(self, depth):
+        if not depth:
+            return 0
+        data = self._load_daily_state()
+        return data['fail_count'] + 1 if data['fail_depth'] == depth else 1
+
     def _record_floor_failure(self, depth):
         if not depth:
             return 0
@@ -521,6 +527,8 @@ class ResonanceWinterTower(ResonanceUI):
             return
 
         self._exit_tower()
+        if result == 'stalled' and getattr(self, '_wt_stall_depth', None):
+            self._record_floor_failure(self._wt_stall_depth)
         self.ui_goto_main()
         if result == 'stalled':
             self.config.task_delay(minute=15)
@@ -601,7 +609,12 @@ class ResonanceWinterTower(ResonanceUI):
         """Back out of Winter Tower cleanly via `←` -> `本次结算 / 确认返回` to bank 观测者之魂."""
         retry = Timer(1.5)
         exit_menu_dismissed = False
+        back_clicks = 0
+        last_was_back = False
         for _ in self.loop(timeout=35):
+            if not last_was_back:
+                back_clicks = 0
+            last_was_back = False
             self.device.stuck_record_clear()
             if (
                 self.appear(assets.WINTER_TOWER_HUB_CHECK, offset=OFFSET)
@@ -698,7 +711,11 @@ class ResonanceWinterTower(ResonanceUI):
                     retry.reset()
                     continue
             if self.appear(assets.WINTER_TOWER_BACK, offset=OFFSET) or match_winter_tower_back(self.device.image):
+                last_was_back = True
                 if retry.reached():
+                    back_clicks += 1
+                    if back_clicks > 4:
+                        raise GameStuckError('Resonance Winter Tower board input unresponsive (BACK did not open settle modal)')
                     self.device.click(assets.WINTER_TOWER_BACK)
                     retry.reset()
                 continue
@@ -1753,6 +1770,7 @@ class ResonanceWinterTower(ResonanceUI):
 
     def _run_tower_loop(self):
         """Drive the Winter Tower dungeon state loop until completion, power wall, or clarity wait."""
+        self._wt_stall_depth = None
         state = {
             'current_depth': None,
             'deepest_depth': None,
@@ -2451,13 +2469,14 @@ class ResonanceWinterTower(ResonanceUI):
                     state['action'] = Timer(0.6).start()
                     continue
                 if step == 'stalled':
+                    stall_depth = state.get('deepest_depth') or state.get('current_depth')
                     self._save_run_memory(state)
-                    fails = self._record_floor_failure(state.get('deepest_depth') or state.get('current_depth'))
-                    if fails >= MAX_FRONTIER_DEATHS and self._request_floor_fail_restart(
-                        state, state.get('deepest_depth') or state.get('current_depth'),
+                    if self._peek_floor_failure(stall_depth) >= MAX_FRONTIER_DEATHS and self._request_floor_fail_restart(
+                        state, stall_depth,
                     ):
                         state['action'] = Timer(0.6).start()
                         continue
+                    self._wt_stall_depth = stall_depth
                     self._report_progress(state, 'stalled', '棋盘推进受阻，已结算等待重试', force=True)
                     return 'stalled'
                 if step == 'done':
@@ -2467,13 +2486,14 @@ class ResonanceWinterTower(ResonanceUI):
                 if step in ('tapped', 'bag_heal', 'no_player', 'confirm_done'):
                     state['action'] = Timer(0.8).start()
                 if state['stall'].reached():
+                    stall_depth = state.get('deepest_depth') or state.get('current_depth')
                     self._save_run_memory(state)
-                    fails = self._record_floor_failure(state.get('deepest_depth') or state.get('current_depth'))
-                    if fails >= MAX_FRONTIER_DEATHS and self._request_floor_fail_restart(
-                        state, state.get('deepest_depth') or state.get('current_depth'),
+                    if self._peek_floor_failure(stall_depth) >= MAX_FRONTIER_DEATHS and self._request_floor_fail_restart(
+                        state, stall_depth,
                     ):
                         state['stall'].reset()
                         continue
+                    self._wt_stall_depth = stall_depth
                     self._report_progress(state, 'stalled', '棋盘等待超时，已结算等待重试', force=True)
                     return 'stalled'
                 continue

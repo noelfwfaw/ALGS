@@ -2070,6 +2070,82 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             ('click', 0),
         )
 
+    def test_exit_tower_fails_fast_on_unresponsive_back_and_preserves_fail_count(self):
+        import tempfile
+        import types
+        from pathlib import Path
+        from unittest import mock
+        from module.exception import GameStuckError, TaskFailed
+        from module.resonance import winter_tower_state as wts
+
+        # 1. Frozen board UI: WINTER_TOWER_BACK never opens settle modal -> fails fast after 4 clicks (not 12!)
+        board = np.zeros((720, 1280, 3), dtype=np.uint8)
+        frames = [board.copy() for _ in range(8)]
+        idx = [0]
+        clicks = []
+        task = wt_mod.ResonanceWinterTower.__new__(wt_mod.ResonanceWinterTower)
+        task.device = types.SimpleNamespace(
+            image=frames[0],
+            click=lambda btn: clicks.append(getattr(btn, 'name', str(btn))),
+            stuck_record_clear=lambda: None,
+            click_record_clear=lambda: None,
+        )
+
+        def fake_loop(timeout=35):
+            while idx[0] < len(frames):
+                task.device.image = frames[idx[0]]
+                idx[0] += 1
+                yield None
+
+        task.loop = fake_loop
+        task.appear = lambda btn, offset=None: btn is assets.WINTER_TOWER_BACK
+        task.appear_then_click = lambda *a, **kw: False
+        with mock.patch.object(wt_mod, 'Timer', lambda *a, **kw: types.SimpleNamespace(reached=lambda: True, reset=lambda: None, start=lambda: None)), \
+             mock.patch.object(wt_mod, 'detect_combat_items_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'has_ending_screen', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_bottom_dialog', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_generic_pink_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'combat_state', return_value=None), \
+             mock.patch.object(wt_mod, 'detect_floating_menu', return_value=None):
+            with self.assertRaises(GameStuckError):
+                task._exit_tower()
+        self.assertEqual(clicks, ['WINTER_TOWER_BACK'] * 4)
+
+        # 2. Frozen exit does NOT poison fail_count; clean exit on genuine stall DOES record fail_count.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            with mock.patch.object(wt_mod, 'WINTER_TOWER_STATE_DIR', tmp_path):
+                t = wt_mod.ResonanceWinterTower.__new__(wt_mod.ResonanceWinterTower)
+                t.config = types.SimpleNamespace(
+                    config_name='freeze_test',
+                    task_delay=lambda **kw: None,
+                )
+                t.ui_ensure = lambda *a, **kw: None
+                t.ui_goto_main = lambda *a, **kw: None
+                t._open_winter_tower_hub = lambda: True
+                t._enter_winter_tower = lambda: True
+                t._report_progress = lambda *a, **kw: None
+
+                def stall_loop():
+                    t._wt_stall_depth = 1
+                    return 'stalled'
+
+                t._run_tower_loop = stall_loop
+                t._exit_tower = lambda: (_ for _ in ()).throw(GameStuckError('frozen'))
+                with self.assertRaises(GameStuckError):
+                    t.run()
+                st_frozen = wts.load_winter_tower_state('freeze_test', state_dir=tmp_path)
+                self.assertEqual(st_frozen.get('fail_count', 0), 0)
+                self.assertIsNone(st_frozen.get('fail_depth'))
+
+                # Clean exit on genuine stall records fail_count = 1
+                t._exit_tower = lambda: True
+                with self.assertRaises(TaskFailed):
+                    t.run()
+                st_real = wts.load_winter_tower_state('freeze_test', state_dir=tmp_path)
+                self.assertEqual(st_real['fail_count'], 1)
+                self.assertEqual(st_real['fail_depth'], 1)
+
 
 if __name__ == '__main__':
     unittest.main()
