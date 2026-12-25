@@ -1843,6 +1843,93 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             self.assertEqual(task._step_board_explore(state), 'no_player')
         task.device.click.assert_not_called()
 
+    def test_p0_3_confirm_modal_one_shot_and_stall_guard(self):
+        # 1. Synthetic `确认锻造` popup matching `log/error/1798173859315/` geometry (y=175..544, button y=450..504).
+        #    Must click exact crimson button center y≈477 (NOT y2-38=506!) and submit at most once!
+        img = _blank_frame(20)
+        img[175:178, 364:916] = (175, 70, 115)
+        img[542:545, 364:916] = (175, 70, 115)
+        img[175:545, 364:367] = (175, 70, 115)
+        img[175:545, 913:916] = (175, 70, 115)
+        # Crimson `确认锻造` button inside y=450..503, x=648..878
+        img[450:504, 648:878] = (145, 45, 75)
+
+        modal = wt.detect_generic_pink_modal(img)
+        self.assertIsNotNone(modal)
+        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['确认锻造', '沃柏尔之刃 SR+0->+1', '消耗 64 魂 剩余 3142 魂']):
+            cm = wt.detect_confirm_modal(img, modal)
+        self.assertIsNotNone(cm)
+        self.assertEqual(cm['kind'], 'forge')
+        self.assertTrue(cm['is_vorpal_target'])
+        self.assertEqual(cm['cost'], 64)
+        self.assertEqual(cm['remain'], 3142)
+        self.assertTrue(465 <= cm['confirm_xy'][1] <= 490, f"confirm_xy={cm['confirm_xy']} must land inside button")
+
+        # 2. Loop test on repeated identical modal frames:
+        #    Frame 1 (no forge intent) -> WT_FORGE_CANCEL; Frame 2 (same) -> WT_FORGE_CANCEL;
+        #    Frame 3 (same, count==2) -> WT_MODAL_CLOSE_X; Frame 4 (same, count==3) -> returns 'stalled' (bounded!).
+        task = self._make_task()
+        frames = [img.copy() for _ in range(6)]
+        idx = {'i': 0}
+
+        def fake_loop(timeout=1800, skip_first=True):
+            while idx['i'] < len(frames):
+                task.device.image = frames[idx['i']]
+                yield idx['i']
+                idx['i'] += 1
+
+        task.loop = fake_loop
+        task.appear = lambda *a, **kw: False
+        task._handle_clarity_if_shown = lambda: None
+        with mock.patch.object(wt_mod, 'detect_combat_items_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'has_ending_screen', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_bottom_dialog', return_value=False), \
+             mock.patch.object(wt_mod, 'has_story_skip_button', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_confirm_modal', return_value=cm), \
+             mock.patch.object(wt_mod, 'Timer') as mock_timer:
+            mock_timer.return_value.reached.return_value = True
+            res = task._run_tower_loop()
+        self.assertEqual(res, 'stalled')
+        names = [c[0][0].name for c in task.device.click.call_args_list]
+        self.assertEqual(names, ['WT_FORGE_CANCEL', 'WT_FORGE_CANCEL', 'WT_MODAL_CLOSE_X'])
+        self.assertNotIn('WT_FORGE_CONFIRM', names)
+
+        # 3. With valid forge intent, submits WT_FORGE_CONFIRM AT MOST ONCE on identical frames (never double-spends!).
+        task2 = self._make_task()
+        idx2 = {'i': 0}
+
+        def fake_loop2(timeout=1800, skip_first=True):
+            while idx2['i'] < len(frames):
+                task2.device.image = frames[idx2['i']]
+                yield idx2['i']
+                idx2['i'] += 1
+
+        task2.loop = fake_loop2
+        task2.appear = lambda *a, **kw: False
+        task2._handle_clarity_if_shown = lambda: None
+        # Seed pending_forge_confirm by simulating clicking WT_FORGE_ENHANCE on frame 0 (forge modal -> confirm modal)
+        forge_img = _blank_frame(20)
+        forge_img[82:85, 110:1170] = (175, 70, 115)
+        forge_img[636:639, 110:1170] = (175, 70, 115)
+        forge_img[82:639, 110:113] = (175, 70, 115)
+        forge_img[82:639, 1167:1170] = (175, 70, 115)
+        frames2 = [forge_img, img.copy(), img.copy(), img.copy(), img.copy()]
+        frames[:] = frames2
+        with mock.patch.object(wt_mod, 'detect_combat_items_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'has_ending_screen', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_bottom_dialog', return_value=False), \
+             mock.patch.object(wt_mod, 'has_story_skip_button', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_confirm_modal', side_effect=[None, cm, cm, cm, cm]), \
+             mock.patch.object(wt_mod, 'read_modal_title', return_value='梅贝尔·锻造'), \
+             mock.patch.object(wt_mod, 'inspect_forge_modal', return_value={'weapon': '沃柏尔之刃', 'can_forge': True, 'is_vorpal_target': True, 'is_vorpal_ur': False}), \
+             mock.patch.object(wt_mod, 'Timer') as mock_timer:
+            mock_timer.return_value.reached.return_value = True
+            res2 = task2._run_tower_loop()
+        self.assertEqual(res2, 'stalled')
+        names2 = [c[0][0].name for c in task2.device.click.call_args_list]
+        self.assertEqual(names2.count('WT_FORGE_CONFIRM'), 1)
+        self.assertEqual(names2, ['WT_FORGE_ENHANCE', 'WT_FORGE_CONFIRM', 'WT_CONFIRM_CANCEL', 'WT_MODAL_CLOSE_X'])
+
 
 if __name__ == '__main__':
     unittest.main()

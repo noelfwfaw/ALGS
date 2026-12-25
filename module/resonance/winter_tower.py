@@ -61,6 +61,7 @@ from module.resonance.winter_tower_logic import (
     depth28_boss_alive,
     detect_bottom_dialog,
     detect_combat_items_modal,
+    detect_confirm_modal,
     detect_floating_menu,
     detect_generic_pink_modal,
     enemy_hp_ratio,
@@ -150,6 +151,11 @@ def _reset_run_state(state):
     state['shop_small_done'] = False
     state['shop_last_soul'] = None
     state['shop_same_soul'] = 0
+    state['pending_forge_confirm'] = False
+    state['pending_shop_confirm'] = False
+    state['confirm_submitted'] = False
+    state['prev_modal_crop'] = None
+    state['same_modal_clicks'] = 0
     state['combat'] = _new_combat_ctx()
     state['was_in_combat'] = False
     state['pending_target'] = None
@@ -976,6 +982,10 @@ class ResonanceWinterTower(ResonanceUI):
         )
         if state.get('menu_dismiss_tries') or (state.get('menu_refused') and action == 'click'):
             action, idx = 'leave', -1
+        elif state.get('menu_tries', 0) >= 3 and action == 'click':
+            leave_idx = next((i for i, o in enumerate(options) if '离开' in o or '高开' in o or '取消' in o), -1)
+            if leave_idx >= 0:
+                action, idx = 'leave', leave_idx
         elif state.get('menu_tries', 0) >= 2 and action == 'click' and any('交谈' in o for o in options):
             leave_idx = next((i for i, o in enumerate(options) if '离开' in o or '高开' in o or '取消' in o), -1)
             if leave_idx >= 0:
@@ -1955,6 +1965,58 @@ class ResonanceWinterTower(ResonanceUI):
                     fmem_cur['taps'].clear()
                     for p in [pos for pos in fmem_cur['attempts'] if fmem_cur['tiles'].get(pos) in WALKABLE]:
                         fmem_cur['attempts'].pop(p, None)
+
+                # Guard against repeated identical modal frames so a missed button never triggers infinite clicks.
+                m_crop = img[modal['y1']:modal['y2'], modal['x1']:modal['x2']]
+                prev_m = state.get('prev_modal_crop')
+                if prev_m is not None and prev_m.shape == m_crop.shape and float(np.abs(m_crop.astype(np.int16) - prev_m.astype(np.int16)).mean()) < 1.2:
+                    state['same_modal_clicks'] = state.get('same_modal_clicks', 0) + 1
+                else:
+                    state['same_modal_clicks'] = 0
+                    state['confirm_submitted'] = False
+                state['prev_modal_crop'] = m_crop.copy()
+                if state['same_modal_clicks'] >= 3:
+                    logger.warning('冬之塔弹窗连续 %d 次点击无变化，安全停止本轮探索', state['same_modal_clicks'])
+                    return 'stalled'
+                if state['same_modal_clicks'] == 2:
+                    logger.warning('冬之塔弹窗无响应，改点右上角关闭按钮')
+                    self.device.click(_point_button(*modal['close_xy'], name='WT_MODAL_CLOSE_X'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                    state['action'] = Timer(1.0).start()
+                    state['stall'].reset()
+                    continue
+
+                # Check nested centered confirmation dialogs (`确认锻造` / `确认购买`) BEFORE underlying forge/shop modals.
+                confirm = detect_confirm_modal(img, modal)
+                if confirm is not None:
+                    state['empty_modal_waits'] = 0
+                    if state.get('confirm_submitted'):
+                        logger.warning('冬之塔确认弹窗已提交且结果未变化，取消以避免重复消费')
+                        self.device.click(_point_button(*confirm['cancel_xy'], name='WT_CONFIRM_CANCEL'))  # alas-lint: allow - guarded by detect_confirm_modal
+                    elif confirm['kind'] == 'forge':
+                        budget_ok = confirm['cost'] is None or state.get('last_soul') is None or confirm['cost'] <= state['last_soul']
+                        rem_ok = confirm['remain'] is None or confirm['remain'] >= 0
+                        if state.get('pending_forge_confirm') and confirm['is_vorpal_target'] and budget_ok and rem_ok:
+                            state['pending_forge_confirm'] = False
+                            state['confirm_submitted'] = True
+                            logger.info('冬之塔确认锻造: %s (消耗=%s 剩余=%s)', confirm['title'], confirm['cost'], confirm['remain'])
+                            self.device.click(_point_button(*confirm['confirm_xy'], name='WT_FORGE_CONFIRM'))  # alas-lint: allow - guarded by detect_confirm_modal
+                        else:
+                            state['pending_forge_confirm'] = False
+                            logger.warning('冬之塔锻造确认条件不匹配，点击取消 (%s)', confirm['body'])
+                            self.device.click(_point_button(*confirm['cancel_xy'], name='WT_FORGE_CANCEL'))  # alas-lint: allow - guarded by detect_confirm_modal
+                    else:
+                        if state.get('pending_shop_confirm'):
+                            state['pending_shop_confirm'] = False
+                            state['confirm_submitted'] = True
+                            logger.info('冬之塔确认购买: %s (消耗=%s)', confirm['title'], confirm['cost'])
+                            self.device.click(_point_button(*confirm['confirm_xy'], name='WT_SHOP_CONFIRM'))  # alas-lint: allow - guarded by detect_confirm_modal
+                        else:
+                            logger.warning('冬之塔无待确认购买意图，取消弹窗')
+                            self.device.click(_point_button(*confirm['cancel_xy'], name='WT_SHOP_CONFIRM_CANCEL'))  # alas-lint: allow - guarded by detect_confirm_modal
+                    state['action'] = Timer(1.0).start()
+                    state['stall'].reset()
+                    continue
+
                 title = read_modal_title(img, modal)
                 # Wait briefly if modal is mid-fade (empty title) so Equip Compare / Forge renders cleanly
                 if not title and state['empty_modal_waits'] < 2:
@@ -1981,6 +2043,7 @@ class ResonanceWinterTower(ResonanceUI):
                     if finfo['is_vorpal_target'] and finfo['can_forge']:
                         logger.info('冬之塔梅贝尔锻造: 强化 %s', finfo['weapon'])
                         self._report_progress(state, 'forging', f"梅贝尔锻造 · 强化 {finfo['weapon']}")
+                        state['pending_forge_confirm'] = True
                         self.device.click(_box_button(FORGE_BTN_BOX, 'WT_FORGE_ENHANCE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                     else:
                         if finfo['is_vorpal_ur']:
@@ -2104,6 +2167,7 @@ class ResonanceWinterTower(ResonanceUI):
                         elif bought_kind == 'hp':
                             state['shop_hp_bought'] = state.get('shop_hp_bought', 0) + 1
                             state['last_soul'] = max(0, cur_soul - 90)
+                        state['pending_shop_confirm'] = True
                         self.device.click(_point_button(hit[0], hit[1], name='WT_SHOP_BUY'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                     else:
                         state['shop_scrolled'] = False
@@ -2225,6 +2289,9 @@ class ResonanceWinterTower(ResonanceUI):
                 continue
             state['empty_modal_waits'] = 0
             state['shop_scrolled'] = False
+            state['prev_modal_crop'] = None
+            state['same_modal_clicks'] = 0
+            state['confirm_submitted'] = False
 
             # 4. Active combat loop
             cst = combat_state(img)

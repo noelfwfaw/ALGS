@@ -1259,6 +1259,69 @@ def read_modal_title(image, modal):
     return ocr_text_lines(image[y1:y2, x1:x2], scale=2)
 
 
+def detect_confirm_modal(image, modal):
+    """Detect a nested centered confirmation dialog (`确认锻造` / `确认购买`) and measure exact button centers.
+
+    Returns dict `{kind, title, body, cost, remain, is_vorpal_target, cancel_xy, confirm_xy}` or None.
+    """
+    if modal is None:
+        return None
+    x1, y1, x2, y2 = modal['x1'], modal['y1'], modal['x2'], modal['y2']
+    w, h = x2 - x1, y2 - y1
+    cx = (x1 + x2) // 2
+    if not (380 <= w <= 680 and 240 <= h <= 440 and abs(cx - 640) <= 80):
+        return None
+    # Locate the actual bottom crimson confirm button band (`y ≈ y2 - 95 .. y2 - 40`) rather than fixed `y2 - 38`.
+    scan_y1 = max(y1 + int(h * 0.58), y2 - 120)
+    scan_y2 = max(scan_y1 + 10, y2 - 12)
+    right_roi = image[scan_y1:scan_y2, cx + 10:max(cx + 20, x2 - 26)].astype(np.int16)
+    crimson = ((right_roi[:, :, 0] > 110) & ((right_roi[:, :, 0] - right_roi[:, :, 1]) > 40)).mean(axis=1) > 0.35
+    ys = np.where(crimson)[0]
+    if len(ys) < 12:
+        return None
+    by0 = scan_y1 + int(ys[0])
+    by1 = scan_y1 + int(ys[-1])
+    btn_y = (by0 + by1) // 2
+    cancel_xy = ((x1 + 36 + cx - 8) // 2, btn_y)
+    confirm_xy = ((cx + 8 + x2 - 36) // 2, btn_y)
+
+    c_title = ocr_text_lines(image[y1 + 18:min(y2, y1 + 72), max(x1, cx - 160):min(x2, cx + 160)], scale=2, stretch=True)
+    c_title_zh = re.sub(r'[^\u4e00-\u9fff]+', '', c_title)
+    # Crop item/weapon card to the right of the left icon so tall icon pixels don't swallow text lines.
+    item_txt = ocr_text_lines(image[y1 + 88:min(by0 - 12, y1 + 185), max(x1 + 120, cx - 150):x2 - 36], scale=2, stretch=True)
+    cost_txt = ocr_text_lines(image[max(y1 + 185, by0 - 52):max(y1 + 195, by0 - 6), x1 + 28:x2 - 28], scale=2, stretch=True)
+    body = f'{item_txt} {cost_txt}'.strip()
+    body_zh = re.sub(r'[^\u4e00-\u9fff]+', '', body)
+
+    kind = None
+    if any(k in c_title_zh for k in ('锻', '造')) or ('强化' in body_zh and any(k in c_title_zh for k in ('确', '认'))):
+        kind = 'forge'
+    elif ('买' in c_title_zh or '购' in c_title_zh) or ('购买' in body_zh and '强化' not in body_zh and any(k in c_title_zh for k in ('确', '认'))):
+        kind = 'buy'
+    if kind is None:
+        return None
+
+    m_cost = re.search(r'消耗\D*(\d+)', body)
+    m_rem = re.search(r'剩余\D*(\d+)', body)
+    cost = int(m_cost.group(1)) if m_cost else None
+    remain = int(m_rem.group(1)) if m_rem else None
+    is_vorpal_target = (
+        any(k in body for k in ('沃帕尔', '沃柏尔', '沃怕尔', '帕尔之', '柏尔之', '怕尔之'))
+        and '勇剑' not in body
+        and 'UR' not in body.upper()
+    )
+    return {
+        'kind': kind,
+        'title': c_title,
+        'body': body,
+        'cost': cost,
+        'remain': remain,
+        'is_vorpal_target': is_vorpal_target,
+        'cancel_xy': cancel_xy,
+        'confirm_xy': confirm_xy,
+    }
+
+
 def inspect_difficulty_modal(image, target='mengmei'):
     """Inspect `选择难度` tabs (left-to-right: mengmei / mizui / emeng / chiyu).
 
