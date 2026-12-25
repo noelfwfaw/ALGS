@@ -80,6 +80,7 @@ from module.resonance.winter_tower_logic import (
     find_exchange_row,
     find_free_training_row,
     find_mabel_familiar_tile,
+    find_player_pos,
     find_reachable,
     find_shop_buy_row,
     find_walk_waypoint,
@@ -1188,7 +1189,7 @@ class ResonanceWinterTower(ResonanceUI):
         else:
             # Never turn a rejected or unreadable menu into a confirmed action.
             tries = state.get('menu_dismiss_tries', 0)
-            pos = state.get('last_player_pos') or classify_board(img)[1]
+            pos = state.get('last_player_pos') or find_player_pos(img)
             if tries >= 2 or pos is None:
                 return None
             box = tile_box(*pos)
@@ -1264,6 +1265,8 @@ class ResonanceWinterTower(ResonanceUI):
         cur_board = self._board_snapshot(img)
         prev_board = state.get('prev_board')
         state['prev_board'] = cur_board.copy()
+        player_checked = False
+        checked_player_pos = None
         if prev_board is not None:
             diff = float(np.abs(cur_board.astype(np.int16) - prev_board.astype(np.int16)).mean())
             if diff > 1.8:
@@ -1275,7 +1278,9 @@ class ResonanceWinterTower(ResonanceUI):
                 if waits < 4:
                     state['still_frames'] = 0
                     return 'walking'
-                _, cur_p = classify_board(img)
+                cur_p = find_player_pos(img)
+                player_checked = True
+                checked_player_pos = cur_p
                 if cur_p is None or cur_p != state.get('last_walk_pos'):
                     state['last_walk_pos'] = cur_p
                     if waits < 14:
@@ -1305,7 +1310,11 @@ class ResonanceWinterTower(ResonanceUI):
             state['next_depth'] = None
             state['no_target_streak'] = 0
             return 'settling'
-        grid, player_pos = classify_board(img)
+        grid, player_pos = (
+            classify_board(img, player_pos=checked_player_pos)
+            if player_checked
+            else classify_board(img)
+        )
         if player_pos is None:
             streak = state.get('no_player_streak', 0) + 1
             state['no_player_streak'] = streak

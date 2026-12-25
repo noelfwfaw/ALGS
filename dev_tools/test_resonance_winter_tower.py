@@ -2394,6 +2394,129 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             equip2, _, _ = wt.evaluate_equip_comparison(img, modal=modal)
         self.assertFalse(equip2)
 
+    def test_p0_batch_match_tiles_boundaries_and_single_frame_board_calls(self):
+        # 1. _match_tiles edge cases: empty input, no floor samples, no floor recheck, and RMSE boundaries
+        #    (both sides of 9, 14, 1.5x, and uint8 underflow safety when tile < ref).
+        size = 4
+        dim = size * size * 3
+        wall_kind = wt._TILE_KINDS.index('wall')
+        floor_kind = wt._TILE_KINDS.index('floor')
+
+        # Build a structured non-constant wall pattern (mean=100, half 60 / half 140) and floor ref
+        pat = np.tile(np.array([60, 140], dtype=np.uint8), dim // 2)
+        wall_ref = pat.copy()
+        floor_ref = np.clip(pat.astype(np.int16) - 24, 0, 255).astype(np.uint8)
+
+        def make_tile(vec):
+            return vec.reshape(size, size, 3)
+
+        def make_samples(include_floor=True):
+            if include_floor:
+                refs = np.vstack([wall_ref, floor_ref])
+                kinds = np.array([wall_kind, floor_kind], dtype=np.int64)
+            else:
+                refs = wall_ref[None, :]
+                kinds = np.array([wall_kind], dtype=np.int64)
+            return refs, wt._normalize_tiles(refs), kinds, size
+
+        self.assertEqual(list(wt._match_tiles([], make_samples(True))), [])
+
+        # Tile below wall_ref by 20 (tests uint8 underflow safety: tile < wall_ref!) and within 4 of floor_ref (< 9 -> 'floor')
+        t_near_floor = np.clip(wall_ref.astype(np.int16) - 20, 0, 255).astype(np.uint8)
+        # Tile below wall_ref by 19 and distance 11 from floor_ref (< 14 and 11*1.5=16.5 < 19 -> wall suppressed to None)
+        t_ambig_wall = np.clip(floor_ref.astype(np.int16) + 11, 0, 255).astype(np.uint8)
+        # Wait: ensure exact L2 distances: wall_ref - t_ambig_wall = 13 (<=18 -> no recheck); use +11 from floor_ref shifted by -25 -> wall_ref dist=25, floor_ref dist=11
+        floor_ref2 = np.clip(pat.astype(np.int16) - 36, 0, 255).astype(np.uint8)
+        refs_b = np.vstack([wall_ref, floor_ref2])
+        samples_b = (refs_b, wt._normalize_tiles(refs_b), np.array([wall_kind, floor_kind], dtype=np.int64), size)
+        # Tile at pat - 30: err to wall_ref = 30 (>18, <32), err to floor_ref2 = 6 (<9) -> 'floor'
+        t_lt9 = np.clip(pat.astype(np.int16) - 30, 0, 255).astype(np.uint8)
+        # Tile at pat - 24: err to wall_ref = 24 (>18, <32), err to floor_ref2 = 12 (<14, 12*1.5=18 < 24) -> None
+        t_9_to_14_sup = np.clip(pat.astype(np.int16) - 24, 0, 255).astype(np.uint8)
+        # Tile at pat - 21: err to wall_ref = 21 (>18, <32), err to floor_ref2 = 15 (>=14) -> 'wall'
+        t_ge14 = np.clip(pat.astype(np.int16) - 21, 0, 255).astype(np.uint8)
+        # Tile at pat - 22 with floor_ref at pat - 35 -> wall=22, floor=13 (<14) and 13*1.5=19.5 < 22 -> None;
+        # vs wall=19, floor=13 (<14) and 13*1.5=19.5 >= 19 -> 'wall' (1.5x boundary!)
+        floor_ref3 = np.clip(pat.astype(np.int16) - 32, 0, 255).astype(np.uint8)
+        samples_c = (np.vstack([wall_ref, floor_ref3]), wt._normalize_tiles(np.vstack([wall_ref, floor_ref3])),
+                     np.array([wall_kind, floor_kind], dtype=np.int64), size)
+        t_ratio_ge = np.clip(pat.astype(np.int16) - 19, 0, 255).astype(np.uint8)  # wall=19, floor=13, 13*1.5=19.5 >= 19 -> 'wall'
+        # Tile with error <= 18 -> no floor recheck needed -> 'wall'
+        t_no_recheck = np.clip(pat.astype(np.int16) - 5, 0, 255).astype(np.uint8)
+
+        self.assertEqual(
+            list(wt._match_tiles([make_tile(t_lt9), make_tile(t_9_to_14_sup), make_tile(t_ge14), make_tile(t_no_recheck)], samples_b)),
+            ['floor', None, 'wall', 'wall'],
+        )
+        self.assertEqual(list(wt._match_tiles([make_tile(t_ratio_ge)], samples_c)), ['wall'])
+        # Without any floor samples, t_near_floor (err=20 < 32, corr=1.0) stays 'wall' without crashing
+        self.assertEqual(list(wt._match_tiles([make_tile(t_near_floor)], make_samples(include_floor=False))), ['wall'])
+        self.assertEqual(list(wt._match_tiles([make_tile(t_no_recheck)], samples_b)), ['wall'])
+
+        # 2. find_player_pos parity & classify_board reuses passed player_pos (including explicit None!)
+        f_found = TestWinterTowerScreenshots.frame('d22_crimson_f7_wall')
+        f_none = TestWinterTowerScreenshots.frame('d23_crimson_h6_wall')
+        self.assertEqual(wt.find_player_pos(f_found), wt.classify_board(f_found)[1])
+        self.assertIsNone(wt.find_player_pos(f_none))
+        with mock.patch.object(wt, 'find_player_pos', side_effect=AssertionError('must not re-search')) as m_fp:
+            g_none, p_none = wt.classify_board(f_none, player_pos=None)
+            self.assertIsNone(p_none)
+            self.assertEqual(len(g_none), 8)
+            self.assertEqual(m_fp.call_count, 0)
+
+        # 3. _step_board_explore: walking diff>1.8 calls find_player_pos only (0 classify_board while moving),
+        #    and when stationary on the same frame calls classify_board at most once reusing checked player_pos!
+        task = self._make_task()
+        f1 = _blank_frame(50)
+        f2 = _blank_frame(90)  # diff=40 > 1.8 (simulating flame/boss animation)
+        grid = [['wall'] * 8 for _ in range(8)]
+        grid[3][3] = 'player'
+        grid[3][4] = 'pickup'
+        fmem = wt_mod._new_floor_mem()
+        wt.update_floor_tiles(fmem, grid, (3, 3))
+        hud = {'depth': 10, 'hp': 450, 'max_hp': 450, 'hp_ratio': 1.0, 'atk': 180, 'def': 110, 'soul': 500,
+               'obs_soul': 500, 'orbs': 1, 'keys': {'bronze': 0, 'blood': 0, 'master': 0}}
+        state = {
+            'current_depth': 10, 'deepest_depth': 10, 'frontier_deaths': 0,
+            'floors': {10: fmem}, 'pending_target': None, 'last_player_pos': (3, 3),
+            'prev_board': task._board_snapshot(f1), 'still_frames': 0, 'walk_waits': 3,
+            'last_walk_pos': None, 'stall': wt_mod.Timer(90).start(), 'no_target_streak': 0,
+            'combat': wt_mod._new_combat_ctx(),
+        }
+        task.device.image = f2
+        with mock.patch.object(wt_mod, 'find_player_pos', return_value=(3, 3)) as m_find, \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid, (3, 3))) as m_cls, \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud):
+            # waits becomes 4, last_walk_pos was None != (3,3) -> returns 'walking', 0 classify_board calls!
+            self.assertEqual(task._step_board_explore(state), 'walking')
+            self.assertEqual(m_find.call_count, 1)
+            self.assertEqual(m_cls.call_count, 0)
+            # Next frame (still flickering diff > 1.8, player stayed at (3,3)): calls find_player_pos once
+            # AND classify_board ONCE with player_pos=(3,3) reused!
+            state['prev_board'] = task._board_snapshot(f1)
+            self.assertEqual(task._step_board_explore(state), 'tapped')
+            self.assertEqual(m_find.call_count, 2)
+            self.assertEqual(m_cls.call_count, 1)
+            self.assertEqual(m_cls.call_args[1].get('player_pos'), (3, 3))
+
+        # 4. _handle_floating_menu dismiss fallback uses find_player_pos, never classify_board
+        task2 = self._make_task()
+        task2.device.image = f2
+        st_m = {
+            'current_depth': 10, 'deepest_depth': 10, 'frontier_deaths': 0,
+            'floors': {10: wt_mod._new_floor_mem()}, 'pending_target': None, 'last_player_pos': None,
+            'stall': wt_mod.Timer(90).start(), 'combat': wt_mod._new_combat_ctx(),
+        }
+        menu = {'x1': 800, 'y1': 200, 'x2': 960, 'y2': 250, 'rows': [(880, 225)], 'row_h': 44.0}
+        with mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['接受挑战']), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={}), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud), \
+             mock.patch.object(wt_mod, 'find_player_pos', return_value=(0, 0)) as m_fp2, \
+             mock.patch.object(wt_mod, 'classify_board', side_effect=AssertionError('must not classify_board')):
+            task2._handle_floating_menu(st_m, menu)
+        self.assertEqual(m_fp2.call_count, 1)
+        self.assertEqual(task2.device.click.call_args[0][0].name, 'WT_MENU_DISMISS')
+
 
 if __name__ == '__main__':
     unittest.main()

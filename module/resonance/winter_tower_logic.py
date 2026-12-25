@@ -269,20 +269,44 @@ def _normalize_tiles(tiles):
 
 
 def _match_tiles(tiles, samples):
+    if not tiles:
+        return
     refs, normalized, kinds, size = samples
     small = np.array([cv2.resize(tile, (size, size), interpolation=cv2.INTER_AREA) for tile in tiles])
     pixels = small.reshape(len(tiles), -1)
+    pixels_f32 = pixels.astype(np.float32)
     scores = cv2.gemm(_normalize_tiles(pixels), normalized, 1, None, 0, flags=cv2.GEMM_2_T)
-    floor_refs = refs[kinds == _TILE_KINDS.index('floor')]
-    for tile, row in zip(pixels, scores):
-        idx = row.argmax()
+    best_idxs = scores.argmax(axis=1)
+    inv_sqrt_n = 1.0 / math.sqrt(pixels.shape[1])
+    errors = np.linalg.norm(pixels_f32 - refs[best_idxs].astype(np.float32), axis=1) * inv_sqrt_n
+
+    floor_kind_idx = _TILE_KINDS.index('floor')
+    floor_refs = refs[kinds == floor_kind_idx]
+    need_floor_idx = []
+    if floor_refs.size:
+        for i, (idx, err) in enumerate(zip(best_idxs, errors)):
+            if kinds[idx] != floor_kind_idx and err > 18:
+                need_floor_idx.append(i)
+    floor_errs = {}
+    if need_floor_idx:
+        dist, _ = cv2.batchDistance(
+            pixels_f32[need_floor_idx],
+            floor_refs.astype(np.float32),
+            dtype=cv2.CV_32F,
+            normType=cv2.NORM_L2,
+            K=1,
+        )
+        for pos_i, d_val in zip(need_floor_idx, dist[:, 0]):
+            floor_errs[pos_i] = float(d_val) * inv_sqrt_n
+
+    for i, (row, idx, err) in enumerate(zip(scores, best_idxs, errors)):
         kind = _TILE_KINDS[kinds[idx]]
-        error = cv2.norm(tile, refs[idx], cv2.NORM_L2) / math.sqrt(tile.size)
+        error = float(err)
         if kind == 'floor':
             yield kind if error < 10 else None
             continue
-        if floor_refs.size and error > 18:
-            floor_err = min(cv2.norm(tile, ref, cv2.NORM_L2) for ref in floor_refs) / math.sqrt(tile.size)
+        if i in floor_errs:
+            floor_err = floor_errs[i]
             if floor_err < 9:
                 yield 'floor'
                 continue
@@ -373,7 +397,7 @@ def _is_crimson_open_door(full):
     return False
 
 
-def _tile_wall_or_floor(full, crimson_biome=False):
+def _tile_wall_or_floor(full, crimson_biome=False, crimson_floor=None):
     """Classify a non-special board tile into `'wall'`, `'floor'`, or `'entity'` across all biomes."""
     tf = full.astype(np.int16)
     rv, gv, bv = tf[:, :, 0], tf[:, :, 1], tf[:, :, 2]
@@ -487,7 +511,7 @@ def _tile_wall_or_floor(full, crimson_biome=False):
     c_crimson = (cr >= 18) & (cr <= 82) & (cg <= 24) & (cb >= 8) & (cb <= 48) & (cr - cg >= 12)
     if float(c_crimson.mean()) >= 0.80 and std < 24.0 and rc_diff < 12.0:
         return 'floor'
-    if crimson_biome and _is_crimson_web_floor(full):
+    if crimson_biome and (crimson_floor if crimson_floor is not None else _is_crimson_web_floor(full)):
         return 'floor'
 
     if (std < 14.0 and grad < 2.2 and rc_diff < 6.5) or (std < 13.0 and grad < 3.4 and rc_diff < 5.0):
@@ -495,13 +519,14 @@ def _tile_wall_or_floor(full, crimson_biome=False):
     return 'entity'
 
 
-def classify_board(image, templates=None):
-    """Read the fixed 8x8 board, leaving unmatched objects for guarded inspection."""
-    tpls = templates if templates is not None else load_board_templates()
-    tiles = [tile_crop(image, r, c) for r in range(GRID_SIZE) for c in range(GRID_SIZE)]
-    matches = list(_match_tiles(tiles, tpls['samples']))
-    crimson_biome = sum(1 for t in tiles if _is_crimson_web_floor(t)) >= 6
+_PLAYER_POS_UNSET = object()
 
+
+def find_player_pos(image, templates=None, tiles=None):
+    """Locate Grimm's `(row, col)` on the 8x8 board via cape/helmet prefilter and template score."""
+    tpls = templates if templates is not None else load_board_templates()
+    if tiles is None:
+        tiles = [tile_crop(image, r, c) for r in range(GRID_SIZE) for c in range(GRID_SIZE)]
     best_pos = None
     best_score = -1.0
     for r in range(GRID_SIZE):
@@ -523,7 +548,27 @@ def classify_board(image, templates=None):
             if score > best_score:
                 best_score = score
                 best_pos = (r, c)
-    player_pos = best_pos if best_score > 0.55 else None
+    return best_pos if best_score > 0.55 else None
+
+
+def classify_board(image, templates=None, player_pos=_PLAYER_POS_UNSET):
+    """Read the fixed 8x8 board, leaving unmatched objects for guarded inspection."""
+    tpls = templates if templates is not None else load_board_templates()
+    tiles = [tile_crop(image, r, c) for r in range(GRID_SIZE) for c in range(GRID_SIZE)]
+    matches = list(_match_tiles(tiles, tpls['samples']))
+    crimson_cache = {}
+    crimson_hits = 0
+    for i, t in enumerate(tiles):
+        is_cw = _is_crimson_web_floor(t)
+        crimson_cache[i] = is_cw
+        if is_cw:
+            crimson_hits += 1
+            if crimson_hits >= 6:
+                break
+    crimson_biome = crimson_hits >= 6
+
+    if player_pos is _PLAYER_POS_UNSET:
+        player_pos = find_player_pos(image, templates=tpls, tiles=tiles)
 
     grid = []
     for r in range(GRID_SIZE):
@@ -532,10 +577,11 @@ def classify_board(image, templates=None):
             if (r, c) == player_pos:
                 row.append('player')
                 continue
-            full = tiles[r * GRID_SIZE + c]
+            tile_idx = r * GRID_SIZE + c
+            full = tiles[tile_idx]
             inner = full[6:-6, 6:-6]
-            kind = matches[r * GRID_SIZE + c]
-            if kind == 'floor' and _tile_wall_or_floor(full, crimson_biome=crimson_biome) == 'wall':
+            kind = matches[tile_idx]
+            if kind == 'floor' and _tile_wall_or_floor(full, crimson_biome=crimson_biome, crimson_floor=crimson_cache.get(tile_idx)) == 'wall':
                 kind = 'wall'
             if kind == 'bonfire_lit':
                 i16 = inner.astype(np.int16)
@@ -579,7 +625,7 @@ def classify_board(image, templates=None):
                 row.append('bonfire_lit' if lit_sim >= unlit_sim else 'bonfire_unlit')
                 continue
 
-            row.append(_tile_wall_or_floor(full, crimson_biome=crimson_biome))
+            row.append(_tile_wall_or_floor(full, crimson_biome=crimson_biome, crimson_floor=crimson_cache.get(tile_idx)))
         grid.append(row)
     return grid, player_pos
 
