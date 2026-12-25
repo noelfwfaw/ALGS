@@ -34,6 +34,7 @@ REASON_LABELS = {
     'mabel_restock_detour': '回深度 5 商店补给药水',
     'finia_restock_detour': '回深度 1 商店补给药水',
     'bronze_key_shop_detour': '回深度 1 商店购买钥匙',
+    'key_shop_detour': '前往商店购买钥匙',
     'explore_entity': '探索棋盘事件',
     'approach_target': '移动接近目标',
     'escape_prop': '绕开障碍物',
@@ -168,6 +169,7 @@ def serialize_floor_memory(fmem, grid=None):
         'portals': _pts('portals'),
         'fountains': _pts('fountains'),
         'locked_doors': _pts('locked_doors'),
+        'locked_chests': _pts('locked_chests'),
         'lock_keys': lock_keys,
         'fountain_prices': fountain_prices,
         'fountain_leaves': fountain_leaves,
@@ -189,8 +191,8 @@ def deserialize_floor_memory(raw, live_grid, base_mem):
         return out
 
     base_mem['layout'] = raw['layout']
-    for key in ('walls', 'walkable', 'stairs', 'portals', 'fountains', 'locked_doors'):
-        base_mem[key].update(_read_pts(key))
+    for key in ('walls', 'walkable', 'stairs', 'portals', 'fountains', 'locked_doors', 'locked_chests'):
+        base_mem.setdefault(key, set()).update(_read_pts(key))
     # Never treat a tile currently displaying a live enemy, pickup, key, or unlit bonfire as `done`.
     for pos in _read_pts('done'):
         if live_grid[pos[0]][pos[1]] not in ('enemy', 'boss', 'pickup', 'key', 'bonfire_unlit'):

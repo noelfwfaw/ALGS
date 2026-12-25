@@ -857,8 +857,19 @@ def key_requirement(text):
     return None, 1
 
 
+def is_locked_chest_encounter(top_text, enc_text='', tile_kind=None):
+    """Return True when a locked interactable is a pass-through chest (`封印宝箱`) rather than a blocking door."""
+    combined = f'{top_text or ""} {enc_text or ""}'
+    if any(k in combined for k in ('之门', '开门', '门')):
+        return False
+    return (
+        any(k in combined for k in ('宝箱', '箱盖', '木箱'))
+        or tile_kind in ('chest', 'book')
+    )
+
+
 def refresh_locks(floor, keys):
-    """Retry only doors whose requirement can now be met, even after a floor detour."""
+    """Retry only doors/chests whose requirement can now be met, even after a floor detour."""
     previous = floor['last_keys']
     gained = {k for k, n in keys.items() if n is not None and n > previous.get(k, 0)}
     previous.update((k, n) for k, n in keys.items() if n is not None)
@@ -873,6 +884,7 @@ def refresh_locks(floor, keys):
             floor['skipped'].discard(pos)
     if reopened:
         floor['locked_doors'].difference_update(reopened)
+        floor.get('locked_chests', set()).difference_update(reopened)
         for move in list(floor['taps']):
             if move[1] in reopened:
                 del floor['taps'][move]
@@ -937,7 +949,7 @@ def update_floor_tiles(floor, grid, player):
     floor['changes'] = {}
     floor['settle_waits'] = 0
     for pos, kind in changes.items():
-        for key in ('done', 'skipped', 'stairs', 'portals', 'fountains', 'walls', 'locked_doors', 'walkable'):
+        for key in ('done', 'skipped', 'stairs', 'portals', 'fountains', 'walls', 'locked_doors', 'locked_chests', 'walkable'):
             if key in floor:
                 floor[key].discard(pos)
         if 'blood_events' in floor:
@@ -980,8 +992,9 @@ def update_floor_tiles(floor, grid, player):
 
 def learn_crossing(grid, start, end, floor):
     """Only learn a prop if every plausible route crossed it."""
-    walk = floor['walkable'] | floor['fountains']
-    blocked = floor['walls'] | floor['locked_doors']
+    locked_chests = floor.get('locked_chests', set())
+    walk = floor['walkable'] | floor['fountains'] | locked_chests
+    blocked = floor['walls'] | (floor['locked_doors'] - locked_chests)
     if end in find_reachable(grid, start, walk, blocked)[0]:
         return
     props = {p for p in floor['done'] | floor['skipped']
@@ -1319,6 +1332,16 @@ def find_shop_buy_row(image, target_keywords):
     return None
 
 
+def read_shop_held_keys(image):
+    """Read held bronze & master key counts from the un-dimmed left `当前持有` panel inside `购买道具`."""
+    if image is None or image.shape[0] < 410 or image.shape[1] < 410:
+        return {'bronze': None, 'master': None}
+    return {
+        'bronze': ocr_int(image[360:405, 200:265]),
+        'master': ocr_int(image[360:405, 340:405]),
+    }
+
+
 def find_exchange_row(image):
     """In `糖果兑换`, return `(cx, cy)` of the first active crimson exchange button, or None."""
     btns = _find_crimson_modal_buttons(image)
@@ -1559,6 +1582,14 @@ def _ocr_obs_soul(image):
     return ocr_int(roi)
 
 
+def _ocr_master_key(crop):
+    """Read HUD master key count while masking out the bright cyan key icon on the left."""
+    roi = crop.copy()
+    cyan = (roi[:, :, 2].astype(np.int16) - roi[:, :, 0].astype(np.int16)) > 15
+    roi[cyan] = 0
+    return ocr_int(roi)
+
+
 def read_hud_stats(image, prev_hud=None):
     """Read depth, HP, ATK, DEF, Soul, Observer Soul, and key counts from the Winter Tower HUD.
 
@@ -1627,7 +1658,7 @@ def read_hud_stats(image, prev_hud=None):
     obs_soul = _read_field('obs_soul', lambda _crop: _ocr_obs_soul(image))
     key_bronze = _read_field('key_bronze', ocr_int)
     key_blood = _read_field('key_blood', ocr_int)
-    key_master = _read_field('key_master', ocr_int)
+    key_master = _read_field('key_master', _ocr_master_key)
     if isinstance(prev_hud, dict):
         prev_hud['rois'] = next_rois
         prev_hud['vals'] = next_vals
@@ -2591,7 +2622,9 @@ def choose_next_board_target(
         return None
     done = floor_mem.get('done', set()) | floor_mem.get('skipped', set())
     walls = floor_mem.get('walls', set())
-    walkable = floor_mem.get('walkable', set()) - floor_mem.get('locked_doors', set())
+    locked = floor_mem.get('locked_doors', set())
+    locked_chests = floor_mem.get('locked_chests', set())
+    walkable = (floor_mem.get('walkable', set()) - (locked - locked_chests)) | locked_chests
     # Depth 7 optional post-clear white boss at (2, 6) guards the top-right vault behind door (3, 6):
     # ignore both the boss and its dedicated vault door so we never waste a key or fight it.
     if (
@@ -2631,7 +2664,6 @@ def choose_next_board_target(
     stairs_mem = floor_mem.get('stairs', set())
     portals_mem = floor_mem.get('portals', set())
     deferred = floor_mem.get('deferred_enemies', {})
-    locked = floor_mem.get('locked_doors', set())
     fountains = floor_mem.get('fountains', set())
 
     walk_dist, touch = find_reachable(grid, player_pos, extra_walkable=walkable | fountains, extra_blocked=walls)

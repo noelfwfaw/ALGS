@@ -94,6 +94,7 @@ from module.resonance.winter_tower_logic import (
     is_blood_tile,
     is_break_active,
     is_deferred_endgame_boss,
+    is_locked_chest_encounter,
     is_mabel_body_targeted,
     is_slash_disabled,
     key_requirement,
@@ -112,6 +113,7 @@ from module.resonance.winter_tower_logic import (
     read_hud_stats,
     read_magic_damage,
     read_modal_title,
+    read_shop_held_keys,
     read_slash_damage,
     refresh_locks,
     scan_magic_cards,
@@ -126,6 +128,20 @@ CLARITY_COST_NEW_RUN = 50
 # Failing the same frontier floor twice triggers auto-restart (within DailyRuns limit).
 MAX_FRONTIER_DEATHS = 2
 PROGRESS_MIN_WRITE_INTERVAL = 8.0
+_SHOP_KEYS = {
+    'bronze': {
+        'cost': 25,
+        'unlock_depth': 1,
+        'keywords': ('古铜', '铜钥匙', '铜钥'),
+        'label': '古铜钥匙',
+    },
+    'master': {
+        'cost': 124,
+        'unlock_depth': 5,
+        'keywords': ('万能', '能钥匙', '能钥', '万钥'),
+        'label': '万能钥匙',
+    },
+}
 
 
 def _reset_run_state(state):
@@ -155,8 +171,11 @@ def _reset_run_state(state):
     state['want_restock_depth1'] = False
     state['restock_depth1_done'] = False
     state['depth27_shop_done'] = False
-    state['want_bronze_shop'] = False
-    state['bronze_shop_tried'] = False
+    state['want_key_shop'] = None
+    state['key_shop_exhausted'] = set()
+    state['key_shop_depths'] = {1}
+    state['key_shop_leave_after_confirm'] = False
+    state['last_keys'] = {}
     state['shop_potions_bought'] = 0
     state['shop_big_potions_bought'] = 0
     state['shop_hp_bought'] = 0
@@ -258,6 +277,7 @@ def _new_floor_mem():
         'portals': set(),
         'deferred_enemies': {},
         'locked_doors': set(),
+        'locked_chests': set(),
         'lock_keys': {},
         'last_keys': {},
         'fountain_prices': {},
@@ -1044,11 +1064,76 @@ class ResonanceWinterTower(ResonanceUI):
         self.device.click(_box_button(COMBAT_SLASH_BOX, 'WT_COMBAT_SLASH'))  # alas-lint: allow - guarded by combat_state == 'ready'
 
     def _active_warp_target(self, state):
+        key_req = state.get('want_key_shop')
+        if key_req and key_req.get('blocking'):
+            return key_req.get('depth', 1)
         if state.get('want_forge_depth5') or state.get('want_restock_depth5'):
             return 5
-        if state.get('want_bronze_shop') or state.get('want_restock_depth1'):
+        if key_req:
+            return key_req.get('depth', 1)
+        if state.get('want_restock_depth1'):
             return 1
         return None
+
+    def _pick_needed_shop_key(self, state, fmem, depth, hud, blocking=False):
+        """Select a shoppable missing key (`bronze` / `master`) needed by a locked door or chest on `fmem`."""
+        locked = fmem.get('locked_doors', set())
+        if not locked:
+            return None
+        locked_chests = fmem.get('locked_chests', set())
+        exhausted = state.setdefault('key_shop_exhausted', set())
+        max_d = max(depth or 0, state.get('deepest_depth') or 0)
+        raw_soul = hud.get('soul') or 0
+        avail_soul = raw_soul if blocking else _shop_budget(state, raw_soul)
+        keys_now = hud.get('keys') or {}
+        key_shop_depths = state.setdefault('key_shop_depths', {1})
+        cands = []
+        for pos, req in fmem.get('lock_keys', {}).items():
+            if pos not in locked or not req:
+                continue
+            k, n = req
+            if k not in _SHOP_KEYS or k in exhausted:
+                continue
+            spec = _SHOP_KEYS[k]
+            if max_d < spec['unlock_depth']:
+                continue
+            need = max(1, int(n))
+            have = keys_now.get(k)
+            if have is None:
+                lk_map = state.get('last_keys')
+                have = (lk_map.get(k, 0) if isinstance(lk_map, dict) else 0) or 0
+            if have >= need or avail_soul < spec['cost']:
+                continue
+            is_chest = pos in locked_chests
+            # Prefer hard-blocking doors over chests, then cheaper keys (bronze before master).
+            cands.append((is_chest, spec['cost'], need, k))
+        if not cands:
+            return None
+        cands.sort()
+        _, _, need, k = cands[0]
+        shop_depth = depth if depth in key_shop_depths else 1
+        return {
+            'key': k,
+            'target_count': need,
+            'depth': shop_depth,
+            'blocking': bool(blocking),
+        }
+
+    def _reset_bonfires_for_detour(self, state):
+        for fm in state.get('floors', {}).values():
+            for bpos, bkind in list(fm.get('tiles', {}).items()):
+                if bkind == 'bonfire_lit':
+                    fm.get('done', set()).discard(bpos)
+
+    def _record_last_keys(self, state, hud):
+        keys = hud.get('keys') or {}
+        last = state.get('last_keys')
+        if not isinstance(last, dict):
+            last = {}
+            state['last_keys'] = last
+        for k, v in keys.items():
+            if v is not None:
+                last[k] = v
 
     def _handle_floating_menu(self, state, menu):
         """Parse and act on a board floating action menu, updating floor memory."""
@@ -1059,7 +1144,9 @@ class ResonanceWinterTower(ResonanceUI):
         options = read_floating_menu_options(img, menu)
         encounter = read_encounter_info(img)
         hud = read_hud_stats(img)
+        self._record_last_keys(state, hud)
         state['last_hp_ratio'] = hud['hp_ratio']
+        self._record_last_keys(state, hud)
         if hud.get('soul') is not None:
             state['last_soul'] = hud['soul']
         cached_hud = state.setdefault('last_hud', {})
@@ -1106,10 +1193,12 @@ class ResonanceWinterTower(ResonanceUI):
         want_forge = bool(state.get('want_forge_depth5') and depth == 5)
         want_potions = bool(soul >= 30 and state.get('shop_potions_bought', 0) < potion_cap)
         want_big_potions = bool(max_d >= 5 and soul >= 60 and state.get('shop_big_potions_bought', 0) < big_cap)
+        want_key_here = bool(state.get('want_key_shop') and state['want_key_shop'].get('depth') == depth)
         want_shop = bool(
             not (depth == 27 and state.get('depth27_shop_done'))
             and (
-                ((state.get('want_bronze_shop') or state.get('want_restock_depth1')) and depth == 1)
+                want_key_here
+                or (state.get('want_restock_depth1') and depth == 1)
                 or (state.get('want_restock_depth5') and depth == 5)
                 or want_potions
                 or want_big_potions
@@ -1185,6 +1274,8 @@ class ResonanceWinterTower(ResonanceUI):
                 elif any(k in top_text for k in ('需要', '露要', '开门', '打开宝箱')) or encounter.get('is_locked'):
                     fmem['locked_doors'].add(pend_pos)
                     fmem['lock_keys'][pend_pos] = key_requirement(top_text + ' ' + encounter.get('text', ''))
+                    if is_locked_chest_encounter(top_text, encounter.get('text', ''), fmem['tiles'].get(pend_pos)):
+                        fmem.setdefault('locked_chests', set()).add(pend_pos)
                 elif top_text or encounter.get('is_depleted'):
                     fmem['done'].add(pend_pos)
             else:
@@ -1466,6 +1557,7 @@ class ResonanceWinterTower(ResonanceUI):
         else:
             state['hud_ocr_cache'] = None
         state['last_hp_ratio'] = hud['hp_ratio']
+        self._record_last_keys(state, hud)
         if hud.get('soul') is not None:
             state['last_soul'] = hud['soul']
         cached_hud = state.setdefault('last_hud', {})
@@ -1703,11 +1795,13 @@ class ResonanceWinterTower(ResonanceUI):
                         # Two failed 1-step taps on an adjacent tile with no movement -> misclassified wall.
                         fmem['walls'].add((pr, pc))
                         fmem['walkable'].discard((pr, pc))
-            elif enc_fresh and enc.get('is_locked') and grid[pr][pc] in ('door', 'chest', 'entity') and player_pos == prev_pos:
+            elif enc_fresh and enc.get('is_locked') and grid[pr][pc] in ('door', 'chest', 'book', 'entity') and player_pos == prev_pos:
                 key, count = key_requirement(enc_text)
                 if (key and (hud['keys'].get(key) or 0) < count) or (not key and is_adj):
                     fmem['locked_doors'].add((pr, pc))
                     fmem['lock_keys'][(pr, pc)] = (key, count)
+                    if is_locked_chest_encounter('', enc_text, fmem['tiles'].get((pr, pc)) or grid[pr][pc]):
+                        fmem.setdefault('locked_chests', set()).add((pr, pc))
                     fmem['attempts'].pop((pr, pc), None)
                 else:
                     fmem['attempts'][(pr, pc)] = fmem['attempts'].get((pr, pc), 0) + 1
@@ -1829,9 +1923,9 @@ class ResonanceWinterTower(ResonanceUI):
                 state['restock_depth1_done'] = True
 
         # If currently on the detour destination floor, route safely to the target NPC (preferring live `npc` tile).
-        warp_target = self._active_warp_target(state)
-        if warp_target is not None and depth == warp_target:
-            extra_walk_npc = (fmem['walkable'] | fmem['fountains']) - fmem['locked_doors']
+        def _route_to_shop_npc(reason_override=None):
+            locked_c = fmem.get('locked_chests', set())
+            extra_walk_npc = (fmem['walkable'] | fmem['fountains'] | locked_c) - (fmem['locked_doors'] - locked_c)
             _, npc_touch = find_reachable(grid, player_pos, extra_walk_npc, fmem['walls'])
             live_npcs = [(r, c) for r in range(8) for c in range(8) if grid[r][c] == 'npc' and (r, c) in npc_touch]
             if live_npcs:
@@ -1840,23 +1934,43 @@ class ResonanceWinterTower(ResonanceUI):
                 npc_pos = state.setdefault('npc_pos', {}).get(depth, (6, 3) if depth == 5 else (1, 5))
             if npc_pos in npc_touch or abs(npc_pos[0] - player_pos[0]) + abs(npc_pos[1] - player_pos[1]) <= 1:
                 fmem['done'].discard(npc_pos)
-                reason = (
+                reason = reason_override or (
                     'mabel_forge_detour' if state.get('want_forge_depth5')
-                    else ('mabel_restock_detour' if depth == 5 else ('finia_restock_detour' if state.get('want_restock_depth1') else 'bronze_key_shop_detour'))
+                    else ('mabel_restock_detour' if depth == 5 and state.get('want_restock_depth5')
+                          else ('finia_restock_detour' if depth == 1 and state.get('want_restock_depth1') else 'key_shop_detour'))
                 )
                 if abs(npc_pos[0] - player_pos[0]) + abs(npc_pos[1] - player_pos[1]) > 1:
                     adj = find_adjacent_walkable(grid, player_pos, npc_pos, extra_walk_npc, fmem['walls'])
-                    if adj is not None and adj != player_pos:
+                    pass_only = fmem.get('depleted_corpses', set()) | locked_c
+                    if adj is not None and adj != player_pos and adj not in pass_only:
                         wp = find_walk_waypoint(grid, player_pos, adj, extra_walk_npc, fmem['walls'], max_steps=4)
                         hop = wp if (wp is not None and fmem['attempts'].get(wp, 0) < 2) else adj
-                        if hop != player_pos and fmem['attempts'].get(hop, 0) < 2:
+                        if hop is not None and hop not in pass_only and hop != player_pos and fmem['attempts'].get(hop, 0) < 2:
                             return self._tap_board(state, fmem, player_pos, hop, 'approach_target')
                 return self._tap_board(state, fmem, player_pos, npc_pos, reason)
+            return None
+
+        warp_target = self._active_warp_target(state)
+        if warp_target is not None and depth == warp_target:
+            npc_step = _route_to_shop_npc()
+            if npc_step is not None:
+                return npc_step
+            if state.get('want_key_shop') and state['want_key_shop'].get('depth') == depth:
+                if depth != 1:
+                    logger.info('冬之塔深度 %s 未发现可达商店 NPC，改回深度 1 商店购买钥匙', depth)
+                    state.setdefault('key_shop_depths', {1}).discard(depth)
+                    state['want_key_shop']['depth'] = 1
+                    self._reset_bonfires_for_detour(state)
+                    warp_target = 1
+                else:
+                    logger.info('冬之塔深度 1 未发现可达商店 NPC，放弃本次钥匙购买折返')
+                    state['want_key_shop'] = None
+                    warp_target = self._active_warp_target(state)
             if state.get('want_restock_depth1') and depth == 1:
                 logger.info('冬之塔深度 1 未发现可达商店 NPC，返回高层继续推进')
                 state['want_restock_depth1'] = False
                 state['restock_depth1_done'] = True
-                warp_target = None
+                warp_target = self._active_warp_target(state)
 
         before = state.pop('bag_heal_before', None)
         if before is not None and hud['hp_ratio'] <= before:
@@ -1884,27 +1998,46 @@ class ResonanceWinterTower(ResonanceUI):
                     frontier_deaths=state['frontier_deaths'],
                     no_backtrack_depths=no_backtrack,
                 )
-        if target is None:
-            # Depth 4 boss room bronze-key gate: backtrack to Depth 1 shop to buy a 古铜钥匙 (25魂)
-            if (
-                any(k == 'bronze' and n == 1 and fmem['tiles'].get(pos) != 'chest'
-                    for pos, (k, n) in fmem['lock_keys'].items())
-                and hud['keys']['bronze'] == 0
-                and (hud.get('soul') or 0) >= 25
-                and not state.get('bronze_shop_tried')
-                and (depth or 0) >= 2
-            ):
-                logger.info('冬之塔深度 %s 缺少古铜钥匙，回深度 1 商店购买', depth)
-                state['want_bronze_shop'] = True
-                for fm in state['floors'].values():
-                    for bpos, bkind in list(fm['tiles'].items()):
-                        if bkind == 'bonfire_lit':
-                            fm['done'].discard(bpos)
-                target = choose_next_board_target(
-                    grid, player_pos, depth, state['deepest_depth'], fmem, hud,
-                    warp_target_depth=1,
-                    no_backtrack_depths=no_backtrack,
+        # Missing key shop purchase:
+        # 1) When blocked on this floor (`target is None`), detour to Finia's shop for any affordable missing key (bronze / master).
+        # 2) Before leaving via `portal_advance`, also buy missing keys when Finia is on this floor or reachable via a lit bonfire.
+        if (
+            state.get('want_key_shop') is None
+            and (
+                target is None
+                or (
+                    target[2] == 'portal_advance'
+                    and depth not in no_backtrack
+                    and (
+                        depth in state.setdefault('key_shop_depths', {1})
+                        or any(grid[r][c] == 'bonfire_lit' for r in range(8) for c in range(8))
+                    )
                 )
+            )
+        ):
+            key_req = self._pick_needed_shop_key(state, fmem, depth, hud, blocking=(target is None))
+            if key_req is not None:
+                k_label = _SHOP_KEYS[key_req['key']]['label']
+                logger.info('冬之塔深度 %s 缺少%s（需要%d把），前往深度 %s 商店购买',
+                            depth, k_label, key_req['target_count'], key_req['depth'])
+                state['want_key_shop'] = key_req
+                self._reset_bonfires_for_detour(state)
+                if key_req['depth'] == depth:
+                    npc_step = _route_to_shop_npc('key_shop_detour')
+                    if npc_step is not None:
+                        return npc_step
+                    state['want_key_shop'] = None
+                else:
+                    detour_target = choose_next_board_target(
+                        grid, player_pos, depth, state['deepest_depth'], fmem, hud,
+                        warp_target_depth=key_req['depth'],
+                        frontier_deaths=state['frontier_deaths'],
+                        no_backtrack_depths=no_backtrack,
+                    )
+                    if detour_target is not None:
+                        target = detour_target
+                    else:
+                        state['want_key_shop'] = None
         if target is None and warp_target is not None and depth != warp_target:
             # Optional detour cannot backtrack from this floor; remember it and resume normal exploration.
             logger.info('冬之塔深度 %s 暂无折返深度 %s 的路径，恢复正常推进', depth, warp_target)
@@ -1912,9 +2045,7 @@ class ResonanceWinterTower(ResonanceUI):
             state['want_forge_depth5'] = False
             state['want_restock_depth5'] = False
             state['want_restock_depth1'] = False
-            if state.get('want_bronze_shop'):
-                state['want_bronze_shop'] = False
-                state['bronze_shop_tried'] = True
+            state['want_key_shop'] = None
             target = choose_next_board_target(
                 grid, player_pos, depth, state['deepest_depth'], fmem, hud,
                 warp_target_depth=None,
@@ -1979,7 +2110,9 @@ class ResonanceWinterTower(ResonanceUI):
             return 'bag_heal'
 
         # For distant targets (>4 steps) or non-adjacent interactables, relay via <=4-step floor waypoints / adjacent tile
-        extra_walk = (fmem['walkable'] | fmem['fountains']) - fmem['locked_doors']
+        locked_chests = fmem.get('locked_chests', set())
+        extra_walk = (fmem['walkable'] | fmem['fountains'] | locked_chests) - (fmem['locked_doors'] - locked_chests)
+        pass_through_only = fmem.get('depleted_corpses', set()) | locked_chests
         if depth == 28:
             extra_walk = extra_walk | {
                 (4, 2), (4, 3), (4, 4), (5, 2), (5, 3), (5, 4), (6, 2), (6, 3), (6, 4),
@@ -2001,14 +2134,19 @@ class ResonanceWinterTower(ResonanceUI):
         if need_approach and abs(tr - player_pos[0]) + abs(tc - player_pos[1]) > 1:
             adj = find_adjacent_walkable(grid, player_pos, (tr, tc), extra_walk, blocked)
             if adj is not None and adj != player_pos:
-                wp = find_walk_waypoint(grid, player_pos, adj, extra_walk, blocked, max_steps=4)
-                hop = wp if (wp is not None and fmem['attempts'].get(wp, 0) < 2) else adj
+                if adj in pass_through_only:
+                    # Pass-through props (empty corpses / sealed chests) cannot be tapped as waypoints;
+                    # step to a <=4-step walkable floor tile or tap the target directly across the prop.
+                    wp = find_walk_waypoint(grid, player_pos, (tr, tc), extra_walk, blocked, max_steps=4)
+                    hop = wp if (wp is not None and fmem['attempts'].get(wp, 0) < 2) else None
+                else:
+                    wp = find_walk_waypoint(grid, player_pos, adj, extra_walk, blocked, max_steps=4)
+                    hop = wp if (wp is not None and fmem['attempts'].get(wp, 0) < 2) else adj
         else:
             wp = find_walk_waypoint(grid, player_pos, (tr, tc), extra_walk, blocked, max_steps=4)
             if wp is not None and wp != player_pos and wp != (tr, tc):
                 hop = wp
-        if hop is not None and hop in fmem.get('depleted_corpses', ()):
-            # Empty corpses are pass-through walkable only; tapping the corpse itself inspects it instead of moving.
+        if hop is not None and hop in pass_through_only:
             hop = None
         if hop is not None and hop != player_pos and hop != (tr, tc) and fmem['attempts'].get(hop, 0) < 2:
             return self._tap_board(state, fmem, player_pos, hop, 'approach_target')
@@ -2035,8 +2173,11 @@ class ResonanceWinterTower(ResonanceUI):
             'has_vorpal': False,
             'vorpal_ur': False,
             'want_forge_depth5': False,
-            'want_bronze_shop': False,
-            'bronze_shop_tried': False,
+            'want_key_shop': None,
+            'key_shop_exhausted': set(),
+            'key_shop_depths': {1},
+            'key_shop_leave_after_confirm': False,
+            'last_keys': {},
             'combat': _new_combat_ctx(),
             'was_in_combat': False,
             'pending_target': None,
@@ -2482,6 +2623,24 @@ class ResonanceWinterTower(ResonanceUI):
                         shop_soul = hud_now.get('soul') or state.get('last_soul')
                     soul_now = _shop_budget(state, shop_soul or 0)
                     max_d = max(state.get('current_depth') or 0, state.get('deepest_depth') or 0)
+                    is_mabel_shop = any(x in title_zh for x in ('梅贝', '梅尔', '梅'))
+                    if not is_mabel_shop and state.get('current_depth'):
+                        state.setdefault('key_shop_depths', {1}).add(state['current_depth'])
+                    modal_keys = read_shop_held_keys(img)
+                    last_keys = state.get('last_keys')
+                    if not isinstance(last_keys, dict):
+                        last_keys = {}
+                        state['last_keys'] = last_keys
+                    held_keys = {}
+                    for k_name in ('bronze', 'master'):
+                        v = modal_keys.get(k_name)
+                        if v is None:
+                            v = last_keys.get(k_name)
+                        if v is None:
+                            v = (hud_now.get('keys') or {}).get(k_name)
+                        held_keys[k_name] = v or 0
+                        if modal_keys.get(k_name) is not None:
+                            last_keys[k_name] = modal_keys[k_name]
                     big_cap = 12
                     potion_cap = 15
                     hp_cap = 15
@@ -2493,15 +2652,53 @@ class ResonanceWinterTower(ResonanceUI):
                             state['shop_same_soul'] = state.get('shop_same_soul', 0) + 1
                     hit = None
                     bought_kind = None
-                    if state.get('shop_same_soul', 0) < 2:
-                        if state.get('want_bronze_shop') and (shop_soul or 0) >= 25 and hud_now['keys']['bronze'] == 0:
-                            hit = find_shop_buy_row(img, ('古铜', '铜钥匙'))
-                            if hit is not None:
-                                bought_kind = 'bronze'
+                    leave_key_detour = state.pop('key_shop_leave_after_confirm', False)
+                    active_key_req = state.get('want_key_shop')
+                    if not leave_key_detour and state.get('shop_same_soul', 0) < 2:
+                        # Focused key purchase (or opportunistic purchase inside Finia's shop for any known locked door/chest).
+                        shop_key_req = active_key_req
+                        if shop_key_req is None and not is_mabel_shop:
+                            exhausted = state.setdefault('key_shop_exhausted', set())
+                            for fm_any in state.get('floors', {}).values():
+                                for lpos, lreq in fm_any.get('lock_keys', {}).items():
+                                    if lpos not in fm_any.get('locked_doors', set()) or not lreq:
+                                        continue
+                                    lk, ln = lreq
+                                    if lk in _SHOP_KEYS and lk not in exhausted and max_d >= _SHOP_KEYS[lk]['unlock_depth']:
+                                        need_cnt = max(1, int(ln))
+                                        if held_keys[lk] < need_cnt and soul_now >= _SHOP_KEYS[lk]['cost']:
+                                            shop_key_req = {'key': lk, 'target_count': need_cnt, 'opportunistic': True}
+                                            break
+                                if shop_key_req is not None:
+                                    break
+                        if shop_key_req is not None and not is_mabel_shop:
+                            k_name = shop_key_req['key']
+                            spec = _SHOP_KEYS[k_name]
+                            need_cnt = max(1, int(shop_key_req.get('target_count', 1)))
+                            if held_keys[k_name] >= need_cnt:
+                                if active_key_req is not None:
+                                    state['want_key_shop'] = None
+                                    self._reset_bonfires_for_detour(state)
+                                    leave_key_detour = True
+                            elif (shop_soul or 0) >= spec['cost']:
+                                hit = find_shop_buy_row(img, spec['keywords'])
+                                if hit is not None:
+                                    bought_kind = f'key_{k_name}'
+                                elif max_d >= spec['unlock_depth'] and not state.get('shop_scrolled'):
+                                    state.setdefault('key_shop_exhausted', set()).add(k_name)
+                                    if active_key_req is not None:
+                                        state['want_key_shop'] = None
+                                        self._reset_bonfires_for_detour(state)
+                                        leave_key_detour = True
+                            elif active_key_req is not None:
+                                state['want_key_shop'] = None
+                                self._reset_bonfires_for_detour(state)
+                                leave_key_detour = True
                         # Buy top-of-list small potions and max HP before scrolling down for 星屑泉水·大 so one swipe covers all items.
                         if (
                             hit is None
-                            and not state.get('want_bronze_shop')
+                            and not leave_key_detour
+                            and not state.get('want_key_shop')
                             and not state.get('shop_scrolled')
                             and soul_now >= 30
                             and state.get('shop_potions_bought', 0) < potion_cap
@@ -2514,7 +2711,8 @@ class ResonanceWinterTower(ResonanceUI):
                                 state['shop_small_done'] = True
                         if (
                             hit is None
-                            and not state.get('want_bronze_shop')
+                            and not leave_key_detour
+                            and not state.get('want_key_shop')
                             and not state.get('shop_scrolled')
                             and state.get('shop_hp_bought', 0) < hp_cap
                             and _can_buy_hp(state, soul_now)
@@ -2524,7 +2722,8 @@ class ResonanceWinterTower(ResonanceUI):
                                 bought_kind = 'hp'
                         if (
                             hit is None
-                            and not state.get('want_bronze_shop')
+                            and not leave_key_detour
+                            and not state.get('want_key_shop')
                             and max_d >= 5
                             and soul_now >= 60
                             and state.get('shop_big_potions_bought', 0) < big_cap
@@ -2548,9 +2747,17 @@ class ResonanceWinterTower(ResonanceUI):
                         logger.info('冬之塔商店购买: %s (当前魂=%d)', hit[2], cur_soul)
                         self._report_progress(state, 'shopping', f'商店采购 · {hit[2]}', hud={'soul': cur_soul})
                         state['shop_last_soul'] = cur_soul
-                        if bought_kind == 'bronze' or '铜' in hit[2]:
-                            state['want_bronze_shop'] = False
-                            state['bronze_shop_tried'] = True
+                        if bought_kind and bought_kind.startswith('key_'):
+                            k_name = bought_kind[4:]
+                            cost_k = _SHOP_KEYS[k_name]['cost']
+                            state['last_soul'] = max(0, cur_soul - cost_k)
+                            last_keys[k_name] = held_keys[k_name] + 1
+                            if active_key_req is not None and active_key_req.get('key') == k_name:
+                                need_cnt = max(1, int(active_key_req.get('target_count', 1)))
+                                if held_keys[k_name] + 1 >= need_cnt:
+                                    state['want_key_shop'] = None
+                                    state['key_shop_leave_after_confirm'] = True
+                                    self._reset_bonfires_for_detour(state)
                         elif bought_kind == 'big':
                             state['shop_big_potions_bought'] = state.get('shop_big_potions_bought', 0) + 1
                             state['last_soul'] = max(0, cur_soul - 60)
@@ -2568,9 +2775,14 @@ class ResonanceWinterTower(ResonanceUI):
                         state['shop_small_done'] = False
                         state['shop_last_soul'] = None
                         state['shop_same_soul'] = 0
-                        if state.get('want_bronze_shop'):
-                            state['want_bronze_shop'] = False
-                            state['bronze_shop_tried'] = True
+                        if state.get('want_key_shop'):
+                            if is_mabel_shop and state['want_key_shop'].get('depth') == state.get('current_depth'):
+                                # Opened Mabel instead of Finia: fall back to Depth 1 Finia rather than marking keys sold out.
+                                state.setdefault('key_shop_depths', {1}).discard(state['current_depth'])
+                                state['want_key_shop']['depth'] = 1
+                            else:
+                                state['want_key_shop'] = None
+                            self._reset_bonfires_for_detour(state)
                         if state.get('want_restock_depth5') and (state.get('current_depth') == 5 or '梅' in title_zh):
                             state['want_restock_depth5'] = False
                             state['restock_depth5_done'] = True

@@ -3352,6 +3352,152 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertEqual(seen_prev_scan_grids, [None, None, None])
         self.assertEqual(clicks6, ['WT_TILE_1_3'])
 
+    def test_locked_chest_pass_through_to_lever_and_missing_key_shop_purchase(self):
+        """Locked chests (`封印宝箱`) allow stepping across directly to levers behind them, and missing keys trigger Finia shop."""
+        # 1. Depth 2 scenario: player at (6,6), locked sealed chest at (7,6) (`entity`/`chest`), lever at (7,7).
+        #    Leaving `需要万能钥匙x1` records (7,6) in both `locked_doors` and `locked_chests`, so next step taps lever (7,7) directly!
+        task = self._make_task()
+        board_img = _blank_frame(72)
+        clicks = []
+        task.device.image = board_img
+        task.device.click = lambda btn: clicks.append(btn.name)
+        task._report_progress = lambda *a, **kw: None
+        task._save_run_memory = lambda *a, **kw: None
+
+        grid = [['wall'] * 8 for _ in range(8)]
+        grid[6][6] = 'player'
+        grid[7][6] = 'entity'  # Sealed chest often classified as entity/book/chest
+        grid[7][7] = 'lever'
+        grid[7][0] = 'stairs'
+        grid[1][7] = 'portal_closed'
+        fmem = wt_mod._new_floor_mem()
+        fmem['tiles'] = {(r, c): grid[r][c] for r in range(8) for c in range(8)}
+        state = {
+            'current_depth': 2, 'deepest_depth': 2, 'frontier_deaths': 0,
+            'floors': {2: fmem}, 'pending_target': (7, 6, 'explore_entity', (6, 6)),
+            'last_player_pos': (6, 6), 'prev_board': None, 'still_frames': 2,
+            'stall': wt_mod.Timer(90).start(), 'no_target_streak': 0,
+            'combat': wt_mod._new_combat_ctx(), 'was_in_combat': False,
+        }
+        hud_d2 = {
+            'depth': 2, 'hp': 330, 'max_hp': 330, 'hp_ratio': 1.0, 'atk': 85, 'def': 63,
+            'soul': 96, 'obs_soul': 0, 'orbs': 5, 'keys': {'bronze': 0, 'blood': 0, 'master': 0},
+        }
+        menu = {'x1': 596, 'y1': 600, 'x2': 808, 'y2': 701, 'rows': [(702, 630), (702, 671)]}
+        enc_chest = {'text': '封E刀宝箱 色的箱盖扣。', 'name': '封E刀宝箱', 'is_locked': False}
+        with mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['需要万能钥匙x1', '离开']), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value=enc_chest), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud_d2):
+            task._handle_floating_menu(state, menu)
+        self.assertEqual(clicks, ['WT_MENU_ROW_1'])
+        self.assertIn((7, 6), fmem['locked_doors'])
+        self.assertIn((7, 6), fmem['locked_chests'])
+        self.assertEqual(fmem['lock_keys'][(7, 6)], ('master', 1))
+
+        # Next board explore MUST reach across (7,6) and click lever (7,7) directly (NEVER clicking the chest as a waypoint!).
+        clicks.clear()
+        state['still_frames'] = 2
+        state['prev_board'] = None
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud_d2), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid, (6, 6))):
+            step_res = task._step_board_explore(state)
+        self.assertEqual(step_res, 'tapped')
+        self.assertEqual(clicks, ['WT_TILE_7_7'])
+
+        # Meanwhile a real locked door (`古铜之门`) must NEVER be put in `locked_chests` (still blocks tiles behind it).
+        self.assertFalse(wt.is_locked_chest_encounter('需要古铜钥匙x1', '古铜之门 封印之门', 'door'))
+        self.assertTrue(wt.is_locked_chest_encounter('需要万能钥匙x1', '封印宝箱 青蓝色的箱盖紧扣着', 'entity'))
+
+        # 2. Depth 6 with a locked master-key door/chest blocking progress (0 master keys, 200 souls >= 124) ->
+        #    triggers `want_key_shop = {'key': 'master', ...}` and detours via bonfire to Depth 1 Finia shop!
+        grid_d6 = [['wall'] * 8 for _ in range(8)]
+        grid_d6[4][4] = 'player'
+        grid_d6[4][5] = 'door'
+        grid_d6[4][3] = 'bonfire_lit'
+        fmem6 = wt_mod._new_floor_mem()
+        fmem6['tiles'] = {(r, c): grid_d6[r][c] for r in range(8) for c in range(8)}
+        fmem6['done'].add((4, 3))
+        fmem6['locked_doors'].add((4, 5))
+        fmem6['lock_keys'][(4, 5)] = ('master', 1)
+        state6 = {
+            'current_depth': 6, 'deepest_depth': 6, 'frontier_deaths': 0,
+            'floors': {6: fmem6}, 'pending_target': None, 'last_player_pos': (4, 4),
+            'prev_board': None, 'still_frames': 2, 'stall': wt_mod.Timer(90).start(),
+            'no_target_streak': 0, 'combat': wt_mod._new_combat_ctx(), 'was_in_combat': False,
+        }
+        hud_d6 = dict(hud_d2, depth=6, soul=200, keys={'bronze': 0, 'blood': 0, 'master': 0})
+        clicks.clear()
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud_d6), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid_d6, (4, 4))):
+            res6 = task._step_board_explore(state6)
+        self.assertEqual(res6, 'tapped')
+        self.assertEqual(state6['want_key_shop']['key'], 'master')
+        self.assertEqual(state6['want_key_shop']['depth'], 1)
+        self.assertEqual(clicks, ['WT_TILE_4_3'])
+
+        # Before Depth 5 (`deepest_depth=2`), master key is locked (`深度 5 解锁`) -> do NOT detour for master key!
+        state_early = dict(state6, current_depth=2, deepest_depth=2, want_key_shop=None, floors={2: fmem6})
+        self.assertIsNone(task._pick_needed_shop_key(state_early, fmem6, 2, dict(hud_d6, depth=2), blocking=True))
+
+        # 3. Inside Finia shop modal with `want_key_shop={'key': 'master', 'target_count': 1}`:
+        #    reads held keys from un-dimmed modal panel (even when background HUD keys are None!),
+        #    clicks `万能钥匙` once, and exits cleanly after purchase without buying unrelated items.
+        import module.base.timer as timer_mod
+
+        pink_modal = {'x1': 110, 'y1': 85, 'x2': 1168, 'y2': 635, 'left_btn_xy': (950, 592), 'right_btn_xy': (1085, 592), 'close_xy': (1120, 125)}
+        shop_task = self._make_task()
+        shop_clicks = []
+        now_s = [100.0]
+
+        def shop_loop(timeout=2400, skip_first=True):
+            for ms in (0, 1100, 2200, 3300):
+                now_s[0] = 100.0 + ms / 1000.0
+                shop_task.device.image = _blank_frame(20)
+                yield
+
+        shop_task.loop = shop_loop
+        shop_task.device.click = lambda btn: shop_clicks.append(btn.name)
+        shop_task.appear = lambda btn, offset=None: btn is assets.WINTER_TOWER_BACK
+        shop_task._handle_clarity_if_shown = lambda: None
+        shop_task._save_run_memory = lambda st: None
+        shop_task._report_progress = lambda *a, **kw: None
+        shop_step_i = [0]
+
+        def shop_step(st):
+            shop_step_i[0] += 1
+            if shop_step_i[0] == 1:
+                st['current_depth'] = 1
+                st['deepest_depth'] = 6
+                st['want_key_shop'] = {'key': 'master', 'target_count': 1, 'depth': 1, 'blocking': True}
+                return 'tapped'
+            return 'done'
+
+        shop_task._step_board_explore = shop_step
+        modal_frames = {1100: pink_modal, 2200: pink_modal}
+        held_seq = iter([{'bronze': 0, 'master': 0}, {'bronze': 0, 'master': 1}])
+        hud_dimmed = {
+            'depth': 1, 'hp': None, 'max_hp': None, 'hp_ratio': 0.0, 'atk': None, 'def': None,
+            'soul': None, 'obs_soul': None, 'orbs': 0, 'keys': {'bronze': None, 'blood': None, 'master': None},
+        }
+        with mock.patch.object(timer_mod, 'time', side_effect=lambda: now_s[0]), \
+             mock.patch.object(wt_mod, 'detect_combat_items_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'has_ending_screen', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_bottom_dialog', return_value=False), \
+             mock.patch.object(wt_mod, 'has_story_skip_button', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_floating_menu', return_value=None), \
+             mock.patch.object(wt_mod, 'combat_state', return_value=None), \
+             mock.patch.object(wt_mod, 'match_winter_tower_back', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_generic_pink_modal', side_effect=lambda im: modal_frames.get(int(round((now_s[0] - 100.0) * 1000)))), \
+             mock.patch.object(wt_mod, 'detect_confirm_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'read_modal_title', return_value='菲妮娅·购买道具'), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud_dimmed), \
+             mock.patch.object(wt_mod, 'ocr_int', side_effect=[200, 76]), \
+             mock.patch.object(wt_mod, 'read_shop_held_keys', side_effect=lambda im: next(held_seq)), \
+             mock.patch.object(wt_mod, 'find_shop_buy_row', side_effect=lambda im, kws: (1017, 352, '万能钥匙') if any('万能' in str(k) for k in kws) else None):
+            res_shop = shop_task._run_tower_loop()
+        self.assertEqual(res_shop, 'done')
+        self.assertEqual(shop_clicks, ['WT_SHOP_BUY', 'WT_SHOP_LEAVE'])
+
 
 if __name__ == '__main__':
     unittest.main()
