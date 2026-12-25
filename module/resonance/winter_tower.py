@@ -1143,16 +1143,14 @@ class ResonanceWinterTower(ResonanceUI):
                 elif any(k in top_text for k in ('返回', '上一层', '阶梯')) or encounter.get('is_stairs'):
                     fmem['stairs'].add(pend_pos)
                     fmem['done'].add(pend_pos)
-                elif any(k in top_text for k in ('需要', '露要', '开门', '打开宝箱')) or (
-                    encounter.get('is_locked') and ('门' in top_text or '宝箱' in top_text)
-                ):
+                elif any(k in top_text for k in ('需要', '露要', '开门', '打开宝箱')) or encounter.get('is_locked'):
                     fmem['locked_doors'].add(pend_pos)
                     fmem['lock_keys'][pend_pos] = key_requirement(top_text + ' ' + encounter.get('text', ''))
-                else:
+                elif top_text or encounter.get('is_depleted'):
                     fmem['done'].add(pend_pos)
             else:
                 if any(k in chosen_text for k in ('拾取', '拾', '开门', '破坏', '搜刮', '刮', '调查', '查', '蓝熊', '阅读', '读', '点燃', '燃', '打开宝箱')) or (
-                    encounter.get('is_locked') and ('门' in chosen_text or '宝箱' in chosen_text)
+                    encounter.get('is_locked') and (idx == 0 or '门' in chosen_text or '宝箱' in chosen_text)
                 ):
                     is_corpse_loot = (
                         any(k in chosen_text for k in ('搜刮', '刮'))

@@ -722,7 +722,7 @@ def read_bag_heal(image, prefer_large=False):
 def key_requirement(text):
     text = re.sub(r'\s+', '', text)
     for name, labels in (('bronze', ('古铜', '铜钥')), ('blood', ('染血', '血钥')),
-                         ('master', ('万能', '能钥')), ('rabbit', ('白兔', '兔钥'))):
+                         ('master', ('万能', '能钥', '万钥')), ('rabbit', ('白兔', '兔钥'))):
         if any(k in text for k in labels):
             count = re.search(r'(?:钥匙?|[×xX])(\d+)', text)
             return name, max(1, int(count.group(1))) if count else 1
@@ -2237,6 +2237,12 @@ def decide_floating_menu_action(
         if not key and any(k in top for k in ('消耗', '钥', '×')):
             return ('leave', leave_idx)
         return ('click', 0)
+    # Fallback when CnOcr drops `开门`/`打开宝箱` completely (`['', '离开']`) on a locked door/chest we can unlock.
+    if not top and leave_idx > 0 and encounter and encounter.get('is_locked'):
+        key, count = key_requirement(encounter.get('text', ''))
+        if key and (keys.get(key) or 0) >= count:
+            return ('click', 0)
+        return ('leave', leave_idx)
 
     # 6. Always-good actions: prefer lever/loot/exchange/interact over generic `交谈` (which often re-opens the menu).
     # Include second-char roots because CnOcr frequently drops the leading character (`调查蓝熊` -> `查蓝熊`, `搜刮` -> `攫刮`).

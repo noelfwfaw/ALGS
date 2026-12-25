@@ -2318,6 +2318,63 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         t2.run()
         self.assertEqual(delays, [{'minute': 1}])
 
+    def test_blank_ocr_door_menu_unlocks_when_key_held_and_never_marks_done_on_leave(self):
+        # Depth 20 scenario: `(4,3)` `古铜之门` OCR returned `['', '离开']` while encounter read
+        # `{调E刀之个门 露要古铜。` (`is_locked=True`). With bronze key >= 1, must click row 0;
+        # without the key, must leave and record in `locked_doors` (NEVER `done`).
+        enc_bronze = {'text': '{调E刀之个门 露要古铜。', 'is_locked': True}
+        enc_master = {'text': '晶E刀之个门 露要万钥。', 'is_locked': True}
+        self.assertEqual(wt.key_requirement(enc_master['text']), ('master', 1))
+
+        hud_has_key = {'depth': 20, 'hp': 720, 'max_hp': 720, 'hp_ratio': 1.0, 'soul': 2095,
+                       'keys': {'bronze': 4, 'blood': 6, 'master': 2}}
+        hud_no_key = dict(hud_has_key, keys={'bronze': 0, 'blood': 6, 'master': 0})
+
+        self.assertEqual(
+            wt.decide_floating_menu_action(['', '离开'], enc_bronze, hud_has_key, 20, 20),
+            ('click', 0),
+        )
+        self.assertEqual(
+            wt.decide_floating_menu_action(['', '离开'], enc_master, hud_has_key, 20, 20),
+            ('click', 0),
+        )
+        self.assertEqual(
+            wt.decide_floating_menu_action(['', '离开'], enc_bronze, hud_no_key, 20, 20),
+            ('leave', 1),
+        )
+
+        # Verify _handle_floating_menu records locked_doors (never `done`) when leaving a blank-row locked door
+        task = self._make_task()
+        task.device.image = _blank_frame(80)
+        fmem = wt_mod._new_floor_mem()
+        state = {
+            'current_depth': 20, 'deepest_depth': 20, 'frontier_deaths': 0,
+            'floors': {20: fmem}, 'pending_target': (4, 3, 'explore_entity', (5, 3)),
+            'last_player_pos': (5, 3), 'stall': wt_mod.Timer(90).start(),
+            'combat': wt_mod._new_combat_ctx(),
+        }
+        menu = {'x1': 640, 'y1': 360, 'x2': 820, 'y2': 450, 'rows': [(724, 382), (724, 426)], 'row_h': 44.0}
+        with mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['', '离开']), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value=enc_bronze), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud_no_key):
+            task._handle_floating_menu(state, menu)
+        self.assertIn((4, 3), fmem['locked_doors'])
+        self.assertNotIn((4, 3), fmem['done'])
+        self.assertEqual(fmem['lock_keys'][(4, 3)], ('bronze', 1))
+
+        # And when key is held, clicking row 0 arms `inspect_after_menu` to verify opening
+        fmem2 = wt_mod._new_floor_mem()
+        state['floors'][20] = fmem2
+        state['menu_refused'] = False
+        state['menu_tries'] = 0
+        state['pending_target'] = (4, 3, 'explore_entity', (5, 3))
+        with mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['', '离开']), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value=enc_bronze), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud_has_key):
+            task._handle_floating_menu(state, menu)
+        self.assertEqual(state.get('inspect_after_menu'), (20, (4, 3), False))
+        self.assertNotIn((4, 3), fmem2['done'])
+
 
 if __name__ == '__main__':
     unittest.main()
