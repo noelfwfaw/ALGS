@@ -1930,6 +1930,94 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertEqual(names2.count('WT_FORGE_CONFIRM'), 1)
         self.assertEqual(names2, ['WT_FORGE_ENHANCE', 'WT_FORGE_CONFIRM', 'WT_CONFIRM_CANCEL', 'WT_MODAL_CLOSE_X'])
 
+    def test_p1_1_cross_restart_floor_memory_validation_and_isolation(self):
+        import tempfile
+        from module.resonance import winter_tower_state as wts
+
+        # Build two distinct Depth 11 layouts (same portal/stairs, different walls)
+        g_a = [['floor'] * 8 for _ in range(8)]
+        for r in range(8):
+            g_a[r][0] = 'wall'
+            g_a[r][7] = 'wall'
+        g_a[0][2] = 'portal_open'
+        g_a[7][4] = 'stairs'
+        g_a[3][3] = 'chest'
+        g_a[4][4] = 'player'
+
+        g_b = [list(row) for row in g_a]
+        for r in range(8):
+            g_b[r][0] = 'floor'
+            g_b[r][3] = 'wall'
+
+        hud11 = {'depth': 11, 'hp': 450, 'max_hp': 480, 'hp_ratio': 0.94, 'atk': 190, 'def': 120, 'soul': 800,
+                 'obs_soul': 1200, 'orbs': 3, 'keys': {'bronze': 1, 'blood': 1, 'master': 2}}
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            with mock.patch.object(wt_mod, 'WINTER_TOWER_STATE_DIR', tmp_path):
+                # 1. Save verified memory for instance A (chest (3,3) done, pending fight/buy MUST NOT persist)
+                t_a = self._make_task()
+                t_a.config.config_name = 'inst_A'
+                t_a.config.ResonanceWinterTower_Difficulty = 'mengmei'
+                fm_a = wt_mod._new_floor_mem()
+                fm_a['done'].add((3, 3))
+                fm_a['walls'].add((5, 5))
+                fm_a['layout'] = wts.floor_layout_fingerprint(g_a)
+                st_a = {
+                    'current_depth': 11, 'deepest_depth': 11, 'floors': {11: fm_a},
+                    'last_hud': dict(hud11), 'pending_fight': ((2, 2), 'explore_entity'),
+                    'pending_forge_confirm': True, 'pending_shop_confirm': True,
+                }
+                t_a._record_new_run_started()
+                t_a._save_run_memory(st_a)
+
+                # Daily state file stays untouched and separate from memory file
+                daily_a = wts.load_winter_tower_state('inst_A', state_dir=tmp_path)
+                self.assertEqual(daily_a['runs'], 1)
+                self.assertTrue(wts.winter_tower_memory_path('inst_A', state_dir=tmp_path).exists())
+
+                # 2. Same instance + same run + matching layout restores `done={(3,3)}` (does not re-loot chest!)
+                t_a2 = self._make_task()
+                t_a2.config.config_name = 'inst_A'
+                t_a2.config.ResonanceWinterTower_Difficulty = 'mengmei'
+                st_a2 = {'current_depth': 11, 'deepest_depth': None, 'floors': {}}
+                self.assertTrue(t_a2._try_restore_floor_memory(st_a2, 11, g_a, hud11))
+                self.assertIn((3, 3), st_a2['floors'][11]['done'])
+                self.assertIn((5, 5), st_a2['floors'][11]['walls'])
+                self.assertNotIn('pending_fight', st_a2)
+                self.assertNotIn('pending_forge_confirm', st_a2)
+
+                # 3. Different instance (`inst_B`) never inherits `inst_A`'s cache
+                t_b = self._make_task()
+                t_b.config.config_name = 'inst_B'
+                t_b.config.ResonanceWinterTower_Difficulty = 'mengmei'
+                st_b = {'current_depth': 11, 'deepest_depth': None, 'floors': {}}
+                self.assertFalse(t_b._try_restore_floor_memory(st_b, 11, g_a, hud11))
+
+                # 4. Layout mismatch on same floor rejects stale done markers
+                st_mis = {'current_depth': 11, 'deepest_depth': None, 'floors': {}}
+                self.assertFalse(t_a2._try_restore_floor_memory(st_mis, 11, g_b, hud11))
+
+                # 5. Difficulty change or external restart (stats reset to Depth 1) invalidates cache
+                t_diff = self._make_task()
+                t_diff.config.config_name = 'inst_A'
+                t_diff.config.ResonanceWinterTower_Difficulty = 'mizui'
+                st_diff = {'current_depth': 11, 'deepest_depth': None, 'floors': {}}
+                self.assertFalse(t_diff._try_restore_floor_memory(st_diff, 11, g_a, hud11))
+                self.assertFalse(wts.winter_tower_memory_path('inst_A', state_dir=tmp_path).exists())
+
+                # 6. Corrupted cache file is ignored gracefully without crashing
+                mem_path = wts.winter_tower_memory_path('inst_A', state_dir=tmp_path)
+                mem_path.write_text('{corrupt json', encoding='utf-8')
+                st_corrupt = {'current_depth': 11, 'deepest_depth': None, 'floors': {}}
+                self.assertFalse(t_a2._try_restore_floor_memory(st_corrupt, 11, g_a, hud11))
+
+                # 7. New run start (`_record_new_run_started`) clears cache so chests on Depth 11 can be looted again
+                t_a._save_run_memory(st_a)
+                self.assertTrue(mem_path.exists())
+                t_a._record_new_run_started()
+                self.assertFalse(mem_path.exists())
+                self.assertEqual(wts.load_winter_tower_state('inst_A', state_dir=tmp_path)['runs'], 2)
+
 
 if __name__ == '__main__':
     unittest.main()

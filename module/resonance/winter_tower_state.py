@@ -2,6 +2,7 @@
 
 import json
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -53,6 +54,221 @@ def winter_tower_state_path(config_name, state_dir=None):
     stem = Path(str(config_name or 'default')).stem or 'default'
     base = Path(state_dir) if state_dir is not None else WINTER_TOWER_STATE_DIR
     return base / f'resonance_winter_tower_{stem}.json'
+
+
+def winter_tower_memory_path(config_name, state_dir=None):
+    """Return per-instance floor memory cache path under `config/state/` (isolated from daily/WebUI state)."""
+    stem = Path(str(config_name or 'default')).stem or 'default'
+    base = Path(state_dir) if state_dir is not None else WINTER_TOWER_STATE_DIR
+    return base / f'resonance_winter_tower_mem_{stem}.json'
+
+
+_LAYOUT_CHAR = {
+    'wall': '#',
+    'stairs': 'S',
+    'portal_open': 'P',
+    'portal_closed': 'P',
+    'bonfire_lit': 'B',
+    'bonfire_unlit': 'B',
+    'fountain': 'F',
+    'dry_fountain': 'F',
+    'door': 'D',
+    'door_open': 'D',
+}
+
+
+def floor_layout_fingerprint(grid):
+    """Encode immutable structural cells of an 8x8 board (ignoring player, mobs, loot, animations, door state)."""
+    if not isinstance(grid, (list, tuple)) or len(grid) != 8:
+        return ''
+    chars = []
+    for row in grid:
+        if not isinstance(row, (list, tuple)) or len(row) != 8:
+            return ''
+        for cell in row:
+            chars.append(_LAYOUT_CHAR.get(cell, '.'))
+    return ''.join(chars)
+
+
+def layout_matches(saved_fp, live_grid):
+    """Verify a cached 64-char structural fingerprint matches the live 8x8 board."""
+    if not isinstance(saved_fp, str) or len(saved_fp) != 64:
+        return False
+    live_fp = floor_layout_fingerprint(live_grid)
+    if len(live_fp) != 64:
+        return False
+    saved_struct = sum(ch != '.' for ch in saved_fp)
+    live_struct = sum(ch != '.' for ch in live_fp)
+    if saved_struct < 4 or live_struct < 4:
+        return False
+    # Fixed landmarks (`S`, `P`, `B`, `F`) must never contradict each other or turn into walls.
+    for a, b in zip(saved_fp, live_fp):
+        if a in 'SPBF' and b in 'SPBF' and a != b:
+            return False
+        if (a in 'SPB' and b == '#') or (b in 'SPB' and a == '#'):
+            return False
+    saved_walls = {i for i, ch in enumerate(saved_fp) if ch == '#'}
+    live_walls = {i for i, ch in enumerate(live_fp) if ch == '#'}
+    union_w = saved_walls | live_walls
+    if union_w:
+        jaccard = len(saved_walls & live_walls) / float(len(union_w))
+        if jaccard < 0.85:
+            return False
+    return True
+
+
+def _pos_key(pos):
+    return f'{pos[0]},{pos[1]}'
+
+
+def _parse_pos_key(key):
+    if not isinstance(key, str) or ',' not in key:
+        return None
+    parts = key.split(',', 1)
+    try:
+        r, c = int(parts[0]), int(parts[1])
+    except ValueError:
+        return None
+    return (r, c) if (0 <= r < 8 and 0 <= c < 8) else None
+
+
+def serialize_floor_memory(fmem, grid=None):
+    """Serialize only verified stable terrain and completed interactions (never pending combat/shop/forge)."""
+    layout = fmem.get('layout') or (floor_layout_fingerprint(grid) if grid is not None else '')
+    if len(layout) != 64:
+        return None
+
+    def _pts(name):
+        return sorted([int(p[0]), int(p[1])] for p in fmem.get(name, set()) if isinstance(p, tuple) and len(p) == 2)
+
+    lock_keys = {}
+    for pos, req in fmem.get('lock_keys', {}).items():
+        if isinstance(pos, tuple) and len(pos) == 2 and isinstance(req, (list, tuple)) and len(req) == 2:
+            lock_keys[_pos_key(pos)] = [req[0], int(req[1])]
+    fountain_prices = {
+        _pos_key(pos): int(price)
+        for pos, price in fmem.get('fountain_prices', {}).items()
+        if isinstance(pos, tuple) and len(pos) == 2 and isinstance(price, int)
+    }
+    fountain_leaves = {}
+    for pos, rec in fmem.get('fountain_leaves', {}).items():
+        if isinstance(pos, tuple) and len(pos) == 2 and isinstance(rec, dict):
+            fountain_leaves[_pos_key(pos)] = {
+                'reason': rec.get('reason'),
+                'price': rec.get('price'),
+                'soul': rec.get('soul', 0),
+                'hp_ratio': rec.get('hp_ratio', 1.0),
+                'checks': int(rec.get('checks', 1)),
+            }
+    return {
+        'layout': layout,
+        'done': _pts('done'),
+        'walls': _pts('walls'),
+        'walkable': _pts('walkable'),
+        'stairs': _pts('stairs'),
+        'portals': _pts('portals'),
+        'fountains': _pts('fountains'),
+        'locked_doors': _pts('locked_doors'),
+        'lock_keys': lock_keys,
+        'fountain_prices': fountain_prices,
+        'fountain_leaves': fountain_leaves,
+    }
+
+
+def deserialize_floor_memory(raw, live_grid, base_mem):
+    """Validate and merge persisted floor memory into `base_mem`; returns True on match, False on mismatch."""
+    if not isinstance(raw, dict) or not layout_matches(raw.get('layout'), live_grid):
+        return False
+
+    def _read_pts(name):
+        out = set()
+        for item in raw.get(name, ()):
+            if isinstance(item, (list, tuple)) and len(item) == 2:
+                r, c = item
+                if isinstance(r, int) and isinstance(c, int) and 0 <= r < 8 and 0 <= c < 8:
+                    out.add((r, c))
+        return out
+
+    base_mem['layout'] = raw['layout']
+    for key in ('walls', 'walkable', 'stairs', 'portals', 'fountains', 'locked_doors'):
+        base_mem[key].update(_read_pts(key))
+    # Never treat a tile currently displaying a live enemy, pickup, key, or unlit bonfire as `done`.
+    for pos in _read_pts('done'):
+        if live_grid[pos[0]][pos[1]] not in ('enemy', 'boss', 'pickup', 'key', 'bonfire_unlit'):
+            base_mem['done'].add(pos)
+    for k, req in (raw.get('lock_keys') or {}).items():
+        pos = _parse_pos_key(k)
+        if pos is not None and isinstance(req, (list, tuple)) and len(req) == 2:
+            base_mem['lock_keys'][pos] = (req[0], int(req[1]))
+    for k, price in (raw.get('fountain_prices') or {}).items():
+        pos = _parse_pos_key(k)
+        if pos is not None and isinstance(price, int):
+            base_mem['fountain_prices'][pos] = price
+    for k, rec in (raw.get('fountain_leaves') or {}).items():
+        pos = _parse_pos_key(k)
+        if pos is not None and isinstance(rec, dict) and rec.get('reason') in ('hp_full', 'no_soul', 'unreadable'):
+            base_mem['fountain_leaves'][pos] = dict(rec)
+    return True
+
+
+def validate_memory_for_run(mem, difficulty, depth, hud):
+    """Verify persisted run cache matches active difficulty and character progression (rejects external restarts)."""
+    if not isinstance(mem, dict) or mem.get('version') != 1 or not mem.get('run_id'):
+        return False
+    if mem.get('difficulty') != difficulty:
+        return False
+    if not isinstance(mem.get('floors'), dict):
+        return False
+    saved_hp = mem.get('max_hp') or 0
+    saved_atk = mem.get('atk') or 0
+    saved_deep = mem.get('deepest_depth') or 1
+    cur_hp = (hud or {}).get('max_hp') or 0
+    cur_atk = (hud or {}).get('atk') or 0
+    if saved_hp > 0 and cur_hp > 0 and cur_hp < int(saved_hp * 0.85):
+        return False
+    if saved_atk > 0 and cur_atk > 0 and cur_atk < int(saved_atk * 0.70):
+        return False
+    if depth == 1 and saved_deep >= 3 and saved_hp >= 400 and cur_hp and cur_hp <= 360:
+        return False
+    return True
+
+
+def new_run_id():
+    return uuid.uuid4().hex[:12]
+
+
+def load_winter_tower_memory(config_name, state_dir=None):
+    """Load persisted per-instance floor memory cache; returns empty dict on missing/corrupt file."""
+    if not isinstance(config_name, str) or not config_name.strip():
+        return {}
+    path = winter_tower_memory_path(config_name, state_dir=state_dir)
+    try:
+        with path.open('r', encoding='utf-8') as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_winter_tower_memory(config_name, data, state_dir=None):
+    """Atomically save per-instance floor memory cache under `config/state/`."""
+    if not isinstance(config_name, str) or not config_name.strip():
+        return
+    path = winter_tower_memory_path(config_name, state_dir=state_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(str(path), json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def clear_winter_tower_memory(config_name, state_dir=None):
+    """Remove per-instance floor memory cache on new run start, restart, or full clear."""
+    if not isinstance(config_name, str) or not config_name.strip():
+        return
+    path = winter_tower_memory_path(config_name, state_dir=state_dir)
+    try:
+        if path.exists():
+            path.unlink()
+    except OSError:
+        pass
 
 
 def load_winter_tower_state(config_name, state_dir=None):

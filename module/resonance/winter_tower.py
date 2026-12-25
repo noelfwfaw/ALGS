@@ -19,7 +19,15 @@ from module.resonance.smart_state import _read_json_dict, _write_json_dict
 from module.resonance.winter_tower_state import (
     DIFFICULTY_LABELS,
     WINTER_TOWER_STATE_DIR,
+    clear_winter_tower_memory,
+    deserialize_floor_memory,
+    floor_layout_fingerprint,
     format_board_action,
+    load_winter_tower_memory,
+    new_run_id,
+    save_winter_tower_memory,
+    serialize_floor_memory,
+    validate_memory_for_run,
     winter_tower_state_path,
 )
 from module.resonance.winter_tower_logic import (
@@ -122,6 +130,9 @@ def _reset_run_state(state):
     state['current_depth'] = None
     state['deepest_depth'] = None
     state['next_depth'] = None
+    state['run_id'] = new_run_id()
+    state['persisted_mem'] = {}
+    state['restored_floors'] = set()
     state['frontier_deaths'] = 0
     state['death_counted'] = False
     state['want_restart'] = False
@@ -359,7 +370,84 @@ class ResonanceWinterTower(ResonanceUI):
             return False
         return self._load_daily_state()['runs'] < limit
 
+    def _config_name(self):
+        cfg_name = getattr(self.config, 'config_name', '')
+        return cfg_name.strip() or 'default' if isinstance(cfg_name, str) else None
+
+    def _difficulty_name(self):
+        raw_diff = getattr(self.config, 'ResonanceWinterTower_Difficulty', 'mengmei')
+        return raw_diff if isinstance(raw_diff, str) and raw_diff in DIFFICULTY_LABELS else 'mengmei'
+
+    def _clear_run_memory(self):
+        cfg_name = self._config_name()
+        if cfg_name:
+            clear_winter_tower_memory(cfg_name, state_dir=WINTER_TOWER_STATE_DIR)
+
+    def _save_run_memory(self, state):
+        cfg_name = self._config_name()
+        if not cfg_name or not isinstance(state, dict) or not state.get('floors'):
+            return
+        floors_out = {}
+        persisted_floors = (state.get('persisted_mem') or {}).get('floors')
+        if isinstance(persisted_floors, dict):
+            floors_out.update(persisted_floors)
+        for d, fm in state['floors'].items():
+            ser = serialize_floor_memory(fm)
+            if ser is not None:
+                floors_out[str(d)] = ser
+        if not floors_out:
+            return
+        hud = state.get('last_hud') or {}
+        run_id = state.get('run_id') or new_run_id()
+        state['run_id'] = run_id
+        payload = {
+            'version': 1,
+            'run_id': run_id,
+            'difficulty': self._difficulty_name(),
+            'deepest_depth': state.get('deepest_depth') or state.get('current_depth') or 1,
+            'max_hp': max(hud.get('max_hp') or 0, (state.get('persisted_mem') or {}).get('max_hp') or 0),
+            'atk': max(hud.get('atk') or 0, (state.get('persisted_mem') or {}).get('atk') or 0),
+            'def': max(hud.get('def') or 0, (state.get('persisted_mem') or {}).get('def') or 0),
+            'floors': floors_out,
+        }
+        state['persisted_mem'] = payload
+        try:
+            save_winter_tower_memory(cfg_name, payload, state_dir=WINTER_TOWER_STATE_DIR)
+        except OSError:
+            pass
+
+    def _try_restore_floor_memory(self, state, depth, grid, hud):
+        """Restore validated cached terrain/completions for `depth` once per session."""
+        restored = state.setdefault('restored_floors', set())
+        if depth in restored:
+            return False
+        restored.add(depth)
+        if 'persisted_mem' not in state:
+            cfg_name = self._config_name()
+            state['persisted_mem'] = load_winter_tower_memory(cfg_name, state_dir=WINTER_TOWER_STATE_DIR) if cfg_name else {}
+        mem = state.get('persisted_mem') or {}
+        if not mem:
+            return False
+        if not validate_memory_for_run(mem, self._difficulty_name(), depth, hud):
+            logger.info('冬之塔续局缓存身份或难度不匹配，放弃旧缓存')
+            state['persisted_mem'] = {}
+            self._clear_run_memory()
+            return False
+        raw_floor = (mem.get('floors') or {}).get(str(depth))
+        if not isinstance(raw_floor, dict):
+            return False
+        fmem = state['floors'].setdefault(depth, _new_floor_mem())
+        if deserialize_floor_memory(raw_floor, grid, fmem):
+            state['run_id'] = mem.get('run_id') or state.get('run_id') or new_run_id()
+            saved_deep = mem.get('deepest_depth')
+            if isinstance(saved_deep, int) and (state.get('deepest_depth') is None or saved_deep > state['deepest_depth']):
+                state['deepest_depth'] = saved_deep
+            logger.info('冬之塔深度 %d 恢复同局已核实记忆 (done=%d walls=%d)', depth, len(fmem['done']), len(fmem['walls']))
+            return True
+        return False
+
     def _record_new_run_started(self):
+        self._clear_run_memory()
         data = self._load_daily_state()
         data['runs'] += 1
         data['fail_depth'] = None
@@ -1237,6 +1325,8 @@ class ResonanceWinterTower(ResonanceUI):
                 prev_fmem = state['floors'].get(prev_depth)
                 if prev_fmem is not None:
                     prev_fmem.setdefault('portals', set()).add((prev_pend[0], prev_pend[1]))
+            if prev_depth is not None:
+                self._save_run_memory(state)
             logger.info('冬之塔进入深度 %d (HP=%s/%s ATK=%s DEF=%s 魂=%s 观测者之魂=%s)',
                         depth, hud['hp'], hud['max_hp'], hud['atk'], hud['def'], hud['soul'], hud['obs_soul'])
             state['current_depth'] = depth
@@ -1247,6 +1337,7 @@ class ResonanceWinterTower(ResonanceUI):
             state['last_enc_pos'] = None
             entered_mem = state['floors'].setdefault(depth, _new_floor_mem())
             entered_mem['taps'].clear()
+            self._try_restore_floor_memory(state, depth, grid, hud)
             if state['deepest_depth'] is None or depth > state['deepest_depth']:
                 state['deepest_depth'] = depth
                 state['frontier_deaths'] = 0
@@ -1262,6 +1353,9 @@ class ResonanceWinterTower(ResonanceUI):
             if player_pos != state.get('last_player_pos'):
                 state['no_target_streak'] = 0
             return 'settling'
+        fp_now = floor_layout_fingerprint(grid)
+        if len(fp_now) == 64:
+            fmem['layout'] = fp_now
 
         # Track interactive bloodstains (`有字的血痕` with hovering black-eyed spirit/bug) for investigation.
         blood_ev = fmem.setdefault('blood_events', set())
@@ -1896,6 +1990,7 @@ class ResonanceWinterTower(ResonanceUI):
 
             if has_ending_screen(img):
                 self._clear_floor_failure()
+                self._clear_run_memory()
                 if (state.get('want_restart') or getattr(self.config, 'ResonanceWinterTower_RestartNewRun', False)) and self._can_start_new_run():
                     logger.info('冬之塔结局画面: 自动点击重新开始开启下一局')
                     _reset_run_state(state)
@@ -2267,6 +2362,7 @@ class ResonanceWinterTower(ResonanceUI):
                     self.device.click(_point_button(*modal['right_btn_xy'], name='WT_MABEL_VICTORY_OK'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                 elif '结算' in title_zh or any(k in title_zh for k in ('通关', '结局')):
                     self._clear_floor_failure()
+                    self._clear_run_memory()
                     if '结算' in title_zh:
                         bx = (modal['x1'] + modal['x2']) // 2
                         by = modal['y2'] - 38
@@ -2355,6 +2451,7 @@ class ResonanceWinterTower(ResonanceUI):
                     state['action'] = Timer(0.6).start()
                     continue
                 if step == 'stalled':
+                    self._save_run_memory(state)
                     fails = self._record_floor_failure(state.get('deepest_depth') or state.get('current_depth'))
                     if fails >= MAX_FRONTIER_DEATHS and self._request_floor_fail_restart(
                         state, state.get('deepest_depth') or state.get('current_depth'),
@@ -2364,11 +2461,13 @@ class ResonanceWinterTower(ResonanceUI):
                     self._report_progress(state, 'stalled', '棋盘推进受阻，已结算等待重试', force=True)
                     return 'stalled'
                 if step == 'done':
+                    self._save_run_memory(state)
                     self._report_progress(state, 'settled', '当前进度已结算保存', force=True)
                     return 'done'
                 if step in ('tapped', 'bag_heal', 'no_player', 'confirm_done'):
                     state['action'] = Timer(0.8).start()
                 if state['stall'].reached():
+                    self._save_run_memory(state)
                     fails = self._record_floor_failure(state.get('deepest_depth') or state.get('current_depth'))
                     if fails >= MAX_FRONTIER_DEATHS and self._request_floor_fail_restart(
                         state, state.get('deepest_depth') or state.get('current_depth'),
@@ -2388,6 +2487,7 @@ class ResonanceWinterTower(ResonanceUI):
                 self._report_progress(state, 'stalled', '运行超时，已结算等待重试', force=True)
                 return 'stalled'
 
+        self._save_run_memory(state)
         logger.info('冬之塔达到单次 30 分钟运行上限，保存进度并结算观测者之魂')
         self._report_progress(state, 'settled', '达到单次时长上限，已结算保存', force=True)
         return 'done'
