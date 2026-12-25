@@ -1151,7 +1151,11 @@ class ResonanceWinterTower(ResonanceUI):
                 if any(k in chosen_text for k in ('拾取', '拾', '开门', '破坏', '搜刮', '刮', '调查', '查', '蓝熊', '阅读', '读', '点燃', '燃', '打开宝箱')) or (
                     encounter.get('is_locked') and ('门' in chosen_text or '宝箱' in chosen_text)
                 ):
-                    state['inspect_after_menu'] = (depth, pend_pos)
+                    is_corpse_loot = (
+                        any(k in chosen_text for k in ('搜刮', '刮'))
+                        or any(k in (encounter.get('text') or '') for k in ('尸', '遗体', '遗1体'))
+                    )
+                    state['inspect_after_menu'] = (depth, pend_pos, is_corpse_loot)
                 elif any(k in chosen_text for k in ('拉下', '铜柄', '兑换', '交换', '给予', '交谈', '喝')):
                     fmem['done'].add(pend_pos)
                 elif '泉水' in chosen_text:
@@ -1416,6 +1420,7 @@ class ResonanceWinterTower(ResonanceUI):
         inspect = state.pop('inspect_after_menu', None)
         if inspect and inspect[0] == depth:
             pos = inspect[1]
+            is_corpse_loot = len(inspect) > 2 and bool(inspect[2])
             kind = grid[pos[0]][pos[1]]
             if kind in WALKABLE:
                 fmem['walkable'].add(pos)
@@ -1427,10 +1432,17 @@ class ResonanceWinterTower(ResonanceUI):
                 fmem['done'].discard(pos)
                 fmem['skipped'].discard(pos)
                 fmem['attempts'].pop(pos, None)
-            elif kind in ('chest', 'corpse', 'book', 'entity'):
+            elif kind == 'corpse' or (is_corpse_loot and kind == 'entity'):
+                # Looted corpses persist visually on the floor and become walkable corridors (e.g. Depth 3/7).
+                fmem['tiles'][pos] = kind
+                fmem['done'].add(pos)
+                fmem['walkable'].add(pos)
+                fmem['skipped'].discard(pos)
+                fmem['taps'].clear()
+                state['stall'].reset()
+            elif kind in ('chest', 'book', 'entity'):
                 # The sprite can persist after looting. Do not assume the tile is walkable.
-                # The sprite can persist after looting. Sync tile kind so a delayed loot drop
-                # (`entity -> pickup/key`) triggers update_floor_tiles and clears `skipped`.
+                # Sync tile kind so a delayed loot drop (`entity -> pickup/key`) triggers update_floor_tiles and clears `skipped`.
                 fmem['tiles'][pos] = kind
                 fmem['skipped'].add(pos)
 

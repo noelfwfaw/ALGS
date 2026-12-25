@@ -2191,6 +2191,44 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             state['still_frames'] = 2
             self.assertEqual(task._step_board_explore(state), 'stalled')
 
+    def test_looted_corpse_becomes_walkable_corridor_after_menu(self):
+        # Depth 3 scenario: looting corridor corpse (1,7) via `搜刮` (grants spell modal) keeps the corpse sprite,
+        # so inspect_after_menu must mark (1,7) done & walkable so Grimm walks through to (1,6)/(0,1).
+        task = self._make_task()
+        task.device.image = _blank_frame(80)
+        grid = [['wall'] * 8 for _ in range(8)]
+        grid[2][7] = 'player'
+        grid[1][7] = 'corpse'
+        grid[1][6] = 'floor'
+        grid[1][5] = 'lever'
+        grid[0][1] = 'portal_closed'
+        fmem = wt_mod._new_floor_mem()
+        wt.update_floor_tiles(fmem, grid, (2, 7))
+        state = {
+            'current_depth': 3, 'deepest_depth': 3, 'frontier_deaths': 0,
+            'floors': {3: fmem}, 'pending_target': (1, 7, 'explore_entity', (2, 7)),
+            'last_player_pos': (2, 7), 'still_frames': 2, 'prev_board': None,
+            'stall': wt_mod.Timer(90).start(), 'no_target_streak': 0,
+            'combat': wt_mod._new_combat_ctx(),
+        }
+        hud = {'depth': 3, 'hp': 360, 'max_hp': 360, 'hp_ratio': 1.0, 'atk': 85, 'def': 71, 'soul': 252,
+               'obs_soul': 139, 'orbs': 2, 'keys': {'bronze': 0, 'blood': 0, 'master': 0}}
+        menu = {'x1': 720, 'y1': 100, 'x2': 900, 'y2': 190, 'rows': [(810, 122), (810, 166)], 'row_h': 44.0}
+        with mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['搜刮', '离开']), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={'text': '冒险者尸体 倒下的勇者'}), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud):
+            task._handle_floating_menu(state, menu)
+        self.assertEqual(state['inspect_after_menu'], (3, (1, 7), True))
+        # After loot modal closes, corpse sprite stays on (1,7); next board step unlocks corridor through (1,7)
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid, (2, 7))):
+            res = task._step_board_explore(state)
+        self.assertIn((1, 7), fmem['done'])
+        self.assertIn((1, 7), fmem['walkable'])
+        self.assertNotIn((1, 7), fmem['skipped'])
+        self.assertEqual(res, 'tapped')
+        self.assertEqual(state['pending_target'][:2], (1, 6))
+
 
 if __name__ == '__main__':
     unittest.main()
