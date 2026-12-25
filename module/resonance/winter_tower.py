@@ -2071,9 +2071,12 @@ class ResonanceWinterTower(ResonanceUI):
             if not state['action'].reached():
                 if not self._should_release_action_wait(state, img):
                     continue
+                state['action'].clear()
                 state['action_kind'] = None
+                state['action_min'] = None
             else:
                 state['action_kind'] = None
+                state['action_min'] = None
             prev_was_board = state.pop('last_loop_was_board', False)
             if not prev_was_board:
                 state['board_scan_cache'] = None

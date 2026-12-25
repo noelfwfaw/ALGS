@@ -2878,6 +2878,177 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertIsNone(state['hud_ocr_cache'])
         self.assertIsNone(state['enc_ocr_cache'])
 
+    def test_p0_early_release_timer_lifecycle_cross_frame(self):
+        """P0: clearing old wait timer on early release unblocks next walking/settling frame without affecting new/unkinded waits."""
+        import module.base.timer as timer_mod
+
+        def run_timeline(rel_ms_list, step_fn, player_fn=None, appear_fn=None):
+            now = [100.0]
+            task = self._make_task()
+            seen_rel_ms = []
+
+            def fake_loop(timeout=2400, skip_first=True):
+                for ms in rel_ms_list:
+                    now[0] = 100.0 + ms / 1000.0
+                    task.device.image = _blank_frame(40)
+                    yield
+
+            task.loop = fake_loop
+            if appear_fn is None:
+                task.appear = lambda btn, offset=None: btn is assets.WINTER_TOWER_BACK
+            else:
+                task.appear = lambda btn, offset=None: appear_fn(btn, int(round((now[0] - 100.0) * 1000)))
+            task._handle_clarity_if_shown = lambda: None
+            task._save_run_memory = lambda st: None
+            task._report_progress = lambda *a, **kw: None
+
+            def wrapped_step(st):
+                rel = int(round((now[0] - 100.0) * 1000))
+                seen_rel_ms.append(rel)
+                return step_fn(st, rel, task.device.image)
+
+            task._step_board_explore = wrapped_step
+            with mock.patch.object(timer_mod, 'time', side_effect=lambda: now[0]), \
+                 mock.patch.object(wt_mod, 'detect_combat_items_modal', return_value=None), \
+                 mock.patch.object(wt_mod, 'has_ending_screen', return_value=False), \
+                 mock.patch.object(wt_mod, 'detect_bottom_dialog', return_value=False), \
+                 mock.patch.object(wt_mod, 'has_story_skip_button', return_value=False), \
+                 mock.patch.object(wt_mod, 'detect_generic_pink_modal', return_value=None), \
+                 mock.patch.object(wt_mod, 'detect_floating_menu', return_value=None), \
+                 mock.patch.object(wt_mod, 'combat_state', return_value=None), \
+                 mock.patch.object(wt_mod, 'match_winter_tower_back', return_value=False), \
+                 mock.patch.object(
+                     wt_mod,
+                     'find_player_pos',
+                     side_effect=lambda im: player_fn(int(round((now[0] - 100.0) * 1000))) if player_fn else (1, 2),
+                 ) as m_find_p:
+                res = task._run_tower_loop()
+            return res, seen_rel_ms, task, m_find_p
+
+        # 1. Exact handoff repro: early release at 250ms returns 'walking' or 'settling'; next frame at 450ms must proceed!
+        for mid_return in ('walking', 'settling'):
+            calls = [0]
+            preserved_early = []
+
+            def step_mid(st, rel, img, mid=mid_return):
+                calls[0] += 1
+                if calls[0] == 1:
+                    st['pending_target'] = (1, 2, 'approach_target', (1, 1))
+                    st['tap_board_snap'] = None
+                    return 'tapped'
+                if calls[0] == 2:
+                    # Same-frame early_player_pos / early_player_img_id must be preserved for _step_board_explore
+                    preserved_early.append((st.get('early_player_pos'), st.get('early_player_img_id') == id(img)))
+                    self.assertIsNone(st.get('action_kind'))
+                    self.assertIsNone(st.get('action_min'))
+                    return mid
+                return 'done'
+
+            res, times, task, _ = run_timeline([0, 100, 250, 450, 650, 850], step_mid)
+            self.assertEqual(res, 'done')
+            self.assertEqual(times, [0, 250, 450], f'mid_return={mid_return} blocked by stale timer: {times}')
+            self.assertEqual(preserved_early, [((1, 2), True)])
+            self.assertEqual(task.device.click.call_count, 0)
+
+        # 2. Early-released frame triggers a NEW 'tapped' action -> new timer must independently block 350ms (+100ms)!
+        calls2 = [0]
+
+        def step_chain(st, rel, img):
+            calls2[0] += 1
+            if calls2[0] == 1:
+                st['pending_target'] = (1, 2, 'approach_target', (1, 1))
+                st['tap_board_snap'] = None
+                return 'tapped'
+            if calls2[0] == 2:
+                st['pending_target'] = (1, 3, 'approach_target', (1, 2))
+                st['tap_board_snap'] = None
+                return 'tapped'
+            return 'done'
+
+        res2, times2, _, _ = run_timeline(
+            [0, 100, 250, 350, 500, 700],
+            step_chain,
+            player_fn=lambda rel: (1, 2) if rel <= 250 else (1, 3),
+        )
+        self.assertEqual(res2, 'done')
+        self.assertEqual(times2, [0, 250, 500])
+
+        # 3. Unkinded waits (`no_player`, `bag_heal`, `confirm_done`) must remain protected until full 0.8s expires
+        for unkind_step in ('no_player', 'bag_heal', 'confirm_done'):
+            calls_u = [0]
+
+            def step_unkind(st, rel, img, ustep=unkind_step):
+                calls_u[0] += 1
+                if calls_u[0] == 1:
+                    st['pending_target'] = (1, 2, 'approach_target', (1, 1))
+                    return ustep
+                self.assertIsNone(st.get('action_kind'))
+                self.assertIsNone(st.get('action_min'))
+                return 'done'
+
+            res_u, times_u, _, _ = run_timeline([0, 100, 250, 450, 650, 850], step_unkind)
+            self.assertEqual(res_u, 'done')
+            self.assertEqual(times_u, [0, 850], f'unkinded wait {unkind_step} released prematurely: {times_u}')
+
+        # 4. Intermediate tile (not arrived) and unchanged tap_board_snap must NOT release early or click extra
+        calls_i = [0]
+
+        def step_inter(st, rel, img):
+            calls_i[0] += 1
+            if calls_i[0] == 1:
+                st['pending_target'] = (1, 3, 'approach_target', (1, 1))
+                st['tap_board_snap'] = None
+                return 'tapped'
+            return 'done'
+
+        res_i, times_i, task_i, _ = run_timeline(
+            [0, 100, 250, 450, 650, 850], step_inter, player_fn=lambda rel: (1, 2)
+        )
+        self.assertEqual(res_i, 'done')
+        self.assertEqual(times_i, [0, 850])
+        self.assertEqual(task_i.device.click.call_count, 0)
+
+        calls_s = [0]
+
+        def step_unchanged(st, rel, img):
+            calls_s[0] += 1
+            if calls_s[0] == 1:
+                st['pending_target'] = (1, 2, 'approach_target', (1, 1))
+                st['tap_board_snap'] = img[int(wt.BOARD_Y0):wt.BOARD_Y1, int(wt.BOARD_X0):wt.BOARD_X1].copy()
+                return 'tapped'
+            return 'done'
+
+        res_s, times_s, task_s, m_find_s = run_timeline([0, 100, 250, 450, 650, 850], step_unchanged)
+        self.assertEqual(res_s, 'done')
+        self.assertEqual(times_s, [0, 850])
+        self.assertEqual(m_find_s.call_count, 0)
+        self.assertEqual(task_s.device.click.call_count, 0)
+
+        # 5. Loading overlay during active wait resets prev_board without entering board exploration
+        calls_l = [0]
+        saw_prev_board_cleared = []
+
+        def step_load(st, rel, img):
+            calls_l[0] += 1
+            if calls_l[0] == 1:
+                st['pending_target'] = (1, 3, 'approach_target', (1, 1))
+                st['prev_board'] = img[int(wt.BOARD_Y0):wt.BOARD_Y1, int(wt.BOARD_X0):wt.BOARD_X1].copy()
+                return 'tapped'
+            saw_prev_board_cleared.append(st.get('prev_board') is None)
+            return 'done'
+
+        res_l, times_l, _, _ = run_timeline(
+            [0, 100, 300, 850],
+            step_load,
+            player_fn=lambda rel: (1, 2),
+            appear_fn=lambda btn, rel: (
+                btn is assets.WINTER_TOWER_LOADING if rel == 100 else btn is assets.WINTER_TOWER_BACK
+            ),
+        )
+        self.assertEqual(res_l, 'done')
+        self.assertEqual(times_l, [0, 850])
+        self.assertEqual(saw_prev_board_cleared, [True])
+
 
 if __name__ == '__main__':
     unittest.main()
