@@ -9,8 +9,10 @@ import re
 from filelock import FileLock
 
 from deploy.atomic import atomic_write
+from module.resonance.state_store import UNCHANGED, is_default_path, load_section, update_section
 
-PROFIT_LOG_PATH = os.path.join('config', 'state', 'resonance_profit_log.json')
+_DEFAULT_PROFIT_LOG_PATH = os.path.join('config', 'state', 'resonance_profit_log.json')
+PROFIT_LOG_PATH = _DEFAULT_PROFIT_LOG_PATH
 PROFIT_RETENTION_DAYS = 30
 MAX_SINGLE_PROFIT = 50_000_000
 
@@ -71,7 +73,7 @@ def _prune_old_days(days_dict, keep_days=PROFIT_RETENTION_DAYS, now=None):
 
 
 def record_trade_profit(config_name, profit, from_city='', to_city='', estimated=False,
-                        path=PROFIT_LOG_PATH, now=None, restock_used=None, passenger_leg=None, prison_order=None,
+                        path=None, now=None, restock_used=None, passenger_leg=None, prison_order=None,
                         prison_order_type=None, leg=None):
     """Append a settlement, skipping a passenger leg already recorded under this profile."""
     cur = now or datetime.now()
@@ -79,9 +81,7 @@ def record_trade_profit(config_name, profit, from_city='', to_city='', estimated
     day_key = profit_day_key(cur)
     val = int(profit)
 
-    with _profit_store_lock(path):
-        store = _read_profit_store(path)
-        inst = store.get(key)
+    def _apply(inst):
         days = _prune_old_days(inst.get('days') if isinstance(inst, dict) else {}, now=cur)
         if passenger_leg is not None and any(
             entry.get('passenger_leg') == passenger_leg
@@ -89,8 +89,7 @@ def record_trade_profit(config_name, profit, from_city='', to_city='', estimated
             for entry in (day.get('trades') or [])
             if isinstance(entry, dict)
         ):
-            return None
-
+            return UNCHANGED, None
         day_entry = days.setdefault(day_key, {'total': 0, 'count': 0, 'trades': []})
         trades = list(day_entry.get('trades') or [])
         trade = {
@@ -118,12 +117,25 @@ def record_trade_profit(config_name, profit, from_city='', to_city='', estimated
             'restock_events': list(day_entry.get('restock_events') or []),
         }
         days[day_key] = updated
-        store[key] = {'days': days}
-        _write_profit_store(store, path)
-        return updated
+        return {'days': days}, updated
+
+    if path is None and is_default_path(PROFIT_LOG_PATH, _DEFAULT_PROFIT_LOG_PATH):
+        return update_section(
+            key, 'profit_log', _apply, default={},
+            legacy_path=_DEFAULT_PROFIT_LOG_PATH, legacy_key=key,
+        )
+    target = PROFIT_LOG_PATH if path is None else path
+    with _profit_store_lock(target):
+        store = _read_profit_store(target)
+        new_inst, result = _apply(store.get(key))
+        if new_inst is UNCHANGED:
+            return None
+        store[key] = new_inst
+        _write_profit_store(store, target)
+        return result
 
 
-def record_restock_usage(config_name, used, from_city='', to_city='', path=PROFIT_LOG_PATH, now=None):
+def record_restock_usage(config_name, used, from_city='', to_city='', path=None, now=None):
     """Record confirmed book consumption when no sell trade will carry it."""
     used = int(used)
     if used <= 0:
@@ -131,9 +143,8 @@ def record_restock_usage(config_name, used, from_city='', to_city='', path=PROFI
     cur = now or datetime.now()
     key = str(config_name or 'default')
     day_key = profit_day_key(cur)
-    with _profit_store_lock(path):
-        store = _read_profit_store(path)
-        inst = store.get(key)
+
+    def _apply(inst):
         days = _prune_old_days(inst.get('days') if isinstance(inst, dict) else {}, now=cur)
         day_entry = days.setdefault(day_key, {'total': 0, 'count': 0, 'trades': []})
         events = list(day_entry.get('restock_events') or [])
@@ -144,15 +155,33 @@ def record_restock_usage(config_name, used, from_city='', to_city='', path=PROFI
             'used': used,
         })
         day_entry['restock_events'] = events
-        store[key] = {'days': days}
-        _write_profit_store(store, path)
-        return day_entry
+        return {'days': days}, day_entry
+
+    if path is None and is_default_path(PROFIT_LOG_PATH, _DEFAULT_PROFIT_LOG_PATH):
+        return update_section(
+            key, 'profit_log', _apply, default={},
+            legacy_path=_DEFAULT_PROFIT_LOG_PATH, legacy_key=key,
+        )
+    target = PROFIT_LOG_PATH if path is None else path
+    with _profit_store_lock(target):
+        store = _read_profit_store(target)
+        new_inst, result = _apply(store.get(key))
+        store[key] = new_inst
+        _write_profit_store(store, target)
+        return result
 
 
-def load_profit_days(config_name, path=PROFIT_LOG_PATH):
+def load_profit_days(config_name, path=None):
     """Return {day_key: day_dict} for `config_name`, or empty dict."""
     key = str(config_name or 'default')
-    inst = _read_profit_store(path).get(key)
+    if path is None and is_default_path(PROFIT_LOG_PATH, _DEFAULT_PROFIT_LOG_PATH):
+        inst = load_section(
+            key, 'profit_log', {},
+            legacy_path=_DEFAULT_PROFIT_LOG_PATH, legacy_key=key,
+        )
+    else:
+        target = PROFIT_LOG_PATH if path is None else path
+        inst = _read_profit_store(target).get(key)
     days = inst.get('days') if isinstance(inst, dict) else None
     return days if isinstance(days, dict) else {}
 
@@ -257,7 +286,7 @@ def _compute_daily_rows(days):
     return chrono
 
 
-def summarize_profit_history(config_name, path=PROFIT_LOG_PATH, now=None, days_limit=PROFIT_RETENTION_DAYS):
+def summarize_profit_history(config_name, path=None, now=None, days_limit=PROFIT_RETENTION_DAYS):
     """Build today summary, per-trade list, and rolling 30-day daily trend rows."""
     cur = now or datetime.now()
     today_key = profit_day_key(cur)

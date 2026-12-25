@@ -2,6 +2,7 @@
 
 import json
 import re
+import tempfile
 from datetime import datetime, time, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -12,6 +13,9 @@ from deploy.atomic import atomic_read_bytes, atomic_write
 from module.config.deep import deep_get, deep_set
 from module.config.utils import DEFAULT_TIME
 from module.resonance.dispatch_stock import SERVER_TZ, dispatch_day
+from module.resonance.state_store import (
+    STATE_DIR, instance_state_path, instance_stem, load_section, update_section,
+)
 
 
 TASK = 'ResonanceMaterialPlanner'
@@ -72,10 +76,30 @@ def parse_targets(text):
 
 
 def state_path(config_name):
-    return Path('config/state/state.json').with_name(f'resonance_material_planner_{config_name}.json')
+    return instance_state_path(config_name)
+
+
+def _is_consolidated(config_name):
+    return state_path(config_name) == instance_state_path(config_name)
+
+
+def _legacy_progress_path(config_name):
+    return STATE_DIR / f'resonance_material_planner_{config_name}.json'
+
+
+def _legacy_recheck_path(config_name):
+    return STATE_DIR / f'resonance_material_planner_{config_name}.recheck'
 
 
 def load_progress(config_name):
+    if _is_consolidated(config_name):
+        progress = load_section(
+            config_name, 'material_planner', {},
+            legacy_path=_legacy_progress_path(config_name),
+        )
+        if isinstance(progress, dict) and isinstance(progress.get('materials'), dict):
+            return dict(progress)
+        return {'materials': {}}
     data = atomic_read_bytes(str(state_path(config_name)))
     progress = json.loads(data) if data else {}
     if isinstance(progress, dict) and isinstance(progress.get('materials'), dict):
@@ -84,6 +108,18 @@ def load_progress(config_name):
 
 
 def save_progress(config_name, progress):
+    if _is_consolidated(config_name):
+        def _mutate(current):
+            merged = dict(progress)
+            if isinstance(current, dict) and 'recheck_token' in current and 'recheck_token' not in merged:
+                merged['recheck_token'] = current['recheck_token']
+            return merged, None
+
+        update_section(
+            config_name, 'material_planner', _mutate, default={'materials': {}},
+            legacy_path=_legacy_progress_path(config_name),
+        )
+        return
     atomic_write(str(state_path(config_name)), json.dumps(progress, ensure_ascii=False, indent=2))
 
 
@@ -91,21 +127,67 @@ def recheck_path(config_name):
     return state_path(config_name).with_suffix('.recheck')
 
 
+def run_lock(config_name):
+    """Process mutex for one material-planner run without holding the shared state-store lock."""
+    path = state_path(config_name)
+    if path == instance_state_path(config_name):
+        lock_file = Path(tempfile.gettempdir()) / f'algs_resonance_material_planner_{instance_stem(config_name)}.lock'
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lock_file = Path(f'{path}.lock')
+    return FileLock(str(lock_file), timeout=0)
+
+
 def recheck_lock(config_name):
-    path = recheck_path(config_name)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return FileLock(f'{path}.lock', timeout=5)
+    path = state_path(config_name)
+    if path == instance_state_path(config_name):
+        lock_file = Path(tempfile.gettempdir()) / f'algs_resonance_material_recheck_{instance_stem(config_name)}.lock'
+    else:
+        rpath = recheck_path(config_name)
+        rpath.parent.mkdir(parents=True, exist_ok=True)
+        lock_file = Path(f'{rpath}.lock')
+    return FileLock(str(lock_file), timeout=5)
 
 
 def pending_recheck(config_name, progress):
+    if _is_consolidated(config_name):
+        section = load_section(
+            config_name, 'material_planner', {},
+            legacy_path=_legacy_progress_path(config_name),
+        )
+        token = section.get('recheck_token') if isinstance(section, dict) else None
+        if not token:
+            legacy_r = _legacy_recheck_path(config_name)
+            if legacy_r.exists():
+                token = atomic_read_bytes(str(legacy_r)).decode('ascii', errors='ignore').strip()
+        return token if token and token != progress.get('rechecked') else None
     token = atomic_read_bytes(str(recheck_path(config_name))).decode('ascii')
     return token if token and token != progress.get('rechecked') else None
 
 
 def queue_recheck(config_name, config_updater):
-    # Keep the request independent of the ledger lock held during gameplay.
+    # Keep the request independent of the long-running planner mutex held during gameplay.
     with recheck_lock(config_name):
-        atomic_write(str(recheck_path(config_name)), uuid4().hex)
+        token = uuid4().hex
+        if _is_consolidated(config_name):
+            def _mutate(current):
+                data = dict(current) if isinstance(current, dict) else {'materials': {}}
+                data.setdefault('materials', {})
+                data['recheck_token'] = token
+                return data, None
+
+            update_section(
+                config_name, 'material_planner', _mutate, default={'materials': {}},
+                legacy_path=_legacy_progress_path(config_name),
+            )
+            legacy_r = _legacy_recheck_path(config_name)
+            if legacy_r.exists():
+                try:
+                    legacy_r.unlink()
+                except OSError:
+                    pass
+        else:
+            atomic_write(str(recheck_path(config_name)), token)
         config = config_updater.read_file(config_name)
         next_run = f'{TASK}.Scheduler.NextRun'
         now = datetime.now().replace(microsecond=0)

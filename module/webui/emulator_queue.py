@@ -294,7 +294,7 @@ class EmulatorQueue:
     def __init__(
         self,
         config_path: str = QUEUE_CONFIG_PATH,
-        runtime_path: str = QUEUE_RUNTIME_PATH,
+        runtime_path: Optional[str] = None,
         pid_alive_fn: Optional[Callable[[int], bool]] = None,
         now_fn: Optional[Callable[[], float]] = None,
         target_reader_fn: Optional[Callable[[str], Dict]] = None,
@@ -302,7 +302,8 @@ class EmulatorQueue:
         stop_emulator_fn: Optional[Callable[[str], bool]] = None,
     ) -> None:
         self.config_path = config_path
-        self.runtime_path = runtime_path
+        self.runtime_path = config_path if runtime_path is None else runtime_path
+        self._combined_file = os.path.normpath(self.config_path) == os.path.normpath(self.runtime_path)
         self._pid_alive = pid_alive_fn or _default_pid_alive
         self._now = now_fn or time.time
         self._target_reader = target_reader_fn or _read_instance_emulator_target
@@ -334,10 +335,29 @@ class EmulatorQueue:
         atomic_write(path, json.dumps(payload, ensure_ascii=False, indent=2))
 
     def _load_runtime_locked(self) -> Dict:
+        if self._combined_file:
+            data = self._read_json(self.config_path)
+            if isinstance(data, dict) and isinstance(data.get('runtime'), dict):
+                return _normalize_runtime(data['runtime'])
+            if os.path.normpath(self.config_path) == os.path.normpath(QUEUE_CONFIG_PATH):
+                return _normalize_runtime(self._read_json(QUEUE_RUNTIME_PATH))
+            return _normalize_runtime(None)
         return _normalize_runtime(self._read_json(self.runtime_path))
 
     def _save_runtime_locked(self, runtime: Dict) -> None:
-        self._write_json(self.runtime_path, _normalize_runtime(runtime))
+        normalized_rt = _normalize_runtime(runtime)
+        if self._combined_file:
+            cfg = _normalize_config(self._read_json(self.config_path))
+            cfg['runtime'] = normalized_rt
+            self._write_json(self.config_path, cfg)
+            if (os.path.normpath(self.config_path) == os.path.normpath(QUEUE_CONFIG_PATH)
+                    and os.path.exists(QUEUE_RUNTIME_PATH)):
+                try:
+                    os.remove(QUEUE_RUNTIME_PATH)
+                except OSError:
+                    pass
+            return
+        self._write_json(self.runtime_path, normalized_rt)
 
     def load_config(self) -> Dict:
         return _normalize_config(self._read_json(self.config_path))
@@ -345,36 +365,38 @@ class EmulatorQueue:
     def save_config(self, cfg: Dict) -> Dict:
         normalized = _normalize_config(cfg)
         with self._lock():
-            self._write_json(self.config_path, normalized)
+            runtime = self._load_runtime_locked()
+            runtime_changed = False
             if not normalized['enabled']:
-                runtime = self._load_runtime_locked()
-                runtime['holders'] = {}
-                runtime['waiters'] = {}
-                runtime['failures'] = {}
-                runtime['last_yield_until'] = {}
-                runtime['halted'] = False
-                runtime['halt_kind'] = ''
-                runtime['halt_instance'] = ''
-                runtime['halt_reason'] = ''
-                runtime['halt_at'] = 0.0
-                self._save_runtime_locked(runtime)
+                runtime = _normalize_runtime(None)
+                runtime_changed = True
             elif normalized['members'] is not None:
                 allowed = set(normalized['members'])
-                runtime = self._load_runtime_locked()
-                changed = False
                 for bucket in ('holders', 'waiters', 'failures', 'last_yield_until'):
                     for name in list(runtime[bucket].keys()):
                         if name not in allowed:
                             runtime[bucket].pop(name, None)
-                            changed = True
+                            runtime_changed = True
                 if runtime['halted'] and runtime['halt_instance'] and runtime['halt_instance'] not in allowed:
                     runtime['halted'] = False
                     runtime['halt_kind'] = ''
                     runtime['halt_instance'] = ''
                     runtime['halt_reason'] = ''
                     runtime['halt_at'] = 0.0
-                    changed = True
-                if changed:
+                    runtime_changed = True
+            if self._combined_file:
+                payload = dict(normalized)
+                payload['runtime'] = _normalize_runtime(runtime)
+                self._write_json(self.config_path, payload)
+                if (os.path.normpath(self.config_path) == os.path.normpath(QUEUE_CONFIG_PATH)
+                        and os.path.exists(QUEUE_RUNTIME_PATH)):
+                    try:
+                        os.remove(QUEUE_RUNTIME_PATH)
+                    except OSError:
+                        pass
+            else:
+                self._write_json(self.config_path, normalized)
+                if runtime_changed:
                     self._save_runtime_locked(runtime)
         return normalized
 
@@ -733,7 +755,7 @@ class EmulatorQueue:
     def instance_state(self, instance: str) -> str:
         if not self.is_managed(instance):
             return 'idle'
-        runtime = _normalize_runtime(self._read_json(self.runtime_path))
+        runtime = self._load_runtime_locked()
         if instance in runtime['failures']:
             return 'failed'
         holder = runtime['holders'].get(instance)

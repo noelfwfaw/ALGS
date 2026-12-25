@@ -4,14 +4,21 @@ import json
 from pathlib import Path
 
 from module.resonance.profit_log import profit_day_key
+from module.resonance.state_store import STATE_DIR, instance_state_path, load_section
 
 
 def passenger_path(name):
-    return Path('config/state') / ('resonance_passenger_%s.json' % name)
+    return instance_state_path(name)
 
 
 def passenger_state(name):
     path = passenger_path(name)
+    if path == instance_state_path(name):
+        legacy = STATE_DIR / ('resonance_passenger_%s.json' % name)
+        state = load_section(name, 'passenger', {}, legacy_path=legacy)
+        if not isinstance(state, dict):
+            raise ValueError('Invalid passenger checkpoint: %s' % path)
+        return state
     try:
         with path.open(encoding='utf8') as file:
             state = json.load(file)

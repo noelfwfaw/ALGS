@@ -20,6 +20,7 @@ from module.resonance.fatigue import server_day_key
 from module.resonance.map_nav import MAP_COORDS_05X
 from module.resonance.page import page_main, page_resonance_passenger_hub
 from module.resonance.passenger_state import passenger_path
+from module.resonance.state_store import instance_state_path, save_section
 from module.resonance.train_formation import FormationCargoBlocked, ResonanceTrainFormation
 from module.resonance.trade_parse import parse_fraction_text
 
@@ -105,7 +106,11 @@ class ResonancePassenger(ResonanceTrainFormation):
     """Recruit passengers and use the caravan's cargo sale before changing cars."""
 
     def save_passenger(self, journal):
-        path = passenger_path(self.config.config_name)
+        name = self.config.config_name
+        path = passenger_path(name)
+        if path == instance_state_path(name):
+            save_section(name, 'passenger', journal)
+            return
         path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write(str(path), json.dumps(journal, ensure_ascii=False))
 

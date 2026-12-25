@@ -851,6 +851,34 @@ class PreScanIdleEmulatorTest(unittest.TestCase):
             ('', None),
         )
 
+    def test_combined_single_file_mode_stores_runtime_inside_config_json(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_file = os.path.join(tmp, 'emulator_queue.json')
+            legacy_rt = os.path.join(tmp, 'emulator_queue_runtime.json')
+            with open(legacy_rt, 'w', encoding='utf-8') as f:
+                json.dump({'halted': True, 'halt_kind': 'error', 'halt_instance': 'alas', 'halt_reason': 'old'}, f)
+            with patch('module.webui.emulator_queue.QUEUE_CONFIG_PATH', cfg_file), \
+                    patch('module.webui.emulator_queue.QUEUE_RUNTIME_PATH', legacy_rt):
+                q = EmulatorQueue(
+                    config_path=cfg_file,
+                    pid_alive_fn=lambda pid: True,
+                    now_fn=lambda: 1000.0,
+                )
+                self.assertTrue(q.get_status()['halted'])
+                q.save_config({'enabled': True, 'max_emulators': 1, 'members': ['alas', 'chaoszero']})
+                self.assertFalse(os.path.exists(legacy_rt))
+                self.assertTrue(q.is_halted())
+                q.resume()
+                self.assertEqual(q.try_acquire('alas', 'TaskA', pid=500), (True, 'acquired'))
+                self.assertEqual(q.instance_state('alas'), 'holding')
+                with open(cfg_file, encoding='utf-8') as f:
+                    raw = json.loads(f.read())
+                self.assertEqual(raw['members'], ['alas', 'chaoszero'])
+                self.assertIn('alas', raw['runtime']['holders'])
+                self.assertEqual(sorted(f for f in os.listdir(tmp) if f.endswith('.json')), ['emulator_queue.json'])
+
 
 if __name__ == '__main__':
     unittest.main()

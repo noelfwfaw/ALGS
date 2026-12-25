@@ -12,10 +12,12 @@ from module.resonance.page import page_main, page_resonance_city
 from module.resonance.resonance_ui import ResonanceUI
 from module.resonance.shop import normalize_name
 from module.resonance.smart_state import _read_json_dict, _write_json_dict
+from module.resonance.state_store import is_default_path, load_section, save_section
 
 
 OFFSET = (5, 5)
-GARBAGE_STATE_PATH = os.path.join('config', 'state', 'resonance_wilderness_recycle.json')
+_DEFAULT_GARBAGE_STATE_PATH = os.path.join('config', 'state', 'resonance_wilderness_recycle.json')
+GARBAGE_STATE_PATH = _DEFAULT_GARBAGE_STATE_PATH
 
 CITY_GARBAGE_NPC = Button(area=(), color=(), button=(290, 79, 362, 151),  # alas-lint: allow - click-only avatar centre; city OCR and colour guard it
                           name='CITY_GARBAGE_NPC')
@@ -54,21 +56,34 @@ def _garbage_state_key(config_name):
     return name or 'default'
 
 
-def is_garbage_cleaned_today(config_name, path=GARBAGE_STATE_PATH, now=None):
-    if not os.path.isfile(path):
+def is_garbage_cleaned_today(config_name, path=None, now=None):
+    key = _garbage_state_key(config_name)
+    if path is None and is_default_path(GARBAGE_STATE_PATH, _DEFAULT_GARBAGE_STATE_PATH):
+        day = load_section(
+            key, 'wilderness_recycle', None,
+            legacy_path=_DEFAULT_GARBAGE_STATE_PATH, legacy_key=key,
+        )
+        return day == _server_day_key(now)
+    target = GARBAGE_STATE_PATH if path is None else path
+    if not os.path.isfile(target):
         return False
-    with FileLock(f'{path}.lock', timeout=5):
-        state = _read_json_dict(path)
-    return state.get(_garbage_state_key(config_name)) == _server_day_key(now)
+    with FileLock(f'{target}.lock', timeout=5):
+        state = _read_json_dict(target)
+    return state.get(key) == _server_day_key(now)
 
 
-def mark_garbage_cleaned(config_name, path=GARBAGE_STATE_PATH, now=None):
+def mark_garbage_cleaned(config_name, path=None, now=None):
     today = _server_day_key(now)
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    with FileLock(f'{path}.lock', timeout=5):
-        state = _read_json_dict(path)
-        state[_garbage_state_key(config_name)] = today
-        _write_json_dict(state, path)
+    key = _garbage_state_key(config_name)
+    if path is None and is_default_path(GARBAGE_STATE_PATH, _DEFAULT_GARBAGE_STATE_PATH):
+        save_section(key, 'wilderness_recycle', today)
+        return
+    target = GARBAGE_STATE_PATH if path is None else path
+    os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
+    with FileLock(f'{target}.lock', timeout=5):
+        state = _read_json_dict(target)
+        state[key] = today
+        _write_json_dict(state, target)
 
 
 def _read_digits(ocr, image):

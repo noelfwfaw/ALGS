@@ -16,6 +16,7 @@ from module.resonance.smart_cycle import (
     format_cycle_summary, load_smart_state, normalize_reserve_books, solve_optimal_cycle,
     solve_optimal_cycle_from_pruned,
 )
+from module.resonance.state_store import UNCHANGED, is_default_path, load_section, update_section
 from module.resonance.trade_state import load_trade_state, trade_state_path
 
 MARKET_FILTER_THRESHOLDS = {
@@ -67,15 +68,19 @@ FATIGUE_SNAPSHOT_MAX_AGE_SECONDS = 48 * 3600
 REST_AREA_MIN_FATIGUE = 300
 BENTO_MIN_FATIGUE = 180
 BENTO_LATE_MIN_FATIGUE = 60
-DAILY_STATE_PATH = os.path.join('config', 'state', 'resonance_daily_state.json')
+_DEFAULT_DAILY_STATE_PATH = os.path.join('config', 'state', 'resonance_daily_state.json')
+DAILY_STATE_PATH = _DEFAULT_DAILY_STATE_PATH
 
-MARKET_STATUS_PATH = os.path.join('config', 'state', 'resonance_market_status.json')
-MARKET_HISTORY_PATH = os.path.join('config', 'state', 'resonance_market_history.json')
+_DEFAULT_MARKET_STATUS_PATH = os.path.join('config', 'state', 'resonance_market_status.json')
+_DEFAULT_MARKET_HISTORY_PATH = os.path.join('config', 'state', 'resonance_market_history.json')
+MARKET_STATUS_PATH = _DEFAULT_MARKET_STATUS_PATH
+MARKET_HISTORY_PATH = _DEFAULT_MARKET_HISTORY_PATH
 MARKET_HISTORY_BUCKET_SECONDS = 1800
 MARKET_HISTORY_RETENTION_DAYS = 14
 MARKET_HISTORY_MIN_SAMPLES = 48
 MARKET_SHADOW_WINDOW_SECONDS = 48 * 3600
-PROFILE_CACHE_PATH = os.path.join('config', 'state', 'resonance_profile.json')
+_DEFAULT_PROFILE_CACHE_PATH = os.path.join('config', 'state', 'resonance_profile.json')
+PROFILE_CACHE_PATH = _DEFAULT_PROFILE_CACHE_PATH
 
 # Keep identical to MAP_COORDS_05X keys in map_nav.py without importing cv2/assets into WebUI.
 MAPPED_CITIES = frozenset((
@@ -270,21 +275,31 @@ def _history_samples(buckets, mode):
             if isinstance(item.get(metric), (int, float))]
 
 
-def load_market_history(config_name, route_mode='smart_cycle', path=MARKET_HISTORY_PATH, now=None):
+def _use_consolidated_path(path, current_default, orig_default):
+    return (path is None or is_default_path(path, orig_default)) and is_default_path(current_default, orig_default)
+
+
+def load_market_history(config_name, route_mode='smart_cycle', path=None, now=None):
     """Load recent cycle efficiencies or single-route premiums for this profile."""
     key = str(config_name or 'default')
     mode_key = str(route_mode or 'auto')
     current = now if now is not None else datetime.now()
     cutoff_ts = current.timestamp() - MARKET_HISTORY_RETENTION_DAYS * 86400
-    payload = _read_json_dict(path)
-    inst = payload.get(key)
+    if _use_consolidated_path(path, MARKET_HISTORY_PATH, _DEFAULT_MARKET_HISTORY_PATH):
+        inst = load_section(
+            key, 'market_history', {},
+            legacy_path=_DEFAULT_MARKET_HISTORY_PATH, legacy_key=key,
+        )
+    else:
+        target = MARKET_HISTORY_PATH if path is None else path
+        inst = _read_json_dict(target).get(key)
     if not isinstance(inst, dict):
         return []
     buckets = _prune_history_buckets(inst.get(mode_key), cutoff_ts)
     return _history_samples(buckets, mode_key)
 
 
-def record_market_history(config_name, route_mode, mq, path=MARKET_HISTORY_PATH, now=None, market_filter=None):
+def record_market_history(config_name, route_mode, mq, path=None, now=None, market_filter=None):
     """Update the current half-hour observation and return this mode's recent scores."""
     if not mq or mq.get('excess_pct') is None:
         return []
@@ -295,29 +310,38 @@ def record_market_history(config_name, route_mode, mq, path=MARKET_HISTORY_PATH,
     cutoff_ts = ts - MARKET_HISTORY_RETENTION_DAYS * 86400
     bucket_id = str(ts // MARKET_HISTORY_BUCKET_SECONDS)
 
-    payload = _read_json_dict(path)
-    inst = payload.get(key)
-    if not isinstance(inst, dict):
-        inst = {}
-    buckets = _prune_history_buckets(inst.get(mode_key), cutoff_ts)
-    buckets[bucket_id] = {
-        'ts': ts,
-        'updated_at': current.strftime('%Y-%m-%d %H:%M:%S'),
-        'excess_pct': float(mq['excess_pct']),
-        'live': int(mq.get('live', 0)),
-        'base': int(mq.get('base', 0)),
-        'index': float(mq.get('index', 0.0)),
-        'route': str(mq.get('route', '')),
-    }
-    samples = _history_samples(buckets, mode_key)
-    shadow = None
-    if mode_key == 'smart_cycle' and market_filter is not None:
-        rated = attach_market_history_percentile(dict(mq), samples)
-        shadow = _observe_short_market_window(rated, buckets, ts, market_filter)
-        buckets[bucket_id]['shadow'] = shadow
-    inst[mode_key] = buckets
-    payload[key] = inst
-    _write_market_status_payload(payload, path=path)
+    def _apply(inst_raw):
+        inst = dict(inst_raw) if isinstance(inst_raw, dict) else {}
+        buckets = _prune_history_buckets(inst.get(mode_key), cutoff_ts)
+        buckets[bucket_id] = {
+            'ts': ts,
+            'updated_at': current.strftime('%Y-%m-%d %H:%M:%S'),
+            'excess_pct': float(mq['excess_pct']),
+            'live': int(mq.get('live', 0)),
+            'base': int(mq.get('base', 0)),
+            'index': float(mq.get('index', 0.0)),
+            'route': str(mq.get('route', '')),
+        }
+        samples = _history_samples(buckets, mode_key)
+        shadow = None
+        if mode_key == 'smart_cycle' and market_filter is not None:
+            rated = attach_market_history_percentile(dict(mq), samples)
+            shadow = _observe_short_market_window(rated, buckets, ts, market_filter)
+            buckets[bucket_id]['shadow'] = shadow
+        inst[mode_key] = buckets
+        return inst, (samples, shadow)
+
+    if _use_consolidated_path(path, MARKET_HISTORY_PATH, _DEFAULT_MARKET_HISTORY_PATH):
+        samples, shadow = update_section(
+            key, 'market_history', _apply, default={},
+            legacy_path=_DEFAULT_MARKET_HISTORY_PATH, legacy_key=key,
+        )
+    else:
+        target = MARKET_HISTORY_PATH if path is None else path
+        payload = _read_json_dict(target)
+        new_inst, (samples, shadow) = _apply(payload.get(key))
+        payload[key] = new_inst
+        _write_market_status_payload(payload, path=target)
     if shadow is not None:
         mq['shadow'] = shadow
         logger.info('智能环路短窗观察: %s', json.dumps(shadow, ensure_ascii=False))
@@ -478,10 +502,17 @@ def _read_json_dict(path):
         return {}
 
 
-def load_market_status(config_name, path=MARKET_STATUS_PATH):
+def load_market_status(config_name, path=None):
     """Load latest persisted market check record for `config_name`, or return None."""
     key = str(config_name or 'default')
-    record = _read_json_dict(path).get(key)
+    if _use_consolidated_path(path, MARKET_STATUS_PATH, _DEFAULT_MARKET_STATUS_PATH):
+        record = load_section(
+            key, 'market_status', None,
+            legacy_path=_DEFAULT_MARKET_STATUS_PATH, legacy_key=key,
+        )
+    else:
+        target = MARKET_STATUS_PATH if path is None else path
+        record = _read_json_dict(target).get(key)
     return record if isinstance(record, dict) else None
 
 
@@ -495,55 +526,91 @@ def _write_market_status_payload(payload, path=MARKET_STATUS_PATH):
     os.replace(tmp, path)
 
 
-def save_market_status(config_name, record, path=MARKET_STATUS_PATH):
+def save_market_status(config_name, record, path=None):
     """Atomically persist latest market check record under `config_name`."""
     key = str(config_name or 'default')
-    payload = _read_json_dict(path)
-    prev = payload.get(key)
-    entry = dict(record)
-    if entry.get('source') == 'task' and entry.get('fatigue') is not None:
-        entry['fatigue_snapshot'] = int(entry['fatigue'])
-        entry['fatigue_recorded_at'] = entry.get('updated_at') or datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    elif isinstance(prev, dict):
-        if 'fatigue_snapshot' in prev and 'fatigue_recorded_at' in prev:
-            entry['fatigue_snapshot'] = prev['fatigue_snapshot']
-            entry['fatigue_recorded_at'] = prev['fatigue_recorded_at']
+
+    def _apply(prev):
+        entry = dict(record)
+        if entry.get('source') == 'task' and entry.get('fatigue') is not None:
+            entry['fatigue_snapshot'] = int(entry['fatigue'])
+            entry['fatigue_recorded_at'] = entry.get('updated_at') or datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        elif isinstance(prev, dict):
+            if 'fatigue_snapshot' in prev and 'fatigue_recorded_at' in prev:
+                entry['fatigue_snapshot'] = prev['fatigue_snapshot']
+                entry['fatigue_recorded_at'] = prev['fatigue_recorded_at']
+        return entry, None
+
+    if _use_consolidated_path(path, MARKET_STATUS_PATH, _DEFAULT_MARKET_STATUS_PATH):
+        update_section(
+            key, 'market_status', _apply, default=None,
+            legacy_path=_DEFAULT_MARKET_STATUS_PATH, legacy_key=key,
+        )
+        return
+    target = MARKET_STATUS_PATH if path is None else path
+    payload = _read_json_dict(target)
+    entry, _ = _apply(payload.get(key))
     payload[key] = entry
-    _write_market_status_payload(payload, path=path)
+    _write_market_status_payload(payload, path=target)
 
 
-def record_live_fatigue(config_name, cur_fatigue, path=MARKET_STATUS_PATH, now=None):
+def record_live_fatigue(config_name, cur_fatigue, path=None, now=None):
     """Persist live in-game fatigue snapshot without touching market evaluation fields."""
     if cur_fatigue is None:
         return
     key = str(config_name or 'default')
-    payload = _read_json_dict(path)
-    entry = dict(payload.get(key)) if isinstance(payload.get(key), dict) else {}
     current = now if now is not None else datetime.now()
-    entry['fatigue'] = int(cur_fatigue)
-    entry['fatigue_snapshot'] = int(cur_fatigue)
-    entry['fatigue_recorded_at'] = current.strftime('%Y-%m-%d %H:%M:%S')
+
+    def _apply(prev):
+        entry = dict(prev) if isinstance(prev, dict) else {}
+        entry['fatigue'] = int(cur_fatigue)
+        entry['fatigue_snapshot'] = int(cur_fatigue)
+        entry['fatigue_recorded_at'] = current.strftime('%Y-%m-%d %H:%M:%S')
+        return entry, None
+
+    if _use_consolidated_path(path, MARKET_STATUS_PATH, _DEFAULT_MARKET_STATUS_PATH):
+        update_section(
+            key, 'market_status', _apply, default=None,
+            legacy_path=_DEFAULT_MARKET_STATUS_PATH, legacy_key=key,
+        )
+        return
+    target = MARKET_STATUS_PATH if path is None else path
+    payload = _read_json_dict(target)
+    entry, _ = _apply(payload.get(key))
     payload[key] = entry
-    _write_market_status_payload(payload, path=path)
+    _write_market_status_payload(payload, path=target)
 
 
-def clear_fatigue_snapshot(config_name, path=MARKET_STATUS_PATH):
+def clear_fatigue_snapshot(config_name, path=None):
     """Invalidate persisted fatigue snapshot after items/drinks reduce fatigue."""
     key = str(config_name or 'default')
-    payload = _read_json_dict(path)
-    prev = payload.get(key)
-    if not isinstance(prev, dict):
+
+    def _apply(prev):
+        if not isinstance(prev, dict):
+            return UNCHANGED, None
+        if 'fatigue_snapshot' not in prev and 'fatigue_recorded_at' not in prev:
+            return UNCHANGED, None
+        entry = dict(prev)
+        entry.pop('fatigue_snapshot', None)
+        entry.pop('fatigue_recorded_at', None)
+        return entry, None
+
+    if _use_consolidated_path(path, MARKET_STATUS_PATH, _DEFAULT_MARKET_STATUS_PATH):
+        update_section(
+            key, 'market_status', _apply, default=None,
+            legacy_path=_DEFAULT_MARKET_STATUS_PATH, legacy_key=key,
+        )
         return
-    if 'fatigue_snapshot' not in prev and 'fatigue_recorded_at' not in prev:
+    target = MARKET_STATUS_PATH if path is None else path
+    payload = _read_json_dict(target)
+    entry, _ = _apply(payload.get(key))
+    if entry is UNCHANGED:
         return
-    entry = dict(prev)
-    entry.pop('fatigue_snapshot', None)
-    entry.pop('fatigue_recorded_at', None)
     payload[key] = entry
-    _write_market_status_payload(payload, path=path)
+    _write_market_status_payload(payload, path=target)
 
 
-def estimate_offline_fatigue(config_name, path=MARKET_STATUS_PATH, now=None):
+def estimate_offline_fatigue(config_name, path=None, now=None):
     """Estimate current used fatigue from the latest in-game snapshot (6 min recovery per point)."""
     record = load_market_status(config_name, path=path)
     if not record:
@@ -568,7 +635,7 @@ def estimate_offline_fatigue(config_name, path=MARKET_STATUS_PATH, now=None):
     return max(0, int(snap) - recovered)
 
 
-def update_market_planned_leg(config_name, planned_leg, cycle_detail=None, route=None, path=MARKET_STATUS_PATH):
+def update_market_planned_leg(config_name, planned_leg, cycle_detail=None, route=None, path=None):
     """Update the existing persisted market record with the live planned leg summary."""
     record = load_market_status(config_name, path=path)
     if not record:
@@ -656,13 +723,21 @@ def _build_webui_player_config(profile, trade_cfg, data):
 
 def refresh_market_status_for_webui(
     config_name, trade_cfg, profile=None, prices=None, data=None,
-    status_path=MARKET_STATUS_PATH, profile_path=PROFILE_CACHE_PATH, history_path=None,
+    status_path=None, profile_path=None, history_path=None,
 ):
     """Evaluate live market quality on demand from WebUI, record history, and persist status record."""
     if data is None:
         data = load_columba_data()
     if profile is None:
-        profile = _read_json_dict(profile_path)
+        if _use_consolidated_path(profile_path, PROFILE_CACHE_PATH, _DEFAULT_PROFILE_CACHE_PATH):
+            profile = load_section(
+                config_name, 'profile', {},
+                legacy_path=_DEFAULT_PROFILE_CACHE_PATH,
+            )
+            if not isinstance(profile, dict):
+                profile = {}
+        else:
+            profile = _read_json_dict(PROFILE_CACHE_PATH if profile_path is None else profile_path)
     cfg = trade_cfg or {}
     player_cfg = _build_webui_player_config(profile, cfg, data)
     sort_by = cfg.get('SortBy', 'profit_per_fatigue')
@@ -710,25 +785,32 @@ def resonance_market_wait_required(config):
     return True
 
 
-def rest_area_done_today(path=DAILY_STATE_PATH, now=None):
+def rest_area_done_today(path=None, now=None, config_name=None):
     """Whether today's rest-area soda quota is already recorded as done.
 
     Same record `module.resonance.fatigue.mark_rest_area_done()` writes: one
     date key, shifted by the 05:00 reset so a 04:00 visit still belongs to the
     previous game day.
     """
-    if not os.path.exists(path):
+    day = ((now or datetime.now()) - timedelta(hours=5)).strftime('%Y-%m-%d')
+    if _use_consolidated_path(path, DAILY_STATE_PATH, _DEFAULT_DAILY_STATE_PATH):
+        data = load_section(
+            config_name or 'default', 'daily', {},
+            legacy_path=_DEFAULT_DAILY_STATE_PATH,
+        )
+        return isinstance(data, dict) and data.get('rest_area_date') == day
+    target = DAILY_STATE_PATH if path is None else path
+    if not os.path.exists(target):
         return False
     try:
-        with open(path, 'r', encoding='utf-8') as f:
+        with open(target, 'r', encoding='utf-8') as f:
             data = json.load(f)
-        day = (now or datetime.now()) - timedelta(hours=5)
-        return isinstance(data, dict) and data.get('rest_area_date') == day.strftime('%Y-%m-%d')
+        return isinstance(data, dict) and data.get('rest_area_date') == day
     except (OSError, ValueError):
         return False
 
 
-def rest_area_soda_due(est_fatigue, path=DAILY_STATE_PATH):
+def rest_area_soda_due(est_fatigue, path=None, config_name=None):
     """Whether the daily rest-area soda is worth booting the game for.
 
     Soda is drunk inside `ResonanceTrade.run()`, *before* the market gate, so a
@@ -745,7 +827,7 @@ def rest_area_soda_due(est_fatigue, path=DAILY_STATE_PATH):
     """
     if est_fatigue is None or est_fatigue < REST_AREA_MIN_FATIGUE:
         return False
-    return not rest_area_done_today(path=path)
+    return not rest_area_done_today(path=path, config_name=config_name)
 
 
 def bento_slot_key(now=None):
@@ -772,28 +854,35 @@ def bento_min_fatigue(now=None, soda_pending=False):
     return BENTO_MIN_FATIGUE
 
 
-def bento_done_for_slot(path=DAILY_STATE_PATH, now=None):
+def bento_done_for_slot(path=None, now=None, config_name=None):
     """Whether the current refresh slot's free bento check is already recorded in `DAILY_STATE_PATH`."""
-    if not os.path.exists(path):
+    if _use_consolidated_path(path, DAILY_STATE_PATH, _DEFAULT_DAILY_STATE_PATH):
+        data = load_section(
+            config_name or 'default', 'daily', {},
+            legacy_path=_DEFAULT_DAILY_STATE_PATH,
+        )
+        return isinstance(data, dict) and data.get('bento_slot') == bento_slot_key(now)
+    target = DAILY_STATE_PATH if path is None else path
+    if not os.path.exists(target):
         return False
     try:
-        with open(path, 'r', encoding='utf-8') as f:
+        with open(target, 'r', encoding='utf-8') as f:
             data = json.load(f)
         return isinstance(data, dict) and data.get('bento_slot') == bento_slot_key(now)
     except (OSError, ValueError):
         return False
 
 
-def bento_due(est_fatigue, use_rest_area=True, path=DAILY_STATE_PATH, now=None):
+def bento_due(est_fatigue, use_rest_area=True, path=None, now=None, config_name=None):
     """Whether the current slot's free bento is worth booting the game for despite a poor market."""
-    if est_fatigue is None or bento_done_for_slot(path=path, now=now):
+    if est_fatigue is None or bento_done_for_slot(path=path, now=now, config_name=config_name):
         return False
-    soda_pending = bool(use_rest_area) and not rest_area_done_today(path=path, now=now)
+    soda_pending = bool(use_rest_area) and not rest_area_done_today(path=path, now=now, config_name=config_name)
     return est_fatigue >= bento_min_fatigue(now=now, soda_pending=soda_pending)
 
 
-def precheck_resonance_market(config, profile_path=PROFILE_CACHE_PATH, status_path=MARKET_STATUS_PATH,
-                              daily_state_path=DAILY_STATE_PATH, history_path=None):
+def precheck_resonance_market(config, profile_path=None, status_path=None,
+                              daily_state_path=None, history_path=None):
     """Return the next market check time, or None when trading may boot.
 
     The cached profile is an estimate, not a permit: a missing or partial
@@ -831,7 +920,15 @@ def precheck_resonance_market(config, profile_path=PROFILE_CACHE_PATH, status_pa
         max_safe_wait = max(5, (est_fatigue - MARKET_OVERFLOW_FATIGUE) * FATIGUE_RECOVERY_MINUTES_PER_POINT)
         wait_minutes = min(wait_minutes, max_safe_wait)
     next_check = (datetime.now() + timedelta(minutes=wait_minutes)).replace(microsecond=0)
-    profile = _read_json_dict(profile_path)
+    if _use_consolidated_path(profile_path, PROFILE_CACHE_PATH, _DEFAULT_PROFILE_CACHE_PATH):
+        profile = load_section(
+            config.config_name, 'profile', {},
+            legacy_path=_DEFAULT_PROFILE_CACHE_PATH,
+        )
+        if not isinstance(profile, dict):
+            profile = {}
+    else:
+        profile = _read_json_dict(PROFILE_CACHE_PATH if profile_path is None else profile_path)
     if not profile.get('prestige'):
         logger.info('Resonance profile cache is incomplete, estimating the market with the default profile')
     defaults = {
@@ -875,7 +972,7 @@ def precheck_resonance_market(config, profile_path=PROFILE_CACHE_PATH, status_pa
     logger.info('离线行情预检[%s]：%s', route_mode, format_market_gate(mq, threshold))
     if passed:
         record = build_market_status_record(mq, 'pass', trade_cfg['MarketFilter'], fatigue=est_fatigue, source='scheduler')
-    elif use_rest_area and rest_area_soda_due(est_fatigue, path=daily_state_path):
+    elif use_rest_area and rest_area_soda_due(est_fatigue, path=daily_state_path, config_name=config.config_name):
         # The market is not worth trading, but the daily soda is. Let the task
         # boot: `ResonanceTrade.run()` drinks at the rest area before it looks
         # at the market, so one boot buys the soda and the in-game gate below
@@ -890,8 +987,10 @@ def precheck_resonance_market(config, profile_path=PROFILE_CACHE_PATH, status_pa
         )
         save_market_status(config.config_name, record, path=status_path)
         return None
-    elif use_bento and bento_due(est_fatigue, use_rest_area=use_rest_area, path=daily_state_path):
-        soda_pending = use_rest_area and not rest_area_done_today(path=daily_state_path)
+    elif use_bento and bento_due(est_fatigue, use_rest_area=use_rest_area, path=daily_state_path,
+                                 config_name=config.config_name):
+        soda_pending = use_rest_area and not rest_area_done_today(path=daily_state_path,
+                                                                  config_name=config.config_name)
         min_f = bento_min_fatigue(soda_pending=soda_pending)
         logger.info(
             '行情未达标，但当前时段免费便当未领取（推算疲劳 %d >= %d，时段 %s），先启动游戏吃便当',

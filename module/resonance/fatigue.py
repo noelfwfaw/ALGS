@@ -30,7 +30,10 @@ SILVER_OFFSET = (10, 10)
 BENTO_MIN_FATIGUE = 180
 BENTO_LATE_MIN_FATIGUE = 60
 REST_AREA_CITIES = ('七号自由港', '澄明数据中心', '修格里城', '岚心城', '海角城', '贡露城')
-DAILY_STATE_PATH = os.path.join('config', 'state', 'resonance_daily_state.json')
+from module.resonance.state_store import is_default_path, load_section, update_section
+
+_DEFAULT_DAILY_STATE_PATH = os.path.join('config', 'state', 'resonance_daily_state.json')
+DAILY_STATE_PATH = _DEFAULT_DAILY_STATE_PATH
 BENTO_FATIGUE_AREA = (1185, 23, 1254, 44)
 SKIP_NO_PROMPT_INNER = (547, 657, 570, 679)
 
@@ -130,55 +133,81 @@ def server_day_key(now=None):
     return (now - timedelta(hours=5)).strftime('%Y-%m-%d')
 
 
-def _daily_flag_done(key, path, now):
-    if not os.path.exists(path):
+def _use_consolidated_daily(path):
+    return (path is None or is_default_path(path, _DEFAULT_DAILY_STATE_PATH)) and is_default_path(
+        DAILY_STATE_PATH, _DEFAULT_DAILY_STATE_PATH
+    )
+
+
+def _daily_flag_done(key, path, now, config_name=None):
+    if _use_consolidated_daily(path):
+        data = load_section(
+            config_name or 'default', 'daily', {},
+            legacy_path=_DEFAULT_DAILY_STATE_PATH,
+        )
+        return isinstance(data, dict) and data.get(key) == server_day_key(now)
+    target = DAILY_STATE_PATH if path is None else path
+    if not os.path.exists(target):
         return False
     try:
-        with open(path, 'r', encoding='utf-8') as f:
+        with open(target, 'r', encoding='utf-8') as f:
             data = json.load(f)
         return isinstance(data, dict) and data.get(key) == server_day_key(now)
     except (OSError, ValueError):
         return False
 
 
-def _mark_daily_flag(key, path, now):
-    folder = os.path.dirname(path)
+def _mark_daily_flag(key, path, now, config_name=None):
+    day = server_day_key(now)
+    if _use_consolidated_daily(path):
+        def _mutate(current):
+            data = dict(current) if isinstance(current, dict) else {}
+            data[key] = day
+            return data, None
+
+        update_section(
+            config_name or 'default', 'daily', _mutate, default={},
+            legacy_path=_DEFAULT_DAILY_STATE_PATH,
+        )
+        return
+    target = DAILY_STATE_PATH if path is None else path
+    folder = os.path.dirname(target)
     if folder:
         os.makedirs(folder, exist_ok=True)
     data = {}
-    if os.path.exists(path):
+    if os.path.exists(target):
         try:
-            with open(path, 'r', encoding='utf-8') as f:
+            with open(target, 'r', encoding='utf-8') as f:
                 loaded = json.load(f)
             if isinstance(loaded, dict):
                 data = loaded
         except (OSError, ValueError):
             pass
-    data[key] = server_day_key(now)
-    tmp = path + '.tmp'
+    data[key] = day
+    tmp = target + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(data, f, ensure_ascii=False)
-    os.replace(tmp, path)
+    os.replace(tmp, target)
 
 
-def is_rest_area_done_today(path=DAILY_STATE_PATH, now=None):
+def is_rest_area_done_today(path=None, now=None, config_name=None):
     """Return True if rest-area soda quota is already recorded done for today's 05:00 reset."""
-    return _daily_flag_done('rest_area_date', path, now)
+    return _daily_flag_done('rest_area_date', path, now, config_name=config_name)
 
 
-def mark_rest_area_done(path=DAILY_STATE_PATH, now=None):
+def mark_rest_area_done(path=None, now=None, config_name=None):
     """Record rest-area soda quota as completed for today's 05:00 reset."""
-    _mark_daily_flag('rest_area_date', path, now)
+    _mark_daily_flag('rest_area_date', path, now, config_name=config_name)
 
 
-def is_silver_branch_exhausted_today(path=DAILY_STATE_PATH, now=None):
+def is_silver_branch_exhausted_today(path=None, now=None, config_name=None):
     """Return True if 银枝 could not pay for another soda today (stock short or unreadable)."""
-    return _daily_flag_done('silver_branch_date', path, now)
+    return _daily_flag_done('silver_branch_date', path, now, config_name=config_name)
 
 
-def mark_silver_branch_exhausted(path=DAILY_STATE_PATH, now=None):
+def mark_silver_branch_exhausted(path=None, now=None, config_name=None):
     """Record that 银枝 sodas are unavailable until the next 05:00 reset."""
-    _mark_daily_flag('silver_branch_date', path, now)
+    _mark_daily_flag('silver_branch_date', path, now, config_name=config_name)
 
 
 def bento_slot_key(now=None):
@@ -204,37 +233,57 @@ def bento_min_fatigue(now=None, soda_pending=False):
     return BENTO_MIN_FATIGUE
 
 
-def is_bento_done_for_slot(path=DAILY_STATE_PATH, now=None):
+def is_bento_done_for_slot(path=None, now=None, config_name=None):
     """Return True if the current refresh slot's free bento check has already been recorded."""
-    if not os.path.exists(path):
+    if _use_consolidated_daily(path):
+        data = load_section(
+            config_name or 'default', 'daily', {},
+            legacy_path=_DEFAULT_DAILY_STATE_PATH,
+        )
+        return isinstance(data, dict) and data.get('bento_slot') == bento_slot_key(now)
+    target = DAILY_STATE_PATH if path is None else path
+    if not os.path.exists(target):
         return False
     try:
-        with open(path, 'r', encoding='utf-8') as f:
+        with open(target, 'r', encoding='utf-8') as f:
             data = json.load(f)
         return isinstance(data, dict) and data.get('bento_slot') == bento_slot_key(now)
     except (OSError, ValueError):
         return False
 
 
-def mark_bento_done(path=DAILY_STATE_PATH, now=None):
+def mark_bento_done(path=None, now=None, config_name=None):
     """Record the current refresh slot's free bento check while preserving other daily keys."""
-    folder = os.path.dirname(path)
+    slot = bento_slot_key(now)
+    if _use_consolidated_daily(path):
+        def _mutate(current):
+            data = dict(current) if isinstance(current, dict) else {}
+            data['bento_slot'] = slot
+            return data, None
+
+        update_section(
+            config_name or 'default', 'daily', _mutate, default={},
+            legacy_path=_DEFAULT_DAILY_STATE_PATH,
+        )
+        return
+    target = DAILY_STATE_PATH if path is None else path
+    folder = os.path.dirname(target)
     if folder:
         os.makedirs(folder, exist_ok=True)
     data = {}
-    if os.path.exists(path):
+    if os.path.exists(target):
         try:
-            with open(path, 'r', encoding='utf-8') as f:
+            with open(target, 'r', encoding='utf-8') as f:
                 loaded = json.load(f)
             if isinstance(loaded, dict):
                 data = loaded
         except (OSError, ValueError):
             pass
-    data['bento_slot'] = bento_slot_key(now)
-    tmp = path + '.tmp'
+    data['bento_slot'] = slot
+    tmp = target + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(data, f, ensure_ascii=False)
-    os.replace(tmp, path)
+    os.replace(tmp, target)
 
 
 def nearest_rest_area_city(current_city, roles, data):
@@ -397,7 +446,9 @@ class ResonanceFatigue(ResonanceProfile):
             if use_silver:
                 logger.warning('银枝不足或无法识别（%s），今日不再使用银枝喝汽水', stock)
                 self._silver_exhausted = True
-                mark_silver_branch_exhausted()
+                mark_silver_branch_exhausted(
+                    config_name=getattr(getattr(self, 'config', None), 'config_name', None)
+                )
             else:
                 logger.info('休息区免费汽水已用完，未启用银枝，取消')
             self.appear_then_click(assets.REST_AREA_SILVER_CANCEL, offset=SILVER_OFFSET, interval=2)

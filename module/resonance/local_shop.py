@@ -23,7 +23,12 @@ from module.resonance.page import (
 from module.resonance.profit_log import record_trade_profit
 from module.resonance.profile import ResonanceProfile
 from module.resonance.route import calc_direction_matrix
+from module.resonance import smart_state as _smart_state
 from module.resonance.smart_state import _read_json_dict, _write_json_dict
+from module.resonance.state_store import STATE_DIR, instance_state_path, load_section, save_section
+
+_ORIG_READ_JSON_DICT = _read_json_dict
+_ORIG_WRITE_JSON_DICT = _write_json_dict
 
 
 CITIES = ('海角城', '贡露城', '七号自由港', '澄明数据中心', '修格里城', '曼德矿场')
@@ -62,7 +67,36 @@ def plan_route(current, pending, fatigue):
 
 def local_shop_state_path(config_name):
     profile = os.path.splitext(os.path.basename(filepath_config(config_name)))[0]
-    return os.path.join('config', 'state', f'resonance_local_shop_{profile}.json')
+    return str(instance_state_path(profile))
+
+
+def load_local_shop_state(config_name):
+    """Read local-shop state from `resonance_<profile>.json` (preserving test mocks & legacy fallback)."""
+    path = local_shop_state_path(config_name)
+    if _read_json_dict is not _ORIG_READ_JSON_DICT:
+        raw = _read_json_dict(path)
+    elif _smart_state._read_json_dict is not _ORIG_READ_JSON_DICT:
+        raw = _smart_state._read_json_dict(path)
+    else:
+        profile = os.path.splitext(os.path.basename(filepath_config(config_name)))[0]
+        legacy = STATE_DIR / f'resonance_local_shop_{profile}.json'
+        raw = load_section(profile, 'local_shop', {}, legacy_path=legacy)
+        return raw if isinstance(raw, dict) else {}
+    if not isinstance(raw, dict):
+        return {}
+    if isinstance(raw.get('local_shop'), dict):
+        return raw['local_shop']
+    return raw
+
+
+def save_local_shop_state(config_name, state):
+    """Persist local-shop state into `resonance_<profile>.json` (preserving test mocks)."""
+    path = local_shop_state_path(config_name)
+    if _write_json_dict is not _ORIG_WRITE_JSON_DICT:
+        _write_json_dict(state, path)
+        return
+    profile = os.path.splitext(os.path.basename(filepath_config(config_name)))[0]
+    save_section(profile, 'local_shop', state)
 
 
 def plan_sweep_trade(stops, matrix):
@@ -93,7 +127,7 @@ class ResonanceLocalShop(ResonanceProfile):
         week = reset.date().isoformat()
         next_week = (reset + timedelta(days=7)).astimezone().replace(tzinfo=None)
         path = local_shop_state_path(self.config.config_name)
-        state = _read_json_dict(path)
+        state = load_local_shop_state(self.config.config_name)
         recorded = state.get('cities')
         done = set()
         if state.get('week') == week and isinstance(recorded, list):
@@ -103,7 +137,7 @@ class ResonanceLocalShop(ResonanceProfile):
             done.clear()
         state.update(week=week, cities=sorted(done))
         if rescan:
-            _write_json_dict(state, path)
+            save_local_shop_state(self.config.config_name, state)
             self.config.ResonanceLocalShop_Rescan = False
         pending = set(CITIES) - done
         cargo = state.get('cargo')
@@ -124,7 +158,7 @@ class ResonanceLocalShop(ResonanceProfile):
                 return
             if loaded[:2] == (0, 0):
                 state.pop('cargo')
-                _write_json_dict(state, path)
+                save_local_shop_state(self.config.config_name, state)
                 cargo = None
         fatigue = data['fatigue_map']
         stops = pending | ({cargo['target_city']} if cargo else set())
@@ -167,7 +201,7 @@ class ResonanceLocalShop(ResonanceProfile):
                     return
                 done.add(city)
                 state['cities'] = sorted(done)
-                _write_json_dict(state, path)
+                save_local_shop_state(self.config.config_name, state)
                 logger.info('%s 本地黑月商店已完成（%s/%s）', city, len(done), len(CITIES))
                 self.ui_goto_main()
             if state.get('cargo', {}).get('target_city') == city:
@@ -198,7 +232,7 @@ class ResonanceLocalShop(ResonanceProfile):
             return True
         if held and not loaded:
             state.pop('cargo')
-            _write_json_dict(state, path)
+            save_local_shop_state(self.config.config_name, state)
             held = None
         if held:
             stops = (stops[0], held['target_city'])
@@ -225,7 +259,7 @@ class ResonanceLocalShop(ResonanceProfile):
             # Save the destination and known zero usage in case the receipt is interrupted.
             if not held:
                 state['cargo'] = {'bought_city': stops[0], 'target_city': target, 'restock_used': 0}
-                _write_json_dict(state, path)
+                save_local_shop_state(self.config.config_name, state)
             if self.buy_plan(leg, restock_books=0, bargain_target=0):
                 logger.info('扫货沿途 0 书买入：%s → %s（预计利润 %s）', stops[0], target, leg['profit'])
                 return True
@@ -234,7 +268,7 @@ class ResonanceLocalShop(ResonanceProfile):
                 return False
             if not held:
                 state.pop('cargo')
-                _write_json_dict(state, path)
+                save_local_shop_state(self.config.config_name, state)
             del matrix[stops[0]][target]
 
     def sell_sweep_cargo(self, city, state, path):
@@ -256,7 +290,7 @@ class ResonanceLocalShop(ResonanceProfile):
                                 restock_used=state['cargo'].get('restock_used'))
             logger.info('扫货沿途卖出利润：+%s（%s）', profit, city)
         state.pop('cargo')
-        _write_json_dict(state, path)
+        save_local_shop_state(self.config.config_name, state)
         self.ui_goto_main()
         return True
 

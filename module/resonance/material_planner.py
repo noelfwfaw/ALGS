@@ -1,6 +1,6 @@
 import re
 
-from filelock import FileLock, Timeout
+from filelock import Timeout
 
 from module.base.button import Button
 from module.exception import GameStuckError, TaskFailed
@@ -9,7 +9,7 @@ from module.resonance import assets
 from module.resonance.dispatch_stock import dispatch_day, dispatch_time
 from module.resonance.material_plan import (
     MATERIALS, TASK, load_progress, next_reset, owned_count, parse_targets, pending_recheck,
-    recheck_lock, save_progress, state_path,
+    recheck_lock, run_lock, save_progress, state_path,
 )
 from module.resonance.ocr import ResonanceOcr
 from module.resonance.operations import CARD_TITLES, OFFSET, STAGE_TEMPLATES, ResonanceOperations
@@ -49,7 +49,7 @@ class ResonanceMaterialPlanner(ResonanceOperations):
         path = state_path(name)
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            with FileLock(str(path) + '.lock', timeout=0):
+            with run_lock(name):
                 progress = load_progress(name)
                 # Snapshot the request together with the scheduling write. A later request keeps its own due time.
                 with recheck_lock(name):

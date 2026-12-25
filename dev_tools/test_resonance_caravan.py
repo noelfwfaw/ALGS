@@ -1444,7 +1444,7 @@ class TestResonanceCaravan(unittest.TestCase):
             caravan.ui_goto_main.assert_called_once_with()
             self.mock_clear_fatigue_snapshot.assert_called_with('TEST')
             self.mock_record_live_fatigue.assert_called_with('TEST', 95)
-            mark_bento.assert_called_once_with()
+            mark_bento.assert_called_once_with(config_name='TEST')
 
         # 2) Evening 18:00 slot with fatigue 80 >= 60 eats bento and records updated fatigue + slot.
         caravan._read_current_fatigue = Mock(return_value=(80, 912))
@@ -1458,7 +1458,7 @@ class TestResonanceCaravan(unittest.TestCase):
             self.assertTrue(caravan._maybe_use_bento({}, {}, use_rest_area=True))
             caravan.use_bento_cabinet.assert_called_once_with()
             self.mock_record_live_fatigue.assert_called_with('TEST', 20)
-            mark_bento.assert_called_once_with()
+            mark_bento.assert_called_once_with(config_name='TEST')
 
     def test_caravan_market_filter_and_overflow_protection(self):
         from module.resonance.caravan import ResonanceCaravan
@@ -2870,7 +2870,7 @@ class TestResonanceCaravan(unittest.TestCase):
             nxt, _ = replan._execute_one_leg('武林源', prices, p_cfg, {}, opts)
         self.assertEqual(nxt, '武林源')
         self.assertEqual(p_cfg['productUnlockStatus'], {'龙井茶': False})
-        upd_mock.assert_called_once_with({'龙井茶': False})
+        upd_mock.assert_called_once_with({'龙井茶': False}, config_name='WULIN_TEST')
         replan._travel_transit.assert_not_called()
 
     def test_schedule_fatigue_wait_caps_at_next_reset_or_bento_slot(self):

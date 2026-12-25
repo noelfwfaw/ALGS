@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -230,6 +231,7 @@ class TestResonanceSmartCycle(unittest.TestCase):
                     patch('module.resonance.caravan.update_smart_books', side_effect=lambda c, n: update_smart_books(c, n, path=smart_path)), \
                     patch('module.resonance.caravan.record_zero_book_buy', side_effect=lambda c, city: record_zero_book_buy(c, city, path=smart_path)), \
                     patch('module.resonance.caravan.record_negotiation_fatigue', side_effect=lambda c, ib, t, f: record_negotiation_fatigue(c, ib, t, f, path=smart_path)), \
+                    patch('module.resonance.state_store.STATE_DIR', Path(tmp)), \
                     patch('module.resonance.trade_state.TRADE_STATE_PATH', trade_path):
                 # Record sell fatigue after 2nd sell_all call
                 orig_sell = caravan.sell_all

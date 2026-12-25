@@ -15,7 +15,6 @@ from module.resonance.clarity import handle_clarity_recovery
 from module.resonance.fatigue import server_day_key
 from module.resonance.page import page_resonance_activity
 from module.resonance.resonance_ui import ResonanceUI
-from module.resonance.smart_state import _read_json_dict, _write_json_dict
 from module.resonance.winter_tower_state import (
     DIFFICULTY_LABELS,
     WINTER_TOWER_STATE_DIR,
@@ -24,8 +23,10 @@ from module.resonance.winter_tower_state import (
     floor_layout_fingerprint,
     format_board_action,
     load_winter_tower_memory,
+    load_winter_tower_state,
     new_run_id,
     save_winter_tower_memory,
+    save_winter_tower_state,
     serialize_floor_memory,
     validate_memory_for_run,
     winter_tower_state_path,
@@ -279,8 +280,8 @@ class ResonanceWinterTower(ResonanceUI):
 
     def _load_daily_state(self):
         day = server_day_key()
-        path = self._daily_state_path()
-        data = _read_json_dict(path) if path else {}
+        cfg_name = self._config_name()
+        data = load_winter_tower_state(cfg_name, state_dir=WINTER_TOWER_STATE_DIR) if cfg_name else {}
         runs = data.get('runs', 0) if data.get('day') == day else 0
         if not isinstance(runs, int) or runs < 0:
             runs = 0
@@ -291,17 +292,17 @@ class ResonanceWinterTower(ResonanceUI):
         return {'day': day, 'runs': runs, 'fail_depth': fail_depth, 'fail_count': fail_count}
 
     def _save_daily_state(self, data):
-        path = self._daily_state_path()
-        if not path:
+        cfg_name = self._config_name()
+        if not cfg_name:
             return
-        merged = _read_json_dict(path)
+        merged = load_winter_tower_state(cfg_name, state_dir=WINTER_TOWER_STATE_DIR)
         merged.update(data)
-        _write_json_dict(merged, path)
+        save_winter_tower_state(cfg_name, merged, state_dir=WINTER_TOWER_STATE_DIR)
 
     def _report_progress(self, state, phase, action, hud=None, force=False):
         """Persist throttled progress snapshot into config/state/ for WebUI display."""
-        path = self._daily_state_path()
-        if not path:
+        cfg_name = self._config_name()
+        if not cfg_name:
             return
         cached_hud = state.setdefault('last_hud', {}) if isinstance(state, dict) else {}
         if isinstance(hud, dict):
@@ -355,12 +356,12 @@ class ResonanceWinterTower(ResonanceUI):
             'major': (phase, depth, deepest, enemy, f_deaths),
             'ts': now_ts,
         }
-        merged = _read_json_dict(path)
+        merged = load_winter_tower_state(cfg_name, state_dir=WINTER_TOWER_STATE_DIR)
         snap_with_ts = dict(snap)
         snap_with_ts['updated_at'] = int(now_ts)
         merged['progress'] = snap_with_ts
         try:
-            _write_json_dict(merged, path)
+            save_winter_tower_state(cfg_name, merged, state_dir=WINTER_TOWER_STATE_DIR)
         except OSError:
             pass
 

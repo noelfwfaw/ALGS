@@ -1970,10 +1970,14 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
                 t_a._record_new_run_started()
                 t_a._save_run_memory(st_a)
 
-                # Daily state file stays untouched and separate from memory file
+                # Daily state and memory share one consolidated per-instance JSON file without clobbering each other
                 daily_a = wts.load_winter_tower_state('inst_A', state_dir=tmp_path)
                 self.assertEqual(daily_a['runs'], 1)
-                self.assertTrue(wts.winter_tower_memory_path('inst_A', state_dir=tmp_path).exists())
+                self.assertTrue(wts.load_winter_tower_memory('inst_A', state_dir=tmp_path))
+                self.assertEqual(
+                    sorted(p.name for p in tmp_path.glob('*.json')),
+                    ['resonance_inst_A.json'],
+                )
 
                 # 2. Same instance + same run + matching layout restores `done={(3,3)}` (does not re-loot chest!)
                 t_a2 = self._make_task()
@@ -2003,19 +2007,18 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
                 t_diff.config.ResonanceWinterTower_Difficulty = 'mizui'
                 st_diff = {'current_depth': 11, 'deepest_depth': None, 'floors': {}}
                 self.assertFalse(t_diff._try_restore_floor_memory(st_diff, 11, g_a, hud11))
-                self.assertFalse(wts.winter_tower_memory_path('inst_A', state_dir=tmp_path).exists())
+                self.assertEqual(wts.load_winter_tower_memory('inst_A', state_dir=tmp_path), {})
 
-                # 6. Corrupted cache file is ignored gracefully without crashing
-                mem_path = wts.winter_tower_memory_path('inst_A', state_dir=tmp_path)
-                mem_path.write_text('{corrupt json', encoding='utf-8')
+                # 6. Corrupted cache section is ignored gracefully without crashing or wiping daily state
+                wts.save_winter_tower_memory('inst_A', 'corrupt', state_dir=tmp_path)
                 st_corrupt = {'current_depth': 11, 'deepest_depth': None, 'floors': {}}
                 self.assertFalse(t_a2._try_restore_floor_memory(st_corrupt, 11, g_a, hud11))
 
                 # 7. New run start (`_record_new_run_started`) clears cache so chests on Depth 11 can be looted again
                 t_a._save_run_memory(st_a)
-                self.assertTrue(mem_path.exists())
+                self.assertTrue(wts.load_winter_tower_memory('inst_A', state_dir=tmp_path))
                 t_a._record_new_run_started()
-                self.assertFalse(mem_path.exists())
+                self.assertEqual(wts.load_winter_tower_memory('inst_A', state_dir=tmp_path), {})
                 self.assertEqual(wts.load_winter_tower_state('inst_A', state_dir=tmp_path)['runs'], 2)
 
     def test_p1_2_layout_hint_matching_and_conservative_fallback(self):

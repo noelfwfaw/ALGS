@@ -5,7 +5,10 @@ import math
 import os
 import time
 
-SMART_STATE_PATH = os.path.join('config', 'state', 'resonance_smart_state.json')
+from module.resonance.state_store import is_default_path, load_section, save_section
+
+_DEFAULT_SMART_STATE_PATH = os.path.join('config', 'state', 'resonance_smart_state.json')
+SMART_STATE_PATH = _DEFAULT_SMART_STATE_PATH
 DEFAULT_BOOK_WEIGHT = 33.0
 DEFAULT_MAX_BOOKS_PER_LEG = 5
 ZERO_BOOK_COOLDOWN_SECONDS = 1200
@@ -54,10 +57,17 @@ def normalize_neg_fatigue(raw_neg):
     return out
 
 
-def load_smart_state(config_name, path=SMART_STATE_PATH):
+def load_smart_state(config_name, path=None):
     """Load per-instance adaptive state (book stock, negotiation EMA, zero-book cooldowns)."""
     key = str(config_name or 'default')
-    inst = _read_json_dict(path).get(key)
+    if path is None and is_default_path(SMART_STATE_PATH, _DEFAULT_SMART_STATE_PATH):
+        inst = load_section(
+            key, 'smart_state', {},
+            legacy_path=_DEFAULT_SMART_STATE_PATH, legacy_key=key,
+        )
+    else:
+        target = SMART_STATE_PATH if path is None else path
+        inst = _read_json_dict(target).get(key)
     if not isinstance(inst, dict):
         inst = {}
     owned = inst.get('owned_books')
@@ -74,15 +84,19 @@ def load_smart_state(config_name, path=SMART_STATE_PATH):
     }
 
 
-def _save_smart_state(config_name, inst_state, path=SMART_STATE_PATH):
+def _save_smart_state(config_name, inst_state, path=None):
     """Persist per-instance smart state atomically under `config_name`."""
     key = str(config_name or 'default')
-    store = _read_json_dict(path)
+    if path is None and is_default_path(SMART_STATE_PATH, _DEFAULT_SMART_STATE_PATH):
+        save_section(key, 'smart_state', inst_state)
+        return
+    target = SMART_STATE_PATH if path is None else path
+    store = _read_json_dict(target)
     store[key] = inst_state
-    _write_json_dict(store, path)
+    _write_json_dict(store, target)
 
 
-def update_smart_books(config_name, owned_books, path=SMART_STATE_PATH):
+def update_smart_books(config_name, owned_books, path=None):
     """Persist remaining restock book inventory observed in-game."""
     state = load_smart_state(config_name, path=path)
     state['owned_books'] = max(0, int(owned_books))
@@ -90,7 +104,7 @@ def update_smart_books(config_name, owned_books, path=SMART_STATE_PATH):
     return state['owned_books']
 
 
-def record_zero_book_buy(config_name, city, path=SMART_STATE_PATH, now_ts=None):
+def record_zero_book_buy(config_name, city, path=None, now_ts=None):
     """Record a 0-book purchase in `city` and prune expired cooldown timestamps."""
     ts = float(now_ts if now_ts is not None else time.time())
     state = load_smart_state(config_name, path=path)
@@ -102,7 +116,7 @@ def record_zero_book_buy(config_name, city, path=SMART_STATE_PATH, now_ts=None):
     _save_smart_state(config_name, state, path=path)
 
 
-def record_negotiation_fatigue(config_name, is_buy, target_pct, fatigue_spent, path=SMART_STATE_PATH):
+def record_negotiation_fatigue(config_name, is_buy, target_pct, fatigue_spent, path=None):
     """Update EMA of real fatigue spent for bargain/raise target percentage."""
     if not target_pct or target_pct <= 0 or not fatigue_spent or fatigue_spent <= 0:
         return
@@ -115,7 +129,7 @@ def record_negotiation_fatigue(config_name, is_buy, target_pct, fatigue_spent, p
     _save_smart_state(config_name, state, path=path)
 
 
-def record_smart_buy_telemetry(config_name, city, restock, bargain_pct, restock_owned, neg_fatigue_spent, path=SMART_STATE_PATH):
+def record_smart_buy_telemetry(config_name, city, restock, bargain_pct, restock_owned, neg_fatigue_spent, path=None):
     """Persist book stock, zero-book cooldown, and buy-negotiation EMA after purchasing a leg."""
     if restock_owned is not None:
         update_smart_books(config_name, restock_owned, path=path)

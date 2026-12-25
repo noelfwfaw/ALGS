@@ -554,7 +554,7 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
             cur_fatigue, max_fatigue, needed_fatigue, item_mode=item_mode, use_bento=use_bento,
         )
         if use_bento:
-            mark_bento_done()
+            mark_bento_done(config_name=getattr(getattr(self, 'config', None), 'config_name', None))
         return recovered
 
     def _ensure_fatigue_for_leg(self, cur_fatigue, max_fatigue, needed_fatigue, item_mode, use_bento):
@@ -629,9 +629,10 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
 
     def _maybe_drink_rest_area(self, current_city, player_cfg, state, use_ramming, assist_done, data):
         """Visit nearest rest area to drink sodas when fatigue >= 300 and daily quota remains."""
+        config_name = getattr(getattr(self, 'config', None), 'config_name', None)
         use_silver = getattr(getattr(self, 'config', None), 'ResonanceTrade_UseSilverBranch', False) is True
-        silver_open = use_silver and not is_silver_branch_exhausted_today()
-        if (is_rest_area_done_today() and not silver_open) or state.get('bought_city') == current_city:
+        silver_open = use_silver and not is_silver_branch_exhausted_today(config_name=config_name)
+        if (is_rest_area_done_today(config_name=config_name) and not silver_open) or state.get('bought_city') == current_city:
             return current_city, assist_done
         fatigue = self._read_current_fatigue(player_cfg)
         if fatigue is None:
@@ -671,18 +672,19 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         if drinks > 0:
             clear_fatigue_snapshot(getattr(getattr(self, 'config', None), 'config_name', '') or 'default')
         if exhausted or drinks >= REST_AREA_MAX_DRINKS:
-            mark_rest_area_done()
+            mark_rest_area_done(config_name=config_name)
         return current_city, assist_done
 
     def _maybe_use_bento(self, player_cfg, state, use_rest_area=True):
         """Proactively consume free bento for the current 05/12/18 refresh slot."""
-        if is_bento_done_for_slot() or state.get('bought_city'):
+        config_name = getattr(getattr(self, 'config', None), 'config_name', None)
+        if is_bento_done_for_slot(config_name=config_name) or state.get('bought_city'):
             return False
         fatigue = self._read_current_fatigue(player_cfg)
         if fatigue is None:
             return False
         cur_f, _max_f = fatigue
-        soda_pending = bool(use_rest_area) and not is_rest_area_done_today()
+        soda_pending = bool(use_rest_area) and not is_rest_area_done_today(config_name=config_name)
         min_f = bento_min_fatigue(soda_pending=soda_pending)
         slot = bento_slot_key()
         if cur_f < min_f:
@@ -692,14 +694,14 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         self.ui_ensure(page_resonance_fatigue, skip_first_screenshot=False)
         after = self.use_bento_cabinet()
         self.ui_goto_main()
-        config_name = getattr(getattr(self, 'config', None), 'config_name', '') or 'default'
+        profile_key = config_name or 'default'
         if after is not None and after[0] < cur_f:
-            clear_fatigue_snapshot(config_name)
-            record_live_fatigue(config_name, after[0])
+            clear_fatigue_snapshot(profile_key)
+            record_live_fatigue(profile_key, after[0])
             logger.info('免费便当使用完成: 疲劳 %d -> %d/%d（时段 %s）', cur_f, after[0], after[1], slot)
         else:
             logger.info('便当柜当前无可用免费便当（时段 %s），记录已检查', slot)
-        mark_bento_done()
+        mark_bento_done(config_name=config_name)
         return True
 
     def _restock_reserve_books(self):
@@ -1366,7 +1368,7 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
             if unlock_updates:
                 player_cfg.setdefault('productUnlockStatus', {}).update(unlock_updates)
                 try:
-                    update_profile_unlock_status(unlock_updates)
+                    update_profile_unlock_status(unlock_updates, config_name=config_name)
                 except OSError as exc:
                     logger.warning('保存商品解锁状态失败: %s', exc)
             cargo_full = bool(getattr(self, '_last_buy_cargo_full', False))
@@ -1553,13 +1555,12 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
                 self.restore_passenger_formation(journal, state)
 
     def _run_trading(self, state):
-        from module.resonance.local_shop import local_shop_state_path
-        from module.resonance.smart_state import _read_json_dict
+        from module.resonance.local_shop import load_local_shop_state
 
         cross_get = getattr(self.config, 'cross_get', None)
         if (not (self._passenger or {}).get('target')
                 and cross_get and cross_get('ResonanceLocalShop.Scheduler.Enable', False)
-                and _read_json_dict(local_shop_state_path(self.config.config_name)).get('cargo')):
+                and load_local_shop_state(self.config.config_name).get('cargo')):
             logger.info('扫货任务有沿途货物待售，本次常规跑商延后')
             self.config.task_delay(minute=15)
             return
@@ -1573,7 +1574,7 @@ class ResonanceCaravan(ResonanceInvest, ResonanceWildernessRecycle, ResonancePas
         force_refresh = bool(getattr(self.config, 'ResonanceTrade_RefreshProfile', False))
         passenger_formation = (self._passenger or {}).get('formation')
         if passenger_formation:
-            profile = load_profile() or {}
+            profile = load_profile(config_name=self.config.config_name) or {}
             if passenger_formation.get('cargo_limit'):
                 profile = dict(profile, maxLot=passenger_formation['cargo_limit'])
         else:

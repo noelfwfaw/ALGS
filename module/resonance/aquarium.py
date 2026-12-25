@@ -17,6 +17,7 @@ from module.resonance.page import (
     page_main, page_resonance_aquarium_hub, page_resonance_aquarium_shop, page_resonance_city,
 )
 from module.resonance.smart_state import _read_json_dict, _write_json_dict
+from module.resonance.state_store import load_section, save_section
 
 
 OFFSET = (5, 5)
@@ -302,13 +303,14 @@ def maybe_buy_aquarium(ui, city, state_dir=STATE_DIR):
     if city != CAPE_CITY or getattr(ui.config, 'ResonanceTrade_BuyFishAtCape', False) is not True:
         return
     profile = Path(filepath_config(getattr(ui.config, 'config_name', '') or 'default')).stem
-    path = str(state_dir / f'resonance_aquarium_{profile}.json')
+    legacy = Path(state_dir) / f'resonance_aquarium_{profile}.json'
     day = server_day_key()
-    if _read_json_dict(path).get('day') == day:
+    state = load_section(profile, 'aquarium', {}, state_dir=state_dir, legacy_path=legacy)
+    if isinstance(state, dict) and state.get('day') == day:
         return
     try:
         if _open_aquarium(ui) and _buy_all(ui):
-            _write_json_dict({'day': day}, path)
+            save_section(profile, 'aquarium', {'day': day}, state_dir=state_dir)
         else:
             logger.warning('本次水族馆购买未完成，稍后停靠时可重试')
     finally:

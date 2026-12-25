@@ -22,10 +22,12 @@ from module.resonance.map_nav import (
 )
 from module.resonance.page import PROFILE_OUTSIDE_BTN, page_main, page_resonance_crew
 from module.resonance.shop import normalize_name
+from module.resonance.state_store import is_default_path, load_section, save_section
 from module.resonance.trade import ResonanceTrade, parse_fraction_text
 
 OFFSET = (5, 5)
-PROFILE_CACHE_PATH = os.path.join('config', 'state', 'resonance_profile.json')
+_DEFAULT_PROFILE_CACHE_PATH = os.path.join('config', 'state', 'resonance_profile.json')
+PROFILE_CACHE_PATH = _DEFAULT_PROFILE_CACHE_PATH
 
 PRESTIGE_THRESHOLDS = (
     500, 1000, 1500, 2000, 2500,
@@ -156,34 +158,51 @@ def parse_prestige_rows(image):
     return parsed
 
 
-def load_profile(path=PROFILE_CACHE_PATH):
+def _use_consolidated_profile(path):
+    return (path is None or is_default_path(path, _DEFAULT_PROFILE_CACHE_PATH)) and is_default_path(
+        PROFILE_CACHE_PATH, _DEFAULT_PROFILE_CACHE_PATH
+    )
+
+
+def load_profile(path=None, config_name=None):
     """Load cached player profile JSON if present, else return None."""
-    if not os.path.exists(path):
+    if _use_consolidated_profile(path):
+        data = load_section(
+            config_name or 'default', 'profile', None,
+            legacy_path=_DEFAULT_PROFILE_CACHE_PATH,
+        )
+        return data if isinstance(data, dict) else None
+    target = PROFILE_CACHE_PATH if path is None else path
+    if not os.path.exists(target):
         return None
     try:
-        with open(path, 'r', encoding='utf-8') as f:
+        with open(target, 'r', encoding='utf-8') as f:
             data = json.load(f)
         return data if isinstance(data, dict) else None
     except (OSError, ValueError):
         return None
 
 
-def save_profile(profile, path=PROFILE_CACHE_PATH):
+def save_profile(profile, path=None, config_name=None):
     """Atomically persist player trade profile JSON."""
-    folder = os.path.dirname(path)
+    if _use_consolidated_profile(path):
+        save_section(config_name or 'default', 'profile', profile)
+        return
+    target = PROFILE_CACHE_PATH if path is None else path
+    folder = os.path.dirname(target)
     if folder:
         os.makedirs(folder, exist_ok=True)
-    tmp = path + '.tmp'
+    tmp = target + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(profile, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    os.replace(tmp, target)
 
 
-def update_profile_unlock_status(updates, path=PROFILE_CACHE_PATH):
+def update_profile_unlock_status(updates, path=None, config_name=None):
     """Merge `{product_name: unlocked_bool}` into cached profile; return True if changed."""
     if not updates:
         return False
-    profile = load_profile(path)
+    profile = load_profile(path, config_name=config_name)
     if not isinstance(profile, dict):
         profile = {}
     current = dict(profile.get('productUnlockStatus') or {})
@@ -194,7 +213,7 @@ def update_profile_unlock_status(updates, path=PROFILE_CACHE_PATH):
     if merged == current:
         return False
     profile['productUnlockStatus'] = merged
-    save_profile(profile, path=path)
+    save_profile(profile, path=path, config_name=config_name)
     return True
 
 
@@ -375,9 +394,10 @@ class ResonanceProfile(ResonanceTrade):
         self.ui_goto_main()
         return {role: {'resonance': lv} for role, lv in roles.items() if lv > 0}
 
-    def ensure_profile(self, force_refresh=False, max_age_hours=24, cache_path=PROFILE_CACHE_PATH):
+    def ensure_profile(self, force_refresh=False, max_age_hours=24, cache_path=None):
         """Return cached trade profile if fresh, else scan prestige, cargo, and crew."""
-        cached = load_profile(cache_path)
+        config_name = getattr(getattr(self, 'config', None), 'config_name', None)
+        cached = load_profile(cache_path, config_name=config_name)
         now = time.time()
         if (
             not force_refresh
@@ -397,5 +417,5 @@ class ResonanceProfile(ResonanceTrade):
             'productUnlockStatus': _carry_unlock_status(cached, info['prestige'], force_refresh=force_refresh),
             'updated_at': now,
         }
-        save_profile(profile, path=cache_path)
+        save_profile(profile, path=cache_path, config_name=config_name)
         return profile

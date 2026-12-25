@@ -9,6 +9,7 @@ from pathlib import Path
 from deploy.atomic import atomic_write
 from module.resonance.prison_plan import RAW_ROOMS, RAW_TO_ROOM, RECIPE_INPUTS, raw_hourly_rate, recipe_unlock_hint
 from module.resonance.profit_log import profit_day_key as prisoner_maintenance_day
+from module.resonance.state_store import STATE_DIR, instance_state_path, load_section, save_section
 
 RAW_CATEGORY_NAMES = (
     ('plant', '植物纤维'),
@@ -24,8 +25,8 @@ TIER_LABELS = {
 
 
 def prison_state_path(name):
-    """Return path to the per-config prison state JSON file."""
-    return Path('config/state') / ('resonance_prison_%s.json' % (name or 'default'))
+    """Return path to the per-config consolidated Resonance state JSON file."""
+    return instance_state_path(name)
 
 
 def empty_prison_state():
@@ -148,6 +149,10 @@ def record_owned_recipes(state, recipes, complete=False):
 def load_prison_state(name):
     """Load persisted prison ledger or return empty state if missing/corrupt."""
     path = prison_state_path(name)
+    if path == instance_state_path(name):
+        legacy = STATE_DIR / ('resonance_prison_%s.json' % (name or 'default'))
+        data = load_section(name, 'prison', None, legacy_path=legacy)
+        return _normalize_state(data) if isinstance(data, dict) else empty_prison_state()
     try:
         with path.open(encoding='utf8') as file:
             data = json.load(file)
@@ -159,10 +164,13 @@ def load_prison_state(name):
 
 
 def save_prison_state(name, state):
-    """Persist prison ledger under `config/state/`."""
+    """Persist prison ledger under `config/state/resonance_<profile>.json`."""
     path = prison_state_path(name)
-    path.parent.mkdir(parents=True, exist_ok=True)
     normalized = _normalize_state(dict(state or {}))
+    if path == instance_state_path(name):
+        save_section(name, 'prison', normalized)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(str(path), json.dumps(normalized, ensure_ascii=False, indent=2))
 
 

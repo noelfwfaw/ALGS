@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from deploy.atomic import atomic_write
+from module.resonance.state_store import instance_state_path, instance_stem, load_section, save_section
 
 # Top-level config/*.json is enumerated as a scheduler instance by alas_instance().
 WINTER_TOWER_STATE_DIR = Path('config/state')
@@ -50,17 +51,15 @@ def winter_tower_day_key(now=None):
 
 
 def winter_tower_state_path(config_name, state_dir=None):
-    """Return path under `config/state/` for `config_name`."""
-    stem = Path(str(config_name or 'default')).stem or 'default'
+    """Return consolidated per-instance state path under `config/state/` for `config_name`."""
     base = Path(state_dir) if state_dir is not None else WINTER_TOWER_STATE_DIR
-    return base / f'resonance_winter_tower_{stem}.json'
+    return instance_state_path(config_name, state_dir=base)
 
 
 def winter_tower_memory_path(config_name, state_dir=None):
-    """Return per-instance floor memory cache path under `config/state/` (isolated from daily/WebUI state)."""
-    stem = Path(str(config_name or 'default')).stem or 'default'
+    """Return consolidated per-instance state path storing Winter Tower floor memory."""
     base = Path(state_dir) if state_dir is not None else WINTER_TOWER_STATE_DIR
-    return base / f'resonance_winter_tower_mem_{stem}.json'
+    return instance_state_path(config_name, state_dir=base)
 
 
 _LAYOUT_CHAR = {
@@ -238,35 +237,33 @@ def new_run_id():
 
 
 def load_winter_tower_memory(config_name, state_dir=None):
-    """Load persisted per-instance floor memory cache; returns empty dict on missing/corrupt file."""
+    """Load persisted per-instance floor memory cache; returns empty dict on missing/corrupt data."""
     if not isinstance(config_name, str) or not config_name.strip():
         return {}
-    path = winter_tower_memory_path(config_name, state_dir=state_dir)
-    try:
-        with path.open('r', encoding='utf-8') as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    base = Path(state_dir) if state_dir is not None else WINTER_TOWER_STATE_DIR
+    legacy = base / f'resonance_winter_tower_mem_{instance_stem(config_name)}.json'
+    data = load_section(config_name, 'winter_tower_mem', {}, state_dir=base, legacy_path=legacy)
+    return data if isinstance(data, dict) else {}
 
 
 def save_winter_tower_memory(config_name, data, state_dir=None):
-    """Atomically save per-instance floor memory cache under `config/state/`."""
+    """Atomically save per-instance floor memory cache into `resonance_<profile>.json`."""
     if not isinstance(config_name, str) or not config_name.strip():
         return
-    path = winter_tower_memory_path(config_name, state_dir=state_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write(str(path), json.dumps(data, ensure_ascii=False, indent=2))
+    base = Path(state_dir) if state_dir is not None else WINTER_TOWER_STATE_DIR
+    save_section(config_name, 'winter_tower_mem', data, state_dir=base)
 
 
 def clear_winter_tower_memory(config_name, state_dir=None):
     """Remove per-instance floor memory cache on new run start, restart, or full clear."""
     if not isinstance(config_name, str) or not config_name.strip():
         return
-    path = winter_tower_memory_path(config_name, state_dir=state_dir)
+    base = Path(state_dir) if state_dir is not None else WINTER_TOWER_STATE_DIR
+    save_section(config_name, 'winter_tower_mem', None, state_dir=base)
+    legacy = base / f'resonance_winter_tower_mem_{instance_stem(config_name)}.json'
     try:
-        if path.exists():
-            path.unlink()
+        if legacy.exists():
+            legacy.unlink()
     except OSError:
         pass
 
@@ -275,22 +272,18 @@ def load_winter_tower_state(config_name, state_dir=None):
     """Load persisted Winter Tower state tolerantly; return empty dict on failure."""
     if not isinstance(config_name, str) or not config_name.strip():
         return {}
-    path = winter_tower_state_path(config_name, state_dir=state_dir)
-    try:
-        with path.open('r', encoding='utf-8') as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    base = Path(state_dir) if state_dir is not None else WINTER_TOWER_STATE_DIR
+    legacy = base / f'resonance_winter_tower_{instance_stem(config_name)}.json'
+    data = load_section(config_name, 'winter_tower', {}, state_dir=base, legacy_path=legacy)
+    return data if isinstance(data, dict) else {}
 
 
 def save_winter_tower_state(config_name, data, state_dir=None):
-    """Atomically save Winter Tower state dict under `config/state/`."""
+    """Atomically save Winter Tower state dict into `resonance_<profile>.json`."""
     if not isinstance(config_name, str) or not config_name.strip():
         return
-    path = winter_tower_state_path(config_name, state_dir=state_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write(str(path), json.dumps(data, ensure_ascii=False, indent=2))
+    base = Path(state_dir) if state_dir is not None else WINTER_TOWER_STATE_DIR
+    save_section(config_name, 'winter_tower', data, state_dir=base)
 
 
 def format_depth_label(depth):

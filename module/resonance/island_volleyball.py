@@ -18,6 +18,7 @@ from module.resonance.page import (
     page_main, page_resonance_island_beach, page_resonance_island_patrol_map, page_resonance_terminal,
 )
 from module.resonance.smart_state import _read_json_dict, _write_json_dict
+from module.resonance.state_store import load_section, save_section
 
 
 OFFSET = (5, 5)
@@ -379,9 +380,11 @@ def run_beach_volleyball(ui, daily_limit=3, use_stock=False):
         out: page_resonance_island_hub
     """
     config_name = getattr(ui.config, 'config_name', '') or 'default'
-    path = str(VOLLEYBALL_STATE_DIR / f'resonance_volleyball_{config_name}.json')
+    legacy = Path(VOLLEYBALL_STATE_DIR) / f'resonance_volleyball_{config_name}.json'
     day = server_day_key()
-    state = _read_json_dict(path)
+    state = load_section(config_name, 'volleyball', {}, state_dir=VOLLEYBALL_STATE_DIR, legacy_path=legacy)
+    if not isinstance(state, dict):
+        state = {}
     played = state.get('matches', 0) if state.get('day') == day else 0
     if not isinstance(played, int) or played < 0:
         played = 0
@@ -404,7 +407,7 @@ def run_beach_volleyball(ui, daily_limit=3, use_stock=False):
             if remaining <= 0:
                 break
             _enter_volleyball_match(ui)
-            _write_json_dict({'day': day, 'matches': played + 1}, path)
+            save_section(config_name, 'volleyball', {'day': day, 'matches': played + 1}, state_dir=VOLLEYBALL_STATE_DIR)
             play_single_volleyball_match(ui)
             logger.info('沙滩排球第 %d/%d 场已结束', played + 1, daily_limit)
     finally:

@@ -5375,9 +5375,8 @@ class ResonancePrison(ResonanceProfile):
 
     def run(self):
         from module.resonance.caravan import load_trade_state, trade_state_path
-        from module.resonance.local_shop import local_shop_state_path
+        from module.resonance.local_shop import load_local_shop_state
         from module.resonance.passenger_state import passenger_state
-        from module.resonance.smart_state import _read_json_dict
         name = getattr(self.config, 'config_name', '') or 'default'
         passenger = passenger_state(name)
         if any(passenger.get(key) for key in ('formation', 'target', 'action')):
@@ -5385,7 +5384,7 @@ class ResonancePrison(ResonanceProfile):
             self.config.task_delay(minute=15)
             return
         has_committed_freight = bool(load_trade_state(trade_state_path(name, allow_legacy=True))
-                                     or _read_json_dict(local_shop_state_path(name)).get('cargo'))
+                                     or load_local_shop_state(name).get('cargo'))
         self._has_committed_freight = has_committed_freight
         self._reserved = {}
         self._weekly_deficits = {}
