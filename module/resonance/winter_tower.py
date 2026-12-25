@@ -98,6 +98,7 @@ from module.resonance.winter_tower_logic import (
     is_slash_disabled,
     key_requirement,
     learn_crossing,
+    local_board_diff,
     match_winter_tower_back,
     normalize_depth28_grid,
     ocr_int,
@@ -178,6 +179,12 @@ def _reset_run_state(state):
     state['last_enc_text'] = None
     state['last_enc_pos'] = None
     state['prev_board'] = None
+    state['board_scan_cache'] = None
+    state['tap_board_snap'] = None
+    state['action_kind'] = None
+    state['action_min'] = None
+    state['early_player_pos'] = None
+    state['early_player_img_id'] = None
     state['still_frames'] = 0
     state['want_bag_heal'] = False
     state['bag_heal_empty'] = False
@@ -187,6 +194,34 @@ def _reset_run_state(state):
     state['no_target_streak'] = 0
     state['empty_snapshot'] = None
     state['stall'].reset()
+
+
+def _set_action_wait(state, seconds, kind=None):
+    state['action'] = Timer(seconds).start()
+    state['action_kind'] = kind
+    state['action_min'] = Timer(0.2).start() if kind else None
+    if kind == 'combat_turn':
+        state['combat_saw_animating'] = False
+
+
+def _focus_cells_for_step(cur_p, pend, inspect):
+    cells = set()
+    for center in (
+        cur_p,
+        (pend[0], pend[1]) if pend is not None else None,
+        pend[3] if pend is not None else None,
+        inspect[1] if inspect is not None else None,
+    ):
+        if center is None:
+            continue
+        r, c = center
+        if 0 <= r < 8 and 0 <= c < 8:
+            cells.add((r, c))
+            for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                nr, nc = r + dr, c + dc
+                if 0 <= nr < 8 and 0 <= nc < 8:
+                    cells.add((nr, nc))
+    return cells
 
 
 def _box_button(box, name):
@@ -1198,6 +1233,7 @@ class ResonanceWinterTower(ResonanceUI):
             state['menu_dismiss_tries'] = tries + 1
             self.device.click(_box_button(box, 'WT_MENU_DISMISS'))  # alas-lint: allow - guarded by detect_floating_menu
         state['pending_target'] = None
+        state['board_scan_cache'] = None
         # Chest sparkle, key-float, and delayed weapon/lore modals can take ~3.5s to appear; wait before next tap.
         if action == 'click' and any(k in chosen_text for k in ('打开宝箱', '调查', '搜刮', '阅读', '兑换')):
             return 3.5
@@ -1208,6 +1244,7 @@ class ResonanceWinterTower(ResonanceUI):
     def _clear_post_combat_area(self, state):
         """Recheck the combat target. Changed neighbouring sprites are reconciled by update_floor_tiles."""
         state.pop('bag_stock', None)
+        state['board_scan_cache'] = None
         fmem = state['floors'].get(state.get('current_depth'))
         pos = state.pop('last_fight_pos', None)
         if fmem is None or pos is None:
@@ -1249,11 +1286,78 @@ class ResonanceWinterTower(ResonanceUI):
         self._report_progress(state, 'exploring', format_board_action(reason, (r, c)))
         self.device.click(_box_button(box, f'WT_TILE_{r}_{c}'))  # alas-lint: allow - guarded by WINTER_TOWER_BACK and classify_board
         state['pending_target'] = (r, c, reason, player)
+        img_now = getattr(self.device, 'image', None)
+        if img_now is not None and img_now.shape[0] >= BOARD_Y1 and img_now.shape[1] >= BOARD_X1:
+            state['tap_board_snap'] = self._board_snapshot(img_now).copy()
+        else:
+            state['tap_board_snap'] = None
         state['still_frames'] = 0
         return 'tapped'
 
     def _board_snapshot(self, image):
         return image[int(BOARD_Y0):BOARD_Y1, int(BOARD_X0):BOARD_X1]
+
+    def _has_modal_or_dialog(self, img):
+        """Return True if any modal, confirmation, or dialog overlay is already visible."""
+        return (
+            self.appear(assets.WINTER_TOWER_DEATH_MODAL, offset=OFFSET)
+            or self.appear(assets.WINTER_TOWER_SETTLE_CONFIRM, offset=(15, 35))
+            or self.appear(assets.WINTER_TOWER_BOSS_WARN, offset=OFFSET)
+            or self.appear(assets.WINTER_TOWER_LETHAL_WARN, offset=OFFSET)
+            or self.appear(assets.WINTER_TOWER_EQUIP_COMPARE, offset=OFFSET)
+            or self.appear(assets.WINTER_TOWER_SPELL_CHOOSE, offset=OFFSET)
+            or self.appear(assets.WINTER_TOWER_ALTAR_MODAL, offset=OFFSET)
+            or self.appear(assets.WINTER_TOWER_MAGIC_MODAL, offset=OFFSET)
+            or self.appear(assets.WINTER_TOWER_ITEMS_MODAL, offset=OFFSET)
+            or self.appear(assets.WINTER_TOWER_SETTINGS_MODAL, offset=OFFSET)
+            or self.appear(assets.WINTER_TOWER_RESTART_MODAL, offset=OFFSET)
+            or detect_combat_items_modal(img) is not None
+            or has_ending_screen(img)
+            or detect_bottom_dialog(img)
+            or detect_generic_pink_modal(img) is not None
+        )
+
+    def _should_release_action_wait(self, state, img):
+        """Event-driven early release for action waits without shortening underlying timers."""
+        kind = state.get('action_kind')
+        if not kind:
+            return False
+        min_t = state.get('action_min')
+        if min_t is not None and not min_t.reached():
+            if kind == 'combat_turn' and combat_state(img) == 'animating':
+                state['combat_saw_animating'] = True
+                self.device.stuck_record_clear()
+            return False
+        if kind == 'combat_turn':
+            cst = combat_state(img)
+            if cst == 'animating':
+                state['combat_saw_animating'] = True
+                self.device.stuck_record_clear()
+                return False
+            if self._has_modal_or_dialog(img):
+                return True
+            return bool(state.get('combat_saw_animating') and cst == 'ready')
+        if kind == 'combat_end':
+            # Keep full 2.2s protection for death animations / delayed floor drops; only take over confirmed modals/dialogs.
+            return self._has_modal_or_dialog(img)
+        if kind == 'menu_click':
+            # Take over immediately once a modal, dialog, or combat appears; menu disappearance alone never ends protection.
+            return self._has_modal_or_dialog(img) or combat_state(img) == 'ready'
+        if kind == 'board_tap':
+            if self._has_modal_or_dialog(img) or combat_state(img) == 'ready' or detect_floating_menu(img) is not None:
+                return True
+            pend = state.get('pending_target')
+            if pend is not None and pend[3] != (pend[0], pend[1]):
+                cur_board = self._board_snapshot(img)
+                tap_snap = state.get('tap_board_snap')
+                if tap_snap is None or local_board_diff(cur_board, tap_snap, {pend[3], (pend[0], pend[1])}) > 2.0:
+                    cur_p = find_player_pos(img)
+                    if cur_p == (pend[0], pend[1]):
+                        state['early_player_pos'] = cur_p
+                        state['early_player_img_id'] = id(img)
+                        return True
+            return False
+        return False
 
     def _step_board_explore(self, state):
         """Plan and execute the next board tile interaction on the active 8x8 floor."""
@@ -1261,27 +1365,50 @@ class ResonanceWinterTower(ResonanceUI):
         # The depth banner covers row 3 while the HUD already shows the new floor.
         if (img[310:369, 335:945].max(axis=2) < 40).mean() > 0.60:
             state['still_frames'] = 0
+            state['board_scan_cache'] = None
             return 'settling'
         cur_board = self._board_snapshot(img)
         prev_board = state.get('prev_board')
         state['prev_board'] = cur_board.copy()
         player_checked = False
         checked_player_pos = None
+        if state.get('early_player_img_id') == id(img):
+            player_checked = True
+            checked_player_pos = state.pop('early_player_pos', None)
+            state['early_player_img_id'] = None
+        else:
+            state['early_player_pos'] = None
+            state['early_player_img_id'] = None
+
+        pend_now = state.get('pending_target')
+        inspect_now = state.get('inspect_after_menu')
         if prev_board is not None:
-            diff = float(np.abs(cur_board.astype(np.int16) - prev_board.astype(np.int16)).mean())
-            if diff > 1.8:
-                # Animated bosses/flames (e.g. Depth 10 Flame Boss) flicker >1.8 even when Grimm is stationary.
-                # Wait briefly for walking; if Grimm's tile position stays unchanged, proceed!
+            if not player_checked:
+                checked_player_pos = find_player_pos(img)
+                player_checked = True
+            cur_p = checked_player_pos
+            focus_cells = _focus_cells_for_step(cur_p, pend_now, inspect_now)
+            fdiff = local_board_diff(cur_board, prev_board, focus_cells)
+            arrived = pend_now is not None and cur_p == (pend_now[0], pend_now[1]) and cur_p != pend_now[3]
+            if arrived:
+                if fdiff <= 2.5 or state.get('walk_waits', 0) >= 6:
+                    state['still_frames'] = 2
+                else:
+                    state['walk_waits'] = state.get('walk_waits', 0) + 1
+                    state['last_walk_pos'] = cur_p
+                    state['still_frames'] = 0
+                    self.device.stuck_record_clear()
+                    return 'walking'
+            elif fdiff > 2.2:
+                # Local region around Grimm/target is still moving or animating; ignore distant flame/boss flicker.
                 waits = state.get('walk_waits', 0) + 1
                 state['walk_waits'] = waits
                 self.device.stuck_record_clear()
-                if waits < 4:
-                    state['still_frames'] = 0
-                    return 'walking'
-                cur_p = find_player_pos(img)
-                player_checked = True
-                checked_player_pos = cur_p
-                if cur_p is None or cur_p != state.get('last_walk_pos'):
+                if cur_p is None:
+                    if waits < 8:
+                        state['still_frames'] = 0
+                        return 'walking'
+                elif cur_p != state.get('last_walk_pos'):
                     state['last_walk_pos'] = cur_p
                     if waits < 14:
                         state['still_frames'] = 0
@@ -1289,7 +1416,12 @@ class ResonanceWinterTower(ResonanceUI):
                 state['still_frames'] = 2
             else:
                 state['walk_waits'] = 0
-                state['last_walk_pos'] = None
+                if cur_p is not None and pend_now is not None and cur_p != pend_now[3] and cur_p != state.get('last_walk_pos'):
+                    # Stepping through an intermediate tile: confirm on the next frame before re-planning.
+                    state['last_walk_pos'] = cur_p
+                    state['still_frames'] = 1
+                    return 'settling'
+                state['last_walk_pos'] = cur_p
         state['still_frames'] = state.get('still_frames', 0) + 1
         if state['still_frames'] < 2:
             return 'settling'
@@ -1309,12 +1441,38 @@ class ResonanceWinterTower(ResonanceUI):
         if not depth:
             state['next_depth'] = None
             state['no_target_streak'] = 0
+            state['board_scan_cache'] = None
             return 'settling'
-        grid, player_pos = (
-            classify_board(img, player_pos=checked_player_pos)
-            if player_checked
-            else classify_board(img)
+        scan_cache = state.get('board_scan_cache')
+        use_inc = (
+            isinstance(scan_cache, dict)
+            and scan_cache.get('depth') == depth
+            and state.get('current_depth') == depth
+            and depth != 28
+            and scan_cache.get('grid') is not None
         )
+        force_cells = set()
+        if pend_now is not None:
+            force_cells.add((pend_now[0], pend_now[1]))
+            if pend_now[3] is not None:
+                force_cells.add(pend_now[3])
+        if inspect_now is not None:
+            force_cells.add(inspect_now[1])
+        scan_meta = dict(scan_cache, force_cells=force_cells) if use_inc else {'force_cells': force_cells}
+        if player_checked:
+            grid, player_pos = classify_board(img, player_pos=checked_player_pos, prev_scan=scan_meta)
+        else:
+            grid, player_pos = classify_board(img, prev_scan=scan_meta)
+        if scan_meta.get('grid') is not None and player_pos is not None and depth != 28:
+            state['board_scan_cache'] = {
+                'depth': depth,
+                'board': scan_meta['board'],
+                'grid': scan_meta['grid'],
+                'player_pos': player_pos,
+                'crimson_biome': scan_meta['crimson_biome'],
+            }
+        else:
+            state['board_scan_cache'] = None
         if player_pos is None:
             streak = state.get('no_player_streak', 0) + 1
             state['no_player_streak'] = streak
@@ -1342,6 +1500,7 @@ class ResonanceWinterTower(ResonanceUI):
         else:
             state['no_player_streak'] = 0
         if state['current_depth'] != depth:
+            state['board_scan_cache'] = None
             if state.get('next_depth') != depth:
                 state['next_depth'] = depth
                 return 'settling'
@@ -1868,7 +2027,14 @@ class ResonanceWinterTower(ResonanceUI):
                 return ('no_clarity', clarity_res)
 
             if not state['action'].reached():
-                continue
+                if not self._should_release_action_wait(state, img):
+                    continue
+                state['action_kind'] = None
+            else:
+                state['action_kind'] = None
+            prev_was_board = state.pop('last_loop_was_board', False)
+            if not prev_was_board:
+                state['board_scan_cache'] = None
 
             # 2. Dedicated modal handlers
             if self.appear(assets.WINTER_TOWER_DEATH_MODAL, offset=OFFSET):
@@ -2479,7 +2645,7 @@ class ResonanceWinterTower(ResonanceUI):
                 if ambush is not None and state.get('last_fight_pos') is None:
                     state['last_fight_pos'] = ambush[1]
                 self._handle_combat_turn(state)
-                state['action'] = Timer(1.1).start()
+                _set_action_wait(state, 1.1, 'combat_turn')
                 state['stall'].reset()
                 state['prev_board'] = None
                 continue
@@ -2491,7 +2657,7 @@ class ResonanceWinterTower(ResonanceUI):
                 state['pending_target'] = None
                 state['prev_board'] = None
                 state['still_frames'] = 0
-                state['action'] = Timer(2.2).start()
+                _set_action_wait(state, 2.2, 'combat_end')
                 continue
 
             # 5. Board floating action menu
@@ -2501,7 +2667,7 @@ class ResonanceWinterTower(ResonanceUI):
                 if wait_s is None:
                     logger.warning('冬之塔无法安全关闭菜单，停止本轮探索')
                     return 'stalled'
-                state['action'] = Timer(wait_s).start()
+                _set_action_wait(state, wait_s, 'menu_click')
                 continue
 
             state['menu_dismiss_tries'] = 0
@@ -2510,10 +2676,11 @@ class ResonanceWinterTower(ResonanceUI):
 
             # 6. Board exploration
             if self.appear(assets.WINTER_TOWER_BACK, offset=OFFSET) or match_winter_tower_back(img):
+                state['last_loop_was_board'] = True
                 if state.get('want_restart'):
                     if self._can_start_new_run():
                         self.device.click(_box_button(SETTINGS_GEAR_BOX, 'WT_OPEN_SETTINGS'))
-                        state['action'] = Timer(1.0).start()
+                        _set_action_wait(state, 1.0)
                         continue
                     state['want_restart'] = False
                     return 'done'
@@ -2524,7 +2691,7 @@ class ResonanceWinterTower(ResonanceUI):
                     return 'yield'
                 step = self._step_board_explore(state)
                 if step == 'restart':
-                    state['action'] = Timer(0.6).start()
+                    _set_action_wait(state, 0.6)
                     continue
                 if step == 'stalled':
                     stall_depth = state.get('deepest_depth') or state.get('current_depth')
@@ -2532,7 +2699,7 @@ class ResonanceWinterTower(ResonanceUI):
                     if self._peek_floor_failure(stall_depth) >= MAX_FRONTIER_DEATHS and self._request_floor_fail_restart(
                         state, stall_depth,
                     ):
-                        state['action'] = Timer(0.6).start()
+                        _set_action_wait(state, 0.6)
                         continue
                     self._wt_stall_depth = stall_depth
                     self._report_progress(state, 'stalled', '棋盘推进受阻，已结算等待重试', force=True)
@@ -2541,8 +2708,10 @@ class ResonanceWinterTower(ResonanceUI):
                     self._save_run_memory(state)
                     self._report_progress(state, 'settled', '当前进度已结算保存', force=True)
                     return 'done'
-                if step in ('tapped', 'bag_heal', 'no_player', 'confirm_done'):
-                    state['action'] = Timer(0.8).start()
+                if step == 'tapped':
+                    _set_action_wait(state, 0.8, 'board_tap')
+                elif step in ('bag_heal', 'no_player', 'confirm_done'):
+                    _set_action_wait(state, 0.8)
                 if state['stall'].reached():
                     stall_depth = state.get('deepest_depth') or state.get('current_depth')
                     self._save_run_memory(state)

@@ -2517,6 +2517,188 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertEqual(m_fp2.call_count, 1)
         self.assertEqual(task2.device.click.call_args[0][0].name, 'WT_MENU_DISMISS')
 
+    def test_p1_focused_settling_early_release_and_incremental_scan(self):
+        import types
+        # 1. Flame flicker elsewhere on board (full-board diff > 5, local cells around Grimm quiet):
+        #    must NOT stall in 'walking' waits; proceeds directly to tap on settled frame!
+        task = self._make_task()
+        base = _blank_frame(50)
+        flicker = base.copy()
+        # Paint bright flickering flame far away in corner (7, 7) so full-board diff > 3, while (1, 1)/(1, 2) stay quiet
+        y1, y2, x1, x2 = wt._TILE_BOARD_BOUNDS[7 * 8 + 7]
+        flicker[int(wt.BOARD_Y0) + y1:int(wt.BOARD_Y0) + y2, int(wt.BOARD_X0) + x1:int(wt.BOARD_X0) + x2] = 240
+        grid = [['wall'] * 8 for _ in range(8)]
+        grid[1][1] = 'player'
+        grid[1][2] = 'pickup'
+        fmem = wt_mod._new_floor_mem()
+        wt.update_floor_tiles(fmem, grid, (1, 1))
+        hud = {'depth': 10, 'hp': 450, 'max_hp': 450, 'hp_ratio': 1.0, 'atk': 180, 'def': 110, 'soul': 500,
+               'obs_soul': 500, 'orbs': 1, 'keys': {'bronze': 0, 'blood': 0, 'master': 0}}
+        state = {
+            'current_depth': 10, 'deepest_depth': 10, 'frontier_deaths': 0,
+            'floors': {10: fmem}, 'pending_target': None, 'last_player_pos': (1, 1),
+            'prev_board': task._board_snapshot(base), 'still_frames': 1, 'walk_waits': 0,
+            'last_walk_pos': (1, 1), 'stall': wt_mod.Timer(90).start(), 'no_target_streak': 0,
+            'combat': wt_mod._new_combat_ctx(),
+        }
+        task.device.image = flicker
+        with mock.patch.object(wt_mod, 'find_player_pos', return_value=(1, 1)), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid, (1, 1))) as m_cls, \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud):
+            self.assertEqual(task._step_board_explore(state), 'tapped')
+            self.assertEqual(m_cls.call_count, 1)
+            self.assertEqual(task.device.click.call_args[0][0].name, 'WT_TILE_1_2')
+
+        # 2. Walking in progress vs confirmed arrival vs ineffective tap vs disguised Grimm (player_pos=None):
+        # 2a. Walking: local region moving & intermediate pos (1,2) != target (1,4) -> returns 'walking', 0 clicks!
+        task_w = self._make_task()
+        f_a = _blank_frame(50)
+        f_b = _blank_frame(80)
+        g_w = [['wall'] * 8 for _ in range(8)]
+        g_w[1][1] = 'floor'
+        g_w[1][2] = 'floor'
+        g_w[1][3] = 'floor'
+        g_w[1][4] = 'player'
+        g_w[1][5] = 'pickup'
+        fm_w = wt_mod._new_floor_mem()
+        wt.update_floor_tiles(fm_w, g_w, (1, 4))
+        st_w = {
+            'current_depth': 10, 'deepest_depth': 10, 'frontier_deaths': 0,
+            'floors': {10: fm_w}, 'pending_target': (1, 4, 'approach_target', (1, 1)),
+            'last_player_pos': (1, 1), 'prev_board': task_w._board_snapshot(f_a),
+            'still_frames': 0, 'walk_waits': 0, 'last_walk_pos': (1, 1),
+            'stall': wt_mod.Timer(90).start(), 'no_target_streak': 0, 'combat': wt_mod._new_combat_ctx(),
+        }
+        task_w.device.image = f_b
+        with mock.patch.object(wt_mod, 'find_player_pos', return_value=(1, 2)), \
+             mock.patch.object(wt_mod, 'classify_board', side_effect=AssertionError('must not scan mid-walk')):
+            self.assertEqual(task_w._step_board_explore(st_w), 'walking')
+        self.assertEqual(task_w.device.click.call_count, 0)
+
+        # 2b. Confirmed arrival at (1,4) on quiet frame -> immediately settles & taps next pickup (1,5)
+        st_w['prev_board'] = task_w._board_snapshot(f_b)
+        with mock.patch.object(wt_mod, 'find_player_pos', return_value=(1, 4)), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g_w, (1, 4))), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={'text': ''}):
+            self.assertEqual(task_w._step_board_explore(st_w), 'tapped')
+        self.assertEqual(task_w.device.click.call_args[0][0].name, 'WT_TILE_1_5')
+
+        # 2c. Tap had no effect (player stayed at (1,4) on quiet frames) -> normal retry/skip logic runs (no blind spam)
+        st_w['pending_target'] = (1, 5, 'explore_entity', (1, 4))
+        st_w['prev_board'] = task_w._board_snapshot(f_b)
+        st_w['still_frames'] = 1
+        with mock.patch.object(wt_mod, 'find_player_pos', return_value=(1, 4)), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g_w, (1, 4))), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={'text': ''}), \
+             mock.patch.object(wt_mod, 'ocr_text_lines', return_value=''):
+            self.assertEqual(task_w._step_board_explore(st_w), 'tapped')
+        self.assertEqual(fm_w['attempts'][(1, 5)], 1)
+
+        # 2d. Disguised Grimm (player_pos=None across 3 quiet frames) -> infers disguised tile from trajectory
+        g_disg = [['wall'] * 8 for _ in range(8)]
+        g_disg[1][4] = 'entity'
+        g_disg[1][5] = 'pickup'
+        fm_d = wt_mod._new_floor_mem()
+        fm_d['tiles'] = {(1, 4): 'floor', (1, 5): 'pickup'}
+        st_d = {
+            'current_depth': 8, 'deepest_depth': 8, 'frontier_deaths': 0,
+            'floors': {8: fm_d}, 'pending_target': (1, 4, 'approach_target', (1, 3)),
+            'last_player_pos': (1, 3), 'prev_board': task_w._board_snapshot(f_b),
+            'still_frames': 1, 'no_player_streak': 2, 'stall': wt_mod.Timer(90).start(),
+            'no_target_streak': 0, 'combat': wt_mod._new_combat_ctx(),
+        }
+        hud8 = dict(hud, depth=8)
+        with mock.patch.object(wt_mod, 'find_player_pos', return_value=None), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=([list(r) for r in g_disg], None)), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud8), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={'text': ''}):
+            res_d = task_w._step_board_explore(st_d)
+        self.assertEqual(res_d, 'tapped')
+        self.assertEqual(st_d['last_player_pos'], (1, 4))
+
+        # 3. Event-driven early release rules:
+        #    - Chest/menu click: quiet board does NOT release (protects 3.5s late modal); modal DOES release immediately.
+        #    - Combat turn: 'ready' before 'animating' does NOT release (no double-click); 'animating' -> 'ready' DOES.
+        #    - Combat end: quiet board does NOT release (protects 2.2s loot/death); loot modal DOES release immediately.
+        t_rel = self._make_task()
+        t_rel.appear = lambda *a, **kw: False
+        img_q = _blank_frame(40)
+        done_timer = types.SimpleNamespace(reached=lambda: True)
+        st_r = {'action_kind': 'menu_click', 'action_min': done_timer}
+        with mock.patch.object(wt_mod, 'detect_combat_items_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'has_ending_screen', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_bottom_dialog', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_generic_pink_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'combat_state', return_value=None):
+            self.assertFalse(t_rel._should_release_action_wait(st_r, img_q))
+        with mock.patch.object(wt_mod, 'detect_combat_items_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'has_ending_screen', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_bottom_dialog', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_generic_pink_modal', return_value={'x1': 1}), \
+             mock.patch.object(wt_mod, 'combat_state', return_value=None):
+            self.assertTrue(t_rel._should_release_action_wait(st_r, img_q))
+
+        # Combat turn requires animating -> ready transition
+        st_c = {'action_kind': 'combat_turn', 'action_min': done_timer, 'combat_saw_animating': False}
+        with mock.patch.object(t_rel, '_has_modal_or_dialog', return_value=False), \
+             mock.patch.object(wt_mod, 'combat_state', return_value='ready'):
+            self.assertFalse(t_rel._should_release_action_wait(st_c, img_q))
+        with mock.patch.object(t_rel, '_has_modal_or_dialog', return_value=False), \
+             mock.patch.object(wt_mod, 'combat_state', return_value='animating'):
+            self.assertFalse(t_rel._should_release_action_wait(st_c, img_q))
+            self.assertTrue(st_c['combat_saw_animating'])
+        with mock.patch.object(t_rel, '_has_modal_or_dialog', return_value=False), \
+             mock.patch.object(wt_mod, 'combat_state', return_value='ready'):
+            self.assertTrue(t_rel._should_release_action_wait(st_c, img_q))
+
+        # Combat end holds on quiet board, releases on loot modal
+        st_ce = {'action_kind': 'combat_end', 'action_min': done_timer}
+        with mock.patch.object(t_rel, '_has_modal_or_dialog', return_value=False):
+            self.assertFalse(t_rel._should_release_action_wait(st_ce, img_q))
+        with mock.patch.object(t_rel, '_has_modal_or_dialog', return_value=True):
+            self.assertTrue(t_rel._should_release_action_wait(st_ce, img_q))
+
+        # 4. Incremental scan parity + floor-change cache invalidation + >20 dirty tile full-scan fallback
+        f_d22 = TestWinterTowerScreenshots.frame('d22_crimson_f7_wall')
+        scan = {}
+        g_full, p_full = wt.classify_board(f_d22, prev_scan=scan)
+        self.assertFalse(scan['incremental'])
+        self.assertEqual(scan['dirty_count'], 64)
+        # Re-classify same image with 1 synthetic changed cell -> incremental path matches full scan cleanly
+        f_d22_mod = f_d22.copy()
+        y1, y2, x1, x2 = wt._TILE_BOARD_BOUNDS[0]
+        f_d22_mod[int(wt.BOARD_Y0) + y1:int(wt.BOARD_Y0) + y2, int(wt.BOARD_X0) + x1:int(wt.BOARD_X0) + x2] = 20
+        scan['force_cells'] = {(6, 4)}
+        g_inc, p_inc = wt.classify_board(f_d22_mod, prev_scan=scan)
+        g_ref, p_ref = wt.classify_board(f_d22_mod)
+        self.assertTrue(scan['incremental'])
+        self.assertLessEqual(scan['dirty_count'], 4)
+        self.assertEqual(p_inc, p_ref)
+        self.assertEqual(g_inc, g_ref)
+        # Different floor (d23) changes >20 tiles -> automatically falls back to full 64-tile scan!
+        f_d23 = TestWinterTowerScreenshots.frame('d23_crimson_h6_wall')
+        g_d23_inc, p_d23_inc = wt.classify_board(f_d23, prev_scan=scan)
+        g_d23_ref, p_d23_ref = wt.classify_board(f_d23)
+        self.assertFalse(scan['incremental'])
+        self.assertEqual(g_d23_inc, g_d23_ref)
+        self.assertEqual(p_d23_inc, p_d23_ref)
+
+        # Depth change inside _step_board_explore invalidates stale board_scan_cache
+        st_floor = {
+            'current_depth': 3, 'deepest_depth': 3, 'frontier_deaths': 0,
+            'floors': {3: wt_mod._new_floor_mem()}, 'pending_target': None, 'last_player_pos': (0, 0),
+            'prev_board': None, 'still_frames': 2, 'board_scan_cache': {'depth': 3, 'grid': g_full},
+            'stall': wt_mod.Timer(90).start(), 'no_target_streak': 0, 'combat': wt_mod._new_combat_ctx(),
+        }
+        task_w.device.image = f_d22
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=dict(hud, depth=4)), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g_full, p_full)) as m_cls_f:
+            task_w._step_board_explore(st_floor)
+        # Depth mismatch (cache depth=3 vs live depth=4) must pass empty prev_scan (no 'grid' carried over)
+        self.assertIsNone(m_cls_f.call_args[1]['prev_scan'].get('grid'))
+
 
 if __name__ == '__main__':
     unittest.main()

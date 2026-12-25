@@ -229,6 +229,34 @@ def tile_crop(image, r, c, pad=4):
     return image[y1:y2, x1:x2]
 
 
+_TILE_BOARD_BOUNDS = tuple(
+    (
+        max(0, int(round(BOARD_Y0 + r * TILE_H)) + 4 - int(BOARD_Y0)),
+        min(BOARD_Y1 - int(BOARD_Y0), int(round(BOARD_Y0 + r * TILE_H)) + 84 - int(BOARD_Y0)),
+        max(0, int(round(BOARD_X0 + c * TILE_W)) + 4 - int(BOARD_X0)),
+        min(BOARD_X1 - int(BOARD_X0), int(round(BOARD_X0 + c * TILE_W)) + 83 - int(BOARD_X0)),
+    )
+    for r in range(GRID_SIZE) for c in range(GRID_SIZE)
+)
+
+
+def local_board_diff(cur_board, prev_board, cells=()):
+    """Compute mean absolute pixel diff restricted to `cells` (ignoring distant flame/boss flicker)."""
+    if prev_board is None or cur_board.shape != prev_board.shape:
+        return 999.0
+    valid = {(r, c) for r, c in cells if 0 <= r < GRID_SIZE and 0 <= c < GRID_SIZE}
+    if not valid:
+        return float(np.abs(cur_board.astype(np.int16) - prev_board.astype(np.int16)).mean())
+    total_abs = 0.0
+    total_px = 0
+    for r, c in valid:
+        y1, y2, x1, x2 = _TILE_BOARD_BOUNDS[r * GRID_SIZE + c]
+        diff = np.abs(cur_board[y1:y2, x1:x2].astype(np.int16) - prev_board[y1:y2, x1:x2].astype(np.int16))
+        total_abs += float(diff.sum())
+        total_px += diff.size
+    return total_abs / total_px if total_px else 0.0
+
+
 def find_winter_tower_tab(image, threshold=0.78):
     """Locate 冬之塔 in the Activity Center left sidebar and return `(cx, cy)` or None."""
     x1, y1, x2, y2 = SIDEBAR_ROI
@@ -551,9 +579,100 @@ def find_player_pos(image, templates=None, tiles=None):
     return best_pos if best_score > 0.55 else None
 
 
-def classify_board(image, templates=None, player_pos=_PLAYER_POS_UNSET):
-    """Read the fixed 8x8 board, leaving unmatched objects for guarded inspection."""
+def _classify_non_player_tile(full, kind, crimson_biome, tpls, crimson_floor=None):
+    inner = full[6:-6, 6:-6]
+    if kind == 'floor' and _tile_wall_or_floor(full, crimson_biome=crimson_biome, crimson_floor=crimson_floor) == 'wall':
+        kind = 'wall'
+    if kind == 'bonfire_lit':
+        i16 = inner.astype(np.int16)
+        fire_frac = float(((i16[:, :, 0] > 180) & (i16[:, :, 1] > 85) & (i16[:, :, 2] < 95) & (i16[:, :, 0] - i16[:, :, 2] > 100)).mean())
+        if fire_frac < 0.025:
+            kind = None
+    if kind is not None and kind not in ('portal_open', 'portal_closed'):
+        return kind
+
+    if _tile_sim(inner, tpls['stairs']) > 0.62:
+        return 'stairs'
+    closed_sim = _tile_sim(full, tpls['portal_closed'])
+    if closed_sim > 0.62 and kind != 'portal_open':
+        return 'portal_closed'
+    open_sims = [_tile_sim(full, t) for t in tpls['portal_open']]
+    p_ctr = full[14:-14, 14:-14].astype(np.int16)
+    b_vortex = float(((p_ctr[:, :, 2] > 120) & (p_ctr[:, :, 2] - p_ctr[:, :, 0] > 45) & (p_ctr[:, :, 1] < 135)).mean())
+    p_vortex = float(((p_ctr[:, :, 0] > 105) & (p_ctr[:, :, 2] > 105) & (p_ctr[:, :, 1] < 95)).mean())
+    has_glow = b_vortex >= 0.06 or p_vortex >= 0.018 or float((p_ctr.max(axis=2) > 150).mean()) >= 0.04
+    if has_glow and (
+        kind == 'portal_open'
+        or max(open_sims) > 0.44
+        or (open_sims[0] > 0.20 and b_vortex >= 0.10)
+        or (max(open_sims) > 0.16 and b_vortex >= 0.14)
+        or (max(open_sims) > 0.15 and p_vortex >= 0.025)
+    ):
+        return 'portal_open'
+    if kind in ('portal_open', 'portal_closed') or (not has_glow and max(open_sims) > 0.44):
+        return 'portal_closed'
+    if max(_tile_sim(inner, t) for t in tpls['lever']) > 0.58:
+        return 'lever'
+    lit_sim = _tile_sim(inner, tpls['bonfire_lit'])
+    unlit_sim = _tile_sim(inner, tpls['bonfire_unlit'])
+    if lit_sim > 0.58 or unlit_sim > 0.66:
+        return 'bonfire_lit' if lit_sim >= unlit_sim else 'bonfire_unlit'
+    return _tile_wall_or_floor(full, crimson_biome=crimson_biome, crimson_floor=crimson_floor)
+
+
+def classify_board(image, templates=None, player_pos=_PLAYER_POS_UNSET, prev_scan=None):
+    """Read the fixed 8x8 board, leaving unmatched objects for guarded inspection.
+
+    When `prev_scan` holds a trusted same-floor board snapshot/grid, re-classifies only
+    changed cells plus old/new player and forced interaction cells (falling back to a full
+    64-tile scan if >20 tiles changed).
+    """
     tpls = templates if templates is not None else load_board_templates()
+    cur_board = image[int(BOARD_Y0):BOARD_Y1, int(BOARD_X0):BOARD_X1]
+    if (
+        isinstance(prev_scan, dict)
+        and prev_scan.get('board') is not None
+        and prev_scan.get('grid') is not None
+        and prev_scan.get('crimson_biome') is not None
+        and prev_scan['board'].shape == cur_board.shape
+    ):
+        if player_pos is _PLAYER_POS_UNSET:
+            player_pos = find_player_pos(image, templates=tpls)
+        prev_board = prev_scan['board']
+        prev_grid = prev_scan['grid']
+        dirty = set()
+        for p in (prev_scan.get('player_pos'), player_pos):
+            if p is not None and 0 <= p[0] < GRID_SIZE and 0 <= p[1] < GRID_SIZE:
+                dirty.add(p)
+        for p in prev_scan.get('force_cells') or ():
+            if p is not None and 0 <= p[0] < GRID_SIZE and 0 <= p[1] < GRID_SIZE:
+                dirty.add(p)
+        abs_diff = np.abs(cur_board.astype(np.int16) - prev_board.astype(np.int16))
+        for r in range(GRID_SIZE):
+            for c in range(GRID_SIZE):
+                if prev_grid[r][c] == 'player':
+                    dirty.add((r, c))
+                elif (r, c) not in dirty:
+                    y1, y2, x1, x2 = _TILE_BOARD_BOUNDS[r * GRID_SIZE + c]
+                    if float(abs_diff[y1:y2, x1:x2].mean()) >= 1.5:
+                        dirty.add((r, c))
+        if len(dirty) <= 20:
+            dirty_list = sorted(dirty - ({player_pos} if player_pos is not None else set()))
+            dirty_tiles = [tile_crop(image, r, c) for r, c in dirty_list]
+            dirty_matches = list(_match_tiles(dirty_tiles, tpls['samples'])) if dirty_tiles else []
+            crimson_biome = bool(prev_scan['crimson_biome'])
+            grid = [list(row) for row in prev_grid]
+            for (r, c), full, kind in zip(dirty_list, dirty_tiles, dirty_matches):
+                grid[r][c] = _classify_non_player_tile(full, kind, crimson_biome, tpls)
+            if player_pos is not None:
+                grid[player_pos[0]][player_pos[1]] = 'player'
+            prev_scan['board'] = cur_board.copy()
+            prev_scan['grid'] = [list(row) for row in grid]
+            prev_scan['player_pos'] = player_pos
+            prev_scan['incremental'] = True
+            prev_scan['dirty_count'] = len(dirty_list)
+            return grid, player_pos
+
     tiles = [tile_crop(image, r, c) for r in range(GRID_SIZE) for c in range(GRID_SIZE)]
     matches = list(_match_tiles(tiles, tpls['samples']))
     crimson_cache = {}
@@ -578,55 +697,18 @@ def classify_board(image, templates=None, player_pos=_PLAYER_POS_UNSET):
                 row.append('player')
                 continue
             tile_idx = r * GRID_SIZE + c
-            full = tiles[tile_idx]
-            inner = full[6:-6, 6:-6]
-            kind = matches[tile_idx]
-            if kind == 'floor' and _tile_wall_or_floor(full, crimson_biome=crimson_biome, crimson_floor=crimson_cache.get(tile_idx)) == 'wall':
-                kind = 'wall'
-            if kind == 'bonfire_lit':
-                i16 = inner.astype(np.int16)
-                fire_frac = float(((i16[:, :, 0] > 180) & (i16[:, :, 1] > 85) & (i16[:, :, 2] < 95) & (i16[:, :, 0] - i16[:, :, 2] > 100)).mean())
-                if fire_frac < 0.025:
-                    kind = None
-            if kind is not None and kind not in ('portal_open', 'portal_closed'):
-                row.append(kind)
-                continue
-
-            if _tile_sim(inner, tpls['stairs']) > 0.62:
-                row.append('stairs')
-                continue
-            closed_sim = _tile_sim(full, tpls['portal_closed'])
-            if closed_sim > 0.62 and kind != 'portal_open':
-                row.append('portal_closed')
-                continue
-            open_sims = [_tile_sim(full, t) for t in tpls['portal_open']]
-            p_ctr = full[14:-14, 14:-14].astype(np.int16)
-            b_vortex = float(((p_ctr[:, :, 2] > 120) & (p_ctr[:, :, 2] - p_ctr[:, :, 0] > 45) & (p_ctr[:, :, 1] < 135)).mean())
-            p_vortex = float(((p_ctr[:, :, 0] > 105) & (p_ctr[:, :, 2] > 105) & (p_ctr[:, :, 1] < 95)).mean())
-            has_glow = b_vortex >= 0.06 or p_vortex >= 0.018 or float((p_ctr.max(axis=2) > 150).mean()) >= 0.04
-            if has_glow and (
-                kind == 'portal_open'
-                or max(open_sims) > 0.44
-                or (open_sims[0] > 0.20 and b_vortex >= 0.10)
-                or (max(open_sims) > 0.16 and b_vortex >= 0.14)
-                or (max(open_sims) > 0.15 and p_vortex >= 0.025)
-            ):
-                row.append('portal_open')
-                continue
-            if kind in ('portal_open', 'portal_closed') or (not has_glow and max(open_sims) > 0.44):
-                row.append('portal_closed')
-                continue
-            if max(_tile_sim(inner, t) for t in tpls['lever']) > 0.58:
-                row.append('lever')
-                continue
-            lit_sim = _tile_sim(inner, tpls['bonfire_lit'])
-            unlit_sim = _tile_sim(inner, tpls['bonfire_unlit'])
-            if lit_sim > 0.58 or unlit_sim > 0.66:
-                row.append('bonfire_lit' if lit_sim >= unlit_sim else 'bonfire_unlit')
-                continue
-
-            row.append(_tile_wall_or_floor(full, crimson_biome=crimson_biome, crimson_floor=crimson_cache.get(tile_idx)))
+            row.append(_classify_non_player_tile(
+                tiles[tile_idx], matches[tile_idx], crimson_biome, tpls,
+                crimson_floor=crimson_cache.get(tile_idx),
+            ))
         grid.append(row)
+    if isinstance(prev_scan, dict):
+        prev_scan['board'] = cur_board.copy()
+        prev_scan['grid'] = [list(row) for row in grid]
+        prev_scan['player_pos'] = player_pos
+        prev_scan['crimson_biome'] = crimson_biome
+        prev_scan['incremental'] = False
+        prev_scan['dirty_count'] = GRID_SIZE * GRID_SIZE
     return grid, player_pos
 
 
