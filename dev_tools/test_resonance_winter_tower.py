@@ -1509,6 +1509,54 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         # And fresh floor entry must NOT waste a `bonfire_warp_underfoot` tap on non-bonfire floor `(1, 4)`
         self.assertNotIn((1, 4), fmem['done'])
 
+        # 4. Proven upward portals remembered in `portals` are never clicked as `explore_entity` during backtrack,
+        #    unlit bonfires take priority over stairs_backtrack, and stairs_backtrack skips floors in no_backtrack_depths.
+        grid_bt = [['wall'] * 8 for _ in range(8)]
+        grid_bt[0][3] = 'entity'
+        grid_bt[1][3] = 'player'
+        mem_bt = wt_mod._new_floor_mem()
+        mem_bt['portals'].add((0, 3))
+        self.assertIsNone(wt.choose_next_board_target(grid_bt, (1, 3), 22, 23, mem_bt, hud, warp_target_depth=5))
+        self.assertEqual(
+            wt.choose_next_board_target(grid_bt, (1, 3), 22, 23, mem_bt, hud, warp_target_depth=None),
+            (0, 3, 'portal_climb'),
+        )
+        self.assertEqual(
+            wt.choose_next_board_target(grid_bt, (1, 3), 22, 22, mem_bt, hud, warp_target_depth=None),
+            (0, 3, 'portal_advance'),
+        )
+        grid_d23 = [['wall'] * 8 for _ in range(8)]
+        grid_d23[0][0] = 'stairs'
+        grid_d23[0][1] = 'player'
+        grid_d23[0][2] = 'bonfire_unlit'
+        self.assertEqual(
+            wt.choose_next_board_target(grid_d23, (0, 1), 23, 23, wt_mod._new_floor_mem(), hud, warp_target_depth=5),
+            (0, 2, 'bonfire_light'),
+        )
+        grid_d23[0][2] = 'floor'
+        self.assertIsNone(
+            wt.choose_next_board_target(
+                grid_d23, (0, 1), 23, 23, wt_mod._new_floor_mem(), hud,
+                warp_target_depth=5, no_backtrack_depths={22},
+            )
+        )
+
+        # 5. Combat healing still triggers below 12% enemy HP when boss is HP-locked (`slash == 0`) or Grimm < 25% HP.
+        task_lock = self._make_task()
+        cctx_lock = wt_mod._new_combat_ctx()
+        cctx_lock.update(enemy_name='古王', enemy_hp=30000, watch_checked_empty=True)
+        state_lock = {'combat': cctx_lock, 'deepest_depth': 22}
+        with mock.patch.object(wt_mod, 'player_hp_ratio', return_value=0.08), \
+             mock.patch.object(wt_mod, 'enemy_hp_ratio', return_value=0.05), \
+             mock.patch.object(wt_mod, 'ocr_int', side_effect=[22, 42, 540]), \
+             mock.patch.object(wt_mod, 'count_orbs', return_value=5), \
+             mock.patch.object(wt_mod, 'is_break_active', return_value=False), \
+             mock.patch.object(wt_mod, 'is_slash_disabled', return_value=False), \
+             mock.patch.object(wt_mod, 'read_slash_damage', return_value=0), \
+             mock.patch.object(wt_mod, 'is_mabel_body_targeted', return_value=False):
+            task_lock._handle_combat_turn(state_lock)
+        self.assertEqual(task_lock.device.click.call_args[0][0].name, 'WT_COMBAT_ITEMS')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -533,7 +533,13 @@ def classify_board(image, templates=None):
             b_vortex = float(((p_ctr[:, :, 2] > 120) & (p_ctr[:, :, 2] - p_ctr[:, :, 0] > 45) & (p_ctr[:, :, 1] < 135)).mean())
             p_vortex = float(((p_ctr[:, :, 0] > 105) & (p_ctr[:, :, 2] > 105) & (p_ctr[:, :, 1] < 95)).mean())
             has_glow = b_vortex >= 0.06 or p_vortex >= 0.018 or float((p_ctr.max(axis=2) > 150).mean()) >= 0.04
-            if has_glow and (kind == 'portal_open' or max(open_sims) > 0.44 or (open_sims[0] > 0.20 and b_vortex >= 0.10) or (max(open_sims) > 0.16 and b_vortex >= 0.14)):
+            if has_glow and (
+                kind == 'portal_open'
+                or max(open_sims) > 0.44
+                or (open_sims[0] > 0.20 and b_vortex >= 0.10)
+                or (max(open_sims) > 0.16 and b_vortex >= 0.14)
+                or (max(open_sims) > 0.15 and p_vortex >= 0.025)
+            ):
                 row.append('portal_open')
                 continue
             if kind in ('portal_open', 'portal_closed') or (not has_glow and max(open_sims) > 0.44):
@@ -754,8 +760,9 @@ def update_floor_tiles(floor, grid, player):
     floor['changes'] = {}
     floor['settle_waits'] = 0
     for pos, kind in changes.items():
-        for key in ('done', 'skipped', 'stairs', 'fountains', 'walls', 'locked_doors', 'walkable'):
-            floor[key].discard(pos)
+        for key in ('done', 'skipped', 'stairs', 'portals', 'fountains', 'walls', 'locked_doors', 'walkable'):
+            if key in floor:
+                floor[key].discard(pos)
         if 'blood_events' in floor:
             floor['blood_events'].discard(pos)
         floor['attempts'].pop(pos, None)
@@ -2094,7 +2101,10 @@ def decide_floating_menu_action(
     return ('leave', leave_idx)
 
 
-def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, hud, warp_target_depth=None, frontier_deaths=0):
+def choose_next_board_target(
+    grid, player_pos, depth, deepest_depth, floor_mem, hud,
+    warp_target_depth=None, frontier_deaths=0, no_backtrack_depths=(),
+):
     """Select the highest-priority reachable tile `(r, c, reason)` on the 8x8 board, or None.
 
     `floor_mem` tracks per-floor state:
@@ -2150,6 +2160,7 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
             grid = [list(row) for row in grid]
             grid[1][3] = 'entity'
     stairs_mem = floor_mem.get('stairs', set())
+    portals_mem = floor_mem.get('portals', set())
     deferred = floor_mem.get('deferred_enemies', {})
     locked = floor_mem.get('locked_doors', set())
     fountains = floor_mem.get('fountains', set())
@@ -2184,8 +2195,12 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
             return (p[0], p[1], 'bonfire_warp')
         if player_pos not in done and floor_mem.get('tiles', {}).get(player_pos) == 'bonfire_lit':
             return (player_pos[0], player_pos[1], 'bonfire_warp_underfoot')
-        # If no lit bonfire on this floor (e.g. Depth 4), step back via stairs to reach Depth 3's bonfire
-        if warp_target_depth < depth:
+        unlit_bf = [p for p in touch if grid[p[0]][p[1]] == 'bonfire_unlit' and p not in done]
+        if unlit_bf:
+            p = min(unlit_bf, key=dist)
+            return (p[0], p[1], 'bonfire_light')
+        # If no bonfire on this floor (e.g. Depth 4), step back via stairs unless depth-1 already lacked a backtrack route.
+        if warp_target_depth < depth and (depth - 1) not in no_backtrack_depths:
             stairs = [p for p in touch if grid[p[0]][p[1]] == 'stairs' or p in stairs_mem]
             if stairs:
                 p = min(stairs, key=dist)
@@ -2205,7 +2220,7 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
         if bonfires:
             p = min(bonfires, key=dist)
             return (p[0], p[1], 'bonfire_warp')
-        portals = [p for p in touch if grid[p[0]][p[1]] == 'portal_open']
+        portals = [p for p in touch if grid[p[0]][p[1]] == 'portal_open' or p in portals_mem]
         if portals:
             p = min(portals, key=dist)
             return (p[0], p[1], 'portal_climb')
@@ -2246,7 +2261,7 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
         return k
 
     entities = [p for p in touch if grid[p[0]][p[1]] in INTERACTIVE
-                and p not in done and p not in stairs_mem and p not in deferred
+                and p not in done and p not in stairs_mem and p not in portals_mem and p not in deferred
                 and p not in locked and p not in fountains]
     blood_events = [
         p for p in floor_mem.get('blood_events', set())
@@ -2261,7 +2276,7 @@ def choose_next_board_target(grid, player_pos, depth, deepest_depth, floor_mem, 
     if levers:
         return (*min(levers, key=dist), 'pull_lever')
 
-    portals = [p for p in touch if grid[p[0]][p[1]] == 'portal_open']
+    portals = [p for p in touch if grid[p[0]][p[1]] == 'portal_open' or p in portals_mem]
     gates = [p for p in entities if eff_kind(p) in ('door', 'chest')]
     if gates:
         p = max(gates, key=lambda pos: (unlocks(pos), eff_kind(pos) == 'door', -dist(pos)))

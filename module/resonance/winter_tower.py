@@ -186,6 +186,7 @@ def _new_floor_mem():
         'walls': set(),
         'walkable': set(),
         'stairs': set(),
+        'portals': set(),
         'deferred_enemies': {},
         'locked_doors': set(),
         'lock_keys': {},
@@ -779,7 +780,7 @@ class ResonanceWinterTower(ResonanceUI):
             self.device.click(_box_button(COMBAT_BREAK_BOX, 'WT_COMBAT_BREAK'))  # alas-lint: allow - guarded by combat_state == 'ready'
             return
 
-        if low_hp and enemy_r > 0.12 and not cctx['items_checked_empty']:
+        if low_hp and (enemy_r > 0.12 or slash == 0 or hp_r < 0.25) and not cctx['items_checked_empty']:
             logger.info('冬之塔战斗 T%d: HP=%s (%.0f%%)，打开战斗道具回血', cctx['turn_count'], hp_cur, hp_r * 100)
             cctx['want_watch'] = False
             self.device.click(_box_button(COMBAT_ITEMS_BOX, 'WT_COMBAT_ITEMS'))  # alas-lint: allow - guarded by combat_state == 'ready'
@@ -1133,6 +1134,12 @@ class ResonanceWinterTower(ResonanceUI):
                 _reset_run_state(state)
             elif state.pop('pending_run_start', False) and depth == 1:
                 self._record_new_run_started()
+            prev_depth = state['current_depth']
+            prev_pend = state.get('pending_target')
+            if prev_depth is not None and depth > prev_depth and prev_pend is not None:
+                prev_fmem = state['floors'].get(prev_depth)
+                if prev_fmem is not None:
+                    prev_fmem.setdefault('portals', set()).add((prev_pend[0], prev_pend[1]))
             logger.info('冬之塔进入深度 %d (HP=%s/%s ATK=%s DEF=%s 魂=%s 观测者之魂=%s)',
                         depth, hud['hp'], hud['max_hp'], hud['atk'], hud['def'], hud['soul'], hud['obs_soul'])
             state['current_depth'] = depth
@@ -1298,12 +1305,14 @@ class ResonanceWinterTower(ResonanceUI):
             state['pending_target'] = None
 
         # Trigger Depth 5 Mabel Forge detour once we hold 沃帕尔之刃/剑 and enough souls (2871) for 勇剑沃帕尔 UR
+        no_backtrack = state.setdefault('no_backtrack_depths', set())
         if (
             state.get('has_vorpal')
             and not state.get('vorpal_ur')
             and not state.get('want_forge_depth5')
             and (hud.get('soul') or 0) >= VORPAL_FORGE_SOUL_TARGET
             and (depth or 0) >= 6
+            and depth not in no_backtrack
         ):
             logger.info('冬之塔魂数 %d 足够锻造勇剑沃帕尔 UR，折返深度 5 找梅贝尔锻造', hud['soul'])
             state['want_forge_depth5'] = True
@@ -1329,6 +1338,7 @@ class ResonanceWinterTower(ResonanceUI):
             grid, player_pos, depth, state['deepest_depth'], fmem, hud,
             warp_target_depth=warp_target,
             frontier_deaths=state['frontier_deaths'],
+            no_backtrack_depths=no_backtrack,
         )
         if target is None:
             # Re-open any dropped pickup/key that was transiently skipped right after inspect_after_menu (0 taps).
@@ -1343,6 +1353,7 @@ class ResonanceWinterTower(ResonanceUI):
                     grid, player_pos, depth, state['deepest_depth'], fmem, hud,
                     warp_target_depth=warp_target,
                     frontier_deaths=state['frontier_deaths'],
+                    no_backtrack_depths=no_backtrack,
                 )
         if target is None:
             # Depth 4 boss room bronze-key gate: backtrack to Depth 1 shop to buy a 古铜钥匙 (25魂)
@@ -1363,10 +1374,12 @@ class ResonanceWinterTower(ResonanceUI):
                 target = choose_next_board_target(
                     grid, player_pos, depth, state['deepest_depth'], fmem, hud,
                     warp_target_depth=1,
+                    no_backtrack_depths=no_backtrack,
                 )
         if target is None and warp_target is not None and depth != warp_target:
-            # Optional detour cannot backtrack from this floor; drop the detour and resume normal exploration.
+            # Optional detour cannot backtrack from this floor; remember it and resume normal exploration.
             logger.info('冬之塔深度 %s 暂无折返深度 %s 的路径，恢复正常推进', depth, warp_target)
+            no_backtrack.add(depth)
             state['want_forge_depth5'] = False
             if state.get('want_bronze_shop'):
                 state['want_bronze_shop'] = False
@@ -1375,6 +1388,7 @@ class ResonanceWinterTower(ResonanceUI):
                 grid, player_pos, depth, state['deepest_depth'], fmem, hud,
                 warp_target_depth=None,
                 frontier_deaths=state['frontier_deaths'],
+                no_backtrack_depths=no_backtrack,
             )
         if target is None:
             snapshot = (depth, player_pos)
