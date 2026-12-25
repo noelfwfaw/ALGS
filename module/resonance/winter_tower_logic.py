@@ -1240,6 +1240,35 @@ def _ocr_hud_stat(crop):
     return val
 
 
+def match_winter_tower_back(image):
+    """Detect the Winter Tower top-left back/header bar, including when `←` is highlighted/selected."""
+    if image is None or image.shape[0] < 72 or image.shape[1] < 160:
+        return False
+    if assets.WINTER_TOWER_BACK.match(image, offset=(5, 5)):
+        return True
+    assets.WINTER_TOWER_BACK.ensure_template()
+    tmpl = assets.WINTER_TOWER_BACK.image
+    if tmpl is None or tmpl.shape[1] <= 44:
+        return False
+    # Right half ("冬之塔 / 难度") stays intact when clicking `←` turns the left 40px box light-grey.
+    title_tmpl = tmpl[:, 40:]
+    roi = image[21:71, 57:153]
+    if roi.shape[0] < title_tmpl.shape[0] or roi.shape[1] < title_tmpl.shape[1]:
+        return False
+    sim = float(cv2.matchTemplate(roi, title_tmpl, cv2.TM_CCOEFF_NORMED).max())
+    if sim < 0.88:
+        return False
+    return float(image[26:66, 62:148].mean()) >= 45.0 and float(image[26:66, 22:62].mean()) >= 40.0
+
+
+def _ocr_obs_soul(image):
+    """Read 1-5 digit Observer Soul count while masking out the cyan spirit icon on the left."""
+    roi = image[34:66, 218:284].copy()
+    cyan = (roi[:, :, 2].astype(np.int16) - roi[:, :, 0].astype(np.int16)) > 15
+    roi[cyan] = 0
+    return ocr_int(roi)
+
+
 def read_hud_stats(image):
     """Read depth, HP, ATK, DEF, Soul, Observer Soul, and key counts from the Winter Tower HUD."""
     bar_ratio = player_hp_ratio(image)
@@ -1262,7 +1291,7 @@ def read_hud_stats(image):
     atk = _ocr_hud_stat(image[316:344, 34:92])
     defense = _ocr_hud_stat(image[316:344, 96:152])
     soul = _ocr_hud_stat(image[316:344, 206:266])
-    obs_soul = ocr_int(image[34:66, 232:284])
+    obs_soul = _ocr_obs_soul(image)
     key_bronze = ocr_int(image[414:442, 68:106])
     key_blood = ocr_int(image[414:442, 146:184])
     key_master = ocr_int(image[414:442, 224:266])

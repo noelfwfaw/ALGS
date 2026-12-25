@@ -1303,6 +1303,75 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             self.assertIn('深度 ???（终局）', fmt_clear['overview_lines'][0])
             self.assertIn('已通关冬之塔', fmt_clear['overview_lines'][0])
 
+    def test_exit_tower_dismisses_menu_and_handles_highlighted_back_button(self):
+        # 1. match_winter_tower_back recognizes the header even when clicking `<-` turns the left 40px box light-grey
+        assets.WINTER_TOWER_BACK.ensure_template()
+        tmpl = assets.WINTER_TOWER_BACK.image.copy()
+        x1, y1, x2, y2 = assets.WINTER_TOWER_BACK.area
+        highlighted = _blank_frame(20)
+        highlighted[y1:y2, x1:x2] = tmpl
+        highlighted[y1:y2, x1:x1 + 40] = (107, 91, 89)
+        self.assertFalse(assets.WINTER_TOWER_BACK.match(highlighted, offset=(5, 5)))
+        self.assertTrue(wt.match_winter_tower_back(highlighted))
+
+        # Dimmed modal backdrop behind header must NOT match
+        dimmed = (highlighted.astype(np.float32) * 0.2).astype(np.uint8)
+        self.assertFalse(wt.match_winter_tower_back(dimmed))
+        self.assertFalse(wt.match_winter_tower_back(_blank_frame(20)))
+
+        # 2. _exit_tower dismisses a lingering floating menu first, then clicks highlighted `<-` -> settle confirm -> hub
+        task = self._make_task()
+        frames = [
+            ('menu', _blank_frame(20)),
+            ('highlighted_back', highlighted),
+            ('settle', _blank_frame(20)),
+            ('hub', _blank_frame(20)),
+        ]
+        idx = {'i': 0}
+
+        def fake_loop(timeout=35):
+            while idx['i'] < len(frames):
+                task.device.image = frames[idx['i']][1]
+                yield idx['i']
+                idx['i'] += 1
+
+        def fake_appear(button, offset=(5, 5)):
+            tag = frames[idx['i']][0]
+            if tag == 'settle' and button is assets.WINTER_TOWER_SETTLE_CONFIRM:
+                return True
+            if tag == 'hub' and button is assets.WINTER_TOWER_HUB_CHECK:
+                return True
+            return False
+
+        def fake_appear_then_click(button, offset=(5, 5), interval=1.5):
+            if fake_appear(button, offset=offset):
+                task.device.click(button)
+                return True
+            return False
+
+        task.loop = fake_loop
+        task.appear = fake_appear
+        task.appear_then_click = fake_appear_then_click
+
+        fake_menu = {'x1': 820, 'y1': 350, 'x2': 960, 'y2': 445, 'rows': [(890, 375), (890, 420)], 'row_h': 44.0}
+        with mock.patch.object(wt_mod, 'detect_floating_menu', side_effect=lambda im: fake_menu if frames[idx['i']][0] == 'menu' else None), \
+             mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['战斗', '离开']), \
+             mock.patch.object(wt_mod, 'detect_combat_items_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'has_ending_screen', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_bottom_dialog', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_generic_pink_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'combat_state', return_value=None), \
+             mock.patch.object(wt_mod, 'Timer') as mock_timer:
+            mock_timer.return_value.reached.return_value = True
+            self.assertTrue(task._exit_tower())
+
+        clicked_names = [c[0][0].name for c in task.device.click.call_args_list]
+        self.assertEqual(clicked_names, [
+            'WT_EXIT_MENU_LEAVE',
+            'WINTER_TOWER_BACK',
+            'WINTER_TOWER_SETTLE_CONFIRM',
+        ])
+
 
 if __name__ == '__main__':
     unittest.main()

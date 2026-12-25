@@ -86,6 +86,7 @@ from module.resonance.winter_tower_logic import (
     is_slash_disabled,
     key_requirement,
     learn_crossing,
+    match_winter_tower_back,
     ocr_int,
     ocr_text_lines,
     pick_best_magic_card,
@@ -429,6 +430,7 @@ class ResonanceWinterTower(ResonanceUI):
     def _in_tower_screen(self):
         return (
             self.appear(assets.WINTER_TOWER_BACK, offset=OFFSET)
+            or match_winter_tower_back(self.device.image)
             or self.appear(assets.WINTER_TOWER_DEATH_MODAL, offset=OFFSET)
             or self.appear(assets.WINTER_TOWER_MAGIC_MODAL, offset=OFFSET)
             or self.appear(assets.WINTER_TOWER_EQUIP_COMPARE, offset=OFFSET)
@@ -562,8 +564,22 @@ class ResonanceWinterTower(ResonanceUI):
                     self.device.click(_box_button(box, 'WT_EXIT_FINISH_COMBAT'))  # alas-lint: allow - guarded by combat_state == 'ready'
                     retry.reset()
                 continue
-            if self.appear(assets.WINTER_TOWER_BACK, offset=OFFSET):
-                self.appear_then_click(assets.WINTER_TOWER_BACK, offset=OFFSET, interval=2.0)
+            # Dismiss any open board floating menu before clicking top-left Back.
+            menu = detect_floating_menu(self.device.image)
+            if menu is not None and menu['rows'] and retry.reached():
+                opts = read_floating_menu_options(self.device.image, menu)
+                leave_idx = next((i for i, o in enumerate(opts) if '离开' in o or '高开' in o or '取消' in o), -1)
+                if 0 <= leave_idx < len(menu['rows']):
+                    cx, cy = menu['rows'][leave_idx]
+                    self.device.click(_point_button(cx, cy, 'WT_EXIT_MENU_LEAVE'))  # alas-lint: allow - guarded by detect_floating_menu
+                else:
+                    self.device.click(_box_button((1030, 82, 1140, 108), 'WT_EXIT_MENU_DISMISS'))  # alas-lint: allow - guarded by detect_floating_menu
+                retry.reset()
+                continue
+            if self.appear(assets.WINTER_TOWER_BACK, offset=OFFSET) or match_winter_tower_back(self.device.image):
+                if retry.reached():
+                    self.device.click(assets.WINTER_TOWER_BACK)
+                    retry.reset()
                 continue
         raise GameStuckError('Resonance Winter Tower did not return to event hub')
 
@@ -1940,7 +1956,7 @@ class ResonanceWinterTower(ResonanceUI):
             state['menu_tries'] = 0
 
             # 6. Board exploration
-            if self.appear(assets.WINTER_TOWER_BACK, offset=OFFSET):
+            if self.appear(assets.WINTER_TOWER_BACK, offset=OFFSET) or match_winter_tower_back(img):
                 if state.get('want_restart'):
                     if self._can_start_new_run():
                         self.device.click(_box_button(SETTINGS_GEAR_BOX, 'WT_OPEN_SETTINGS'))
