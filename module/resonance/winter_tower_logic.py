@@ -2022,7 +2022,7 @@ def decide_floating_menu_action(
                 and est is not None
                 and hud.get('hp')
                 and hud.get('bag_stock') is None
-                and est['est_hp_loss'] < hud['hp'] * 1.6
+                and (est.get('check_bag') or est['est_hp_loss'] < hud['hp'] * 1.6)
             )
             if est and (
                 est['safe']

@@ -800,6 +800,10 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         meri_d2 = {'is_enemy': True, 'name': '梅丽菲利亚', 'hp': 1040, 'atk': 100, 'def': 51}
         self.assertEqual(wt.decide_floating_menu_action(['接受挑战'], meri_d2, hud_k, 2, 2, False), ('click', 0))
         self.assertEqual(wt.decide_floating_menu_action(['接受挑战'], dict(meri_d2, hp=8150, atk=140), hud_k, 12, 12, True), ('leave', -1))
+        # Depth 21 mandatory 梅丽菲利亚 ambush (`18000/187/63`) is potion-winnable (`check_bag=True`) and must accept
+        hud_d21 = {'depth': 21, 'atk': 249, 'def': 163, 'hp': 428, 'max_hp': 540, 'hp_ratio': 0.79, 'soul': 3574, 'orbs': 6}
+        meri_d21 = {'is_enemy': True, 'name': '梅丽菲利亚', 'hp': 18000, 'atk': 187, 'def': 63}
+        self.assertEqual(wt.decide_floating_menu_action(['接受挑战'], meri_d21, hud_d21, 21, 21, False), ('click', 0))
 
         # Single-line enemy OCR fallback parses dropped `攻` and noisy `防{御`
         blank_enc = _blank_frame(20)
@@ -1379,6 +1383,55 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             'WINTER_TOWER_BACK',
             'WINTER_TOWER_SETTLE_CONFIRM',
         ])
+
+        # 3. Un-dismissable 1-row `['接受挑战']` menu tries dismiss at most once then clicks WINTER_TOWER_BACK (no loop!)
+        task2 = self._make_task()
+        frames2 = [
+            ('ambush', highlighted),
+            ('ambush', highlighted),
+            ('settle', _blank_frame(20)),
+            ('hub', _blank_frame(20)),
+        ]
+        idx2 = {'i': 0}
+
+        def fake_loop2(timeout=35):
+            while idx2['i'] < len(frames2):
+                task2.device.image = frames2[idx2['i']][1]
+                yield idx2['i']
+                idx2['i'] += 1
+
+        def fake_appear2(button, offset=(5, 5)):
+            tag = frames2[idx2['i']][0]
+            if tag == 'settle' and button is assets.WINTER_TOWER_SETTLE_CONFIRM:
+                return True
+            if tag == 'hub' and button is assets.WINTER_TOWER_HUB_CHECK:
+                return True
+            return False
+
+        def fake_appear_then_click2(button, offset=(5, 5), interval=1.5):
+            if fake_appear2(button, offset=offset):
+                task2.device.click(button)
+                return True
+            return False
+
+        task2.loop = fake_loop2
+        task2.appear = fake_appear2
+        task2.appear_then_click = fake_appear_then_click2
+        one_row = {'x1': 470, 'y1': 630, 'x2': 640, 'y2': 690, 'rows': [(555, 660)], 'row_h': 42.0}
+        with mock.patch.object(wt_mod, 'detect_floating_menu', side_effect=lambda im: one_row if frames2[idx2['i']][0] == 'ambush' else None), \
+             mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['接受挑战']), \
+             mock.patch.object(wt_mod, 'detect_combat_items_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'has_ending_screen', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_bottom_dialog', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_generic_pink_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'combat_state', return_value=None), \
+             mock.patch.object(wt_mod, 'Timer') as mock_timer:
+            mock_timer.return_value.reached.return_value = True
+            self.assertTrue(task2._exit_tower())
+        self.assertEqual(
+            [c[0][0].name for c in task2.device.click.call_args_list],
+            ['WT_EXIT_MENU_DISMISS', 'WINTER_TOWER_BACK', 'WINTER_TOWER_SETTLE_CONFIRM'],
+        )
 
     def test_portal_glow_floor_and_purple_portal_vortex(self):
         # 1. Smooth blue/indigo portal-lit slate floor classifies as `floor`, while high-contrast sprites stay `entity`

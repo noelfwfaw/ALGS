@@ -485,6 +485,7 @@ class ResonanceWinterTower(ResonanceUI):
     def _exit_tower(self):
         """Back out of Winter Tower cleanly via `←` -> `本次结算 / 确认返回` to bank 观测者之魂."""
         retry = Timer(1.5)
+        exit_menu_dismissed = False
         for _ in self.loop(timeout=35):
             self.device.stuck_record_clear()
             if (
@@ -565,6 +566,8 @@ class ResonanceWinterTower(ResonanceUI):
                     retry.reset()
                 continue
             # Dismiss any open board floating menu before clicking top-left Back.
+            # Mandatory 1-row menus (e.g. `['接受挑战']`) have no `离开` and cannot be closed by
+            # clicking outside, so try dismiss at most once before clicking `WINTER_TOWER_BACK`.
             menu = detect_floating_menu(self.device.image)
             if menu is not None and menu['rows'] and retry.reached():
                 opts = read_floating_menu_options(self.device.image, menu)
@@ -572,10 +575,13 @@ class ResonanceWinterTower(ResonanceUI):
                 if 0 <= leave_idx < len(menu['rows']):
                     cx, cy = menu['rows'][leave_idx]
                     self.device.click(_point_button(cx, cy, 'WT_EXIT_MENU_LEAVE'))  # alas-lint: allow - guarded by detect_floating_menu
-                else:
+                    retry.reset()
+                    continue
+                if not exit_menu_dismissed:
+                    exit_menu_dismissed = True
                     self.device.click(_box_button((1030, 82, 1140, 108), 'WT_EXIT_MENU_DISMISS'))  # alas-lint: allow - guarded by detect_floating_menu
-                retry.reset()
-                continue
+                    retry.reset()
+                    continue
             if self.appear(assets.WINTER_TOWER_BACK, offset=OFFSET) or match_winter_tower_back(self.device.image):
                 if retry.reached():
                     self.device.click(assets.WINTER_TOWER_BACK)
