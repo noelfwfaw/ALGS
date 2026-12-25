@@ -1752,6 +1752,97 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertFalse(st_d1['want_restock_depth5'])
         self.assertEqual(st_d1['pending_target'][:3], (6, 2, 'finia_restock_detour'))
 
+    def test_p0_2_no_progress_cap_and_fountain_leave_memory(self):
+        # 1. Replay E7=(6,4) -> F7=(6,5) / E6=(5,4) fountain loop:
+        #    even if F7 were misread as `entity` and E6 flickers `fountain <-> entity`, no 2nd round occurs.
+        task = self._make_task()
+        task.device.image = _blank_frame(80)
+        grid = [['wall'] * 8 for _ in range(8)]
+        grid[6][4] = 'player'
+        grid[6][5] = 'entity'    # inert wall-like adjacent target
+        grid[5][4] = 'fountain'  # E6 fountain
+        grid[7][4] = 'floor'
+        fmem = wt_mod._new_floor_mem()
+        wt.update_floor_tiles(fmem, grid, (6, 4))
+        state = {
+            'current_depth': 22, 'deepest_depth': 22, 'frontier_deaths': 0,
+            'floors': {22: fmem}, 'pending_target': None, 'last_player_pos': (6, 4),
+            'still_frames': 2, 'prev_board': None, 'stall': wt_mod.Timer(90).start(),
+            'no_target_streak': 0, 'combat': wt_mod._new_combat_ctx(),
+        }
+        hud_full = {'depth': 22, 'hp': 630, 'max_hp': 630, 'hp_ratio': 1.0, 'atk': 274, 'def': 175, 'soul': 4626,
+                    'obs_soul': 5036, 'orbs': 1, 'keys': {'bronze': 4, 'blood': 3, 'master': 4}}
+        # E6 fountain leaves with reason=hp_full -> fountain stays sticky across `fountain <-> entity` flicker
+        menu_f = {'x1': 700, 'y1': 430, 'x2': 890, 'y2': 530, 'rows': [(795, 455), (795, 505)], 'row_h': 44.0}
+        state['pending_target'] = (5, 4, 'explore_entity', (6, 4))
+        with mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['使用泉水·40魂', '离开']), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={'text': '圣泉'}), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud_full):
+            task._handle_floating_menu(state, menu_f)
+        self.assertEqual(fmem['fountain_leaves'][(5, 4)]['reason'], 'hp_full')
+        self.assertEqual(fmem['fountain_prices'][(5, 4)], 40)
+
+        # Sparkle flicker (`fountain -> entity`) must NOT wipe fountain memory!
+        grid_flicker = [list(r) for r in grid]
+        grid_flicker[5][4] = 'entity'
+        self.assertTrue(wt.update_floor_tiles(fmem, grid_flicker, (6, 4)))
+        self.assertIn((5, 4), fmem['fountains'])
+        self.assertIn((5, 4), fmem['fountain_leaves'])
+
+        # Adjacent F7 fails twice (initial + 1 retry) -> immediately skipped; E6 is NOT retried at full HP.
+        taps = []
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud_full), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid_flicker, (6, 4))), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={'text': ''}), \
+             mock.patch.object(wt_mod, 'ocr_text_lines', return_value=''):
+            for _ in range(4):
+                state['still_frames'] = 2
+                res = task._step_board_explore(state)
+                if res == 'tapped':
+                    taps.append(state['pending_target'][:2])
+        self.assertEqual(taps, [(6, 5), (6, 5)])
+        self.assertIn((6, 5), fmem['skipped'])
+        self.assertNotIn((5, 4), taps)
+
+        # 2. Fountain re-activates when HP drops and souls cover price; respects `no_soul` and `unreadable` caps.
+        self.assertFalse(wt.fountain_usable(fmem, (5, 4), hud_full, force_heal=False))
+        self.assertTrue(wt.fountain_usable(fmem, (5, 4), dict(hud_full, hp=440, hp_ratio=0.70), force_heal=False))
+        fmem['fountain_leaves'][(5, 4)] = {'reason': 'no_soul', 'price': 40, 'soul': 10, 'hp_ratio': 0.5, 'checks': 1}
+        self.assertFalse(wt.fountain_usable(fmem, (5, 4), dict(hud_full, hp_ratio=0.5, soul=30), force_heal=True))
+        self.assertTrue(wt.fountain_usable(fmem, (5, 4), dict(hud_full, hp_ratio=0.5, soul=40), force_heal=True))
+        fmem['fountain_leaves'][(5, 4)] = {'reason': 'unreadable', 'price': None, 'soul': 100, 'hp_ratio': 0.5, 'checks': 2}
+        self.assertFalse(wt.fountain_usable(fmem, (5, 4), dict(hud_full, hp_ratio=0.5, soul=100), force_heal=True))
+
+        # 3. Legitimate second interactions are preserved: combat->pickup, chest->loot, key->door, lever->portal.
+        fmem2 = wt_mod._new_floor_mem()
+        g2 = [['floor'] * 8 for _ in range(8)]
+        g2[2][2] = 'chest'
+        g2[2][3] = 'door'
+        g2[0][3] = 'portal_closed'
+        g2[3][2] = 'player'
+        wt.update_floor_tiles(fmem2, g2, (3, 2))
+        fmem2['skipped'].add((2, 2))
+        fmem2['locked_doors'].add((2, 3))
+        fmem2['lock_keys'][(2, 3)] = ('bronze', 1)
+        fmem2['last_keys'] = {'bronze': 0}
+        # Chest drops pickup & lever opens portal (2 settled frames confirm structural changes)
+        g2_after = [list(r) for r in g2]
+        g2_after[2][2] = 'pickup'
+        g2_after[0][3] = 'portal_open'
+        self.assertFalse(wt.update_floor_tiles(fmem2, g2_after, (3, 2)))
+        self.assertTrue(wt.update_floor_tiles(fmem2, g2_after, (3, 2)))
+        self.assertNotIn((2, 2), fmem2['skipped'])
+        # Acquiring bronze key reopens locked door
+        self.assertEqual(wt.refresh_locks(fmem2, {'bronze': 1}), {(2, 3)})
+        self.assertNotIn((2, 3), fmem2['locked_doors'])
+        # No-player frame emits zero clicks
+        task.device.click.reset_mock()
+        state['still_frames'] = 2
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud_full), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g2_after, None)):
+            self.assertEqual(task._step_board_explore(state), 'no_player')
+        task.device.click.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

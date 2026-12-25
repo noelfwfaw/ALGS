@@ -205,6 +205,7 @@ def _new_floor_mem():
         'lock_keys': {},
         'last_keys': {},
         'fountain_prices': {},
+        'fountain_leaves': {},
         'fountains': set(),
         'blood_events': set(),
         'attempts': {},
@@ -1004,6 +1005,23 @@ class ResonanceWinterTower(ResonanceUI):
                         fmem['deferred_enemies'][pend_pos] = dict(encounter, single_row=idx < 0)
                 elif any('泉水' in o for o in options):
                     fmem['walkable'].add(pend_pos)
+                    opt_f = next((o for o in options if '泉水' in o), '')
+                    f_price = fountain_price(opt_f)
+                    if f_price is None:
+                        f_reason = 'unreadable'
+                    elif (hud.get('soul') or 0) < f_price:
+                        f_reason = 'no_soul'
+                    else:
+                        f_reason = 'hp_full'
+                    leaves = fmem.setdefault('fountain_leaves', {})
+                    prev_checks = leaves.get(pend_pos, {}).get('checks', 0)
+                    leaves[pend_pos] = {
+                        'reason': f_reason,
+                        'price': f_price,
+                        'soul': hud.get('soul') or 0,
+                        'hp_ratio': hud.get('hp_ratio', 1.0),
+                        'checks': prev_checks + 1,
+                    }
                 elif any(k in top_text for k in ('返回', '上一层', '阶梯')) or encounter.get('is_stairs'):
                     fmem['stairs'].add(pend_pos)
                     fmem['done'].add(pend_pos)
@@ -1021,6 +1039,9 @@ class ResonanceWinterTower(ResonanceUI):
                     state['inspect_after_menu'] = (depth, pend_pos)
                 elif any(k in chosen_text for k in ('拉下', '铜柄', '兑换', '交换', '给予', '交谈', '喝')):
                     fmem['done'].add(pend_pos)
+                elif '泉水' in chosen_text:
+                    fmem.get('fountain_leaves', {}).pop(pend_pos, None)
+                    state['inspect_after_menu'] = (depth, pend_pos)
                 elif any(k in chosen_text for k in ('战斗', '挑战', '邀舞')) or (idx == 0 and encounter.get('is_enemy')):
                     fmem['deferred_enemies'].pop(pend_pos, None)
                     state['combat'] = _new_combat_ctx()
@@ -1372,7 +1393,10 @@ class ResonanceWinterTower(ResonanceUI):
                 else:
                     tries = fmem['attempts'].get(pos, 0) + 1
                     fmem['attempts'][pos] = tries
-                    if tries >= 3:
+                    # Stable adjacent non-portal target with no movement, no menu, and no tile change:
+                    # allow 1 retry after initial failure, then skip; distant targets keep 3 retries to reroute.
+                    adj_limit = 2 if (is_adj and grid[pr][pc] != 'portal_open' and preason != 'portal_advance') else 3
+                    if tries >= adj_limit:
                         fmem['skipped'].add(pos)
             state['pending_target'] = None
 

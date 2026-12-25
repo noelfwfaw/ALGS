@@ -755,6 +755,29 @@ def fountain_price(option):
     return int(match.group(1)) if match and match.group(1) in ('20', '40') else None
 
 
+def fountain_usable(floor, pos, hud, force_heal=False):
+    """Return True when a remembered fountain merits visiting given leave reason, HP, and souls."""
+    if pos in floor.get('done', set()):
+        return False
+    soul = hud.get('soul') or 0
+    hp_ratio = hud.get('hp_ratio', 1.0)
+    price = floor.get('fountain_prices', {}).get(pos, 20)
+    if price and soul < price:
+        return False
+    rec = floor.get('fountain_leaves', {}).get(pos)
+    if not rec:
+        return True
+    reason = rec.get('reason')
+    if reason == 'unreadable':
+        return rec.get('checks', 0) < 2
+    req = rec.get('price') or price or 20
+    if reason == 'no_soul':
+        return soul >= req
+    if reason == 'hp_full':
+        return soul >= req and hp_ratio < (1.0 if force_heal else 0.85)
+    return True
+
+
 def update_floor_tiles(floor, grid, player):
     """Keep the tile under Grimm and confirm structural object changes on two settled frames."""
     tiles = floor['tiles']
@@ -776,6 +799,7 @@ def update_floor_tiles(floor, grid, player):
         )
         and not ({tiles[p], kind} == {'wall', 'entity'})
         and not ({tiles[p], kind} == {'door', 'entity'})
+        and not ({tiles[p], kind} == {'fountain', 'entity'})
     }
     if changes and changes != floor['changes'] and floor.get('settle_waits', 0) < 2:
         floor['changes'] = changes
@@ -792,6 +816,8 @@ def update_floor_tiles(floor, grid, player):
         floor['attempts'].pop(pos, None)
         floor['lock_keys'].pop(pos, None)
         floor['fountain_prices'].pop(pos, None)
+        if 'fountain_leaves' in floor:
+            floor['fountain_leaves'].pop(pos, None)
         floor['deferred_enemies'].pop(pos, None)
         if kind in WALKABLE or kind == 'portal_open':
             for move in list(floor['taps']):
@@ -800,9 +826,11 @@ def update_floor_tiles(floor, grid, player):
     for pos, kind in visible.items():
         if pos not in tiles or pos in changes or tiles[pos] == 'entity':
             tiles[pos] = kind
-        # Keep confirmed wall tiles sticky against brief torch-flame entity flickers
+        # Keep confirmed wall/fountain tiles sticky against brief torch/water sparkle flickers
         if tiles.get(pos) == 'wall' and kind == 'entity':
             floor['walls'].add(pos)
+        elif tiles.get(pos) == 'fountain' and kind == 'entity':
+            floor['fountains'].add(pos)
     floor['walkable'].add(player)
     for pos, kind in visible.items():
         if kind == 'stairs':
@@ -2426,8 +2454,8 @@ def choose_next_board_target(
     risky = risky_clear if (risky_clear or portals) else risky_block
     if (heal_first and hud.get('hp_ratio', 1) < 1) or (risky and hud.get('hp_ratio', 1) < 0.85):
         prices = floor_mem.get('fountain_prices', {})
-        avail = [(prices.get(p, 20), dist(p), p) for p in fountains if p in touch and p not in done
-                 and prices.get(p, 20) and prices.get(p, 20) <= (hud.get('soul') or 0)]
+        avail = [(prices.get(p, 20), dist(p), p) for p in fountains if p in touch
+                 and fountain_usable(floor_mem, p, hud, force_heal=True)]
         if avail:
             return (*min(avail)[-1], 'fountain_heal_boss')
     if check_bag and not risky:
