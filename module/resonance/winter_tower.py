@@ -1200,6 +1200,11 @@ class ResonanceWinterTower(ResonanceUI):
             for bpos, bkind in list(fm.get('tiles', {}).items()):
                 if bkind == 'bonfire_lit':
                     fm.get('done', set()).discard(bpos)
+            lay = fm.get('layout') or ''
+            if len(lay) == 64:
+                for idx, ch in enumerate(lay):
+                    if ch == 'B':
+                        fm.get('done', set()).discard((idx // 8, idx % 8))
 
     def _record_last_keys(self, state, hud):
         keys = hud.get('keys') or {}
@@ -1786,8 +1791,13 @@ class ResonanceWinterTower(ResonanceUI):
             if player_pos != state.get('last_player_pos'):
                 state['no_target_streak'] = 0
             return 'settling'
+        old_lay = fmem.get('layout') or ''
         fp_now = floor_layout_fingerprint(grid)
         if len(fp_now) == 64:
+            if len(old_lay) == 64:
+                pidx = player_pos[0] * 8 + player_pos[1]
+                if old_lay[pidx] == 'B' and fp_now[pidx] == '.':
+                    fp_now = fp_now[:pidx] + 'B' + fp_now[pidx + 1:]
             fmem['layout'] = fp_now
 
         # Track interactive bloodstains (`有字的血痕` with hovering black-eyed spirit/bug) for investigation.
@@ -1979,13 +1989,15 @@ class ResonanceWinterTower(ResonanceUI):
             state['want_forge_depth5'] = True
             self._reset_bonfires_for_detour(state)
 
-        # Trigger Depth 15 White Crow detour at Depth >= 21 to redeem 尼禄之盾 UR with collected candies.
+        # Trigger Depth 15 White Crow detour once deepest >= 21 to redeem 尼禄之盾 UR with collected candies.
+        max_d_detour = max(depth or 0, state.get('deepest_depth') or 0)
         if (
             not state.get('nero_shield_done')
             and not state.get('has_nero_shield')
             and not state.get('want_nero_depth15')
             and not state.get('want_forge_depth5')
-            and 21 <= (depth or 0) <= 26
+            and 21 <= max_d_detour <= 26
+            and 15 <= (depth or 0) <= 26
             and depth not in no_backtrack
         ):
             logger.info('冬之塔到达深度 %d，折返深度 15 白鸦处用糖果兑换尼禄之盾 UR', depth)
@@ -1997,7 +2009,7 @@ class ResonanceWinterTower(ResonanceUI):
                 if crow_pos is not None:
                     fm15['done'].discard(crow_pos)
 
-        # Trigger Depth 7 hidden boss (`剧作家·洛德`) detour at Depth >= 21 once stats & blood key are ready for the UR ring.
+        # Trigger Depth 7 hidden boss (`剧作家·洛德`) detour once deepest >= 21 and stats & blood key are ready for the UR ring.
         if (
             not state.get('d7_boss_done')
             and not state.get('want_d7_boss')
@@ -2005,7 +2017,8 @@ class ResonanceWinterTower(ResonanceUI):
             and not state.get('want_nero_depth15')
             and not state.get('want_restock_depth5')
             and not state.get('want_restock_depth1')
-            and 21 <= (depth or 0) <= 26
+            and 21 <= max_d_detour <= 26
+            and 15 <= (depth or 0) <= 26
             and (hud.get('def') or 0) >= 180
             and (hud.get('atk') or 0) >= 240
             and ((hud.get('keys') or {}).get('blood') or 0) >= 1
@@ -2100,7 +2113,10 @@ class ResonanceWinterTower(ResonanceUI):
                 npc_pos = state.setdefault('npc_pos', {}).get(
                     depth, (6, 3) if depth == 5 else ((0, 3) if depth == 15 else (1, 5))
                 )
-                if npc_pos == player_pos or grid[npc_pos[0]][npc_pos[1]] not in ('npc', 'entity'):
+                if (
+                    npc_pos == player_pos
+                    or grid[npc_pos[0]][npc_pos[1]] in (WALKABLE | {'wall', 'stairs', 'portal_open', 'portal_closed', 'bonfire_lit', 'bonfire_unlit'})
+                ):
                     return None
             if npc_pos in npc_touch or abs(npc_pos[0] - player_pos[0]) + abs(npc_pos[1] - player_pos[1]) <= 1:
                 fmem['done'].discard(npc_pos)

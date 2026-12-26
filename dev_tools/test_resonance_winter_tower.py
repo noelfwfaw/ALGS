@@ -4100,6 +4100,46 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertTrue(st_d7c['d7_boss_done'])
         self.assertEqual(clicks_21, ['WT_TILE_6_6'])
 
+        # 5. Depth 15 White Crow routing works even when `(0, 3)` classifies as non-`npc` sprite (e.g. `pickup`/`corpse`),
+        #    `_reset_bonfires_for_detour` clears persisted `'B'` layout bonfires from `done`, and Depth 16 never taps
+        #    empty entrance floor `(7, 6)` as `bonfire_warp_underfoot`.
+        g_d15 = [['floor'] * 8 for _ in range(8)]
+        g_d15[6][6] = 'player'
+        g_d15[0][3] = 'pickup'  # White Crow classified as bright sprite
+        g_d15[0][1] = 'portal_open'
+        fm_d15 = wt_mod._new_floor_mem()
+        fm_d15['layout'] = '.P#.###.#.......#D###D###.#.#...#.#.###.#...#...##..#.B##...#..S'
+        fm_d15['done'].update({(0, 3), (6, 6)})
+        st_d15 = {
+            'current_depth': 15, 'deepest_depth': 26, 'frontier_deaths': 0,
+            'floors': {15: fm_d15}, 'pending_target': None, 'last_player_pos': (6, 6),
+            'prev_board': None, 'still_frames': 2, 'stall': wt_mod.Timer(90).start(),
+            'no_target_streak': 0, 'combat': wt_mod._new_combat_ctx(), 'was_in_combat': False,
+            'want_nero_depth15': True, 'nero_shield_done': False, 'npc_pos': {15: (0, 3)},
+        }
+        t_d21._reset_bonfires_for_detour(st_d15)
+        self.assertNotIn((6, 6), fm_d15['done'])
+        clicks_21.clear()
+        hud_d15 = dict(hud_late, depth=15)
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud_d15), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g_d15, (6, 6))):
+            res_crow = t_d21._step_board_explore(st_d15)
+        self.assertEqual(res_crow, 'tapped')
+        self.assertTrue(st_d15['want_nero_depth15'])
+        self.assertFalse(st_d15['nero_shield_done'])
+        # After Nero Shield finishes on Depth 15 while standing on bonfire `(6, 6)`, prefer `bonfire_warp_underfoot` over portal `(0, 1)`.
+        self.assertEqual(
+            wt.choose_next_board_target(g_d15, (6, 6), 15, 26, fm_d15, hud_d15),
+            (6, 6, 'bonfire_warp_underfoot'),
+        )
+        # On Depth 16 (no bonfire in layout), never tap entrance `(7, 6)` as `bonfire_warp_underfoot`.
+        g_d16 = [['wall'] * 8 for _ in range(8)]
+        g_d16[7][6] = 'player'
+        g_d16[7][7] = 'stairs'
+        fm_d16 = wt_mod._new_floor_mem()
+        fm_d16['layout'] = '.SP##.#....#..#....##.#..D....#....#..#.F..#D#.......#D#.......S'
+        self.assertIsNone(wt.choose_next_board_target(g_d16, (7, 6), 16, 26, fm_d16, dict(hud_late, depth=16)))
+
 
 if __name__ == '__main__':
     unittest.main()

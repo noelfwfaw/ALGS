@@ -620,6 +620,21 @@ def _classify_non_player_tile(full, kind, crimson_biome, tpls, crimson_floor=Non
     return _tile_wall_or_floor(full, crimson_biome=crimson_biome, crimson_floor=crimson_floor)
 
 
+def _dedup_stairs(grid, image, tpls, crimson_biome):
+    """A floor has at most one real `stairs` tile; demote extra false-positive stairs (e.g. dark bloodstains)."""
+    stairs_pts = [(r, c) for r in range(GRID_SIZE) for c in range(GRID_SIZE) if grid[r][c] == 'stairs']
+    if len(stairs_pts) <= 1:
+        return
+    scored = []
+    for r, c in stairs_pts:
+        full = tile_crop(image, r, c)
+        inner = full[12:-12, 12:-12]
+        scored.append((_tile_sim(inner, tpls['stairs']), r, c, full))
+    scored.sort(reverse=True)
+    for _, r, c, full in scored[1:]:
+        grid[r][c] = _tile_wall_or_floor(full, crimson_biome=crimson_biome)
+
+
 def classify_board(image, templates=None, player_pos=_PLAYER_POS_UNSET, prev_scan=None):
     """Read the fixed 8x8 board, leaving unmatched objects for guarded inspection.
 
@@ -666,6 +681,7 @@ def classify_board(image, templates=None, player_pos=_PLAYER_POS_UNSET, prev_sca
                 grid[r][c] = _classify_non_player_tile(full, kind, crimson_biome, tpls)
             if player_pos is not None:
                 grid[player_pos[0]][player_pos[1]] = 'player'
+            _dedup_stairs(grid, image, tpls, crimson_biome)
             prev_scan['board'] = cur_board.copy()
             prev_scan['grid'] = [list(row) for row in grid]
             prev_scan['player_pos'] = player_pos
@@ -702,6 +718,7 @@ def classify_board(image, templates=None, player_pos=_PLAYER_POS_UNSET, prev_sca
                 crimson_floor=crimson_cache.get(tile_idx),
             ))
         grid.append(row)
+    _dedup_stairs(grid, image, tpls, crimson_biome)
     if isinstance(prev_scan, dict):
         prev_scan['board'] = cur_board.copy()
         prev_scan['grid'] = [list(row) for row in grid]
@@ -1000,6 +1017,7 @@ def update_floor_tiles(floor, grid, player):
         elif tiles.get(pos) == 'fountain' and kind == 'entity':
             floor['fountains'].add(pos)
     floor['walkable'].add(player)
+    floor['stairs'].discard(player)
     for pos, kind in visible.items():
         if kind == 'stairs':
             floor['stairs'].add(pos)
@@ -2799,12 +2817,24 @@ def choose_next_board_target(
         if bonfires:
             p = min(bonfires, key=dist)
             return (p[0], p[1], 'bonfire_warp')
+        lay = floor_mem.get('layout') or ''
+        underfoot_is_bonfire = (
+            floor_mem.get('tiles', {}).get(player_pos) == 'bonfire_lit'
+            or (len(lay) == 64 and lay[player_pos[0] * GRID_SIZE + player_pos[1]] == 'B')
+        )
+        if player_pos not in done and underfoot_is_bonfire:
+            return (player_pos[0], player_pos[1], 'bonfire_warp_underfoot')
         portals = [p for p in touch if grid[p[0]][p[1]] == 'portal_open' or p in portals_mem]
         if portals:
             p = min(portals, key=dist)
             return (p[0], p[1], 'portal_climb')
-        # After warping onto a bonfire, Grimm stands directly on it so grid marks it `'player'`
-        if player_pos not in done and floor_mem.get('tiles', {}).get(player_pos) in (None, 'bonfire_lit'):
+        # After warping onto an unmemorized bonfire floor, Grimm stands directly on it so grid marks it `'player'`
+        if (
+            player_pos not in done
+            and not lay
+            and floor_mem.get('tiles', {}).get(player_pos) is None
+            and depth in (1, 3, 5, 7, 8, 11, 13, 15, 18, 20, 23, 25, 26, 28)
+        ):
             return (player_pos[0], player_pos[1], 'bonfire_warp_underfoot')
 
     # 2. Always light unlit bonfires immediately (+20% HP + warp checkpoint)
