@@ -3861,6 +3861,48 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertEqual(res_bld, 'tapped')
         self.assertEqual(bld_clicks, ['WT_TILE_1_7'])
 
+        # 11. Depth 17 looted corpse waypoint regression: looting a corpse via `inspect_after_menu` must mark it
+        #     in `depleted_corpses`, and `done & walkable` non-walkable props must be treated as pass-through only
+        #     so `approach_target` never taps the corpse directly (which previously discarded it from `walkable`).
+        g_d17 = [['wall'] * 8 for _ in range(8)]
+        g_d17[5][7] = 'player'
+        g_d17[6][7] = 'entity'  # looted `卡尔的遗体`
+        g_d17[6][6] = 'book'
+        g_d17[6][5] = 'floor'
+        t_d17 = self._make_task()
+        t_d17.device.image = _blank_frame(72)
+        d17_clicks = []
+        t_d17.device.click = lambda btn: d17_clicks.append(btn.name)
+        t_d17._report_progress = lambda *a, **kw: None
+        fm_d17 = wt_mod._new_floor_mem()
+        fm_d17['attempts'][(6, 6)] = 1
+        st_d17 = {
+            'current_depth': 17, 'deepest_depth': 17, 'frontier_deaths': 0,
+            'floors': {17: fm_d17}, 'pending_target': None, 'last_player_pos': (5, 7),
+            'inspect_after_menu': (17, (6, 7), True),
+            'prev_board': None, 'still_frames': 2, 'stall': wt_mod.Timer(90).start(),
+            'no_target_streak': 0, 'combat': wt_mod._new_combat_ctx(), 'was_in_combat': False,
+        }
+        hud_d17 = {'depth': 17, 'hp': 660, 'max_hp': 660, 'hp_ratio': 1.0, 'atk': 226, 'def': 162, 'soul': 1382, 'obs_soul': 791, 'orbs': 4, 'keys': {}}
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud_d17), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g_d17, (5, 7))):
+            res_d17 = t_d17._step_board_explore(st_d17)
+        self.assertEqual(res_d17, 'tapped')
+        self.assertIn((6, 7), fm_d17['depleted_corpses'])
+        self.assertIn((6, 7), fm_d17['walkable'])
+        self.assertEqual(d17_clicks, ['WT_TILE_6_6'])
+        # Even after restoring from persisted floor memory (without `depleted_corpses`), `(6, 7)` stays pass-through.
+        fm_d17['depleted_corpses'].clear()
+        st_d17['pending_target'] = None
+        st_d17['prev_board'] = None
+        st_d17['still_frames'] = 2
+        d17_clicks.clear()
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud_d17), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g_d17, (5, 7))):
+            res_d17_r = t_d17._step_board_explore(st_d17)
+        self.assertEqual(res_d17_r, 'tapped')
+        self.assertEqual(d17_clicks, ['WT_TILE_6_6'])
+
 
 if __name__ == '__main__':
     unittest.main()

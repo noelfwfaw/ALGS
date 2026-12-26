@@ -1768,10 +1768,11 @@ class ResonanceWinterTower(ResonanceUI):
                 fmem['skipped'].discard(pos)
                 fmem['attempts'].pop(pos, None)
             elif kind == 'corpse' or (is_corpse_loot and kind == 'entity'):
-                # Looted corpses persist visually on the floor and become walkable corridors (e.g. Depth 3/7).
+                # Looted corpses persist visually on the floor and become walkable corridors (e.g. Depth 3/7/17).
                 fmem['tiles'][pos] = kind
                 fmem['done'].add(pos)
                 fmem['walkable'].add(pos)
+                fmem.setdefault('depleted_corpses', set()).add(pos)
                 fmem['skipped'].discard(pos)
                 fmem['taps'].clear()
                 state['stall'].reset()
@@ -1826,7 +1827,8 @@ class ResonanceWinterTower(ResonanceUI):
                 fmem['attempts'][(pr, pc)] = tries
                 if preason == 'approach_target' and tries >= 2:
                     if grid[pr][pc] != 'floor':
-                        fmem['walkable'].discard((pr, pc))
+                        if grid[pr][pc] != 'corpse' and (pr, pc) not in fmem.get('depleted_corpses', set()):
+                            fmem['walkable'].discard((pr, pc))
                     elif is_adj:
                         # Two failed 1-step taps on an adjacent tile with no movement -> misclassified wall.
                         fmem['walls'].add((pr, pc))
@@ -1980,7 +1982,8 @@ class ResonanceWinterTower(ResonanceUI):
                 )
                 if abs(npc_pos[0] - player_pos[0]) + abs(npc_pos[1] - player_pos[1]) > 1:
                     adj = find_adjacent_walkable(grid, player_pos, npc_pos, extra_walk_npc, fmem['walls'])
-                    pass_only = fmem.get('depleted_corpses', set()) | locked_c
+                    pass_props = {p for p in (fmem['done'] & fmem['walkable']) if grid[p[0]][p[1]] not in WALKABLE}
+                    pass_only = fmem.get('depleted_corpses', set()) | pass_props | locked_c
                     if adj is not None and adj != player_pos and adj not in pass_only:
                         wp = find_walk_waypoint(grid, player_pos, adj, extra_walk_npc, fmem['walls'], max_steps=4)
                         hop = wp if (wp is not None and fmem['attempts'].get(wp, 0) < 2) else adj
@@ -2168,7 +2171,8 @@ class ResonanceWinterTower(ResonanceUI):
             and p not in fmem['walls'] and p not in (fmem['locked_doors'] - locked_chests)
         }
         extra_walk = (fmem['walkable'] | fmem['fountains'] | locked_chests | toast_floors) - (fmem['locked_doors'] - locked_chests)
-        pass_through_only = fmem.get('depleted_corpses', set()) | locked_chests | toast_floors
+        pass_through_props = {p for p in (fmem['done'] & fmem['walkable']) if grid[p[0]][p[1]] not in WALKABLE}
+        pass_through_only = fmem.get('depleted_corpses', set()) | pass_through_props | locked_chests | toast_floors
         if depth == 28:
             extra_walk = extra_walk | {
                 (4, 2), (4, 3), (4, 4), (5, 2), (5, 3), (5, 4), (6, 2), (6, 3), (6, 4),
