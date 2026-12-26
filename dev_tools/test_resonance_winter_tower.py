@@ -572,6 +572,40 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         task.ui_goto_main.assert_called_once()
         task.config.task_delay.assert_called_once_with(minute=302)
 
+    def test_combat_panels_wait_for_item_row_and_magic_template(self):
+        task = self._make_task()
+        task._handle_clarity_if_shown = lambda: None
+        task._save_run_memory = mock.Mock()
+        task._report_progress = mock.Mock()
+        frames = iter(range(6))
+        task.loop = lambda **kw: frames
+        task.appear = lambda btn, **kw: btn is assets.WINTER_TOWER_MAGIC_MODAL and frame[0] == 5
+        frame = [0]
+
+        def turn(state):
+            if frame[0] == 1:
+                state['combat']['want_wine'] = True
+            else:
+                state['combat'].update(magic_pending=True, last_orbs=8)
+
+        task._handle_combat_turn = turn
+
+        def item_panel(img):
+            frame[0] += 1
+            if frame[0] in (2, 3):
+                return {'leave_xy': (924, 575)}
+        wide = dict(x1=80, y1=31, x2=1199, y2=688)
+        with mock.patch.object(wt_mod, 'Timer'), \
+             mock.patch.object(wt_mod, 'combat_state', return_value='ready'), \
+             mock.patch.object(wt_mod, 'detect_combat_items_modal', side_effect=item_panel), \
+             mock.patch.object(wt_mod, 'find_combat_item_row', side_effect=[None, (936, 187)]), \
+             mock.patch.object(wt_mod, 'detect_generic_pink_modal', side_effect=[None, None, wide]), \
+             mock.patch.object(wt_mod, 'scan_magic_cards', return_value=[dict(
+                 row=0, col=0, cx=190, cy=200, thumbs=100, heal=0, shield=0, atk=0, combo=False)]):
+            task._run_tower_loop()
+        self.assertEqual([c[0][0].name for c in task.device.click.call_args_list],
+                         ['WT_COMBAT_ITEM_WINE', 'WT_SPELL_0_0'])
+
     def test_magic_modal_rejects_resisted_low_damage_spell(self):
         task = self._make_task()
         state = {
@@ -587,7 +621,8 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
                 },
             }
         }
-        with mock.patch.object(wt_mod, 'read_magic_damage', return_value=36):
+        with mock.patch.object(wt_mod, 'read_magic_damage', return_value=36), \
+             mock.patch.object(wt_mod, 'scan_magic_cards', return_value=[state['combat']['selected_card']]):
             task._handle_magic_modal(state)
         # Must close magic modal (assets.WINTER_TOWER_MAGIC_MODAL) and cache orb count
         task.device.click.assert_called_once_with(assets.WINTER_TOWER_MAGIC_MODAL)

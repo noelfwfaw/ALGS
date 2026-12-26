@@ -1028,12 +1028,17 @@ class ResonanceWinterTower(ResonanceUI):
         hp_r = cctx.get('last_hp_ratio', state.get('last_hp_ratio', 1.0))
         enemy_r = cctx.get('last_enemy_hp_ratio', 1.0)
         cards = scan_magic_cards(img)
+        if not cards and not cctx.get('magic_rechecked'):
+            cctx['magic_rechecked'] = True
+            return
         orbs = cctx.get('last_orbs', 1)
         just_broke = cctx.get('just_broke', False)
         tough = cctx.get('is_boss', False) or enemy_r > 0.35 or cctx['turn_count'] >= 4
 
         selected = cctx.get('selected_card')
-        if selected is not None:
+        if selected is not None or not cards:
+            cctx.pop('magic_pending', None)
+        if selected is not None and cards:
             # Verify previewed spell damage against normal Slash before committing non-utility spells
             magic_dmg = read_magic_damage(img)
             slash_dmg = cctx.get('slash_dmg')
@@ -1049,8 +1054,10 @@ class ResonanceWinterTower(ResonanceUI):
             cctx['just_broke'] = False
             return
 
+        cctx['selected_card'] = None
         pick = pick_best_magic_card(cards, hp_ratio=hp_r, enemy_is_tough=tough, orb_count=orbs, just_broke=just_broke)
         if pick is None:
+            cctx.pop('magic_pending', None)
             cctx['last_no_spell_orbs'] = orbs
             cctx['just_broke'] = False
             self.device.click(assets.WINTER_TOWER_MAGIC_MODAL)  # alas-lint: allow - guarded by WINTER_TOWER_MAGIC_MODAL in caller
@@ -1063,6 +1070,8 @@ class ResonanceWinterTower(ResonanceUI):
         img = self.device.image
         cctx = state['combat']
         cctx['turn_count'] += 1
+        cctx.pop('magic_pending', None)
+        cctx['selected_card'] = None
         self.device.click_record_clear()
         self.device.stuck_record_clear()
 
@@ -1245,6 +1254,7 @@ class ResonanceWinterTower(ResonanceUI):
         ):
             logger.info('冬之塔战斗 T%d: 尝试饮用海兰里斯酒获取连续行动', cctx['turn_count'])
             cctx['want_wine'] = True
+            cctx['wine_rechecked'] = False
             cctx['want_watch'] = False
             self.device.click(_box_button(COMBAT_ITEMS_BOX, 'WT_COMBAT_ITEMS'))  # alas-lint: allow - guarded by combat_state == 'ready'
             return
@@ -1260,6 +1270,8 @@ class ResonanceWinterTower(ResonanceUI):
             )
         )
         if want_magic:
+            cctx['magic_pending'] = True
+            cctx['magic_rechecked'] = False
             self.device.click(_box_button(COMBAT_MAGIC_BOX, 'WT_COMBAT_MAGIC'))  # alas-lint: allow - guarded by combat_state == 'ready'
             return
 
@@ -2826,7 +2838,12 @@ class ResonanceWinterTower(ResonanceUI):
                         cctx['watch_checked_empty'] = True
                         self.device.click(_point_button(*ci_modal['leave_xy'], name='WT_COMBAT_ITEM_LEAVE'))  # alas-lint: allow - guarded by detect_combat_items_modal
                 elif cctx.get('want_wine'):
-                    row_xy = find_combat_item_row(img, ci_modal, ('海兰', '里斯', '兰里'), exclude=('剩余0次', '剩0次', '0次'))
+                    row_xy = find_combat_item_row(img, ci_modal, ('海兰', '里斯', '兰里', '饮用后'),
+                                                  exclude=('0次', '冷却'))
+                    if row_xy is None and not cctx.get('wine_rechecked'):
+                        cctx['wine_rechecked'] = True
+                        state['action'] = Timer(0.35).start()
+                        continue
                     cctx['want_wine'] = False
                     if row_xy is not None:
                         cctx['wine_used'] = cctx.get('wine_used', 0) + 1
@@ -2834,7 +2851,10 @@ class ResonanceWinterTower(ResonanceUI):
                         logger.info('冬之塔战斗道具: 饮用海兰里斯酒获得连续2次行动 (%d/5)', cctx['wine_used'])
                         self.device.click(_point_button(*row_xy, name='WT_COMBAT_ITEM_WINE'))  # alas-lint: allow - guarded by detect_combat_items_modal
                     else:
-                        cctx['wine_empty'] = True
+                        # The first row can still be clipped during opening. Allow one later probe in long fights.
+                        cctx['wine_empty'] = bool(cctx.get('wine_missed'))
+                        cctx['wine_missed'] = True
+                        cctx['wine_cd'] = 10
                         self.device.click(_point_button(*ci_modal['leave_xy'], name='WT_COMBAT_ITEM_LEAVE'))  # alas-lint: allow - guarded by detect_combat_items_modal
                 else:
                     hp_now = cctx.get('last_hp_ratio', state.get('last_hp_ratio', 0.0))
@@ -2922,6 +2942,20 @@ class ResonanceWinterTower(ResonanceUI):
 
             modal = detect_generic_pink_modal(img)
             if modal is not None:
+                cctx = state['combat']
+                # The generic bottom-right button overlaps 释放 while the codex is fading in.
+                if (cctx.get('magic_pending') and modal['x1'] <= 85 and modal['x2'] >= 1190
+                        and modal['y1'] <= 55 and modal['y2'] >= 665):
+                    if not cctx.get('magic_rechecked'):
+                        cctx['magic_rechecked'] = True
+                        state['action'] = Timer(0.35).start()
+                        continue
+                    cctx['selected_card'] = None
+                    cctx.pop('magic_pending')
+                    cctx['last_no_spell_orbs'] = cctx.get('last_orbs', -1)
+                    self.device.click(_box_button(MAGIC_CLOSE_BOX, 'WT_CODEX_CLOSE'))  # alas-lint: allow - full codex after WT_COMBAT_MAGIC
+                    state['action'] = Timer(0.9).start()
+                    continue
                 # A delayed modal (e.g. lore inspect or chest drop) interrupts any in-flight board tap
                 state['pending_target'] = None
                 fmem_cur = state['floors'].get(state.get('current_depth'))
