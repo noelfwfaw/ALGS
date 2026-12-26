@@ -473,7 +473,7 @@ def _tile_wall_or_floor(full, crimson_biome=False, crimson_floor=None):
         (rv >= 46) & (rv <= 125) & (gv >= 26) & (gv <= 88) & (bv >= 40) & (bv <= 120)
         & (rv - gv >= 8) & (bv - gv >= 6) & (np.abs(rv - bv) <= 28)
     )
-    if float(rock.mean()) >= 0.44 and 7.0 <= grad <= 12.2 and std < 34.0 and rc_diff < 22.0:
+    if crimson_biome and float(rock.mean()) >= 0.44 and 7.0 <= grad <= 12.2 and std < 34.0 and rc_diff < 22.0 and float(ctr.std()) <= 28.0:
         return 'wall'
 
     # 4b. Green Library bookshelves (Depth 11-15: dense horizontal shelves & colorful spines filling center too)

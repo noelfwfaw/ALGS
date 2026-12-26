@@ -3708,6 +3708,15 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             t16._step_board_explore(st_esc)
         self.assertEqual(fm_esc['attempts'].get((0, 6)), 1)
 
+        # (d) Blood-pooled weapon drop on non-crimson Depth 16 floor must NOT match crimson-cavern rock wall rule #4
+        #     (nor trigger wall when a bright high-contrast weapon sprite sits in the center of a crimson tile).
+        drop_tile = np.full((80, 80, 3), (74, 38, 55), dtype=np.uint8)
+        drop_tile[::2, ::2] = (86, 46, 66)
+        drop_tile[24:56, 20:60] = (220, 180, 190)
+        drop_tile[30:50, 28:52] = (45, 25, 35)
+        self.assertEqual(wt._tile_wall_or_floor(drop_tile, crimson_biome=False), 'entity')
+        self.assertEqual(wt._tile_wall_or_floor(drop_tile, crimson_biome=True), 'entity')
+
 
 if __name__ == '__main__':
     unittest.main()
