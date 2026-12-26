@@ -117,7 +117,7 @@ _RING_BUILD_TIERS = (
     ('四叶草', 65),
     ('无谋', 5),
 )
-_FORBIDDEN_GEAR_NAMES = ('无谋',)
+_FORBIDDEN_GEAR_NAMES = ('无谋', '白熊')
 
 # Lazy-initialized OCR readers
 _TEXT_OCR = None
@@ -1387,14 +1387,22 @@ def read_shop_held_keys(image):
     }
 
 
-def find_exchange_row(image, target_keywords=('尼禄', 'UR')):
+def find_exchange_row(image, target_keywords=('尼禄', '禄之', '之盾'), exclude_keywords=('白熊', '熊', '戒', '武器', '头盔', '法杖')):
     """In `糖果兑换`, return `(cx, cy)` of the first active crimson exchange button matching `target_keywords`, or None."""
     btns = _find_crimson_modal_buttons(image)
+    prev_cy = None
     for cy in btns:
         if not target_keywords:
             return (1017, cy)
-        name = ocr_text_lines(image[max(0, cy - 72):max(1, cy - 12), 400:830], scale=2, stretch=True)
-        if _match_keywords(name, target_keywords) or _match_keywords(name.upper(), target_keywords):
+        # Crop strictly to the right of the left item icon (`x=515..860`) and below the previous button
+        # so icon pixels and adjacent row cards never corrupt item title OCR.
+        y_top = max(168, (prev_cy + 28) if prev_cy is not None else (cy - 92))
+        y_bot = max(y_top + 24, cy - 10)
+        prev_cy = cy
+        name = ocr_text_lines(image[y_top:y_bot, 515:860], scale=2, stretch=True)
+        if exclude_keywords and _match_keywords(name, exclude_keywords):
+            continue
+        if _match_keywords(name, target_keywords):
             return (1017, cy)
     return None
 
@@ -1989,6 +1997,11 @@ def estimate_encounter(hud, enemy):
     return est
 
 
+def _pink_row_max(crop):
+    c = crop.astype(np.int16)
+    return float(((c[:, :, 0] > 105) & ((c[:, :, 0] - c[:, :, 1]) > 32) & (c[:, :, 2] > 55)).mean(axis=1).max())
+
+
 def combat_state(image):
     """Detect Winter Tower combat right panel state: `'ready'`, `'animating'`, or None."""
     btn = image[625:668, 1020:1120]
@@ -1998,6 +2011,16 @@ def combat_state(image):
         return 'ready'
     if r > 85 and (r - g) > 25:
         return 'animating'
+    # During enemy multi-hit / opening flurries (e.g. Playwright's 20-hit combo or Mimic ambush),
+    # the 6 bottom-right combat buttons hide or dim completely while the outer right-panel frame
+    # and top-right `[!]` enemy-info icon stay visible without the board's y=364..396 panel divider.
+    if image.shape[0] >= 700 and image.shape[1] >= 1250 and float(image[35:60, 72:145].mean()) > 46.0:
+        if _pink_row_max(image[84:92, 1020:1240]) >= 0.55 and _pink_row_max(image[688:696, 1020:1240]) >= 0.55:
+            excl = image[103:135, 1214:1248].astype(np.int16)
+            excl_p = float(((excl[:, :, 0] > 90) & ((excl[:, :, 0] - excl[:, :, 1]) > 25)).mean())
+            excl_w = float(((excl[:, :, 0] > 140) & (excl[:, :, 1] > 140) & (excl[:, :, 2] > 140)).mean())
+            if excl_p >= 0.16 and excl_w >= 0.02 and _pink_row_max(image[364:396, 1020:1240]) < 0.35:
+                return 'animating'
     return None
 
 

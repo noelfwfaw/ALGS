@@ -234,14 +234,19 @@ def validate_memory_for_run(mem, difficulty, depth, hud):
         return False
     saved_hp = mem.get('max_hp') or 0
     saved_atk = mem.get('atk') or 0
+    saved_def = mem.get('def') or 0
     saved_deep = mem.get('deepest_depth') or 1
     cur_hp = (hud or {}).get('max_hp') or 0
     cur_atk = (hud or {}).get('atk') or 0
-    if saved_hp > 0 and cur_hp > 0 and cur_hp < int(saved_hp * 0.85):
+    cur_def = (hud or {}).get('def') or 0
+    hp_dropped = saved_hp > 0 and cur_hp > 0 and cur_hp < int(saved_hp * 0.70)
+    atk_dropped = saved_atk > 0 and cur_atk > 0 and cur_atk < int(saved_atk * 0.65)
+    def_dropped = saved_def > 0 and cur_def > 0 and cur_def < int(saved_def * 0.65)
+    # A single equipment swap (e.g. HP-halving ring or weapon change) only lowers one stat;
+    # require at least two stats to drop sharply (or a Depth 1 starter reset) to reject the cache.
+    if sum((hp_dropped, atk_dropped, def_dropped)) >= 2:
         return False
-    if saved_atk > 0 and cur_atk > 0 and cur_atk < int(saved_atk * 0.70):
-        return False
-    if depth == 1 and saved_deep >= 3 and saved_hp >= 400 and cur_hp and cur_hp <= 360:
+    if depth == 1 and saved_deep >= 3 and saved_hp >= 400 and cur_hp and cur_hp <= 360 and (not cur_atk or cur_atk <= 90):
         return False
     return True
 

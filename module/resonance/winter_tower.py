@@ -964,7 +964,7 @@ class ResonanceWinterTower(ResonanceUI):
             (cctx.get('enemy_hp') or 0) >= 2500
             or cctx['turn_count'] >= 5
             or cctx.get('is_mabel_fight', False)
-            or any(k in cur_name for k in ('海尔', '炎魔', '梅丽', '睡眠', '开膛', '鬼武', '古王', '湖栖', '黑山羊', '梅贝', '梅Q', '玛丽', '齐格'))
+            or any(k in cur_name for k in ('海尔', '炎魔', '梅丽', '睡眠', '开膛', '鬼武', '古王', '湖栖', '黑山羊', '梅贝', '梅Q', '玛丽', '齐格', '剧作', '剧仨', '洛德'))
         )
         cctx['is_boss'] = is_boss
         combat_hud = {'hp': hp_cur, 'max_hp': hp_max, 'hp_ratio': hp_r, 'orbs': orbs}
@@ -1094,7 +1094,7 @@ class ResonanceWinterTower(ResonanceUI):
         is_major_boss = is_boss and (
             (cctx.get('enemy_hp') or 0) >= 10000
             or cctx['turn_count'] >= 6
-            or '齐格' in cur_name
+            or any(k in cur_name for k in ('齐格', '剧作', '剧仨', '洛德'))
         )
         if (
             is_major_boss
@@ -2019,7 +2019,7 @@ class ResonanceWinterTower(ResonanceUI):
                 if crow_pos is not None:
                     fm15['done'].discard(crow_pos)
 
-        # Trigger Depth 7 hidden boss (`剧作家·洛德`) detour once deepest >= 21 and stats & blood key are ready for the UR ring.
+        # Trigger Depth 7 hidden boss (`剧作家·洛德`) detour once deepest >= 21 and stats & blood key (or open vault door) are ready.
         if (
             not state.get('d7_boss_done')
             and not state.get('want_d7_boss')
@@ -2028,10 +2028,10 @@ class ResonanceWinterTower(ResonanceUI):
             and not state.get('want_restock_depth5')
             and not state.get('want_restock_depth1')
             and 21 <= max_d_detour <= 26
-            and 15 <= (depth or 0) <= 26
+            and (depth == 7 or 15 <= (depth or 0) <= 26)
             and (hud.get('def') or 0) >= 180
             and (hud.get('atk') or 0) >= 240
-            and ((hud.get('keys') or {}).get('blood') or 0) >= 1
+            and (((hud.get('keys') or {}).get('blood') or 0) >= 1 or (depth == 7 and grid[3][6] != 'door'))
             and depth not in no_backtrack
         ):
             logger.info('冬之塔深度 %d 战力达标 (ATK=%d DEF=%d)，折返深度 7 讨伐隐藏首领剧作家·洛德获取 UR 戒指',
@@ -2211,9 +2211,16 @@ class ResonanceWinterTower(ResonanceUI):
             no_backtrack_depths=no_backtrack,
         )
         if state.get('want_d7_boss') and depth == 7 and (target is None or target[2] in ('portal_advance', 'portal_climb')):
-            logger.info('冬之塔深度 7 隐藏首领与宝库探索完成，返回高层继续推进')
+            boss_still_alive = (
+                (2, 6) in (fmem['skipped'] | set(fmem['deferred_enemies']))
+                and grid[2][6] in ('enemy', 'boss', 'entity')
+            )
+            if boss_still_alive:
+                logger.warning('冬之塔深度 7 剧作家·洛德仍在场但暂无法推进，暂缓本次讨伐不标记已完成')
+            else:
+                logger.info('冬之塔深度 7 隐藏首领与宝库探索完成，返回高层继续推进')
+                state['d7_boss_done'] = True
             state['want_d7_boss'] = False
-            state['d7_boss_done'] = True
             self._reset_bonfires_for_detour(state)
             self._save_run_memory(state)
             warp_target = self._active_warp_target(state)
@@ -2860,20 +2867,20 @@ class ResonanceWinterTower(ResonanceUI):
                         state['want_forge_depth5'] = False
                         self.device.click(_point_button(*modal['right_btn_xy'], name='WT_FORGE_LEAVE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                 elif '兑换' in title_zh:
-                    # Reserve candies strictly for 尼禄之盾 UR instead of spending them on lower-tier gear.
-                    ex_xy = find_exchange_row(img, target_keywords=('尼禄', 'UR')) if state.get('exchange_clicks', 0) < 4 else None
+                    # Reserve candies strictly for 尼禄之盾 UR (never buy 白熊戒指 UR or lower-tier gear).
+                    ex_xy = find_exchange_row(img) if state.get('exchange_clicks', 0) < 4 else None
                     if ex_xy is not None:
                         state['exchange_clicks'] = state.get('exchange_clicks', 0) + 1
                         state['exchange_scrolls'] = 0
                         logger.info('冬之塔糖果兑换: 兑换尼禄之盾 UR (%d)', state['exchange_clicks'])
                         self.device.click(_point_button(*ex_xy, name='WT_EXCHANGE_BUY'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                     elif (
-                        state.get('exchange_scrolls', 0) < 2
+                        state.get('exchange_scrolls', 0) < 5
                         and state.get('same_modal_clicks', 0) == 0
                         and hasattr(self.device, 'swipe')
                     ):
                         state['exchange_scrolls'] = state.get('exchange_scrolls', 0) + 1
-                        logger.info('冬之塔糖果兑换: 向下滚动查找尼禄之盾 (%d/2)', state['exchange_scrolls'])
+                        logger.info('冬之塔糖果兑换: 向下滚动查找尼禄之盾 (%d/5)', state['exchange_scrolls'])
                         self.device.swipe((700, 480), (700, 220), duration=0.45, name='WT_EXCHANGE_SCROLL')
                         state['action'] = Timer(0.9).start()
                         state['stall'].reset()

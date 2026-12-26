@@ -3980,16 +3980,22 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             self.assertEqual(st_load['npc_pos'][15], (0, 3))
             self.assertEqual(t_load._forge_target_depth(st_load), 13)
 
-        # 2. Candy exchange (`find_exchange_row`) skips junk items and ONLY selects `尼禄之盾`
+        # 2. Candy exchange (`find_exchange_row`) skips `白熊戒指 UR` & junk items and ONLY selects `尼禄之盾`
         ex_img = _blank_frame(20)
-        ex_img[230:270, 950:1080] = (170, 50, 70)   # Row 0 crimson button (四叶草戒指 -> skip!)
-        ex_img[360:400, 950:1080] = (170, 50, 70)   # Row 1 crimson button (尼禄之盾 -> pick!)
-        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['四叶草戒指', '尼禄之盾']):
+        ex_img[230:270, 950:1080] = (170, 50, 70)   # Row 0 crimson button (白熊戒指 UR -> MUST skip!)
+        ex_img[360:400, 950:1080] = (170, 50, 70)   # Row 1 crimson button (尼禄之盾 UR -> pick!)
+        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['白熊戒指 UR★★★★★', '尼禄之盾 UR★★★★★']):
             self.assertEqual(wt.find_exchange_row(ex_img), (1017, 379))
         with mock.patch.object(wt, 'ocr_text_lines', side_effect=['R★★ 攻击+4防御+8', 'UR★★★★★']):
-            self.assertEqual(wt.find_exchange_row(ex_img), (1017, 379))
-        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['四叶草戒指', '银短铳']):
             self.assertIsNone(wt.find_exchange_row(ex_img))
+        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['白熊戒指 UR★★★★★', '银短铳']):
+            self.assertIsNone(wt.find_exchange_row(ex_img))
+        # Equip comparison also rejects `白熊戒指` as new gear, while upgrading `白熊戒指` -> `终焉之戒` UR.
+        eq_img = _blank_frame(30)
+        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['戒指 SSR', '戒指 UR', '黑山羊戒指', '白熊戒指']):
+            self.assertFalse(wt.evaluate_equip_comparison(eq_img)[0])
+        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['戒指 UR', '戒指 UR', '白熊戒指', '终焉之戒']):
+            self.assertTrue(wt.evaluate_equip_comparison(eq_img)[0])
 
         # 3. Depth 21 triggers Depth 15 Nero Shield detour first, then Depth 7 `剧作家·洛德` detour once Nero is done
         g_d21 = [['floor'] * 8 for _ in range(8)]
@@ -4157,6 +4163,55 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertEqual(wait_xf, 0.8)
         self.assertEqual(xf_clicks, ['WT_MENU_ROW_2'])
         self.assertIsNone(st_xf['pending_target'])
+
+        # 7. Combat detection during enemy opening / 20-hit attack (`buttons hidden`, only outer pink frame + `[!]` visible)
+        anim_hide = _blank_frame(25)
+        anim_hide[35:60, 72:145] = (70, 68, 72)           # un-dimmed HUD
+        anim_hide[86:89, 1015:1245] = (180, 70, 110)      # right-panel top pink border
+        anim_hide[691:694, 1015:1245] = (180, 70, 110)    # right-panel bottom pink border
+        anim_hide[105:133, 1216:1246] = (180, 70, 110)    # `[!]` badge border
+        anim_hide[112:126, 1228:1234] = (230, 230, 230)   # `[!]` white exclamation mark
+        self.assertEqual(wt.combat_state(anim_hide), 'animating')
+        # Adding the board's mid-panel pink divider (`y=375`) turns it back into non-combat board state.
+        board_like = anim_hide.copy()
+        board_like[375:378, 1015:1245] = (180, 70, 110)
+        self.assertIsNone(wt.combat_state(board_like))
+        # Dimming the HUD (modal open over combat) also returns None.
+        dimmed = anim_hide.copy()
+        dimmed[35:60, 72:145] = (25, 25, 25)
+        self.assertIsNone(wt.combat_state(dimmed))
+
+        # 8. Single-stat gear drop (e.g. HP-halving ring) must NOT invalidate persisted run memory,
+        #    while a true Depth 1 restart (multi-stat collapse) still rejects stale cache.
+        mem_sample = {'version': 1, 'run_id': 'abc', 'difficulty': 'mengmei', 'deepest_depth': 26,
+                      'max_hp': 900, 'atk': 417, 'def': 207, 'floors': {}}
+        self.assertTrue(wt_mod.validate_memory_for_run(
+            mem_sample, 'mengmei', 7, {'max_hp': 375, 'atk': 338, 'def': 200},
+        ))
+        self.assertFalse(wt_mod.validate_memory_for_run(
+            mem_sample, 'mengmei', 1, {'max_hp': 330, 'atk': 64, 'def': 49},
+        ))
+
+        # 9. Mid-combat resume directly on Depth 7 with open vault door triggers `want_d7_boss` to finish looting,
+        #    and never falsely marks `d7_boss_done=True` while `(2, 6)` boss is still alive in `skipped`.
+        g_d7_alive = [['floor'] * 8 for _ in range(8)]
+        g_d7_alive[3][6] = 'player'
+        g_d7_alive[2][6] = 'boss'
+        g_d7_alive[6][6] = 'portal_open'
+        fm_d7_alive = wt_mod._new_floor_mem()
+        fm_d7_alive['skipped'].add((2, 6))
+        st_d7_alive = {
+            'current_depth': 7, 'deepest_depth': 26, 'frontier_deaths': 0,
+            'floors': {7: fm_d7_alive}, 'pending_target': None, 'last_player_pos': (3, 6),
+            'prev_board': None, 'still_frames': 2, 'stall': wt_mod.Timer(90).start(),
+            'no_target_streak': 0, 'combat': wt_mod._new_combat_ctx(), 'was_in_combat': False,
+            'want_d7_boss': False, 'd7_boss_done': False, 'd7_vault_unlocked': True,
+        }
+        clicks_21.clear()
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=dict(hud_late, depth=7, keys={'blood': 0})), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g_d7_alive, (3, 6))):
+            t_d21._step_board_explore(st_d7_alive)
+        self.assertFalse(st_d7_alive['d7_boss_done'])
 
 
 if __name__ == '__main__':
