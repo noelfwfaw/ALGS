@@ -1,8 +1,14 @@
 import unittest
-from unittest.mock import Mock
+from pathlib import Path
+from unittest.mock import Mock, patch
 
 import numpy as np
+from PIL import Image
 
+from module.config.server import set_server
+set_server('hazeworld')
+from module.exception import GameStuckError
+from module.hazeworld.assets import SHOP_DIALOG_CANCEL, SHOP_DIALOG_CONFIRM, SHOP_DIALOG_MAX
 from module.hazeworld.shop_base import HazeworldShopBase
 from module.hazeworld.shop_grid import SHOP_COLUMN_PITCH, SHOP_DRAG_RETRY
 
@@ -50,6 +56,59 @@ def _col(x, top_name, bot_name=None):
 
 
 class TestHazeworldShop(unittest.TestCase):
+    @patch('module.hazeworld.shop_base.read_text')
+    def test_purchase_checks_total_and_requires_reward(self, read):
+        crop = np.array(Image.open(Path(__file__).parent / 'fixtures/hazeworld/shop_short_balance.png'))
+        for red, reward, expected in [('open', False, 'insufficient'), ('max', False, 'insufficient'),
+                                      (None, False, 'unverified'), (None, True, 'bought')]:
+            with self.subTest(red=red, reward=reward):
+                card = _col(296, '原始核心晶片')[1]
+                task = _make_shop_task(card[3], [])
+                task.shop_sold_out.return_value = False
+                task.shop_balance.return_value = None
+                task.wait_until_still = Mock()
+                task.shop_close_reward = Mock(return_value=reward)
+                task.appear = Mock(return_value=True)
+                dialog = task.device.image.copy()
+                dialog[420:530, 360:920] = crop
+                normal = dialog.copy()
+                normal[426:456, 645:755] = 0
+                read.side_effect = lambda image, area: '否购买原始核心晶片' if image.any() else ''
+                shelf = task.device.image
+                first = dialog if red == 'open' else normal
+                frames = iter([first, first] + ([] if red == 'open' else [dialog if red else normal])
+                              + [first, shelf])
+                task.device.screenshot.side_effect = lambda: setattr(task.device, 'image', next(frames))
+                self.assertEqual(task.shop_buy_card(card), expected)
+                presses = [call[0][0] for call in task.device.click.call_args_list][1:]
+                expected_presses = [] if red == 'open' else [SHOP_DIALOG_MAX]
+                if not red:
+                    expected_presses.append(SHOP_DIALOG_CONFIRM)
+                if not reward:
+                    expected_presses.append(SHOP_DIALOG_CANCEL)
+                    self.assertIs(task.device.image, shelf)
+                self.assertEqual(presses, expected_presses)
+                self.assertEqual(task.shop_close_reward.called, red is None)
+
+    @patch('module.hazeworld.shop_base.read_text', return_value='是否购买')
+    def test_stuck_cancel_never_navigates_behind_dialog(self, read):
+        task = _make_shop_task('Wanted', [])
+        task._shop_dialog_visible = Mock(return_value=True)
+        task.loop = Mock(return_value=[task.device.image] * 3)
+        task.ui_ensure = Mock()
+        task.ui_goto_main = Mock()
+        with self.assertRaises(GameStuckError):
+            task.shop_run()
+        task.device.click.assert_called_once_with(SHOP_DIALOG_CANCEL)
+        task.ui_goto_main.assert_not_called()
+
+    def test_insufficient_stops_sweep_for_daily_retry(self):
+        task = _make_shop_task('Wanted', [[_col(296, 'Wanted')]])
+        task.shop_sold_out.return_value = False
+        task.shop_buy_card = Mock(return_value='insufficient')
+        self.assertTrue(task.shop_sweep())
+        task.shop_buy_card.assert_called_once()
+
     def test_linear_walk_no_rewinds_and_adaptive_stride(self):
         # First screen has 3 columns -> steps by 2*272; second screen has 2 columns -> steps by 272
         screens = [

@@ -57,8 +57,7 @@ class HazeworldHonor(HazeworldShopBase):
         The dialog is bought with 最大, so one round takes the whole stock.
 
         Returns:
-            bool: If the sweep stopped because the card costs more than the
-            balance, which makes the caller retry at the next server update.
+            bool: Whether the sweep needs a retry at the next server update.
         """
         bought = 0
         while bought < SHOP_HONOR_MAX_BUY:
@@ -70,7 +69,7 @@ class HazeworldHonor(HazeworldShopBase):
             result = self.shop_buy_card(columns[0][1])
             if result != 'bought':
                 logger.attr('Shop sweep', f'bought {bought}')
-                return result == 'insufficient'
+                return result in ('insufficient', 'unverified')
             bought += 1
         logger.attr('Shop sweep', f'bought {bought}')
         return False

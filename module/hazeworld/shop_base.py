@@ -25,7 +25,8 @@ import re
 from module.base.button import Button
 from module.base.timer import Timer
 from module.coupon.text import read_text
-from module.hazeworld.assets import (REWARD_POPUP, SHOP_DIALOG_CANCEL,
+from module.exception import GameStuckError
+from module.hazeworld.assets import (MALL_TITLE, REWARD_POPUP, SHOP_DIALOG_CANCEL,
                                      SHOP_DIALOG_CONFIRM, SHOP_DIALOG_MAX)
 from module.hazeworld.hazeworld_ui import HazeworldUI
 from module.hazeworld.page import page_mall
@@ -77,8 +78,7 @@ class HazeworldShopBase(HazeworldUI, ShopGrid, ShopFilter):
     CURRENCY_LETTER = (255, 255, 255)
     CURRENCY_THRESHOLD = 170
     CURRENCY_UNITS = ()
-    # Set by `shop_run()`: the sweep stopped because the next wanted card costs
-    # more than the balance, so the next run is tomorrow rather than next week.
+    # Retry tomorrow on short balance or an unverified purchase.
     shop_out_of_money = False
 
     def shop_run(self):
@@ -94,6 +94,8 @@ class HazeworldShopBase(HazeworldUI, ShopGrid, ShopFilter):
         self.shop_filter_init()
 
         self.ui_ensure(page_mall)
+        if self._shop_dialog_visible():
+            self._shop_cancel_dialog()
         self.shop_goto_tab()
         # The shelf keeps the scroll position it was left at: a run that ended
         # at the last column, or was interrupted mid way, would otherwise start
@@ -107,8 +109,7 @@ class HazeworldShopBase(HazeworldUI, ShopGrid, ShopFilter):
         if self.shop_out_of_money:
             # The currency keeps growing every day, so a short balance is a
             # reason to come back tomorrow, not to idle for a whole week.
-            logger.info('The next wanted card costs more than the balance, '
-                        'retry at the next server update')
+            logger.info('Shop sweep incomplete, retry at the next server update')
             self.config.task_delay(server_update=True)
             return
         target = next_week_refresh()
@@ -243,21 +244,20 @@ class HazeworldShopBase(HazeworldUI, ShopGrid, ShopFilter):
         timer = Timer(timeout).start()
         press = Timer(1).start()
         clicked = False
-        while 1:
+        while not timer.reached():
             self.device.stuck_record_clear()
             self.device.screenshot()
             if self.appear(REWARD_POPUP, offset=(20, 20), similarity=0.9):
-                clicked = True
                 if press.reached():
                     press.reset()
+                    clicked = True
                     logger.info('Purchase reward, touch to exit')
                     self.device.click(REWARD_POPUP)  # alas-lint: allow - the appear above just matched it
                 continue
             if clicked:
                 self.wait_until_still(SHOP_GOODS_AREA, timeout=2)
                 return True
-            if timer.reached():
-                return False
+        return False
 
     def shop_sweep(self):
         """
@@ -279,9 +279,7 @@ class HazeworldShopBase(HazeworldUI, ShopGrid, ShopFilter):
         remaining stock during the first full scan.
 
         Returns:
-            bool: If the sweep stopped because the next wanted card costs more
-            than the balance. The caller then comes back at the next server
-            update instead of next week.
+            bool: Whether the sweep needs a retry at the next server update.
         """
         bought = 0
         at_start = True
@@ -307,9 +305,10 @@ class HazeworldShopBase(HazeworldUI, ShopGrid, ShopFilter):
                     logger.info(f'The card {card[3]} costs {price}, balance {balance}')
                     logger.attr('Shop sweep', f'bought {bought}')
                     return True
-                if self.shop_buy_card(card) != 'bought':
+                result = self.shop_buy_card(card)
+                if result != 'bought':
                     logger.attr('Shop sweep', f'bought {bought}')
-                    return False
+                    return result in ('insufficient', 'unverified')
                 bought += 1
                 if moved:
                     at_start = False
@@ -387,9 +386,29 @@ class HazeworldShopBase(HazeworldUI, ShopGrid, ShopFilter):
         sold = read_text(self.device.image, (x1 + 30, sy1, x2 - 30, sy2))
         return '售罄' in sold
 
+    def _shop_dialog_visible(self):
+        return (SHOP_DIALOG_CANCEL.appear_on(self.device.image, threshold=35)
+                and SHOP_DIALOG_CONFIRM.appear_on(self.device.image, threshold=35))
+
+    def _shop_cancel_dialog(self):
+        # The mall title still matches behind the dimmed purchase dialog.
+        retry = Timer(2)
+        for image in self.loop(timeout=8):
+            self.device.stuck_record_clear()
+            title = read_text(image, SHOP_DIALOG_TITLE)
+            error = '不足' in title or '失败' in title
+            visible = self._shop_dialog_visible()
+            if not visible and not error and '购买' not in title:
+                if self.appear(MALL_TITLE, offset=(20, 20)):
+                    return
+            elif (error or (visible and '购买' in title)) and retry.reached():
+                self.device.click(SHOP_DIALOG_CANCEL)  # alas-lint: allow - verified purchase or error title
+                retry.reset()
+        raise GameStuckError('Shop dialog did not close after cancellation')
+
     def shop_buy_card(self, card):
         """
-        Buy one card in one purchase; 'bought', 'insufficient' or 'skipped'.
+        Buy one card once. Only a dismissed reward counts as 'bought'.
 
         The dialog's 最大 is pressed before 确认, so this buys the whole stock
         the currency covers instead of a single piece.
@@ -423,54 +442,45 @@ class HazeworldShopBase(HazeworldUI, ShopGrid, ShopFilter):
             self.device.stuck_record_clear()
             self.device.screenshot()
             title = read_text(self.device.image, SHOP_DIALOG_TITLE)
+            if '不足' in title or '失败' in title:
+                logger.warning(f'Cannot buy {name}: {title}')
+                self._shop_cancel_dialog()
+                return 'insufficient'
             if '购买' in title:
                 # The dialog opens with a short animation; a confirm that lands
                 # inside it is eaten and the dialog then never closes.
                 self.wait_until_still(SHOP_DIALOG_AREA, timeout=2)
                 self.device.screenshot()
                 break
-            if '不足' in title or '失败' in title:
-                logger.warning(f'Cannot buy {name}: {title}')
-                self.device.click(SHOP_DIALOG_CANCEL)  # alas-lint: allow - closes the error dialog just read
-                return 'insufficient'
             if giveup.reached():
+                if self._shop_dialog_visible():
+                    self._shop_cancel_dialog()
+                    return 'unverified'
                 logger.info(f'No dialog for {name}, treated as sold out')
                 return 'skipped'
-            if press.reached() and pressed < 2:
+            if not self._shop_dialog_visible() and press.reached() and pressed < 2:
                 press.reset()
                 pressed += 1
                 self.device.click(card_button)  # alas-lint: allow - re-press, verified by the title OCR above
 
-        # 最大 pulls the quantity up to the stock and the balance. The dialog
-        # was stilled above, so this press is not eaten by its open animation.
-        self.device.click(SHOP_DIALOG_MAX)  # alas-lint: allow - the dialog was just confirmed by its title OCR
-        self.wait_until_still(SHOP_DIALOG_AREA, timeout=2)
-        self.device.screenshot()
-
-        self.device.click(SHOP_DIALOG_CONFIRM)  # alas-lint: allow - the dialog was just confirmed by its title OCR
-        closed = Timer(6).start()
-        confirmed_again = False
-        while 1:
-            self.device.stuck_record_clear()
-            self.device.screenshot()
+        for button in (SHOP_DIALOG_MAX, SHOP_DIALOG_CONFIRM):
             title = read_text(self.device.image, SHOP_DIALOG_TITLE)
-            if '购买' not in title:
-                if '不足' in title:
-                    logger.warning('The currency ran out, the sweep stops here')
-                    self.device.click(SHOP_DIALOG_CANCEL)  # alas-lint: allow - closes the dialog just read
-                    return 'insufficient'
-                # The success popup is drawn about half a second after the
-                # dialog goes away; tapping now closes nothing and leaves the
-                # popup eating the next drag. Wait for it, then close it.
-                self.shop_close_reward()
-                return 'bought'
-            if closed.reached() and not confirmed_again:
-                # The first confirm may have landed in the open animation.
-                confirmed_again = True
-                closed.reset()
-                self.device.click(SHOP_DIALOG_CONFIRM)  # alas-lint: allow - one retry of the press the dialog ate
-                continue
-            if closed.reached():
-                logger.warning(f'The dialog for {name} did not close')
-                self.device.click(SHOP_DIALOG_CANCEL)  # alas-lint: allow - last-resort close after the wait gave up
+            if '购买' not in title or not self._shop_dialog_visible():
+                self._shop_cancel_dialog()
+                return 'unverified'
+            # 90 gold can OCR as "go". The game marks an unaffordable total in red.
+            if '不足' in title or '失败' in title or self.image_color_count(
+                    (645, 426, 755, 456), (255, 45, 87), threshold=35, count=35):
+                logger.info(f'Cannot afford {name}, cancelling')
+                self._shop_cancel_dialog()
                 return 'insufficient'
+            self.device.click(button)  # alas-lint: allow - purchase title and both buttons verified above
+            if button is SHOP_DIALOG_MAX:
+                self.wait_until_still(SHOP_DIALOG_AREA, timeout=2)
+                self.device.screenshot()
+
+        if self.shop_close_reward():
+            return 'bought'
+        logger.warning(f'No reward verified for {name}, stop without confirming again')
+        self._shop_cancel_dialog()
+        return 'unverified'
