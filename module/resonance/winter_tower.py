@@ -521,6 +521,10 @@ class ResonanceWinterTower(ResonanceUI):
             return False
         if not state.get('flags_restored'):
             state['flags_restored'] = True
+            state['run_id'] = mem.get('run_id') or state.get('run_id') or new_run_id()
+            saved_deep = mem.get('deepest_depth')
+            if isinstance(saved_deep, int) and (state.get('deepest_depth') is None or saved_deep > state['deepest_depth']):
+                state['deepest_depth'] = saved_deep
             flags = mem.get('flags')
             if isinstance(flags, dict):
                 for bkey in ('has_vorpal', 'vorpal_ur', 'forge_depth5_missing', 'forge_missing',
@@ -1785,6 +1789,8 @@ class ResonanceWinterTower(ResonanceUI):
                 self._clear_floor_failure()
             self._report_progress(state, 'exploring', '探索棋盘中', hud=hud, force=True)
         state['next_depth'] = None
+        if depth not in state.get('restored_floors', ()):
+            self._try_restore_floor_memory(state, depth, grid, hud)
         fmem = state['floors'].setdefault(depth, _new_floor_mem())
         if depth == 28:
             boss_deferred = any(p in fmem['deferred_enemies'] for p in ((2, 3), (3, 3)))
