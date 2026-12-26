@@ -3767,6 +3767,43 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertTrue(st_d5['forge_depth5_missing'])
         self.assertEqual(d5_clicks, ['WT_TILE_4_3'])
 
+        # 9. Depth 28 Siegfried blink regression: a single blink/fade frame with `depth28_boss_alive=False` (or ANY
+        #    frame while `(3,3)` is still in `deferred_enemies`) must NOT set `boss_defeated=True`, so Grimm attacks
+        #    Siegfried with `fight_boss_or_gatekeeper` instead of walking into `(3,3)` as `approach_target`.
+        t_d28 = self._make_task()
+        t_d28.device.image = _blank_frame(72)
+        d28_clicks = []
+        t_d28.device.click = lambda btn: d28_clicks.append(btn.name)
+        t_d28._report_progress = lambda *a, **kw: None
+        g_d28 = [['wall'] * 8 for _ in range(8)]
+        g_d28[4][3] = 'player'
+        g_d28[3][3] = 'boss'
+        g_d28[2][3] = 'boss'
+        g_d28[7][3] = 'bonfire_lit'
+        g_d28[0][3] = 'portal_open'
+        fm_d28 = wt_mod._new_floor_mem()
+        fm_d28['done'].add((7, 3))
+        fm_d28['deferred_enemies'][(3, 3)] = {'is_enemy': True, 'name': '齐格弗里德', 'hp': 52000, 'atk': 265, 'def': 82}
+        st_d28 = {
+            'current_depth': 28, 'deepest_depth': 28, 'frontier_deaths': 0, 'bag_stock': 35,
+            'restock_depth5_done': True, 'restock_depth1_done': True,
+            'floors': {28: fm_d28}, 'pending_target': None, 'last_player_pos': (4, 3),
+            'prev_board': None, 'still_frames': 2, 'stall': wt_mod.Timer(90).start(),
+            'no_target_streak': 0, 'combat': wt_mod._new_combat_ctx(), 'was_in_combat': False,
+        }
+        hud_d28_s = {'depth': 28, 'hp': 870, 'max_hp': 870, 'hp_ratio': 1.0, 'atk': 338, 'def': 193, 'soul': 794, 'obs_soul': 537, 'orbs': 5, 'keys': {}}
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud_d28_s), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g_d28, (4, 3))), \
+             mock.patch.object(wt_mod, 'depth28_boss_alive', return_value=False):
+            for _ in range(3):
+                st_d28['still_frames'] = 2
+                st_d28['prev_board'] = None
+                st_d28['pending_target'] = None
+                res_d28 = t_d28._step_board_explore(st_d28)
+        self.assertEqual(res_d28, 'tapped')
+        self.assertFalse(fm_d28.get('boss_defeated', False))
+        self.assertEqual(st_d28['pending_target'][:3], (3, 3, 'fight_boss_or_gatekeeper'))
+
 
 if __name__ == '__main__':
     unittest.main()

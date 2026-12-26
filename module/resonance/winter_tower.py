@@ -1253,6 +1253,9 @@ class ResonanceWinterTower(ResonanceUI):
                     break
             if action == 'leave':
                 if any('战斗' in o or '挑战' in o for o in options) or encounter.get('is_enemy'):
+                    if depth == 28 and pend_pos in ((2, 3), (3, 3)):
+                        fmem['boss_defeated'] = False
+                        fmem['boss_dead_frames'] = 0
                     if is_deferred_endgame_boss(encounter, hud, depth):
                         logger.info('冬之塔跳过前期不可击杀隐藏Boss: %s', encounter.get('name'))
                         fmem['done'].add(pend_pos)
@@ -1693,8 +1696,15 @@ class ResonanceWinterTower(ResonanceUI):
         state['next_depth'] = None
         fmem = state['floors'].setdefault(depth, _new_floor_mem())
         if depth == 28:
-            if not depth28_boss_alive(img):
-                fmem['boss_defeated'] = True
+            boss_deferred = any(p in fmem['deferred_enemies'] for p in ((2, 3), (3, 3)))
+            if depth28_boss_alive(img) or boss_deferred:
+                fmem['boss_dead_frames'] = 0
+                if boss_deferred:
+                    fmem['boss_defeated'] = False
+            else:
+                fmem['boss_dead_frames'] = fmem.get('boss_dead_frames', 0) + 1
+                if fmem['boss_dead_frames'] >= 3:
+                    fmem['boss_defeated'] = True
             grid, _ = normalize_depth28_grid(grid, fmem)
         if not update_floor_tiles(fmem, grid, player_pos):
             if player_pos != state.get('last_player_pos'):
