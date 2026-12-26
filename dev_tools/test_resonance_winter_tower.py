@@ -4009,11 +4009,28 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
                 self.assertEqual(names.count('WT_EXCHANGE_BUY'), int(saved))
                 self.assertFalse(state.get('has_nero_shield'))
                 self.assertFalse(state.get('nero_shield_done'))
-        state = {'deepest_depth': 21, 'floors': {}}
-        task._finish_nero_detour(state)
-        self.assertEqual(state['nero_retry_depth'], 22)
-        task._finish_nero_detour(state)
-        self.assertGreater(state['nero_retry_depth'], 26)
+
+    def test_gear_detour_retry_requires_progress_and_resets_per_run(self):
+        task = self._make_task()
+        state = {'deepest_depth': 21, 'current_depth': 7, 'floors': {}, 'frontier_deaths': 0,
+                 'want_d7_boss': True, 'free_train_checked': set(), 'stall': wt_mod.Timer(90).start()}
+        task._record_tower_death(state)
+        task._record_tower_death(state)
+        self.assertFalse(state.get('d7_boss_done'))
+        self.assertFalse(state['want_d7_boss'])
+        self.assertEqual(state['frontier_deaths'], 0)
+        self.assertEqual(state['detour_retry_depths'], {'want_d7_boss': 22})
+        state['deepest_depth'] = 22
+        task._defer_gear_detour(state, 'want_d7_boss')
+        self.assertIsNone(state['detour_retry_depths']['want_d7_boss'])
+        task._defer_gear_detour(state, 'want_nero_depth15')
+        self.assertEqual(state['detour_retry_depths']['want_nero_depth15'], 23)
+        state.update(nero_exchange_submitted=True, pending_equip=('a', 'b'), no_backtrack_depths={21})
+        wt_mod._reset_run_state(state)
+        self.assertFalse(state['detour_retry_depths'])
+        self.assertFalse(state['no_backtrack_depths'])
+        self.assertFalse(state['nero_exchange_submitted'])
+        self.assertNotIn('pending_equip', state)
 
     def test_vorpal_flag_persistence_nero_shield_and_depth7_ur_ring_detours(self):
         """Verify persisted has_vorpal + Depth 5/13 forge, Depth 21->15 Nero Shield candy filter, and Depth 21->7 UR ring boss."""
@@ -4041,7 +4058,8 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
                 'has_vorpal': True, 'vorpal_ur': False, 'forge_depth': 13,
                 'forge_depth5_missing': True, 'has_nero_shield': False,
                 'nero_shield_done': False, 'd7_boss_done': False,
-                'nero_exchange_submitted': True, 'nero_retry_depth': 23,
+                'nero_exchange_submitted': True,
+                'detour_retry_depths': {'want_nero_depth15': 23, 'want_d7_boss': None},
                 'npc_pos': {1: (1, 5), 13: (4, 2), 15: (0, 3)},
             }
             with mock.patch.object(wt_mod, 'WINTER_TOWER_STATE_DIR', tmp_path):
@@ -4056,7 +4074,7 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             self.assertEqual(st_load['forge_depth'], 13)
             self.assertTrue(st_load['forge_depth5_missing'])
             self.assertTrue(st_load['nero_exchange_submitted'])
-            self.assertEqual(st_load['nero_retry_depth'], 23)
+            self.assertEqual(st_load['detour_retry_depths'], st_save['detour_retry_depths'])
             self.assertEqual(st_load['npc_pos'][13], (4, 2))
             self.assertEqual(st_load['npc_pos'][15], (0, 3))
             self.assertEqual(t_load._forge_target_depth(st_load), 13)
@@ -4113,6 +4131,21 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertTrue(st_d21['want_nero_depth15'])
         self.assertEqual(t_d21._active_warp_target(st_d21), 15)
         self.assertEqual(clicks_21, ['WT_TILE_7_3'])  # stairs_backtrack down to Depth 20 bonfire
+
+        # When all optional trips are deferred, this floor must not select the stairs again.
+        import copy
+        blocked = copy.deepcopy(st_d21)
+        blocked.update(want_nero_depth15=False, pending_target=None, prev_board=None, still_frames=2,
+                       has_vorpal=True, detour_retry_depths={'want_nero_depth15': 22,
+                                                          'want_d7_boss': None, 'want_forge_depth5': 22})
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=dict(hud_d21, soul=4000)), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g_d21, (6, 3))):
+            t_d21._step_board_explore(blocked)
+            self.assertIsNone(t_d21._active_warp_target(blocked))
+            blocked.update(deepest_depth=22, pending_target=None, prev_board=None, still_frames=2)
+            t_d21._step_board_explore(blocked)
+            self.assertTrue(blocked['want_forge_depth5'])
+            self.assertFalse(blocked.get('want_nero_depth15'))
 
         # Once Nero Shield is done, Depth 21 triggers Depth 7 `剧作家·洛德` detour (routing via Depth 8 bonfire -> Depth 7 stairs)
         st_d21['want_nero_depth15'] = False
