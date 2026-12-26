@@ -185,6 +185,7 @@ def _reset_run_state(state):
     state['d7_vault_unlocked'] = False
     state['exchange_scrolls'] = 0
     state.pop('pending_equip', None)
+    state.pop('equip_pair', None)
     state['equip_same_tries'] = 0
     state['flags_restored'] = False
     state['want_restock_depth5'] = False
@@ -760,6 +761,7 @@ class ResonanceWinterTower(ResonanceUI):
         """Back out of Winter Tower cleanly via `←` -> `本次结算 / 确认返回` to bank 观测者之魂."""
         retry = Timer(1.5)
         exit_menu_dismissed = False
+        keep_clicks = 0
         back_clicks = 0
         last_was_back = False
         for _ in self.loop(timeout=35):
@@ -790,9 +792,11 @@ class ResonanceWinterTower(ResonanceUI):
             if self.appear(assets.WINTER_TOWER_SETTINGS_MODAL, offset=OFFSET):
                 self.appear_then_click(assets.WINTER_TOWER_SETTINGS_MODAL, offset=OFFSET, interval=1.5)
                 continue
-            if self.appear(assets.WINTER_TOWER_EQUIP_COMPARE, offset=OFFSET) and retry.reached():
-                self.device.click(_box_button(EQUIP_KEEP_BOX, 'WT_EQUIP_KEEP'))
-                retry.reset()
+            if self.appear(assets.WINTER_TOWER_EQUIP_COMPARE, offset=OFFSET):
+                if retry.reached() and keep_clicks < 2:
+                    self.device.click(_box_button(EQUIP_KEEP_BOX, 'WT_EQUIP_KEEP'))
+                    keep_clicks += 1
+                    retry.reset()
                 continue
             if self.appear(assets.WINTER_TOWER_ALTAR_MODAL, offset=OFFSET):
                 self.appear_then_click(assets.WINTER_TOWER_ALTAR_MODAL, offset=OFFSET, interval=1.5)
@@ -829,6 +833,10 @@ class ResonanceWinterTower(ResonanceUI):
                 title = read_modal_title(self.device.image, modal)
                 if title.startswith('学会'):
                     self._dismiss_learned_spell(modal)
+                elif '装备比较' in title:
+                    if keep_clicks < 2:
+                        self.device.click(_point_button(*modal['right_btn_xy'], name='WT_EQUIP_KEEP'))  # alas-lint: allow - verified equipment comparison
+                        keep_clicks += 1
                 elif '结算' in title:
                     cx = (modal['x1'] + modal['x2']) // 2
                     cy = modal['y2'] - 38
@@ -839,6 +847,7 @@ class ResonanceWinterTower(ResonanceUI):
                     self.device.click(_point_button(*modal['right_btn_xy'], name='WT_MODAL_EXIT'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                 retry.reset()
                 continue
+            keep_clicks = 0
             # Top-left Back is disabled during active combat; finish any active combat turn first
             cst = combat_state(self.device.image)
             if cst == 'animating':
@@ -967,6 +976,7 @@ class ResonanceWinterTower(ResonanceUI):
 
     def _confirm_equipment(self, state, img):
         pending = state.pop('pending_equip', None)
+        state.pop('equip_pair', None)
         state['equip_same_tries'] = 0
         if pending is None:
             return
@@ -983,19 +993,17 @@ class ResonanceWinterTower(ResonanceUI):
         """Record a proposed swap only until a fresh HUD confirms the new icon."""
         modal = modal if modal is not None else detect_generic_pink_modal(img)
         equip, l_name, r_name = evaluate_equip_comparison(img, modal=modal)
-        if state.get('pending_equip'):
-            if state['pending_equip'][:2] == (l_name, r_name):
-                retries = state.get('equip_same_tries', 0)
-                if retries >= 1:
-                    logger.warning('冬之塔换装后仍是同一比较窗口，停止重复点击')
-                    return False
-                state['equip_same_tries'] = retries + 1
-                logger.info('冬之塔装备比较窗口未关闭，重试换上新装 (%s -> %s)', l_name or '?', r_name or '?')
-            else:
-                state['equip_same_tries'] = 0
-                self._confirm_equipment(state, img)
+        pair = (l_name, r_name)
+        if state.get('equip_pair') == pair:
+            if state['equip_same_tries'] >= 1:
+                logger.warning('冬之塔仍是同一装备比较窗口，停止重复点击')
+                return False
+            state['equip_same_tries'] += 1
+            # A retry must not turn a previous keep decision into a swap.
+            equip = equip and bool(state.get('pending_equip'))
         else:
-            state['equip_same_tries'] = 0
+            self._confirm_equipment(state, img)
+            state['equip_pair'] = pair
         if equip:
             if not state.get('pending_equip'):
                 icon = comparison_icon(img, modal).copy()
@@ -1007,7 +1015,6 @@ class ResonanceWinterTower(ResonanceUI):
                 self.device.click(_box_button(EQUIP_NEW_BOX, 'WT_EQUIP_NEW'))  # alas-lint: allow - guarded by WINTER_TOWER_EQUIP_COMPARE in caller
         else:
             state.pop('pending_equip', None)
-            state['equip_same_tries'] = 0
             self._track_equipped_weapon(state, l_name)
             logger.info('冬之塔装备比较: 保留 %s (拒绝 %s)', l_name or '?', r_name or '?')
             if modal is not None:

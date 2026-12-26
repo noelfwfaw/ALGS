@@ -1886,6 +1886,34 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertEqual([call[0][0].name for call in task.device.click.call_args_list],
                          ['WT_SPELL_CONTINUE'] * 4)
 
+    def test_keep_equipment_retries_once_across_both_detectors(self):
+        task = self._make_task()
+        state = {}
+        img = task.device.image
+        modal = {'right_btn_xy': (978, 653)}
+        with mock.patch.object(wt_mod, 'evaluate_equip_comparison', side_effect=[
+                (False, 'A', 'B'), (True, 'A', 'B'), (False, 'A', 'B'),
+                (False, 'A', 'C'), (False, 'A', 'C')]):
+            task._handle_equip_compare(state, img)
+            task._handle_equip_compare(state, img, modal)
+            self.assertIs(task._handle_equip_compare(state, img), False)
+            self.assertEqual(task.device.click.call_count, 2)
+            task._handle_equip_compare(state, img)
+            task._confirm_equipment(state, img)
+            task._handle_equip_compare(state, img)
+        self.assertEqual([c[0][0].name for c in task.device.click.call_args_list], ['WT_EQUIP_KEEP'] * 4)
+        self.assertNotIn('pending_equip', state)
+
+    def test_exit_limits_frozen_keep_button(self):
+        task = self._make_task()
+        task.loop = lambda **kw: range(6)
+        task.appear = lambda btn, **kw: btn is assets.WINTER_TOWER_EQUIP_COMPARE
+        with mock.patch.object(wt_mod, 'Timer') as timer:
+            timer.return_value.reached.return_value = True
+            with self.assertRaises(wt_mod.GameStuckError):
+                task._exit_tower()
+        self.assertEqual(task.device.click.call_count, 2)
+
     def test_p0_3_confirm_modal_one_shot_and_stall_guard(self):
         # 1. Synthetic `确认锻造` popup matching `log/error/1798173859315/` geometry (y=175..544, button y=450..504).
         #    Must click exact crimson button center y≈477 (NOT y2-38=506!) and submit at most once!
