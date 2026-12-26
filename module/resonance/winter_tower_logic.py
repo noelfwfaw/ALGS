@@ -792,7 +792,7 @@ def _find_bag_use_boxes(image):
     pink = (band[:, :, 0] > 125) & ((band[:, :, 0] - band[:, :, 1]) > 42) & (band[:, :, 2] > 65)
     border = (band[:, :, 0] > 80) & ((band[:, :, 0] - band[:, :, 1]) > 12) & (band[:, :, 2] > 60)
     not_divider = (outside.mean(axis=2) > 55).sum(axis=1) < 20
-    ys = np.where((border.sum(axis=1) >= 55) & not_divider)[0]
+    ys = np.where((border.sum(axis=1) >= 42) & not_divider)[0]
     boxes = []
     i = 0
     while i < len(ys):
@@ -802,12 +802,34 @@ def _find_bag_use_boxes(image):
             j += 1
         y2 = int(ys[j - 1])
         if 26 <= (y2 - y1) <= 54:
-            enabled = bool((pink[y1:y2 + 1].sum(axis=1) >= 45).any())
+            enabled = bool((pink[y1:y2 + 1].sum(axis=1) >= 40).any())
             boxes.append(((844, 160 + y1, 926, 160 + y2), enabled))
             i = j
         else:
             i += 1
     return boxes
+
+
+def _read_bag_item_qty(name_crop):
+    """Read `×NN` count via dedicated digit OCR after the rightmost word gap (`星屑泉水 x29` / `星屑泉水·大 x4`)."""
+    col = (name_crop.max(axis=2) > 100).sum(axis=0) > 0
+    segs = []
+    s = None
+    for idx, flag in enumerate(col):
+        if flag and s is None:
+            s = idx
+        elif not flag and s is not None:
+            segs.append((s, idx))
+            s = None
+    if s is not None:
+        segs.append((s, len(col)))
+    for k in range(len(segs) - 2, -1, -1):
+        if segs[k + 1][0] - segs[k][1] >= 6:
+            d_x1 = max(0, (segs[k + 2][0] - 2) if (k + 2) < len(segs) else (segs[k + 1][0] + 12))
+            d_x2 = min(name_crop.shape[1], max(d_x1 + 20, segs[-1][1] + 4))
+            val = ocr_int(name_crop[:, d_x1:d_x2], scale=2, stretch=True)
+            return val if (val is not None and 0 < val <= 99) else None
+    return None
 
 
 def read_bag_heal(image, prefer_large=False):
@@ -824,7 +846,8 @@ def read_bag_heal(image, prefer_large=False):
     for box, enabled in entries:
         _, y1, _, y2 = box
         cy = (y1 + y2) // 2
-        item = ocr_text_lines(image[max(0, cy - 32):min(720, cy + 3), 385:585], scale=3, stretch=True)
+        row_band = image[max(0, cy - 32):min(720, cy + 3), 385:610]
+        item = ocr_text_lines(row_band[:, :200], scale=3, stretch=True)
         is_heal = any(k in item for k in ('星屑泉水', '屑泉水', '星泉水', '泉水'))
         if not is_heal:
             continue
@@ -832,9 +855,11 @@ def read_bag_heal(image, prefer_large=False):
             continue
         is_large = any(k in item for k in ('大', '六', '·'))
         m = re.search(r'[×xX]\s*([0-9SsOoIlZzBb]+)', item)
-        qty = int(m.group(1).translate(_PIXEL_DIGIT_MAP)) if m else 0
-        if qty > 99:
-            qty = 0
+        text_qty = int(m.group(1).translate(_PIXEL_DIGIT_MAP)) if m else 0
+        if text_qty > 99:
+            text_qty = 0
+        digit_qty = _read_bag_item_qty(row_band)
+        qty = digit_qty if digit_qty is not None else text_qty
         total_units += qty * (2 if is_large else 1)
         if enabled:
             if is_large and large_box is None:

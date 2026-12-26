@@ -3717,6 +3717,27 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertEqual(wt._tile_wall_or_floor(drop_tile, crimson_biome=False), 'entity')
         self.assertEqual(wt._tile_wall_or_floor(drop_tile, crimson_biome=True), 'entity')
 
+        # 7. Depth 22 bag stock regression: thin 50px pink borders on row 2 (`星屑泉水·大`) must still be detected,
+        #    and `_read_bag_item_qty` must override CnOcr's truncated `星泉水×2` with the dedicated digit OCR `29`.
+        bag22 = _blank_frame(20)
+        # Row 1: full 90px pink top/bottom border; Row 2: 50px bottom border (below old 55px threshold)
+        bag22[176:178, 838:930] = (170, 70, 110)
+        bag22[224:226, 838:930] = (170, 70, 110)
+        bag22[279:281, 838:930] = (170, 70, 110)
+        bag22[327:329, 850:900] = (170, 70, 110)
+        # Put bright glyph segments in Row 1 (`星屑泉水` + gap + `x` + `29`) and Row 2 (`星屑泉水·大` + gap + `x` + `4`)
+        bag22[180:196, 392:479] = (230, 230, 230)
+        bag22[180:196, 488:500] = (230, 230, 230)
+        bag22[180:196, 501:531] = (230, 230, 230)
+        bag22[284:300, 392:524] = (230, 230, 230)
+        bag22[284:300, 533:545] = (230, 230, 230)
+        bag22[284:300, 546:563] = (230, 230, 230)
+        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['星泉水×2', '使用', '星屑泉水·六×4', '使用']), \
+             mock.patch.object(wt, 'ocr_int', side_effect=[29, 4]):
+            btn22, units22 = wt.read_bag_heal(bag22)
+        self.assertIsNotNone(btn22)
+        self.assertEqual(units22, 29 + 4 * 2)
+
 
 if __name__ == '__main__':
     unittest.main()
