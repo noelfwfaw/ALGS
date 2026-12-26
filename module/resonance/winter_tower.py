@@ -174,6 +174,8 @@ def _reset_run_state(state):
     state['has_nero_shield'] = False
     state['want_nero_depth15'] = False
     state['nero_shield_done'] = False
+    state['nero_exchange_submitted'] = False
+    state['nero_retry_depth'] = 0
     state['want_d7_boss'] = False
     state['d7_boss_done'] = False
     state['d7_vault_unlocked'] = False
@@ -493,6 +495,8 @@ class ResonanceWinterTower(ResonanceUI):
                 'forge_missing': bool(state.get('forge_missing')),
                 'has_nero_shield': bool(state.get('has_nero_shield')),
                 'nero_shield_done': bool(state.get('nero_shield_done')),
+                'nero_exchange_submitted': bool(state.get('nero_exchange_submitted')),
+                'nero_retry_depth': state.get('nero_retry_depth', 0),
                 'd7_boss_done': bool(state.get('d7_boss_done')),
                 'npc_pos': npc_pos_ser,
             },
@@ -502,7 +506,8 @@ class ResonanceWinterTower(ResonanceUI):
         try:
             save_winter_tower_memory(cfg_name, payload, state_dir=WINTER_TOWER_STATE_DIR)
         except OSError:
-            pass
+            return False
+        return True
 
     def _try_restore_floor_memory(self, state, depth, grid, hud):
         """Restore validated cached terrain/completions for `depth` once per session."""
@@ -530,11 +535,13 @@ class ResonanceWinterTower(ResonanceUI):
             flags = mem.get('flags')
             if isinstance(flags, dict):
                 for bkey in ('has_vorpal', 'vorpal_ur', 'forge_depth5_missing', 'forge_missing',
-                             'has_nero_shield', 'nero_shield_done', 'd7_boss_done'):
+                             'has_nero_shield', 'nero_shield_done', 'nero_exchange_submitted', 'd7_boss_done'):
                     if flags.get(bkey):
                         state[bkey] = True
                 if isinstance(flags.get('forge_depth'), int) and not state.get('forge_depth'):
                     state['forge_depth'] = flags['forge_depth']
+                if isinstance(flags.get('nero_retry_depth'), int):
+                    state['nero_retry_depth'] = flags['nero_retry_depth']
                 saved_npc = flags.get('npc_pos')
                 if isinstance(saved_npc, dict):
                     npc_map = state.setdefault('npc_pos', {})
@@ -868,6 +875,39 @@ class ResonanceWinterTower(ResonanceUI):
         if state.get('forge_depth5_missing') and (state.get('deepest_depth') or 0) >= 13:
             return 13
         return 5
+
+    def _finish_nero_detour(self, state):
+        state['want_nero_depth15'] = False
+        self._reset_bonfires_for_detour(state)
+        if not state.get('nero_exchange_submitted') and not state.get('has_nero_shield'):
+            # One more visit after reaching a new floor, never another trip at the same frontier.
+            state['nero_retry_depth'] = 27 if state.get('nero_retry_depth') else (state.get('deepest_depth') or 15) + 1
+            logger.info('冬之塔未确认可兑换的尼禄之盾，本次停止折返')
+        self._save_run_memory(state)
+
+    def _handle_candy_exchange(self, state, img, modal, title):
+        # A resumed modal can precede the first validated board and its saved purchase guard.
+        can_buy = (
+            '糖果兑换' in title and state.get('current_depth') == 15
+            and 15 in state.get('restored_floors', ())
+            and not state.get('nero_exchange_submitted') and not state.get('has_nero_shield')
+        )
+        xy = find_exchange_row(img) if can_buy else None
+        if xy is not None:
+            state['nero_exchange_submitted'] = True
+            if self._save_run_memory(state):
+                logger.info('冬之塔糖果兑换: 提交尼禄之盾 UR，等待核实装备')
+                self.device.click(_point_button(*xy, name='WT_EXCHANGE_BUY'))  # alas-lint: allow - verified candy row
+                return
+            logger.warning('冬之塔无法保存兑换记录，跳过本局糖果兑换')
+        elif can_buy and state.get('exchange_scrolls', 0) < 5 and not state.get('same_modal_clicks'):
+            state['exchange_scrolls'] = state.get('exchange_scrolls', 0) + 1
+            self.device.swipe((700, 480), (700, 220), duration=0.45, name='WT_EXCHANGE_SCROLL')
+            return
+        if state.get('want_nero_depth15'):
+            self._finish_nero_detour(state)
+        state['exchange_scrolls'] = 0
+        self.device.click(_point_button(*modal['right_btn_xy'], name='WT_EXCHANGE_LEAVE'))  # alas-lint: allow - verified exchange modal
 
     def _handle_equip_compare(self, state, img, modal=None):
         """Apply Defense+Basic-Attack rules on `装备比较` and record Vorpal weapon milestones."""
@@ -2015,6 +2055,8 @@ class ResonanceWinterTower(ResonanceUI):
         max_d_detour = max(depth or 0, state.get('deepest_depth') or 0)
         if (
             not state.get('nero_shield_done')
+            and not state.get('nero_exchange_submitted')
+            and max_d_detour >= state.get('nero_retry_depth', 0)
             and not state.get('has_nero_shield')
             and not state.get('want_nero_depth15')
             and not state.get('want_forge_depth5')
@@ -2194,10 +2236,7 @@ class ResonanceWinterTower(ResonanceUI):
                 warp_target = self._active_warp_target(state)
             if state.get('want_nero_depth15') and depth == 15:
                 logger.info('冬之塔深度 15 未发现可达白鸦，放弃尼禄之盾折返并返回高层')
-                state['want_nero_depth15'] = False
-                state['nero_shield_done'] = True
-                self._reset_bonfires_for_detour(state)
-                self._save_run_memory(state)
+                self._finish_nero_detour(state)
                 warp_target = self._active_warp_target(state)
             if state.get('want_restock_depth5') and depth == 5:
                 logger.info('冬之塔深度 5 未发现可达商店 NPC，返回高层继续推进')
@@ -2881,33 +2920,7 @@ class ResonanceWinterTower(ResonanceUI):
                         state['want_forge_depth5'] = False
                         self.device.click(_point_button(*modal['right_btn_xy'], name='WT_FORGE_LEAVE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                 elif '兑换' in title_zh:
-                    # Reserve candies strictly for 尼禄之盾 UR (never buy 白熊戒指 UR or lower-tier gear).
-                    ex_xy = find_exchange_row(img) if state.get('exchange_clicks', 0) < 4 else None
-                    if ex_xy is not None:
-                        state['exchange_clicks'] = state.get('exchange_clicks', 0) + 1
-                        state['exchange_scrolls'] = 0
-                        logger.info('冬之塔糖果兑换: 兑换尼禄之盾 UR (%d)', state['exchange_clicks'])
-                        self.device.click(_point_button(*ex_xy, name='WT_EXCHANGE_BUY'))  # alas-lint: allow - guarded by detect_generic_pink_modal
-                    elif (
-                        state.get('exchange_scrolls', 0) < 5
-                        and state.get('same_modal_clicks', 0) == 0
-                        and hasattr(self.device, 'swipe')
-                    ):
-                        state['exchange_scrolls'] = state.get('exchange_scrolls', 0) + 1
-                        logger.info('冬之塔糖果兑换: 向下滚动查找尼禄之盾 (%d/5)', state['exchange_scrolls'])
-                        self.device.swipe((700, 480), (700, 220), duration=0.45, name='WT_EXCHANGE_SCROLL')
-                        state['action'] = Timer(0.9).start()
-                        state['stall'].reset()
-                        continue
-                    else:
-                        state['exchange_clicks'] = 0
-                        state['exchange_scrolls'] = 0
-                        if state.get('want_nero_depth15'):
-                            state['want_nero_depth15'] = False
-                            state['nero_shield_done'] = True
-                            self._reset_bonfires_for_detour(state)
-                            self._save_run_memory(state)
-                        self.device.click(_point_button(*modal['right_btn_xy'], name='WT_EXCHANGE_LEAVE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                    self._handle_candy_exchange(state, img, modal, title_zh)
                 elif '研修' in title_zh:
                     state['free_train_checked'].add(state['current_depth'] or 0)
                     train_soul = ocr_int(img[108:145, 960:1075])

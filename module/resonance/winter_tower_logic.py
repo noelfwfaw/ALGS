@@ -1,6 +1,7 @@
 """Offline vision, board graph, combat, and decision logic for 雷索纳斯「冬之塔」."""
 
 from collections import deque
+from functools import lru_cache
 import math
 import re
 
@@ -1404,24 +1405,51 @@ def read_shop_held_keys(image):
     }
 
 
-def find_exchange_row(image, target_keywords=('尼禄', '禄之', '之盾'), exclude_keywords=('白熊', '熊', '戒', '武器', '头盔', '法杖')):
-    """In `糖果兑换`, return `(cx, cy)` of the first active crimson exchange button matching `target_keywords`, or None."""
+_UR_ICONS = {
+    '玛丽苏的枝杈': assets.TEMPLATE_WT_UR_BRANCH,
+    '勇剑沃帕尔': assets.TEMPLATE_WT_UR_VORPAL,
+    '尼禄之盾': assets.TEMPLATE_WT_UR_NERO,
+    '夜空的神秘': assets.TEMPLATE_WT_UR_NIGHT,
+    '终稿之戒': assets.TEMPLATE_WT_UR_DRAFT,
+    '古王戒指': assets.TEMPLATE_WT_UR_KING,
+    '白熊戒指': assets.TEMPLATE_WT_UR_BEAR,
+}
+
+
+@lru_cache(maxsize=96)
+def _ur_icon(name, size):
+    icon = load_image(_UR_ICONS[name].file)
+    return cv2.resize(icon, (size, size), interpolation=cv2.INTER_AREA)
+
+
+def _ur_match(crop, name, sizes):
+    return max((float(cv2.matchTemplate(crop, _ur_icon(name, size), cv2.TM_CCOEFF_NORMED).max())
+                for size in sizes if size <= min(crop.shape[:2])), default=0.)
+
+
+def find_exchange_row(image):
+    """Require one active row with both the full Nero Shield name and its UR badge."""
     btns = _find_crimson_modal_buttons(image)
     prev_cy = None
+    target = None
     for cy in btns:
-        if not target_keywords:
-            return (1017, cy)
         # Crop strictly to the right of the left item icon (`x=515..860`) and below the previous button
         # so icon pixels and adjacent row cards never corrupt item title OCR.
-        y_top = max(168, (prev_cy + 28) if prev_cy is not None else (cy - 92))
-        y_bot = max(y_top + 24, cy - 10)
+        y_top = max(168, cy - 92, prev_cy + 28 if prev_cy else 0)
         prev_cy = cy
-        name = ocr_text_lines(image[y_top:y_bot, 515:860], scale=2, stretch=True)
-        if exclude_keywords and _match_keywords(name, exclude_keywords):
+        if cy - 10 - y_top < 24:
             continue
-        if _match_keywords(name, target_keywords):
-            return (1017, cy)
-    return None
+        name = ocr_text_lines(image[y_top:cy - 10, 515:860], scale=2, stretch=True)
+        text = re.sub(r'\s+', '', name).upper()
+        if '尼禄之盾' not in text or 'UR' not in text:
+            continue
+        if target or any(k in text for k in ('熊', '戒', '武器', '头盔', '法杖', 'SSR', 'SR')):
+            return None
+        icon = image[y_top:cy + 24, 320:515]
+        if _ur_match(icon, '尼禄之盾', range(44, 97, 4)) < 0.78:
+            return None
+        target = (1017, cy)
+    return target
 
 
 def inspect_forge_modal(image):

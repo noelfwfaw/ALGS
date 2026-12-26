@@ -3937,6 +3937,40 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertEqual(res_d17_c, 'tapped')
         self.assertEqual(d17_clicks, ['WT_TILE_7_7'])
 
+    def test_candy_exchange_requires_same_row_and_single_persisted_submission(self):
+        task = self._make_task()
+        modal = {'right_btn_xy': (1070, 600)}
+        img = _blank_frame(20)
+        img[230:270, 950:1080] = (170, 50, 70)
+        img[170:234, 395:459] = wt._ur_icon('尼禄之盾', 64)
+        for text in ('之盾', '其他之盾 R', '尼禄之盾', '尼禄之盾 SR', 'UR★★★★★', '白熊戒指 UR'):
+            with mock.patch.object(wt, 'ocr_text_lines', return_value=text):
+                self.assertIsNone(wt.find_exchange_row(img))
+        with mock.patch.object(wt, 'ocr_text_lines', return_value='尼禄之盾 UR'):
+            for name in wt._UR_ICONS:
+                img[170:234, 395:459] = wt._ur_icon(name, 64)
+                self.assertEqual(wt.find_exchange_row(img) is not None, name == '尼禄之盾', name)
+            img[170:234, 395:459] = wt._ur_icon('尼禄之盾', 64)
+            img[360:400, 950:1080] = (170, 50, 70)
+            img[300:364, 395:459] = wt._ur_icon('尼禄之盾', 64)
+            self.assertIsNone(wt.find_exchange_row(img))
+            img[360:400, 950:1080] = 20
+            for saved in (False, True):
+                state = {'current_depth': 15, 'restored_floors': {15}, 'floors': {}}
+                task.device.click.reset_mock()
+                with mock.patch.object(task, '_save_run_memory', return_value=saved):
+                    for _ in range(2):
+                        task._handle_candy_exchange(state, img, modal, '白鸦糖果兑换')
+                names = [args[0].name for args, _ in task.device.click.call_args_list]
+                self.assertEqual(names.count('WT_EXCHANGE_BUY'), int(saved))
+                self.assertFalse(state.get('has_nero_shield'))
+                self.assertFalse(state.get('nero_shield_done'))
+        state = {'deepest_depth': 21, 'floors': {}}
+        task._finish_nero_detour(state)
+        self.assertEqual(state['nero_retry_depth'], 22)
+        task._finish_nero_detour(state)
+        self.assertGreater(state['nero_retry_depth'], 26)
+
     def test_vorpal_flag_persistence_nero_shield_and_depth7_ur_ring_detours(self):
         """Verify persisted has_vorpal + Depth 5/13 forge, Depth 21->15 Nero Shield candy filter, and Depth 21->7 UR ring boss."""
         import tempfile
@@ -3963,6 +3997,7 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
                 'has_vorpal': True, 'vorpal_ur': False, 'forge_depth': 13,
                 'forge_depth5_missing': True, 'has_nero_shield': False,
                 'nero_shield_done': False, 'd7_boss_done': False,
+                'nero_exchange_submitted': True, 'nero_retry_depth': 23,
                 'npc_pos': {1: (1, 5), 13: (4, 2), 15: (0, 3)},
             }
             with mock.patch.object(wt_mod, 'WINTER_TOWER_STATE_DIR', tmp_path):
@@ -3976,6 +4011,8 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             self.assertFalse(st_load.get('vorpal_ur', False))
             self.assertEqual(st_load['forge_depth'], 13)
             self.assertTrue(st_load['forge_depth5_missing'])
+            self.assertTrue(st_load['nero_exchange_submitted'])
+            self.assertEqual(st_load['nero_retry_depth'], 23)
             self.assertEqual(st_load['npc_pos'][13], (4, 2))
             self.assertEqual(st_load['npc_pos'][15], (0, 3))
             self.assertEqual(t_load._forge_target_depth(st_load), 13)
@@ -3984,6 +4021,8 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         ex_img = _blank_frame(20)
         ex_img[230:270, 950:1080] = (170, 50, 70)   # Row 0 crimson button (白熊戒指 UR -> MUST skip!)
         ex_img[360:400, 950:1080] = (170, 50, 70)   # Row 1 crimson button (尼禄之盾 UR -> pick!)
+        ex_img[170:234, 395:459] = wt._ur_icon('白熊戒指', 64)
+        ex_img[300:364, 395:459] = wt._ur_icon('尼禄之盾', 64)
         with mock.patch.object(wt, 'ocr_text_lines', side_effect=['白熊戒指 UR★★★★★', '尼禄之盾 UR★★★★★']):
             self.assertEqual(wt.find_exchange_row(ex_img), (1017, 379))
         with mock.patch.object(wt, 'ocr_text_lines', side_effect=['R★★ 攻击+4防御+8', 'UR★★★★★']):
