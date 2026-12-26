@@ -3804,6 +3804,43 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertFalse(fm_d28.get('boss_defeated', False))
         self.assertEqual(st_d28['pending_target'][:3], (3, 3, 'fight_boss_or_gatekeeper'))
 
+        # 10. Depth 2 bloodstain waypoint regression: tapping `有字的血痕` (`blood`) inspects it without moving Grimm,
+        #     so `find_walk_waypoint` must prefer `door_open`/`floor` over `blood`, and failed taps on `blood` must
+        #     never block walking across it to reach the portal beyond.
+        g_bld = [['wall'] * 8 for _ in range(8)]
+        g_bld[5][6] = 'player'
+        g_bld[4][6] = 'door_open'
+        g_bld[3][6] = 'blood'
+        g_bld[2][6] = 'pickup'
+        g_bld[1][6] = 'entity'
+        g_bld[1][7] = 'portal_open'
+        extra_bld = {(2, 6), (1, 6)}
+        self.assertEqual(wt.find_walk_waypoint(g_bld, (5, 6), (1, 7), extra_walkable=extra_bld, max_steps=4), (4, 6))
+        # Once standing at (4, 6), even if (3, 6) previously accumulated 2 failed taps, Grimm still crosses it to (1, 7).
+        t_bld = self._make_task()
+        t_bld.device.image = _blank_frame(72)
+        bld_clicks = []
+        t_bld.device.click = lambda btn: bld_clicks.append(btn.name)
+        t_bld._report_progress = lambda *a, **kw: None
+        g_bld[5][6] = 'floor'
+        g_bld[4][6] = 'player'
+        fm_bld = wt_mod._new_floor_mem()
+        fm_bld['done'].update({(2, 6), (1, 6)})
+        fm_bld['walkable'].update({(2, 6), (1, 6)})
+        fm_bld['attempts'][(3, 6)] = 2
+        st_bld = {
+            'current_depth': 2, 'deepest_depth': 2, 'frontier_deaths': 0,
+            'floors': {2: fm_bld}, 'pending_target': None, 'last_player_pos': (4, 6),
+            'prev_board': None, 'still_frames': 2, 'stall': wt_mod.Timer(90).start(),
+            'no_target_streak': 0, 'combat': wt_mod._new_combat_ctx(), 'was_in_combat': False,
+        }
+        hud_bld = {'depth': 2, 'hp': 330, 'max_hp': 330, 'hp_ratio': 1.0, 'atk': 93, 'def': 67, 'soul': 262, 'obs_soul': 262, 'orbs': 5, 'keys': {}}
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud_bld), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g_bld, (4, 6))):
+            res_bld = t_bld._step_board_explore(st_bld)
+        self.assertEqual(res_bld, 'tapped')
+        self.assertEqual(bld_clicks, ['WT_TILE_1_7'])
+
 
 if __name__ == '__main__':
     unittest.main()

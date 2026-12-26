@@ -2179,7 +2179,7 @@ class ResonanceWinterTower(ResonanceUI):
                     (1, 2), (1, 4), (2, 2), (2, 3), (2, 4), (2, 5), (3, 2), (3, 3), (3, 4), (3, 5),
                 }
         failed = {p for p, count in fmem['attempts'].items()
-                  if count >= 2 and p != (tr, tc) and grid[p[0]][p[1]] in WALKABLE}
+                  if count >= 2 and p != (tr, tc) and grid[p[0]][p[1]] in WALKABLE and grid[p[0]][p[1]] != 'blood'}
         blocked = fmem['walls'] | failed
         if depth == 28 and not fmem.get('boss_defeated'):
             blocked = blocked | {(1, 2), (1, 4), (2, 2), (2, 4), (2, 5), (3, 2), (3, 4), (3, 5)}

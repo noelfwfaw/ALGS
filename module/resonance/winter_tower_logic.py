@@ -1061,7 +1061,7 @@ def find_walk_waypoint(grid, start, goal, extra_walkable=None, extra_blocked=Non
                     return (pr, pc)
             for idx in range(limit, -1, -1):
                 pr, pc = path[idx]
-                if grid[pr][pc] in WALKABLE:
+                if grid[pr][pc] in WALKABLE and grid[pr][pc] != 'blood':
                     return (pr, pc)
             return None
         for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
