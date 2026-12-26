@@ -363,6 +363,27 @@ def transfer_prisoner_candidates(image):
             for (x, y, _), trait in zip(candidates, traits) if trait in ADMISSION_TRAITS]
 
 
+def _transfer_mistap(before, after):
+    """Locate one newly selected full card on an otherwise stationary list."""
+    y1, y2 = PRISON_RELEASE_VIEW[1], PRISON_RELEASE_VIEW[3]
+    for x in (180, 665):
+        diff = cv2.absdiff(before[y1:y2, x:x+340], after[y1:y2, x:x+340])
+        if (diff > 6).mean() > 0.04:
+            return None
+
+    def blue_rows(image, x):
+        strip = image[y1:y2, x-30:x+26].astype(np.int16)
+        return ((strip[:, :, 2] > 155) & (strip[:, :, 2] - strip[:, :, 0] > 80)).sum(axis=1) > 32
+
+    if not np.array_equal(blue_rows(before, 1088), blue_rows(after, 1088)):
+        return None
+    old, new = blue_rows(before, 603), blue_rows(after, 603)
+    rows = np.flatnonzero(new & ~old)
+    if (old & ~new).any() or not 125 <= len(rows) <= 135 or rows[-1] - rows[0] > 134:
+        return None
+    return int(y1 + rows[0] + 56)
+
+
 def _transfer_scroll_delta(before, after, direction):
     """Measure a single scroll by checking the overlapping card pixels."""
     # Selection glow can spill past the checkbox across the column divider.
@@ -4685,14 +4706,36 @@ class ResonancePrison(ResonanceProfile):
             return None
         x1, y1, x2, y2 = PRISON_RELEASE_VIEW
         before = self.device.image.copy()
-        start = (TRANSFER_LIST_SCROLL_X, 360 - 72 * direction)
-        end = (TRANSFER_LIST_SCROLL_X, 360 + 72 * direction)
-        self._drag_transfer_list(start, end, name='PRISON_TRANSFER_SCROLL')
-        settled = self.wait_until_still(PRISON_RELEASE_VIEW, timeout=4, skip_first_screenshot=False)
-        visible = self.appear(modal, offset=OFFSET, similarity=0.92)
-        after = self.device.image
-        delta = (_transfer_scroll_delta(before[y1:y2, x1:x2], after[y1:y2, x1:x2], direction)
-                 if settled and visible else None)
+        fee = before[594:625, 697:796]
+        delta = None
+        # Drag on the portrait, away from release and select. Retry once on the other column.
+        for x in (230, 715):
+            self._drag_transfer_list((x, 360 - 72 * direction), (x, 360 + 72 * direction),
+                                     name='PRISON_TRANSFER_SCROLL')
+            settled = self.wait_until_still(PRISON_RELEASE_VIEW, timeout=4, skip_first_screenshot=False)
+            visible = self.appear(modal, offset=OFFSET, similarity=0.92)
+            after = self.device.image
+            if not settled or not visible:
+                break
+            if cv2.absdiff(fee, after[594:625, 697:796]).mean() < 1:
+                delta = _transfer_scroll_delta(before[y1:y2, x1:x2], after[y1:y2, x1:x2], direction)
+                break
+            if x != 230:
+                break
+            y = _transfer_mistap(before, after)
+            if y is None:
+                break
+            logger.warning('转运中心拖动误选，撤销后核对列表和运费')
+            self.device.click(prison_button('PRISON_TRANSFER_UNDO', (595, y-8, 611, y+8)))  # alas-lint: allow - one new blue selection on stationary list
+            settled = self.wait_until_still(PRISON_RELEASE_VIEW, timeout=4, skip_first_screenshot=False)
+            visible = self.appear(modal, offset=OFFSET, similarity=0.92)
+            after = self.device.image
+            if (not settled or not visible
+                    or cv2.absdiff(fee, after[594:625, 697:796]).mean() >= 1
+                    or cv2.absdiff(before[y-16:y+16, 575:628], after[y-16:y+16, 575:628]).mean() >= 3
+                    or _transfer_scroll_delta(before[y1:y2, x1:x2], after[y1:y2, x1:x2], direction) != 0):
+                break
+            self.device.click_record_remove('PRISON_TRANSFER_UNDO')
         if delta is not None:
             self.device.click_record_remove('PRISON_TRANSFER_SCROLL')
         else:

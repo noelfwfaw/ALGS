@@ -3886,6 +3886,30 @@ class TestResonancePrison(unittest.TestCase):
         with self.assertRaises(GameTooManyClickError):
             task.weekly_row(1)
 
+    def test_transfer_scroll_undo_single_stationary_mistap(self):
+        import numpy as np
+        from module.resonance.prison import ResonancePrison, _transfer_mistap
+
+        before, after = np.vsplit(load_image(self.fixtures / 'prison_shots/transfer_mistap.png'), 2)
+        self.assertEqual(_transfer_mistap(before, after), 374)
+        self.assertIsNone(_transfer_mistap(after, before))
+        self.assertIsNone(_transfer_mistap(before, np.roll(after, 20, axis=0)))
+        task = ResonancePrison.__new__(ResonancePrison)
+        task.appear = task.wait_until_still = Mock(return_value=True)
+        task.device = Mock(image=before)
+        frames = iter([after, before])
+        task.device.drag.side_effect = lambda *a, **kw: setattr(task.device, 'image', next(frames))
+        task.device.click.side_effect = lambda btn: setattr(task.device, 'image', before)
+        with TemporaryDirectory() as tmp:
+            task.config = SimpleNamespace(SCREEN_SHOT_SAVE_FOLDER=tmp, Emulator_ControlMethod='minitouch')
+            self.assertEqual(task._scroll_transfer_prisoners(1), 0)
+            self.assertEqual(task.device.click.call_args[0][0].button, (595, 366, 611, 382))
+            self.assertEqual([c[0][0][0] for c in task.device.drag.call_args_list], [230, 715])
+            task.device.click.side_effect = None
+            frames = iter([after])
+            self.assertIsNone(task._scroll_transfer_prisoners(1))
+            self.assertEqual(task.device.drag.call_count, 3)
+
     def test_transfer_scroll_saves_failed_frame_pair(self):
         from tempfile import TemporaryDirectory
 
@@ -4239,7 +4263,7 @@ class TestResonancePrison(unittest.TestCase):
         modal_res = '131/132'
         with patch.object(TRANSFER_FIELD, 'ocr', side_effect=read_transfer_field):
             self.assertTrue(task.transport_prisoners_from_city('七号自由港', (131, 132), True))
-        task.device.drag.assert_any_call((530, 288), (530, 432), segments=4, shake=(0, 0),
+        task.device.drag.assert_any_call((230, 288), (230, 432), segments=4, shake=(0, 0),
                                          point_random=(0, 0, 0, 0), shake_random=(0, 0, 0, 0),
                                          hold_duration=0.25, name='PRISON_TRANSFER_SCROLL')
         task.device.swipe.assert_not_called()
