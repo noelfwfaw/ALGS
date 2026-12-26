@@ -166,6 +166,7 @@ def _reset_run_state(state):
     state['has_vorpal'] = False
     state['vorpal_ur'] = False
     state['want_forge_depth5'] = False
+    state['forge_depth5_missing'] = False
     state['want_restock_depth5'] = False
     state['restock_depth5_done'] = False
     state['want_restock_depth1'] = False
@@ -1192,7 +1193,15 @@ class ResonanceWinterTower(ResonanceUI):
         max_d = max(depth or 0, state['deepest_depth'] or 0)
         potion_cap = 15
         big_cap = 12
-        want_forge = bool(state.get('want_forge_depth5') and depth == 5)
+        want_forge = bool(
+            (state.get('want_forge_depth5') and depth == 5)
+            or (
+                depth == 27
+                and state.get('has_vorpal')
+                and not state.get('vorpal_ur')
+                and (hud.get('soul') or 0) >= VORPAL_FORGE_SOUL_TARGET
+            )
+        )
         want_potions = bool(soul >= 30 and state.get('shop_potions_bought', 0) < potion_cap)
         want_big_potions = bool(max_d >= 5 and soul >= 60 and state.get('shop_big_potions_bought', 0) < big_cap)
         want_key_here = bool(state.get('want_key_shop') and state['want_key_shop'].get('depth') == depth)
@@ -1871,6 +1880,7 @@ class ResonanceWinterTower(ResonanceUI):
             state.get('has_vorpal')
             and not state.get('vorpal_ur')
             and not state.get('want_forge_depth5')
+            and not state.get('forge_depth5_missing')
             and (hud.get('soul') or 0) >= VORPAL_FORGE_SOUL_TARGET
             and (depth or 0) >= 6
             and depth not in no_backtrack
@@ -1950,6 +1960,8 @@ class ResonanceWinterTower(ResonanceUI):
                 npc_pos = min(live_npcs, key=lambda p: npc_touch.get(p, 999))
             else:
                 npc_pos = state.setdefault('npc_pos', {}).get(depth, (6, 3) if depth == 5 else (1, 5))
+                if npc_pos == player_pos or grid[npc_pos[0]][npc_pos[1]] not in ('npc', 'entity'):
+                    return None
             if npc_pos in npc_touch or abs(npc_pos[0] - player_pos[0]) + abs(npc_pos[1] - player_pos[1]) <= 1:
                 fmem['done'].discard(npc_pos)
                 reason = reason_override or (
@@ -1984,6 +1996,18 @@ class ResonanceWinterTower(ResonanceUI):
                     logger.info('冬之塔深度 1 未发现可达商店 NPC，放弃本次钥匙购买折返')
                     state['want_key_shop'] = None
                     warp_target = self._active_warp_target(state)
+            if state.get('want_forge_depth5') and depth == 5:
+                logger.info('冬之塔深度 5 未发现可达梅贝尔，放弃锻造折返并返回高层')
+                state['want_forge_depth5'] = False
+                state['forge_depth5_missing'] = True
+                self._reset_bonfires_for_detour(state)
+                warp_target = self._active_warp_target(state)
+            if state.get('want_restock_depth5') and depth == 5:
+                logger.info('冬之塔深度 5 未发现可达商店 NPC，返回高层继续推进')
+                state['want_restock_depth5'] = False
+                state['restock_depth5_done'] = True
+                self._reset_bonfires_for_detour(state)
+                warp_target = self._active_warp_target(state)
             if state.get('want_restock_depth1') and depth == 1:
                 logger.info('冬之塔深度 1 未发现可达商店 NPC，返回高层继续推进')
                 state['want_restock_depth1'] = False

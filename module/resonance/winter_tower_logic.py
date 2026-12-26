@@ -2442,6 +2442,10 @@ def decide_floating_menu_action(
             )
         )
         if is_mabel_invite:
+            if want_forge:
+                for i, opt in enumerate(options):
+                    if '锻造' in opt:
+                        return ('click', i)
             if want_shop:
                 for i, opt in enumerate(options):
                     if '购买' in opt or '买道' in opt:

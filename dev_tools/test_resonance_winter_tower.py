@@ -3738,6 +3738,35 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertIsNotNone(btn22)
         self.assertEqual(units22, 29 + 4 * 2)
 
+        # 8. Depth 5 missing-Mabel forge detour regression: when no NPC exists on Depth 5 and default `(6, 3)` is
+        #    empty floor/player, cancel `want_forge_depth5` (`forge_depth5_missing=True`) and warp back up via bonfire.
+        t_d5 = self._make_task()
+        t_d5.device.image = _blank_frame(72)
+        d5_clicks = []
+        t_d5.device.click = lambda btn: d5_clicks.append(btn.name)
+        t_d5._report_progress = lambda *a, **kw: None
+        g_d5 = [['floor'] * 8 for _ in range(8)]
+        g_d5[6][3] = 'player'
+        g_d5[3][3] = 'bonfire_lit'
+        fm_d5 = wt_mod._new_floor_mem()
+        fm_d5['tiles'] = {(r, c): g_d5[r][c] for r in range(8) for c in range(8) if (r, c) != (6, 3)}
+        fm_d5['done'].add((3, 3))
+        st_d5 = {
+            'current_depth': 5, 'deepest_depth': 25, 'frontier_deaths': 0,
+            'has_vorpal': True, 'vorpal_ur': False, 'want_forge_depth5': True,
+            'floors': {5: fm_d5}, 'pending_target': None, 'last_player_pos': (6, 3),
+            'prev_board': None, 'still_frames': 2, 'stall': wt_mod.Timer(90).start(),
+            'no_target_streak': 0, 'combat': wt_mod._new_combat_ctx(), 'was_in_combat': False,
+        }
+        hud_d5 = {'depth': 5, 'hp': 720, 'max_hp': 720, 'hp_ratio': 1.0, 'atk': 272, 'def': 187, 'soul': 3797, 'obs_soul': 823, 'orbs': 6, 'keys': {}}
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud_d5), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g_d5, (6, 3))):
+            res_d5 = t_d5._step_board_explore(st_d5)
+        self.assertEqual(res_d5, 'tapped')
+        self.assertFalse(st_d5['want_forge_depth5'])
+        self.assertTrue(st_d5['forge_depth5_missing'])
+        self.assertEqual(d5_clicks, ['WT_TILE_4_3'])
+
 
 if __name__ == '__main__':
     unittest.main()
