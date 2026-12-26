@@ -763,11 +763,7 @@ class ResonanceWinterTower(ResonanceUI):
         exit_menu_dismissed = False
         keep_clicks = 0
         back_clicks = 0
-        last_was_back = False
         for _ in self.loop(timeout=35):
-            if not last_was_back:
-                back_clicks = 0
-            last_was_back = False
             self.device.stuck_record_clear()
             if (
                 self.appear(assets.WINTER_TOWER_HUB_CHECK, offset=OFFSET)
@@ -876,8 +872,9 @@ class ResonanceWinterTower(ResonanceUI):
                     self.device.click(_box_button((1030, 82, 1140, 108), 'WT_EXIT_MENU_DISMISS'))  # alas-lint: allow - guarded by detect_floating_menu
                     retry.reset()
                     continue
+                if back_clicks and len(opts) == 1 and '挑战' in opts[0]:
+                    continue
             if self.appear(assets.WINTER_TOWER_BACK, offset=OFFSET) or match_winter_tower_back(self.device.image):
-                last_was_back = True
                 if retry.reached():
                     back_clicks += 1
                     if back_clicks > 4:
@@ -1364,10 +1361,13 @@ class ResonanceWinterTower(ResonanceUI):
             return None
         options = read_floating_menu_options(img, menu)
         encounter = read_encounter_info(img)
+        # During fade-in, 接受挑战 can read as 接受挑s. Recheck before latching a refusal.
+        if (state['menu_tries'] == 1 and len(options) == 1 and '挑战' not in options[0]
+                and '梅丽菲利亚' in (encounter.get('name') or '')):
+            return 0.45
         hud = read_hud_stats(img)
         self._record_last_keys(state, hud)
         state['last_hp_ratio'] = hud['hp_ratio']
-        self._record_last_keys(state, hud)
         if hud.get('soul') is not None:
             state['last_soul'] = hud['soul']
         cached_hud = state.setdefault('last_hud', {})

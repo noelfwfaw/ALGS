@@ -593,6 +593,24 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         task.device.click.assert_called_once_with(assets.WINTER_TOWER_MAGIC_MODAL)
         self.assertEqual(state['combat']['last_no_spell_orbs'], 3)
 
+    def test_depth21_partial_challenge_rechecks_before_refusing(self):
+        hud = dict(depth=21, hp=600, max_hp=600, hp_ratio=1., atk=272, orbs=6, soul=4137)
+        hud['def'] = 175
+        enemy = {'name': '梅丽菲利亚', 'hp': 18000, 'atk': 187, 'def': 63, 'is_enemy': True}
+        for attack, expected in [(187, 'WT_MENU_ROW_0'), (999, 'WT_MENU_DISMISS')]:
+            task = self._make_task()
+            state = dict(current_depth=21, deepest_depth=21, frontier_deaths=0, floors={},
+                         pending_target=(1, 7, 'explore_entity', (1, 6)), last_player_pos=(1, 6))
+            menu = dict(x1=808, y1=35, x2=984, y2=96, rows=[(897, 65)])
+            with mock.patch.object(wt_mod, 'read_floating_menu_options', side_effect=[['接受挑s'], ['接受挑战']]), \
+                 mock.patch.object(wt_mod, 'read_encounter_info', return_value=dict(enemy, atk=attack)), \
+                 mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud.copy()):
+                task._handle_floating_menu(state, menu)
+                task.device.click.assert_not_called()
+                self.assertIsNotNone(state['pending_target'])
+                task._handle_floating_menu(state, menu)
+            self.assertEqual([c[0][0].name for c in task.device.click.call_args_list], [expected])
+
     def test_refused_challenge_cannot_be_forced_by_retries(self):
         task = self._make_task()
         state = dict(current_depth=12, deepest_depth=12, frontier_deaths=1, floors={},
@@ -2154,7 +2172,7 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
 
         # 1. Frozen board UI: WINTER_TOWER_BACK never opens settle modal -> fails fast after 4 clicks (not 12!)
         board = np.zeros((720, 1280, 3), dtype=np.uint8)
-        frames = [board.copy() for _ in range(8)]
+        frames = [board.copy() for _ in range(12)]
         idx = [0]
         clicks = []
         task = wt_mod.ResonanceWinterTower.__new__(wt_mod.ResonanceWinterTower)
@@ -2172,7 +2190,8 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
                 yield None
 
         task.loop = fake_loop
-        task.appear = lambda btn, offset=None: btn is assets.WINTER_TOWER_BACK
+        # A missed template on intervening frames must not reset the click budget.
+        task.appear = lambda btn, offset=None: btn is assets.WINTER_TOWER_BACK and idx[0] % 2
         task.appear_then_click = lambda *a, **kw: False
         with mock.patch.object(wt_mod, 'Timer', lambda *a, **kw: types.SimpleNamespace(reached=lambda: True, reset=lambda: None, start=lambda: None)), \
              mock.patch.object(wt_mod, 'detect_combat_items_modal', return_value=None), \
@@ -2184,6 +2203,7 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             with self.assertRaises(GameStuckError):
                 task._exit_tower()
         self.assertEqual(clicks, ['WINTER_TOWER_BACK'] * 4)
+        self.assertEqual(idx[0], 9)
 
         # 2. Frozen exit does NOT poison fail_count; clean exit on genuine stall DOES record fail_count.
         with tempfile.TemporaryDirectory() as tmpdir:
