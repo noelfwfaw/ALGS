@@ -41,6 +41,7 @@ MAGIC_CARD_ROWS = ((172, 246), (254, 326), (334, 406), (414, 486), (494, 566))
 
 # Modal buttons
 BOTTOM_DIALOG_TAP_BOX = (560, 595, 720, 650)
+TOP_DIALOG_TAP_BOX = (560, 70, 720, 128)
 STORY_SKIP_BOX = (1134, 502, 1244, 536)
 EQUIP_KEEP_BOX = (908, 634, 1044, 668)
 ALTAR_CONFIRM_BOX = (674, 522, 814, 558)
@@ -68,7 +69,7 @@ ENDING_BACK_BOX = (28, 32, 58, 60)
 ENDING_RESTART_BOX = (1095, 632, 1228, 665)
 
 # Defense + Basic Attack (防御普攻流) equipment preference tiers
-_PROTECTED_BIS_NAMES = ('夜空', '神秘', '终焉', '勇剑')
+_PROTECTED_BIS_NAMES = ('夜空', '神秘', '终稿', '终焉', '勇剑')
 _WEAPON_BUILD_TIERS = (
     ('勇剑', 100),
     ('沃帕尔之剑', 95),
@@ -112,6 +113,7 @@ _HELMET_BUILD_TIERS = (
     ('巫师', 25),
 )
 _RING_BUILD_TIERS = (
+    ('终稿', 100),
     ('终焉', 100),
     ('黄蜂', 68),
     ('四叶草', 65),
@@ -1202,6 +1204,21 @@ def detect_bottom_dialog(image):
     p_left = int(((left[:, :, 0] > 140) & ((left[:, :, 0] - left[:, :, 1]) > 50) & (left[:, :, 2] > 80)).sum())
     p_right = int(((right[:, :, 0] > 140) & ((right[:, :, 0] - right[:, :, 1]) > 50) & (right[:, :, 2] > 80)).sum())
     return p_left > 140 and p_right > 140
+
+
+def detect_top_dialog(image):
+    """Detect full-width top story dialog box (`y≈16..170` spanning `x=30..1250`, e.g. post-Playwright cutscene)."""
+    def _pink_count(crop):
+        c = crop.astype(np.int16)
+        return int(((c[:, :, 0] > 140) & ((c[:, :, 0] - c[:, :, 1]) > 50) & (c[:, :, 2] > 80)).sum())
+
+    return (
+        _pink_count(image[12:28, 40:180]) > 140
+        and _pink_count(image[12:28, 500:780]) > 280
+        and _pink_count(image[12:28, 1100:1240]) > 140
+        and _pink_count(image[158:176, 40:180]) > 140
+        and _pink_count(image[158:176, 1100:1240]) > 140
+    )
 
 
 def has_story_skip_button(image):

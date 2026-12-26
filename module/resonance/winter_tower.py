@@ -59,6 +59,7 @@ from module.resonance.winter_tower_logic import (
     SETTINGS_RESTART_BOX,
     SPELL_CARDS,
     STORY_SKIP_BOX,
+    TOP_DIALOG_TAP_BOX,
     VORPAL_FORGE_SOUL_TARGET,
     WALKABLE,
     choose_next_board_target,
@@ -69,6 +70,7 @@ from module.resonance.winter_tower_logic import (
     decide_floating_menu_action,
     depth28_boss_alive,
     detect_bottom_dialog,
+    detect_top_dialog,
     detect_combat_items_modal,
     detect_confirm_modal,
     detect_floating_menu,
@@ -676,6 +678,7 @@ class ResonanceWinterTower(ResonanceUI):
             or self.appear(assets.WINTER_TOWER_SETTLE_CONFIRM, offset=OFFSET)
             or combat_state(self.device.image) is not None
             or detect_bottom_dialog(self.device.image)
+            or detect_top_dialog(self.device.image)
             or detect_generic_pink_modal(self.device.image) is not None
         )
 
@@ -776,10 +779,12 @@ class ResonanceWinterTower(ResonanceUI):
                 self.device.click(_box_button(ENDING_BACK_BOX, 'WT_ENDING_BACK'))  # alas-lint: allow - guarded by has_ending_screen
                 retry.reset()
                 continue
-            if detect_bottom_dialog(self.device.image) and retry.reached():
-                box = STORY_SKIP_BOX if has_story_skip_button(self.device.image) else BOTTOM_DIALOG_TAP_BOX
+            if (detect_bottom_dialog(self.device.image) or detect_top_dialog(self.device.image)) and retry.reached():
+                box = STORY_SKIP_BOX if has_story_skip_button(self.device.image) else (
+                    TOP_DIALOG_TAP_BOX if detect_top_dialog(self.device.image) else BOTTOM_DIALOG_TAP_BOX
+                )
                 self.device.click_record_clear()
-                self.device.click(_box_button(box, 'WT_DIALOG_DISMISS'))  # alas-lint: allow - guarded by detect_bottom_dialog
+                self.device.click(_box_button(box, 'WT_DIALOG_DISMISS'))  # alas-lint: allow - guarded by detect_bottom_dialog/detect_top_dialog
                 retry.reset()
                 continue
             modal = detect_generic_pink_modal(self.device.image)
@@ -1533,6 +1538,7 @@ class ResonanceWinterTower(ResonanceUI):
             or detect_combat_items_modal(img) is not None
             or has_ending_screen(img)
             or detect_bottom_dialog(img)
+            or detect_top_dialog(img)
             or detect_generic_pink_modal(img) is not None
         )
 
@@ -2721,7 +2727,8 @@ class ResonanceWinterTower(ResonanceUI):
                 self._report_progress(state, 'cleared', '已通关冬之塔', force=True)
                 return 'done'
 
-            if detect_bottom_dialog(img) or has_story_skip_button(img):
+            is_top_dlg = detect_top_dialog(img)
+            if detect_bottom_dialog(img) or is_top_dlg or has_story_skip_button(img):
                 state['pending_target'] = None
                 state['difficulty_select_tries'] = 0
                 state['difficulty_start_tries'] = 0
@@ -2732,7 +2739,7 @@ class ResonanceWinterTower(ResonanceUI):
                     fmem_cur['taps'].clear()
                     for p in [pos for pos in fmem_cur['attempts'] if fmem_cur['tiles'].get(pos) in WALKABLE]:
                         fmem_cur['attempts'].pop(p, None)
-                dialog_menu = None if has_story_skip_button(img) else detect_floating_menu(img)
+                dialog_menu = None if (has_story_skip_button(img) or is_top_dlg) else detect_floating_menu(img)
                 if dialog_menu is not None and dialog_menu['rows']:
                     opts = read_floating_menu_options(img, dialog_menu)
                     speaker = ocr_text_lines(img[568:602, 175:360], scale=2, stretch=True)
@@ -2757,12 +2764,13 @@ class ResonanceWinterTower(ResonanceUI):
                     self.device.click_record_clear()
                     self.device.click(_box_button(STORY_SKIP_BOX, 'WT_STORY_SKIP'))  # alas-lint: allow - guarded by detect_bottom_dialog
                 else:
-                    dlg_roi = img[570:685, 180:1100]
+                    dlg_roi = img[40:155, 180:1100] if is_top_dlg else img[570:685, 180:1100]
                     prev_dlg = state.get('prev_dialog')
-                    if prev_dlg is None or float(np.abs(dlg_roi.astype(np.int16) - prev_dlg.astype(np.int16)).mean()) > 1.0:
+                    if prev_dlg is None or prev_dlg.shape != dlg_roi.shape or float(np.abs(dlg_roi.astype(np.int16) - prev_dlg.astype(np.int16)).mean()) > 1.0:
                         self.device.click_record_clear()
                     state['prev_dialog'] = dlg_roi.copy()
-                    self.device.click(_box_button(BOTTOM_DIALOG_TAP_BOX, 'WT_DIALOG_NEXT'))  # alas-lint: allow - guarded by detect_bottom_dialog
+                    tap_box = TOP_DIALOG_TAP_BOX if is_top_dlg else BOTTOM_DIALOG_TAP_BOX
+                    self.device.click(_box_button(tap_box, 'WT_DIALOG_NEXT'))  # alas-lint: allow - guarded by detect_bottom_dialog/detect_top_dialog
                 state['action'] = Timer(0.7).start()
                 state['stall'].reset()
                 continue

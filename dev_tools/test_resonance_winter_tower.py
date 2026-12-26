@@ -3990,12 +3990,14 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             self.assertIsNone(wt.find_exchange_row(ex_img))
         with mock.patch.object(wt, 'ocr_text_lines', side_effect=['白熊戒指 UR★★★★★', '银短铳']):
             self.assertIsNone(wt.find_exchange_row(ex_img))
-        # Equip comparison also rejects `白熊戒指` as new gear, while upgrading `白熊戒指` -> `终焉之戒` UR.
+        # Equip comparison also rejects `白熊戒指` as new gear, while upgrading `白熊戒指` -> `终稿之戒` / `终焉之戒` UR.
         eq_img = _blank_frame(30)
         with mock.patch.object(wt, 'ocr_text_lines', side_effect=['戒指 SSR', '戒指 UR', '黑山羊戒指', '白熊戒指']):
             self.assertFalse(wt.evaluate_equip_comparison(eq_img)[0])
-        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['戒指 UR', '戒指 UR', '白熊戒指', '终焉之戒']):
+        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['戒指 UR', '戒指 UR', '白熊戒指', '终稿之戒']):
             self.assertTrue(wt.evaluate_equip_comparison(eq_img)[0])
+        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['戒指 UR', '戒指 UR', '终稿之戒', '黑山羊戒指']):
+            self.assertFalse(wt.evaluate_equip_comparison(eq_img)[0])
 
         # 3. Depth 21 triggers Depth 15 Nero Shield detour first, then Depth 7 `剧作家·洛德` detour once Nero is done
         g_d21 = [['floor'] * 8 for _ in range(8)]
@@ -4212,6 +4214,13 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
              mock.patch.object(wt_mod, 'classify_board', return_value=(g_d7_alive, (3, 6))):
             t_d21._step_board_explore(st_d7_alive)
         self.assertFalse(st_d7_alive['d7_boss_done'])
+
+        # 10. Full-width top story dialog box (`y≈16..170`, e.g. post-Playwright cutscene) is detected cleanly.
+        top_dlg = _blank_frame(20)
+        top_dlg[16:20, 24:1256] = (185, 70, 115)
+        top_dlg[166:170, 24:1256] = (185, 70, 115)
+        self.assertTrue(wt.detect_top_dialog(top_dlg))
+        self.assertFalse(wt.detect_top_dialog(_blank_frame(20)))
 
 
 if __name__ == '__main__':
