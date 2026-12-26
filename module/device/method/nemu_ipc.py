@@ -21,6 +21,10 @@ from module.exception import RequestHumanTakeover
 from module.logger import logger
 
 
+class NemuScreenshotTimeout(RequestHumanTakeover):
+    """Capture timed out after retries, but ADB may still be available."""
+
+
 class NemuIpcIncompatible(Exception):
     pass
 
@@ -171,8 +175,9 @@ def retry(func):
                 if timeout > 0:
                     kwargs['timeout'] = timeout
             try:
-                if callable(init):
+                if _:
                     time.sleep(retry_sleep(_))
+                if callable(init):
                     init()
                 return func(self, *args, **kwargs)
             # Can't handle
@@ -185,9 +190,10 @@ def retry(func):
             # Function call timeout
             except JobTimeout:
                 logger.warning(f'Func {func.__name__}() call timeout, retrying: {_}')
-
-                def init():
-                    pass
+                if func.__name__ == 'screenshot' and _ == RETRY_TRIES - 1:
+                    raise NemuScreenshotTimeout
+                # Preserve the fast retry for transient stalls. Reopen a stale capture handle once.
+                init = self.reconnect if func.__name__ == 'screenshot' and _ == 1 else None
             # NemuIpcError
             except NemuIpcError as e:
                 logger.error(e)

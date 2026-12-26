@@ -14,7 +14,7 @@ from module.device.method.adb import Adb
 from module.device.method.ascreencap import AScreenCap
 from module.device.method.droidcast import DroidCast
 from module.device.method.ldopengl import LDOpenGL
-from module.device.method.nemu_ipc import NemuIpc
+from module.device.method.nemu_ipc import NemuIpc, NemuScreenshotTimeout
 from module.device.method.scrcpy import Scrcpy
 from module.device.method.wsa import WSA
 from module.exception import RequestHumanTakeover, ScriptError
@@ -23,6 +23,7 @@ from module.logger import logger
 
 
 class Screenshot(Adb, WSA, DroidCast, AScreenCap, Scrcpy, NemuIpc, LDOpenGL):
+    _nemu_retry_at = 0.
     _screen_size_checked = False
     _screen_black_checked = False
     _minicap_uninstalled = False
@@ -62,8 +63,14 @@ class Screenshot(Adb, WSA, DroidCast, AScreenCap, Scrcpy, NemuIpc, LDOpenGL):
                 method = self.screenshot_method_override
             else:
                 method = self.config.Emulator_ScreenshotMethod
-            method = self.screenshot_methods.get(method, self.screenshot_adb)
-            self.image = method()
+            if method == 'nemu_ipc' and time.monotonic() < self._nemu_retry_at:
+                method = 'ADB'
+            try:
+                self.image = self.screenshot_methods.get(method, self.screenshot_adb)()
+            except NemuScreenshotTimeout:
+                logger.warning('MuMu capture timed out after reconnect, using ADB for 30 seconds')
+                self._nemu_retry_at = time.monotonic() + 30
+                self.image = self.screenshot_adb()
 
             if self.config.Emulator_ScreenshotDedithering:
                 # This will take 40-60ms
