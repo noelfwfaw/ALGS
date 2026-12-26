@@ -1369,10 +1369,16 @@ def read_shop_held_keys(image):
     }
 
 
-def find_exchange_row(image):
-    """In `糖果兑换`, return `(cx, cy)` of the first active crimson exchange button, or None."""
+def find_exchange_row(image, target_keywords=('尼禄',)):
+    """In `糖果兑换`, return `(cx, cy)` of the first active crimson exchange button matching `target_keywords`, or None."""
     btns = _find_crimson_modal_buttons(image)
-    return (1017, btns[0]) if btns else None
+    for cy in btns:
+        if not target_keywords:
+            return (1017, cy)
+        name = ocr_text_lines(image[max(0, cy - 62):max(1, cy - 16), 500:830], scale=2, stretch=True)
+        if _match_keywords(name, target_keywords):
+            return (1017, cy)
+    return None
 
 
 def inspect_forge_modal(image):
@@ -1945,7 +1951,7 @@ def estimate_encounter(hud, enemy):
     is_final_boss = hud.get('depth') == 28 or '齐格' in (enemy.get('name') or '')
     is_late_boss = (
         (hud.get('depth') or 0) >= 22
-        or any(k in (enemy.get('name') or '') for k in ('齐格', '古王', '黑山羊', '玛丽'))
+        or any(k in (enemy.get('name') or '') for k in ('齐格', '古王', '黑山羊', '玛丽', '剧作家', '洛德'))
     )
     turns_cap = 500 if is_final_boss else (320 if is_late_boss else 240)
     if net_heal > 0 and est['turns'] <= turns_cap and est['enemy_dmg'] < maximum * 0.45:
@@ -2292,7 +2298,7 @@ def choose_spell_card(image):
     return best_idx
 
 
-def is_deferred_endgame_boss(encounter, hud, depth):
+def is_deferred_endgame_boss(encounter, hud, depth, deepest_depth=None):
     """Return True for optional endgame traps like Depth 7's `剧作家·洛德` before endgame stats."""
     if not encounter:
         return False
@@ -2301,12 +2307,13 @@ def is_deferred_endgame_boss(encounter, hud, depth):
     e_hp = encounter.get('hp') or 0
     p_def = hud.get('def') or 0
     p_atk = hud.get('atk') or 0
+    endgame_ready = (deepest_depth or 0) >= 21 and p_def >= 180 and p_atk >= 240
     if any(k in name or k in text for k in ('剧作家', '洛德', '再演')):
-        return True
+        return not endgame_ready
     # Generic hidden-room trap guard (accounts for 蒙昧 100% HP = ~23k vs 痴愚 200% HP = ~46k)
-    if (depth or 0) < 15 and e_hp >= 12000 and p_def < 180:
+    if not endgame_ready and (depth or 0) < 15 and e_hp >= 12000 and p_def < 180:
         return True
-    if (depth or 0) < 20 and e_hp >= 30000 and p_def < 210:
+    if not endgame_ready and (depth or 0) < 20 and e_hp >= 30000 and p_def < 210:
         return True
     return False
 
@@ -2451,7 +2458,7 @@ def decide_floating_menu_action(
                     if '购买' in opt or '买道' in opt:
                         return ('click', i)
             return ('click', fight_idx)
-        if encounter and encounter.get('is_enemy') and not is_deferred_endgame_boss(encounter, hud, depth):
+        if encounter and encounter.get('is_enemy') and not is_deferred_endgame_boss(encounter, hud, depth, deepest_depth=deepest_depth):
             # Depth 2 portal ambush (`梅丽菲利亚`, 1-row `['接受挑战']`) cannot be dismissed by clicking outside.
             if (
                 len(options) == 1
@@ -2664,10 +2671,16 @@ def choose_next_board_target(
         if grid[p[0]][p[1]] == 'corpse' and p not in walls and p not in locked
     }
     walkable = (floor_mem.get('walkable', set()) - (locked - locked_chests)) | locked_chests | done_corpses
-    # Depth 7 optional post-clear white boss at (2, 6) guards the top-right vault behind door (3, 6):
-    # ignore both the boss and its dedicated vault door so we never waste a key or fight it.
+    # Depth 7 optional endgame white boss (`剧作家·洛德`) at (2, 6) guards the top-right vault behind blood door (3, 6):
+    # ignore both early on, then unlock once deepest_depth >= 21 with endgame stats to claim the UR ring.
+    allow_d7_vault = (
+        (deepest_depth or 0) >= 21
+        and (hud.get('def') or 0) >= 180
+        and (hud.get('atk') or 0) >= 240
+    )
     if (
         depth == 7
+        and not allow_d7_vault
         and grid[2][6] in ('enemy', 'boss', 'entity')
         and grid[3][5] == 'wall'
         and grid[3][7] == 'wall'
@@ -2741,8 +2754,14 @@ def choose_next_board_target(
     def hint_idx(pos):
         return hint_rank.get(pos, 999)
 
-    # 0. Deliberate bonfire warp back (e.g. Depth 5 Mabel forge for 勇剑沃帕尔 UR or Depth 1 bronze key)
+    # 0. Deliberate bonfire warp / stair backtrack (e.g. Depth 5/13 Mabel forge, Depth 15 Nero Shield, Depth 7 UR ring, Depth 1 keys)
     if warp_target_depth is not None and depth is not None and depth != warp_target_depth:
+        # When destination is directly 1 floor below (e.g. Depth 8 -> Depth 7), prefer stairs straight down over bonfire warp.
+        if warp_target_depth == depth - 1 and (depth - 1) not in no_backtrack_depths:
+            stairs = [p for p in touch if grid[p[0]][p[1]] == 'stairs' or p in stairs_mem]
+            if stairs:
+                p = min(stairs, key=dist)
+                return (p[0], p[1], 'stairs_backtrack')
         bonfires = [p for p in touch if grid[p[0]][p[1]] == 'bonfire_lit' and p not in done]
         if bonfires:
             p = min(bonfires, key=dist)
@@ -2854,7 +2873,7 @@ def choose_next_board_target(
     for pos, enemy in deferred.items():
         if pos not in touch or pos in done or grid[pos[0]][pos[1]] not in ('entity', 'enemy', 'boss'):
             continue
-        if is_deferred_endgame_boss(enemy, hud, depth):
+        if is_deferred_endgame_boss(enemy, hud, depth, deepest_depth=deepest_depth):
             continue
         est = estimate_encounter(hud, enemy)
         if not est:

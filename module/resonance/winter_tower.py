@@ -161,12 +161,22 @@ def _reset_run_state(state):
     state['difficulty_select_tries'] = 0
     state['difficulty_start_tries'] = 0
     state['floors'].clear()
-    state['npc_pos'] = {1: (1, 5), 5: (6, 3)}
+    state['npc_pos'] = {1: (1, 5), 5: (6, 3), 15: (0, 3)}
     state['free_train_checked'].clear()
     state['has_vorpal'] = False
     state['vorpal_ur'] = False
     state['want_forge_depth5'] = False
+    state['forge_depth'] = None
     state['forge_depth5_missing'] = False
+    state['forge_missing'] = False
+    state['has_nero_shield'] = False
+    state['want_nero_depth15'] = False
+    state['nero_shield_done'] = False
+    state['want_d7_boss'] = False
+    state['d7_boss_done'] = False
+    state['d7_vault_unlocked'] = False
+    state['exchange_scrolls'] = 0
+    state['flags_restored'] = False
     state['want_restock_depth5'] = False
     state['restock_depth5_done'] = False
     state['want_restock_depth1'] = False
@@ -460,6 +470,11 @@ class ResonanceWinterTower(ResonanceUI):
         hud = state.get('last_hud') or {}
         run_id = state.get('run_id') or new_run_id()
         state['run_id'] = run_id
+        npc_pos_ser = {
+            str(k): [int(v[0]), int(v[1])]
+            for k, v in (state.get('npc_pos') or {}).items()
+            if isinstance(k, int) and isinstance(v, (list, tuple)) and len(v) == 2
+        }
         payload = {
             'version': 1,
             'run_id': run_id,
@@ -468,6 +483,17 @@ class ResonanceWinterTower(ResonanceUI):
             'max_hp': max(hud.get('max_hp') or 0, (state.get('persisted_mem') or {}).get('max_hp') or 0),
             'atk': max(hud.get('atk') or 0, (state.get('persisted_mem') or {}).get('atk') or 0),
             'def': max(hud.get('def') or 0, (state.get('persisted_mem') or {}).get('def') or 0),
+            'flags': {
+                'has_vorpal': bool(state.get('has_vorpal')),
+                'vorpal_ur': bool(state.get('vorpal_ur')),
+                'forge_depth': state.get('forge_depth') if isinstance(state.get('forge_depth'), int) else None,
+                'forge_depth5_missing': bool(state.get('forge_depth5_missing')),
+                'forge_missing': bool(state.get('forge_missing')),
+                'has_nero_shield': bool(state.get('has_nero_shield')),
+                'nero_shield_done': bool(state.get('nero_shield_done')),
+                'd7_boss_done': bool(state.get('d7_boss_done')),
+                'npc_pos': npc_pos_ser,
+            },
             'floors': floors_out,
         }
         state['persisted_mem'] = payload
@@ -493,6 +519,26 @@ class ResonanceWinterTower(ResonanceUI):
             state['persisted_mem'] = {}
             self._clear_run_memory()
             return False
+        if not state.get('flags_restored'):
+            state['flags_restored'] = True
+            flags = mem.get('flags')
+            if isinstance(flags, dict):
+                for bkey in ('has_vorpal', 'vorpal_ur', 'forge_depth5_missing', 'forge_missing',
+                             'has_nero_shield', 'nero_shield_done', 'd7_boss_done'):
+                    if flags.get(bkey):
+                        state[bkey] = True
+                if isinstance(flags.get('forge_depth'), int) and not state.get('forge_depth'):
+                    state['forge_depth'] = flags['forge_depth']
+                saved_npc = flags.get('npc_pos')
+                if isinstance(saved_npc, dict):
+                    npc_map = state.setdefault('npc_pos', {})
+                    for dk, pt in saved_npc.items():
+                        try:
+                            di = int(dk)
+                        except (TypeError, ValueError):
+                            continue
+                        if isinstance(pt, (list, tuple)) and len(pt) == 2 and all(isinstance(v, int) and 0 <= v < 8 for v in pt):
+                            npc_map[di] = (pt[0], pt[1])
         raw_floor = (mem.get('floors') or {}).get(str(depth))
         if not isinstance(raw_floor, dict):
             return False
@@ -785,12 +831,34 @@ class ResonanceWinterTower(ResonanceUI):
         raise GameStuckError('Resonance Winter Tower did not return to event hub')
 
     def _track_equipped_weapon(self, state, weapon_name):
+        changed = False
+        detour_done = False
         if '勇剑' in weapon_name:
+            changed = (not state.get('has_vorpal')) or (not state.get('vorpal_ur'))
+            detour_done = bool(state.get('want_forge_depth5'))
             state['has_vorpal'] = True
             state['vorpal_ur'] = True
             state['want_forge_depth5'] = False
         elif any(k in weapon_name for k in ('沃帕尔', '沃柏尔', '帕尔之', '柏尔之')):
+            changed = not state.get('has_vorpal')
             state['has_vorpal'] = True
+        if '尼禄' in weapon_name:
+            changed = changed or (not state.get('has_nero_shield')) or (not state.get('nero_shield_done'))
+            detour_done = detour_done or bool(state.get('want_nero_depth15'))
+            state['has_nero_shield'] = True
+            state['nero_shield_done'] = True
+            state['want_nero_depth15'] = False
+        if detour_done:
+            self._reset_bonfires_for_detour(state)
+        if changed:
+            self._save_run_memory(state)
+
+    def _forge_target_depth(self, state):
+        if isinstance(state.get('forge_depth'), int):
+            return state['forge_depth']
+        if state.get('forge_depth5_missing') and (state.get('deepest_depth') or 0) >= 13:
+            return 13
+        return 5
 
     def _handle_equip_compare(self, state, img, modal=None):
         """Apply Defense+Basic-Attack rules on `装备比较` and record Vorpal weapon milestones."""
@@ -1068,7 +1136,14 @@ class ResonanceWinterTower(ResonanceUI):
         key_req = state.get('want_key_shop')
         if key_req and key_req.get('blocking'):
             return key_req.get('depth', 1)
-        if state.get('want_forge_depth5') or state.get('want_restock_depth5'):
+        if state.get('want_forge_depth5'):
+            return self._forge_target_depth(state)
+        if state.get('want_nero_depth15'):
+            return 15
+        if state.get('want_d7_boss'):
+            cur_d = state.get('current_depth') or 0
+            return 8 if cur_d > 8 else 7
+        if state.get('want_restock_depth5'):
             return 5
         if key_req:
             return key_req.get('depth', 1)
@@ -1184,17 +1259,19 @@ class ResonanceWinterTower(ResonanceUI):
         if state['frontier_deaths'] >= 1 and pend_reason == 'fight_boss_or_gatekeeper' and hud.get('hp_ratio', 1.0) < 0.80:
             allow_risky = False
 
-        # Track NPC position dynamically for later Forge (Depth 5) or Bronze Key (Depth 1) detours
-        is_npc_menu = any(k in opt for opt in options for k in ('交谈', '研修', '购买', '锻造'))
+        # Track NPC position dynamically for later Forge (Depth 5/13), White Crow (Depth 15), or Key Shop (Depth 1) detours
+        is_npc_menu = any(k in opt for opt in options for k in ('交谈', '研修', '购买', '锻造', '兑换'))
         if is_npc_menu and pend_pos is not None and depth is not None:
             state.setdefault('npc_pos', {})[depth] = pend_pos
+        if depth in (5, 13) and any('锻造' in opt for opt in options):
+            state['forge_depth'] = depth
 
         soul = _shop_budget(state, hud.get('soul') or 0)
         max_d = max(depth or 0, state['deepest_depth'] or 0)
         potion_cap = 15
         big_cap = 12
         want_forge = bool(
-            (state.get('want_forge_depth5') and depth == 5)
+            (state.get('want_forge_depth5') and depth == self._forge_target_depth(state))
             or (
                 depth == 27
                 and state.get('has_vorpal')
@@ -1256,7 +1333,7 @@ class ResonanceWinterTower(ResonanceUI):
                     if depth == 28 and pend_pos in ((2, 3), (3, 3)):
                         fmem['boss_defeated'] = False
                         fmem['boss_dead_frames'] = 0
-                    if is_deferred_endgame_boss(encounter, hud, depth):
+                    if is_deferred_endgame_boss(encounter, hud, depth, deepest_depth=state['deepest_depth']):
                         logger.info('冬之塔跳过前期不可击杀隐藏Boss: %s', encounter.get('name'))
                         fmem['done'].add(pend_pos)
                         fmem['walls'].add(pend_pos)
@@ -1885,23 +1962,73 @@ class ResonanceWinterTower(ResonanceUI):
                         fmem['skipped'].add(pos)
             state['pending_target'] = None
 
-        # Trigger Depth 5 Mabel Forge detour once we hold 沃帕尔之刃/剑 and enough souls (2871) for 勇剑沃帕尔 UR
+        # Trigger Depth 5/13 Mabel Forge detour once we hold 沃帕尔之刃/剑 and enough souls (2871) for 勇剑沃帕尔 UR
         no_backtrack = state.setdefault('no_backtrack_depths', set())
         if (
             state.get('has_vorpal')
             and not state.get('vorpal_ur')
             and not state.get('want_forge_depth5')
-            and not state.get('forge_depth5_missing')
+            and not state.get('forge_missing')
+            and not (state.get('forge_depth5_missing') and (state.get('deepest_depth') or depth or 0) < 13)
             and (hud.get('soul') or 0) >= VORPAL_FORGE_SOUL_TARGET
             and (depth or 0) >= 6
             and depth not in no_backtrack
         ):
-            logger.info('冬之塔魂数 %d 足够锻造勇剑沃帕尔 UR，折返深度 5 找梅贝尔锻造', hud['soul'])
+            target_fd = self._forge_target_depth(state)
+            logger.info('冬之塔魂数 %d 足够锻造勇剑沃帕尔 UR，折返深度 %d 找梅贝尔锻造', hud['soul'], target_fd)
             state['want_forge_depth5'] = True
-            for fm in state['floors'].values():
-                for bpos, bkind in list(fm['tiles'].items()):
-                    if bkind == 'bonfire_lit':
-                        fm['done'].discard(bpos)
+            self._reset_bonfires_for_detour(state)
+
+        # Trigger Depth 15 White Crow detour at Depth >= 21 to redeem 尼禄之盾 UR with collected candies.
+        if (
+            not state.get('nero_shield_done')
+            and not state.get('has_nero_shield')
+            and not state.get('want_nero_depth15')
+            and not state.get('want_forge_depth5')
+            and 21 <= (depth or 0) <= 26
+            and depth not in no_backtrack
+        ):
+            logger.info('冬之塔到达深度 %d，折返深度 15 白鸦处用糖果兑换尼禄之盾 UR', depth)
+            state['want_nero_depth15'] = True
+            self._reset_bonfires_for_detour(state)
+            fm15 = state['floors'].get(15)
+            if fm15 is not None:
+                crow_pos = state.get('npc_pos', {}).get(15)
+                if crow_pos is not None:
+                    fm15['done'].discard(crow_pos)
+
+        # Trigger Depth 7 hidden boss (`剧作家·洛德`) detour at Depth >= 21 once stats & blood key are ready for the UR ring.
+        if (
+            not state.get('d7_boss_done')
+            and not state.get('want_d7_boss')
+            and not state.get('want_forge_depth5')
+            and not state.get('want_nero_depth15')
+            and not state.get('want_restock_depth5')
+            and not state.get('want_restock_depth1')
+            and 21 <= (depth or 0) <= 26
+            and (hud.get('def') or 0) >= 180
+            and (hud.get('atk') or 0) >= 240
+            and ((hud.get('keys') or {}).get('blood') or 0) >= 1
+            and depth not in no_backtrack
+        ):
+            logger.info('冬之塔深度 %d 战力达标 (ATK=%d DEF=%d)，折返深度 7 讨伐隐藏首领剧作家·洛德获取 UR 戒指',
+                        depth, hud['atk'], hud['def'])
+            state['want_d7_boss'] = True
+            state['d7_vault_unlocked'] = False
+            self._reset_bonfires_for_detour(state)
+            fm7 = state['floors'].get(7)
+            if fm7 is not None:
+                for p7 in ((2, 6), (3, 6)):
+                    fm7['done'].discard(p7)
+                    fm7['walls'].discard(p7)
+                    fm7['skipped'].discard(p7)
+
+        if state.get('want_d7_boss') and depth == 7 and not state.get('d7_vault_unlocked'):
+            state['d7_vault_unlocked'] = True
+            for p7 in ((2, 6), (3, 6)):
+                fmem['done'].discard(p7)
+                fmem['walls'].discard(p7)
+                fmem['skipped'].discard(p7)
 
         # Trigger Depth 5 Mabel shop restock once at endgame (Depth >= 25) or after a frontier death if potions < 10.
         max_d_now = max(depth or 0, state.get('deepest_depth') or 0)
@@ -1970,15 +2097,18 @@ class ResonanceWinterTower(ResonanceUI):
             if live_npcs:
                 npc_pos = min(live_npcs, key=lambda p: npc_touch.get(p, 999))
             else:
-                npc_pos = state.setdefault('npc_pos', {}).get(depth, (6, 3) if depth == 5 else (1, 5))
+                npc_pos = state.setdefault('npc_pos', {}).get(
+                    depth, (6, 3) if depth == 5 else ((0, 3) if depth == 15 else (1, 5))
+                )
                 if npc_pos == player_pos or grid[npc_pos[0]][npc_pos[1]] not in ('npc', 'entity'):
                     return None
             if npc_pos in npc_touch or abs(npc_pos[0] - player_pos[0]) + abs(npc_pos[1] - player_pos[1]) <= 1:
                 fmem['done'].discard(npc_pos)
                 reason = reason_override or (
                     'mabel_forge_detour' if state.get('want_forge_depth5')
-                    else ('mabel_restock_detour' if depth == 5 and state.get('want_restock_depth5')
-                          else ('finia_restock_detour' if depth == 1 and state.get('want_restock_depth1') else 'key_shop_detour'))
+                    else ('nero_shield_detour' if depth == 15 and state.get('want_nero_depth15')
+                          else ('mabel_restock_detour' if depth == 5 and state.get('want_restock_depth5')
+                                else ('finia_restock_detour' if depth == 1 and state.get('want_restock_depth1') else 'key_shop_detour')))
                 )
                 if abs(npc_pos[0] - player_pos[0]) + abs(npc_pos[1] - player_pos[1]) > 1:
                     adj = find_adjacent_walkable(grid, player_pos, npc_pos, extra_walk_npc, fmem['walls'])
@@ -1993,7 +2123,7 @@ class ResonanceWinterTower(ResonanceUI):
             return None
 
         warp_target = self._active_warp_target(state)
-        if warp_target is not None and depth == warp_target:
+        if warp_target is not None and depth == warp_target and not (state.get('want_d7_boss') and depth == 7):
             npc_step = _route_to_shop_npc()
             if npc_step is not None:
                 return npc_step
@@ -2008,11 +2138,28 @@ class ResonanceWinterTower(ResonanceUI):
                     logger.info('冬之塔深度 1 未发现可达商店 NPC，放弃本次钥匙购买折返')
                     state['want_key_shop'] = None
                     warp_target = self._active_warp_target(state)
-            if state.get('want_forge_depth5') and depth == 5:
-                logger.info('冬之塔深度 5 未发现可达梅贝尔，放弃锻造折返并返回高层')
-                state['want_forge_depth5'] = False
-                state['forge_depth5_missing'] = True
+            if state.get('want_forge_depth5') and depth == self._forge_target_depth(state):
+                if depth == 5:
+                    state['forge_depth5_missing'] = True
+                    if (state.get('deepest_depth') or 0) >= 13:
+                        logger.info('冬之塔深度 5 未发现可达梅贝尔，改赴深度 13 寻找梅贝尔锻造')
+                        state['forge_depth'] = 13
+                    else:
+                        logger.info('冬之塔深度 5 未发现可达梅贝尔，暂缓锻造折返并返回高层')
+                        state['want_forge_depth5'] = False
+                else:
+                    logger.info('冬之塔深度 %s 未发现可达梅贝尔，放弃锻造折返（将在深度 27 补锻造）', depth)
+                    state['want_forge_depth5'] = False
+                    state['forge_missing'] = True
                 self._reset_bonfires_for_detour(state)
+                self._save_run_memory(state)
+                warp_target = self._active_warp_target(state)
+            if state.get('want_nero_depth15') and depth == 15:
+                logger.info('冬之塔深度 15 未发现可达白鸦，放弃尼禄之盾折返并返回高层')
+                state['want_nero_depth15'] = False
+                state['nero_shield_done'] = True
+                self._reset_bonfires_for_detour(state)
+                self._save_run_memory(state)
                 warp_target = self._active_warp_target(state)
             if state.get('want_restock_depth5') and depth == 5:
                 logger.info('冬之塔深度 5 未发现可达商店 NPC，返回高层继续推进')
@@ -2037,6 +2184,19 @@ class ResonanceWinterTower(ResonanceUI):
             frontier_deaths=state['frontier_deaths'],
             no_backtrack_depths=no_backtrack,
         )
+        if state.get('want_d7_boss') and depth == 7 and (target is None or target[2] in ('portal_advance', 'portal_climb')):
+            logger.info('冬之塔深度 7 隐藏首领与宝库探索完成，返回高层继续推进')
+            state['want_d7_boss'] = False
+            state['d7_boss_done'] = True
+            self._reset_bonfires_for_detour(state)
+            self._save_run_memory(state)
+            warp_target = self._active_warp_target(state)
+            target = choose_next_board_target(
+                grid, player_pos, depth, state['deepest_depth'], fmem, hud,
+                warp_target_depth=warp_target,
+                frontier_deaths=state['frontier_deaths'],
+                no_backtrack_depths=no_backtrack,
+            )
         if target is None:
             # Re-open any dropped pickup/key that was transiently skipped right after inspect_after_menu (0 taps).
             recovered_drop = [
@@ -2097,6 +2257,8 @@ class ResonanceWinterTower(ResonanceUI):
             logger.info('冬之塔深度 %s 暂无折返深度 %s 的路径，恢复正常推进', depth, warp_target)
             no_backtrack.add(depth)
             state['want_forge_depth5'] = False
+            state['want_nero_depth15'] = False
+            state['want_d7_boss'] = False
             state['want_restock_depth5'] = False
             state['want_restock_depth1'] = False
             state['want_key_shop'] = None
@@ -2232,11 +2394,22 @@ class ResonanceWinterTower(ResonanceUI):
             'deepest_depth': None,
             'frontier_deaths': 0,
             'floors': {},
-            'npc_pos': {1: (1, 5), 5: (6, 3)},
+            'npc_pos': {1: (1, 5), 5: (6, 3), 15: (0, 3)},
             'free_train_checked': set(),
             'has_vorpal': False,
             'vorpal_ur': False,
             'want_forge_depth5': False,
+            'forge_depth': None,
+            'forge_depth5_missing': False,
+            'forge_missing': False,
+            'has_nero_shield': False,
+            'want_nero_depth15': False,
+            'nero_shield_done': False,
+            'want_d7_boss': False,
+            'd7_boss_done': False,
+            'd7_vault_unlocked': False,
+            'exchange_scrolls': 0,
+            'flags_restored': False,
             'want_key_shop': None,
             'key_shop_exhausted': set(),
             'key_shop_depths': {1},
@@ -2301,7 +2474,13 @@ class ResonanceWinterTower(ResonanceUI):
 
             # 2. Dedicated modal handlers
             if self.appear(assets.WINTER_TOWER_DEATH_MODAL, offset=OFFSET):
-                if not state.get('death_counted'):
+                if state.get('want_d7_boss'):
+                    logger.warning('冬之塔深度 7 挑战隐藏首领剧作家·洛德阵亡，放弃本次折返并返回高层')
+                    state['want_d7_boss'] = False
+                    state['d7_boss_done'] = True
+                    self._reset_bonfires_for_detour(state)
+                    self._save_run_memory(state)
+                elif not state.get('death_counted'):
                     state['frontier_deaths'] += 1
                     state['death_counted'] = True
                     logger.info('冬之塔格林阵亡 (前沿第 %d 次)，返回篝火满血复活', state['frontier_deaths'])
@@ -2649,16 +2828,38 @@ class ResonanceWinterTower(ResonanceUI):
                         elif finfo['weapon'] and not finfo['is_vorpal_target']:
                             logger.info('冬之塔梅贝尔锻造: 当前装备 %s 非沃帕尔之刃，取消锻造折返', finfo['weapon'])
                             state['has_vorpal'] = False
+                            self._save_run_memory(state)
+                        if state.get('want_forge_depth5'):
+                            self._reset_bonfires_for_detour(state)
                         state['want_forge_depth5'] = False
                         self.device.click(_point_button(*modal['right_btn_xy'], name='WT_FORGE_LEAVE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                 elif '兑换' in title_zh:
-                    ex_xy = find_exchange_row(img) if state.get('exchange_clicks', 0) < 10 else None
+                    # Reserve candies strictly for 尼禄之盾 UR instead of spending them on lower-tier gear.
+                    ex_xy = find_exchange_row(img, target_keywords=('尼禄',)) if state.get('exchange_clicks', 0) < 4 else None
                     if ex_xy is not None:
                         state['exchange_clicks'] = state.get('exchange_clicks', 0) + 1
-                        logger.info('冬之塔糖果兑换: 点击兑换 (%d)', state['exchange_clicks'])
+                        state['exchange_scrolls'] = 0
+                        logger.info('冬之塔糖果兑换: 兑换尼禄之盾 UR (%d)', state['exchange_clicks'])
                         self.device.click(_point_button(*ex_xy, name='WT_EXCHANGE_BUY'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                    elif (
+                        state.get('exchange_scrolls', 0) < 2
+                        and state.get('same_modal_clicks', 0) == 0
+                        and hasattr(self.device, 'swipe')
+                    ):
+                        state['exchange_scrolls'] = state.get('exchange_scrolls', 0) + 1
+                        logger.info('冬之塔糖果兑换: 向下滚动查找尼禄之盾 (%d/2)', state['exchange_scrolls'])
+                        self.device.swipe((700, 480), (700, 220), duration=0.45, name='WT_EXCHANGE_SCROLL')
+                        state['action'] = Timer(0.9).start()
+                        state['stall'].reset()
+                        continue
                     else:
                         state['exchange_clicks'] = 0
+                        state['exchange_scrolls'] = 0
+                        if state.get('want_nero_depth15'):
+                            state['want_nero_depth15'] = False
+                            state['nero_shield_done'] = True
+                            self._reset_bonfires_for_detour(state)
+                            self._save_run_memory(state)
                         self.device.click(_point_button(*modal['right_btn_xy'], name='WT_EXCHANGE_LEAVE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                 elif '研修' in title_zh:
                     state['free_train_checked'].add(state['current_depth'] or 0)
@@ -2960,6 +3161,7 @@ class ResonanceWinterTower(ResonanceUI):
                 continue
             state['empty_modal_waits'] = 0
             state['shop_scrolled'] = False
+            state['exchange_scrolls'] = 0
             state['prev_modal_crop'] = None
             state['same_modal_clicks'] = 0
             state['confirm_submitted'] = False

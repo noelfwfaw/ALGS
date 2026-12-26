@@ -299,12 +299,12 @@ class TestWinterTowerGraphAndStrategy(unittest.TestCase):
         # Blank top option (`['', '离开']`) with enemy encounter still runs safety check instead of blind click
         self.assertEqual(wt.decide_floating_menu_action(['', '离开'], boss_enc, hud, 6, 6, False), ('leave', 1))
 
-        # Optional post-clear hidden white boss (剧作家·洛德 on Depth 7) is always ignored even at endgame stats
+        # Depth 7 hidden white boss (剧作家·洛德) is skipped early (deepest < 21), then engaged at deepest >= 21 with endgame stats
         lord_enc = {'is_enemy': True, 'name': '剧作家·洛德', 'hp': 46000, 'atk': 256, 'def': 60}
         self.assertEqual(wt.decide_floating_menu_action(['战斗', '离开'], lord_enc, hud, 7, 7, allow_risky=True), ('leave', 1))
         endgame_hud = dict(hud, atk=720, hp=1200, orbs=4)
         endgame_hud['def'] = 234
-        self.assertEqual(wt.decide_floating_menu_action(['战斗', '离开'], lord_enc, endgame_hud, 7, 25, allow_risky=True), ('leave', 1))
+        self.assertEqual(wt.decide_floating_menu_action(['战斗', '离开'], lord_enc, endgame_hud, 7, 25, allow_risky=True), ('click', 0))
 
     def test_defense_basic_attack_gear_progression(self):
         img = _blank_frame(30)
@@ -3783,8 +3783,25 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
              mock.patch.object(wt_mod, 'classify_board', return_value=(g_d5, (6, 3))):
             res_d5 = t_d5._step_board_explore(st_d5)
         self.assertEqual(res_d5, 'tapped')
-        self.assertFalse(st_d5['want_forge_depth5'])
         self.assertTrue(st_d5['forge_depth5_missing'])
+        self.assertEqual(st_d5['forge_depth'], 13)
+        self.assertTrue(st_d5['want_forge_depth5'])
+        self.assertEqual(d5_clicks, ['WT_TILE_4_3'])
+        # If Depth 13 also has no reachable Mabel, cancel forge detour cleanly (`forge_missing=True`).
+        st_d5['current_depth'] = 13
+        st_d5['floors'][13] = wt_mod._new_floor_mem()
+        st_d5['floors'][13]['tiles'] = dict(fm_d5['tiles'])
+        st_d5['floors'][13]['done'].add((3, 3))
+        st_d5['pending_target'] = None
+        st_d5['prev_board'] = None
+        st_d5['still_frames'] = 2
+        d5_clicks.clear()
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=dict(hud_d5, depth=13)), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g_d5, (6, 3))):
+            res_d13 = t_d5._step_board_explore(st_d5)
+        self.assertEqual(res_d13, 'tapped')
+        self.assertFalse(st_d5['want_forge_depth5'])
+        self.assertTrue(st_d5['forge_missing'])
         self.assertEqual(d5_clicks, ['WT_TILE_4_3'])
 
         # 9. Depth 28 Siegfried blink regression: a single blink/fade frame with `depth28_boss_alive=False` (or ANY
@@ -3919,6 +3936,169 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             res_d17_c = t_d17._step_board_explore(st_d17)
         self.assertEqual(res_d17_c, 'tapped')
         self.assertEqual(d17_clicks, ['WT_TILE_7_7'])
+
+    def test_vorpal_flag_persistence_nero_shield_and_depth7_ur_ring_detours(self):
+        """Verify persisted has_vorpal + Depth 5/13 forge, Depth 21->15 Nero Shield candy filter, and Depth 21->7 UR ring boss."""
+        import tempfile
+        from pathlib import Path
+
+        # 1. Run-level flag persistence (`has_vorpal`, `forge_depth`, `nero_shield_done`, `d7_boss_done`, `npc_pos`)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            g_save = [['floor'] * 8 for _ in range(8)]
+            g_save[0][0] = 'stairs'
+            g_save[0][7] = 'portal_open'
+            g_save[7][0] = 'wall'
+            g_save[7][1] = 'wall'
+            g_save[7][2] = 'wall'
+            g_save[7][3] = 'wall'
+            t_save = self._make_task()
+            t_save.config.config_name = 'wt_flags_test'
+            fm16 = wt_mod._new_floor_mem()
+            fm16['layout'] = wt_mod.floor_layout_fingerprint(g_save)
+            fm16['done'].add((2, 2))
+            st_save = {
+                'current_depth': 16, 'deepest_depth': 16, 'floors': {16: fm16},
+                'last_hud': {'max_hp': 660, 'atk': 226, 'def': 162},
+                'has_vorpal': True, 'vorpal_ur': False, 'forge_depth': 13,
+                'forge_depth5_missing': True, 'has_nero_shield': False,
+                'nero_shield_done': False, 'd7_boss_done': False,
+                'npc_pos': {1: (1, 5), 13: (4, 2), 15: (0, 3)},
+            }
+            with mock.patch.object(wt_mod, 'WINTER_TOWER_STATE_DIR', tmp_path):
+                t_save._save_run_memory(st_save)
+                t_load = self._make_task()
+                t_load.config.config_name = 'wt_flags_test'
+                st_load = {'current_depth': 16, 'deepest_depth': 16, 'floors': {}, 'npc_pos': {1: (1, 5)}}
+                ok = t_load._try_restore_floor_memory(st_load, 16, g_save, {'max_hp': 660, 'atk': 226, 'def': 162})
+            self.assertTrue(ok)
+            self.assertTrue(st_load['has_vorpal'])
+            self.assertFalse(st_load.get('vorpal_ur', False))
+            self.assertEqual(st_load['forge_depth'], 13)
+            self.assertTrue(st_load['forge_depth5_missing'])
+            self.assertEqual(st_load['npc_pos'][13], (4, 2))
+            self.assertEqual(st_load['npc_pos'][15], (0, 3))
+            self.assertEqual(t_load._forge_target_depth(st_load), 13)
+
+        # 2. Candy exchange (`find_exchange_row`) skips junk items and ONLY selects `尼禄之盾`
+        ex_img = _blank_frame(20)
+        ex_img[230:270, 950:1080] = (170, 50, 70)   # Row 0 crimson button (四叶草戒指 -> skip!)
+        ex_img[360:400, 950:1080] = (170, 50, 70)   # Row 1 crimson button (尼禄之盾 -> pick!)
+        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['四叶草戒指', '尼禄之盾']):
+            self.assertEqual(wt.find_exchange_row(ex_img), (1017, 379))
+        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['四叶草戒指', '银短铳']):
+            self.assertIsNone(wt.find_exchange_row(ex_img))
+
+        # 3. Depth 21 triggers Depth 15 Nero Shield detour first, then Depth 7 `剧作家·洛德` detour once Nero is done
+        g_d21 = [['floor'] * 8 for _ in range(8)]
+        g_d21[7][3] = 'stairs'
+        g_d21[6][3] = 'player'
+        g_d21[0][3] = 'portal_open'
+        t_d21 = self._make_task()
+        t_d21.device.image = _blank_frame(72)
+        clicks_21 = []
+        t_d21.device.click = lambda btn: clicks_21.append(btn.name)
+        t_d21._report_progress = lambda *a, **kw: None
+        fm_d21 = wt_mod._new_floor_mem()
+        st_d21 = {
+            'current_depth': 21, 'deepest_depth': 21, 'frontier_deaths': 0,
+            'floors': {21: fm_d21}, 'pending_target': None, 'last_player_pos': (6, 3),
+            'prev_board': None, 'still_frames': 2, 'stall': wt_mod.Timer(90).start(),
+            'no_target_streak': 0, 'combat': wt_mod._new_combat_ctx(), 'was_in_combat': False,
+            'has_vorpal': False, 'vorpal_ur': False, 'has_nero_shield': False,
+            'nero_shield_done': False, 'd7_boss_done': False, 'npc_pos': {15: (0, 3)},
+        }
+        hud_d21 = {
+            'depth': 21, 'hp': 750, 'max_hp': 750, 'hp_ratio': 1.0,
+            'atk': 263, 'def': 186, 'soul': 2400, 'obs_soul': 1150, 'orbs': 3,
+            'keys': {'bronze': 2, 'blood': 2, 'master': 1},
+        }
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud_d21), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g_d21, (6, 3))):
+            res_n = t_d21._step_board_explore(st_d21)
+        self.assertEqual(res_n, 'tapped')
+        self.assertTrue(st_d21['want_nero_depth15'])
+        self.assertEqual(t_d21._active_warp_target(st_d21), 15)
+        self.assertEqual(clicks_21, ['WT_TILE_7_3'])  # stairs_backtrack down to Depth 20 bonfire
+
+        # Once Nero Shield is done, Depth 21 triggers Depth 7 `剧作家·洛德` detour (routing via Depth 8 bonfire -> Depth 7 stairs)
+        st_d21['want_nero_depth15'] = False
+        st_d21['nero_shield_done'] = True
+        st_d21['pending_target'] = None
+        st_d21['prev_board'] = None
+        st_d21['still_frames'] = 2
+        fm_d21['taps'].clear()
+        clicks_21.clear()
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud_d21), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g_d21, (6, 3))):
+            res_d7 = t_d21._step_board_explore(st_d21)
+        self.assertEqual(res_d7, 'tapped')
+        self.assertTrue(st_d21['want_d7_boss'])
+        self.assertEqual(t_d21._active_warp_target(st_d21), 8)  # Depth > 8 -> warp to Depth 8 bonfire first!
+        st_d21['current_depth'] = 8
+        self.assertEqual(t_d21._active_warp_target(st_d21), 7)  # On Depth 8 -> step down 1 stair to Depth 7!
+        # On Depth 8 with both bonfire and stairs, `warp_target_depth=7` (depth-1) must pick stairs over bonfire.
+        g_d8 = [['floor'] * 8 for _ in range(8)]
+        g_d8[4][4] = 'player'
+        g_d8[4][5] = 'bonfire_lit'
+        g_d8[6][4] = 'stairs'
+        self.assertEqual(
+            wt.choose_next_board_target(g_d8, (4, 4), 8, 21, wt_mod._new_floor_mem(), hud_d21, warp_target_depth=7),
+            (6, 4, 'stairs_backtrack'),
+        )
+
+        # 4. Depth 7 vault `(3,6)` & `剧作家·洛德` `(2,6)` stay skipped at deepest=7, but UNLOCK at deepest>=21 with endgame stats
+        g_d7v = [['floor'] * 8 for _ in range(8)]
+        for r in range(4):
+            g_d7v[r][4] = 'wall'
+        g_d7v[4][6] = 'player'
+        g_d7v[3][5] = 'wall'
+        g_d7v[3][6] = 'door'
+        g_d7v[3][7] = 'wall'
+        g_d7v[2][6] = 'boss'
+        g_d7v[1][5] = 'chest'
+        g_d7v[1][6] = 'chest'
+        g_d7v[1][7] = 'book'
+        g_d7v[6][6] = 'portal_open'
+        enc_lord = {'name': '剧作家·洛德', 'text': '剧作家·洛德 再演 生命23000 攻击160 防御60', 'hp': 23000, 'atk': 160, 'def': 60, 'is_enemy': True}
+        hud_early = {'depth': 7, 'hp': 420, 'max_hp': 420, 'hp_ratio': 1.0, 'atk': 136, 'def': 113, 'soul': 500, 'orbs': 3}
+        hud_late = {'depth': 7, 'hp': 750, 'max_hp': 750, 'hp_ratio': 1.0, 'atk': 273, 'def': 199, 'soul': 2400, 'orbs': 4, 'bag_stock': 8, 'keys': {'blood': 2}}
+        self.assertTrue(wt.is_deferred_endgame_boss(enc_lord, hud_early, 7, deepest_depth=7))
+        self.assertFalse(wt.is_deferred_endgame_boss(enc_lord, hud_late, 7, deepest_depth=21))
+        self.assertEqual(
+            wt.choose_next_board_target(g_d7v, (4, 6), 7, 7, wt_mod._new_floor_mem(), hud_early),
+            (6, 6, 'portal_advance'),
+        )
+        self.assertEqual(
+            wt.choose_next_board_target(g_d7v, (4, 6), 7, 21, wt_mod._new_floor_mem(), hud_late, warp_target_depth=7),
+            (3, 6, 'explore_entity'),
+        )
+        self.assertEqual(
+            wt.decide_floating_menu_action(['战斗', '离开'], enc_lord, hud_late, 7, 21, allow_risky=True),
+            ('click', 0),
+        )
+        # Once Depth 7 vault is cleared (only portal remains), `want_d7_boss` completes and climbs via portal_climb!
+        g_d7v[3][6] = 'door_open'
+        g_d7v[2][6] = 'floor'
+        g_d7v[1][5] = 'floor'
+        g_d7v[1][6] = 'floor'
+        g_d7v[1][7] = 'floor'
+        fm_d7c = wt_mod._new_floor_mem()
+        st_d7c = {
+            'current_depth': 7, 'deepest_depth': 21, 'frontier_deaths': 0,
+            'floors': {7: fm_d7c}, 'pending_target': None, 'last_player_pos': (4, 6),
+            'prev_board': None, 'still_frames': 2, 'stall': wt_mod.Timer(90).start(),
+            'no_target_streak': 0, 'combat': wt_mod._new_combat_ctx(), 'was_in_combat': False,
+            'want_d7_boss': True, 'd7_boss_done': False, 'd7_vault_unlocked': True,
+        }
+        clicks_21.clear()
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud_late), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g_d7v, (4, 6))):
+            res_done = t_d21._step_board_explore(st_d7c)
+        self.assertEqual(res_done, 'tapped')
+        self.assertFalse(st_d7c['want_d7_boss'])
+        self.assertTrue(st_d7c['d7_boss_done'])
+        self.assertEqual(clicks_21, ['WT_TILE_6_6'])
 
 
 if __name__ == '__main__':

@@ -31,6 +31,8 @@ REASON_LABELS = {
     'fountain_heal_boss': '战前前往泉水回复',
     'pull_lever': '拉动机关拉杆',
     'mabel_forge_detour': '找梅贝尔锻造沃帕尔 UR',
+    'nero_shield_detour': '回深度 15 换尼禄之盾 UR',
+    'd7_boss_detour': '回深度 7 讨伐剧作家·洛德',
     'mabel_restock_detour': '回深度 5 商店补给药水',
     'finia_restock_detour': '回深度 1 商店补给药水',
     'bronze_key_shop_detour': '回深度 1 商店购买钥匙',
