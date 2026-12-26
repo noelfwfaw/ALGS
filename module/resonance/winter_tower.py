@@ -739,6 +739,21 @@ class ResonanceWinterTower(ResonanceUI):
                 loading_timer.reset()
         raise GameStuckError('Resonance Winter Tower did not enter dungeon board')
 
+    def _dismiss_learned_spell(self, modal):
+        # A frozen spell preview took 15s to advance to 萨娜的信件 on depth 17.
+        self.device.click(_point_button(*modal['right_btn_xy'], name='WT_SPELL_CONTINUE'))  # alas-lint: allow - 学会 title checked by caller
+        retry = Timer(2).start()
+        delays = iter((5, 9))
+        for img in self.loop(skip_first=False, timeout=Timer(20)):
+            self.device.stuck_record_clear()
+            modal = detect_generic_pink_modal(img)
+            if modal is None or not read_modal_title(img, modal).startswith('学会'):
+                return
+            if retry.reached():
+                self.device.click(_point_button(*modal['right_btn_xy'], name='WT_SPELL_CONTINUE'))  # alas-lint: allow - 学会 title still present
+                retry = Timer(next(delays, 20)).start()
+        raise GameStuckError('冬之塔学会法术弹窗超过 20 秒未关闭')
+
     def _exit_tower(self):
         """Back out of Winter Tower cleanly via `←` -> `本次结算 / 确认返回` to bank 观测者之魂."""
         retry = Timer(1.5)
@@ -806,9 +821,13 @@ class ResonanceWinterTower(ResonanceUI):
                 retry.reset()
                 continue
             modal = detect_generic_pink_modal(self.device.image)
-            if modal is not None and retry.reached():
+            if modal is not None:
+                if not retry.reached():
+                    continue
                 title = read_modal_title(self.device.image, modal)
-                if '结算' in title:
+                if title.startswith('学会'):
+                    self._dismiss_learned_spell(modal)
+                elif '结算' in title:
                     cx = (modal['x1'] + modal['x2']) // 2
                     cy = modal['y2'] - 38
                     self.device.click(_point_button(cx, cy, name='WT_SETTLE_CENTER'))  # alas-lint: allow - guarded by detect_generic_pink_modal
@@ -2930,6 +2949,11 @@ class ResonanceWinterTower(ResonanceUI):
                 state['empty_modal_waits'] = 0
                 title_zh = re.sub(r'[^\u4e00-\u9fff]+', '', title)
                 logger.info('冬之塔弹窗: %s', title)
+                if title.startswith('学会'):
+                    self._dismiss_learned_spell(modal)
+                    state['prev_modal_crop'] = None
+                    state['stall'].reset()
+                    continue
                 lx, ly = modal['left_btn_xy']
                 left_roi = img[max(0, ly - 16):min(720, ly + 16), max(0, lx - 55):min(1280, lx + 55)]
                 has_left_btn = left_roi.size > 0 and float(left_roi.max()) > 130.0 and float(left_roi.mean()) > 32.0

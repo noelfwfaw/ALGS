@@ -1851,6 +1851,41 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             self.assertEqual(task._step_board_explore(state), 'no_player')
         task.device.click.assert_not_called()
 
+    @mock.patch('module.base.timer.time', return_value=100)
+    def test_learned_spell_waits_for_letter_without_aborting_floor(self, clock):
+        task = self._make_task()
+        spell = task.device.image
+        spell[173:176, 286:995] = spell[560:563, 286:995] = (175, 70, 115)
+        spell[173:563, 286:289] = spell[173:563, 992:995] = (175, 70, 115)
+        letter = spell.copy()
+        end = _blank_frame()
+        frames = iter([(102.1, spell), (104, spell), (106, spell), (108, spell),
+                       (112, spell), (115, letter), (115.2, letter), (117, end)])
+
+        def screenshot():
+            clock.return_value, task.device.image = next(frames)
+
+        task.device.screenshot.side_effect = screenshot
+        task._handle_clarity_if_shown = lambda: None
+        task.appear = lambda button, **kw: button is assets.WINTER_TOWER_SETTLE_CONFIRM and task.device.image is end
+        with mock.patch.object(wt_mod, 'read_modal_title', side_effect=lambda img, modal:
+                               '少萨娜的信件1' if img is letter else '学会·UEEN假面'):
+            self.assertEqual(task._run_tower_loop(), 'done')
+        names = [call[0][0].name for call in task.device.click.call_args_list]
+        self.assertEqual(names[:-1], ['WT_SPELL_CONTINUE'] * 3 + ['WT_MODAL_CLOSE'])
+
+    @mock.patch('module.base.timer.time', return_value=100)
+    def test_learned_spell_exit_is_bounded_on_frozen_preview(self, clock):
+        task = self._make_task()
+        task.appear = lambda *args, **kw: False
+        task.device.screenshot.side_effect = lambda: setattr(clock, 'return_value', clock.return_value + 1)
+        with mock.patch.object(wt_mod, 'detect_generic_pink_modal', return_value={'right_btn_xy': (904, 524)}), \
+             mock.patch.object(wt_mod, 'read_modal_title', return_value='学会·□UEEN假面'):
+            with self.assertRaisesRegex(wt_mod.GameStuckError, '学会法术'):
+                task._exit_tower()
+        self.assertEqual([call[0][0].name for call in task.device.click.call_args_list],
+                         ['WT_SPELL_CONTINUE'] * 4)
+
     def test_p0_3_confirm_modal_one_shot_and_stall_guard(self):
         # 1. Synthetic `确认锻造` popup matching `log/error/1798173859315/` geometry (y=175..544, button y=450..504).
         #    Must click exact crimson button center y≈477 (NOT y2-38=506!) and submit at most once!
