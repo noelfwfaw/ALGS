@@ -1957,6 +1957,44 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertEqual([c[0][0].name for c in task.device.click.call_args_list], ['WT_EQUIP_KEEP'] * 4)
         self.assertNotIn('pending_equip', state)
 
+    @mock.patch('module.base.timer.time', return_value=100)
+    def test_story_skip_waits_for_new_text_and_bounds_retries(self, clock):
+        task = self._make_task()
+        img = task.device.image
+        for stamp in (100, 100.8, 101.6, 103.6, 104.4, 105.2):
+            clock.return_value = stamp
+            task._skip_story(img, False)
+        self.assertEqual(task.device.click.call_count, 2)
+        img[610:620, 200:290] = 220
+        task._skip_story(img, False)
+        self.assertEqual(task.device.click.call_count, 3)
+
+    @mock.patch('module.base.timer.time', return_value=100)
+    def test_settlement_guard_spans_victory_and_exit(self, clock):
+        task = self._make_task()
+        task._clear_floor_failure = mock.Mock()
+        task._clear_run_memory = mock.Mock()
+        task._report_progress = mock.Mock()
+        task._handle_clarity_if_shown = lambda: None
+        task.appear = lambda btn, **kw: btn is assets.WINTER_TOWER_HUB_CHECK and clock.return_value >= 105
+        clicked_at = []
+        task.device.click.side_effect = lambda btn: clicked_at.append(clock.return_value)
+        modal = dict(x1=434, x2=845, y1=196, y2=523, right_btn_xy=(755, 485), left_btn_xy=(597, 485))
+
+        def frames(**kwargs):
+            for stamp in (100, 100.174, 101, 102, 104, 105):
+                clock.return_value = stamp
+                yield task.device.image
+
+        task.loop = frames
+        with mock.patch.object(wt_mod, 'detect_generic_pink_modal', return_value=modal), \
+             mock.patch.object(wt_mod, 'read_modal_title', return_value='本`次结^算'):
+            self.assertEqual(task._run_tower_loop(), 'done')
+            self.assertTrue(task._exit_tower())
+        self.assertEqual(clicked_at, [100, 102])
+        self.assertEqual([c[0][0].name for c in task.device.click.call_args_list],
+                         ['WT_VICTORY_OK', 'WT_SETTLE_CENTER'])
+
     def test_exit_limits_frozen_keep_button(self):
         task = self._make_task()
         task.loop = lambda **kw: range(6)

@@ -764,8 +764,29 @@ class ResonanceWinterTower(ResonanceUI):
                 retry = Timer(next(delays, 20)).start()
         raise GameStuckError('冬之塔学会法术弹窗超过 20 秒未关闭')
 
+    def _skip_story(self, img, top):
+        # Compare dialogue lettering, ignoring the animated scene behind it.
+        roi = img[40:155, 180:1100] if top else img[570:685, 180:1100]
+        text = roi[:, :, 1] > 165
+        previous = getattr(self, '_wt_skip', None)
+        if previous is not None:
+            old, wait, retried = previous
+            if np.count_nonzero(old != text) < 300:
+                if not wait.reached():
+                    return
+                if retried:
+                    raise GameStuckError('冬之塔跳过剧情后对话长时间未变化')
+            else:
+                previous = None
+        logger.info('冬之塔剧情对话: 点击跳过剧情')
+        self.device.click_record_clear()
+        self.device.click(_box_button(STORY_SKIP_BOX, 'WT_STORY_SKIP'))  # alas-lint: allow - has_story_skip_button checked by caller
+        self._wt_skip = (text, Timer(15 if previous else 2).start(), bool(previous))
+
     def _exit_tower(self):
         """Back out of Winter Tower cleanly via `←` -> `本次结算 / 确认返回` to bank 观测者之魂."""
+        settle_wait = getattr(self, '_wt_settle_wait', None)
+        settle_clicks = int(settle_wait is not None)
         retry = Timer(1.5)
         exit_menu_dismissed = False
         keep_clicks = 0
@@ -777,11 +798,16 @@ class ResonanceWinterTower(ResonanceUI):
                 or self.appear(assets.ACTIVITY_LIMITED_TAB, offset=OFFSET)
             ):
                 return True
+            if settle_wait is not None and not settle_wait.reached():
+                continue
             if self.appear(assets.CLARITY_PROMPT_CANCEL, offset=OFFSET):
                 self.appear_then_click(assets.CLARITY_PROMPT_CANCEL, offset=OFFSET, interval=1.5)
                 continue
             if self.appear(assets.WINTER_TOWER_SETTLE_CONFIRM, offset=(15, 35)):
-                self.appear_then_click(assets.WINTER_TOWER_SETTLE_CONFIRM, offset=(15, 35), interval=1.5)
+                if (settle_clicks < 2 and (not settle_clicks or retry.reached())
+                        and self.appear_then_click(assets.WINTER_TOWER_SETTLE_CONFIRM, offset=(15, 35), interval=1.5)):
+                    settle_clicks += 1
+                    retry.reset()
                 continue
             if self.appear(assets.WINTER_TOWER_DEATH_MODAL, offset=OFFSET):
                 self.appear_then_click(assets.WINTER_TOWER_DEATH_MODAL, offset=OFFSET, interval=1.5)
@@ -821,10 +847,12 @@ class ResonanceWinterTower(ResonanceUI):
                 self.device.click(_box_button(ENDING_BACK_BOX, 'WT_ENDING_BACK'))  # alas-lint: allow - guarded by has_ending_screen
                 retry.reset()
                 continue
+            if has_story_skip_button(self.device.image):
+                self._skip_story(self.device.image, detect_top_dialog(self.device.image))
+                continue
+            self._wt_skip = None
             if (detect_bottom_dialog(self.device.image) or detect_top_dialog(self.device.image)) and retry.reached():
-                box = STORY_SKIP_BOX if has_story_skip_button(self.device.image) else (
-                    TOP_DIALOG_TAP_BOX if detect_top_dialog(self.device.image) else BOTTOM_DIALOG_TAP_BOX
-                )
+                box = TOP_DIALOG_TAP_BOX if detect_top_dialog(self.device.image) else BOTTOM_DIALOG_TAP_BOX
                 self.device.click_record_clear()
                 self.device.click(_box_button(box, 'WT_DIALOG_DISMISS'))  # alas-lint: allow - guarded by detect_bottom_dialog/detect_top_dialog
                 retry.reset()
@@ -833,7 +861,7 @@ class ResonanceWinterTower(ResonanceUI):
             if modal is not None:
                 if not retry.reached():
                     continue
-                title = read_modal_title(self.device.image, modal)
+                title = re.sub(r'[^\u4e00-\u9fff]+', '', read_modal_title(self.device.image, modal))
                 if title.startswith('学会'):
                     self._dismiss_learned_spell(modal)
                 elif '装备比较' in title:
@@ -841,11 +869,16 @@ class ResonanceWinterTower(ResonanceUI):
                         self.device.click(_point_button(*modal['right_btn_xy'], name='WT_EQUIP_KEEP'))  # alas-lint: allow - verified equipment comparison
                         keep_clicks += 1
                 elif '结算' in title:
+                    if settle_clicks >= 2:
+                        continue
                     cx = (modal['x1'] + modal['x2']) // 2
                     cy = modal['y2'] - 38
                     self.device.click(_point_button(cx, cy, name='WT_SETTLE_CENTER'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                    settle_clicks += 1
                 elif any(k in title for k in ('难度', '开启', '重新')):
                     self.device.click(_box_button(DIFFICULTY_CANCEL_BOX, 'WT_EXIT_CANCEL'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                elif settle_clicks and (not title or any(k in title for k in ('本次', '结', '算'))):
+                    continue
                 else:
                     self.device.click(_point_button(*modal['right_btn_xy'], name='WT_MODAL_EXIT'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                 retry.reset()
@@ -2633,6 +2666,8 @@ class ResonanceWinterTower(ResonanceUI):
     def _run_tower_loop(self):
         """Drive the Winter Tower dungeon state loop until completion, power wall, or clarity wait."""
         self._wt_stall_depth = None
+        self._wt_skip = None
+        self._wt_settle_wait = None
         state = {
             'current_depth': None,
             'deepest_depth': None,
@@ -2729,6 +2764,7 @@ class ResonanceWinterTower(ResonanceUI):
 
             if self.appear(assets.WINTER_TOWER_SETTLE_CONFIRM, offset=(15, 35)):
                 self.device.click(assets.WINTER_TOWER_SETTLE_CONFIRM)
+                self._wt_settle_wait = Timer(1.5).start()
                 return 'done'
 
             if self.appear(assets.WINTER_TOWER_BOSS_WARN, offset=OFFSET):
@@ -2926,7 +2962,10 @@ class ResonanceWinterTower(ResonanceUI):
                 return 'done'
 
             is_top_dlg = detect_top_dialog(img)
-            if detect_bottom_dialog(img) or is_top_dlg or has_story_skip_button(img):
+            can_skip = has_story_skip_button(img)
+            if not can_skip:
+                self._wt_skip = None
+            if detect_bottom_dialog(img) or is_top_dlg or can_skip:
                 state['pending_target'] = None
                 state['difficulty_select_tries'] = 0
                 state['difficulty_start_tries'] = 0
@@ -2937,7 +2976,7 @@ class ResonanceWinterTower(ResonanceUI):
                     fmem_cur['taps'].clear()
                     for p in [pos for pos in fmem_cur['attempts'] if fmem_cur['tiles'].get(pos) in WALKABLE]:
                         fmem_cur['attempts'].pop(p, None)
-                dialog_menu = None if (has_story_skip_button(img) or is_top_dlg) else detect_floating_menu(img)
+                dialog_menu = None if (can_skip or is_top_dlg) else detect_floating_menu(img)
                 if dialog_menu is not None and dialog_menu['rows']:
                     opts = read_floating_menu_options(img, dialog_menu)
                     speaker = ocr_text_lines(img[568:602, 175:360], scale=2, stretch=True)
@@ -2957,10 +2996,8 @@ class ResonanceWinterTower(ResonanceUI):
                     state['action'] = Timer(1.2).start()
                     state['stall'].reset()
                     continue
-                if has_story_skip_button(img):
-                    logger.info('冬之塔剧情对话: 点击跳过剧情')
-                    self.device.click_record_clear()
-                    self.device.click(_box_button(STORY_SKIP_BOX, 'WT_STORY_SKIP'))  # alas-lint: allow - guarded by detect_bottom_dialog
+                if can_skip:
+                    self._skip_story(img, is_top_dlg)
                 else:
                     dlg_roi = img[40:155, 180:1100] if is_top_dlg else img[570:685, 180:1100]
                     prev_dlg = state.get('prev_dialog')
@@ -3382,6 +3419,8 @@ class ResonanceWinterTower(ResonanceUI):
                         state['restart_reason'] = 'cleared'
                     else:
                         logger.info('冬之塔已通关，结算本次进度')
+                        if '结算' in title_zh:
+                            self._wt_settle_wait = Timer(1.5).start()
                         self._report_progress(state, 'cleared', '已通关冬之塔', force=True)
                         return 'done'
                 else:
