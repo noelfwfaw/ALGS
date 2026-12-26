@@ -3902,6 +3902,23 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             res_d17_r = t_d17._step_board_explore(st_d17)
         self.assertEqual(res_d17_r, 'tapped')
         self.assertEqual(d17_clicks, ['WT_TILE_6_6'])
+        # Even if a persisted `corpse` in `done` lacks `walkable` (legacy state), treat it as pass-through
+        # so enemies/entities behind it (`(6,6)` / `(7,7)`) remain directly reachable across the corpse.
+        g_d17[6][7] = 'corpse'
+        g_d17[6][6] = 'enemy'
+        g_d17[7][7] = 'entity'
+        fm_d17['walkable'].discard((6, 7))
+        fm_d17['tiles'].clear()
+        fm_d17['attempts'].clear()
+        st_d17['pending_target'] = None
+        st_d17['prev_board'] = None
+        st_d17['still_frames'] = 2
+        d17_clicks.clear()
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud_d17), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g_d17, (5, 7))):
+            res_d17_c = t_d17._step_board_explore(st_d17)
+        self.assertEqual(res_d17_c, 'tapped')
+        self.assertEqual(d17_clicks, ['WT_TILE_7_7'])
 
 
 if __name__ == '__main__':

@@ -2170,9 +2170,13 @@ class ResonanceWinterTower(ResonanceUI):
             if sk in ('floor', 'door_open') and grid[p[0]][p[1]] == 'entity'
             and p not in fmem['walls'] and p not in (fmem['locked_doors'] - locked_chests)
         }
-        extra_walk = (fmem['walkable'] | fmem['fountains'] | locked_chests | toast_floors) - (fmem['locked_doors'] - locked_chests)
+        done_corpses = {
+            p for p in fmem['done']
+            if grid[p[0]][p[1]] == 'corpse' and p not in fmem['walls'] and p not in fmem['locked_doors']
+        }
+        extra_walk = (fmem['walkable'] | fmem['fountains'] | locked_chests | toast_floors | done_corpses) - (fmem['locked_doors'] - locked_chests)
         pass_through_props = {p for p in (fmem['done'] & fmem['walkable']) if grid[p[0]][p[1]] not in WALKABLE}
-        pass_through_only = fmem.get('depleted_corpses', set()) | pass_through_props | locked_chests | toast_floors
+        pass_through_only = fmem.get('depleted_corpses', set()) | done_corpses | pass_through_props | locked_chests | toast_floors
         if depth == 28:
             extra_walk = extra_walk | {
                 (4, 2), (4, 3), (4, 4), (5, 2), (5, 3), (5, 4), (6, 2), (6, 3), (6, 4),

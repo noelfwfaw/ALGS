@@ -2659,7 +2659,11 @@ def choose_next_board_target(
     walls = floor_mem.get('walls', set())
     locked = floor_mem.get('locked_doors', set())
     locked_chests = floor_mem.get('locked_chests', set())
-    walkable = (floor_mem.get('walkable', set()) - (locked - locked_chests)) | locked_chests
+    done_corpses = {
+        p for p in floor_mem.get('done', set())
+        if grid[p[0]][p[1]] == 'corpse' and p not in walls and p not in locked
+    }
+    walkable = (floor_mem.get('walkable', set()) - (locked - locked_chests)) | locked_chests | done_corpses
     # Depth 7 optional post-clear white boss at (2, 6) guards the top-right vault behind door (3, 6):
     # ignore both the boss and its dedicated vault door so we never waste a key or fight it.
     if (
