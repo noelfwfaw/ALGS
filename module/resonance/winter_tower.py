@@ -75,7 +75,9 @@ from module.resonance.winter_tower_logic import (
     detect_confirm_modal,
     detect_floating_menu,
     detect_generic_pink_modal,
+    comparison_icon,
     enemy_hp_ratio,
+    equipped_slot_scores,
     evaluate_equip_comparison,
     find_adjacent_walkable,
     find_combat_item_row,
@@ -180,6 +182,7 @@ def _reset_run_state(state):
     state['d7_boss_done'] = False
     state['d7_vault_unlocked'] = False
     state['exchange_scrolls'] = 0
+    state.pop('pending_equip', None)
     state['flags_restored'] = False
     state['want_restock_depth5'] = False
     state['restock_depth5_done'] = False
@@ -846,7 +849,7 @@ class ResonanceWinterTower(ResonanceUI):
                 continue
         raise GameStuckError('Resonance Winter Tower did not return to event hub')
 
-    def _track_equipped_weapon(self, state, weapon_name):
+    def _track_equipped_weapon(self, state, weapon_name, replaced=''):
         changed = False
         detour_done = False
         if '勇剑' in weapon_name:
@@ -858,7 +861,13 @@ class ResonanceWinterTower(ResonanceUI):
         elif any(k in weapon_name for k in ('沃帕尔', '沃柏尔', '帕尔之', '柏尔之')):
             changed = not state.get('has_vorpal')
             state['has_vorpal'] = True
-        if '尼禄' in weapon_name:
+        elif any(k in replaced for k in ('沃帕尔', '沃柏尔', '帕尔之', '柏尔之')):
+            changed = True
+            detour_done = bool(state.get('want_forge_depth5'))
+            state['has_vorpal'] = False
+            state['vorpal_ur'] = False
+            state['want_forge_depth5'] = False
+        if '尼禄之盾' in weapon_name:
             changed = changed or (not state.get('has_nero_shield')) or (not state.get('nero_shield_done'))
             detour_done = detour_done or bool(state.get('want_nero_depth15'))
             state['has_nero_shield'] = True
@@ -909,22 +918,37 @@ class ResonanceWinterTower(ResonanceUI):
         state['exchange_scrolls'] = 0
         self.device.click(_point_button(*modal['right_btn_xy'], name='WT_EXCHANGE_LEAVE'))  # alas-lint: allow - verified exchange modal
 
+    def _confirm_equipment(self, state, img):
+        pending = state.pop('pending_equip', None)
+        if pending is None:
+            return
+        old, new, icon, before = pending
+        after = equipped_slot_scores(img, icon)
+        if not any(score >= 0.80 and score > prev + 0.10 for prev, score in zip(before, after)):
+            logger.warning('冬之塔未确认装备栏变化，保留原装备记录 (%s -> %s)', old, new)
+            return
+        state['frontier_deaths'] = 0
+        self._track_equipped_weapon(state, new, replaced=old)
+        logger.info('冬之塔装备栏已核实换装: %s -> %s', old, new)
+
     def _handle_equip_compare(self, state, img, modal=None):
-        """Apply Defense+Basic-Attack rules on `装备比较` and record Vorpal weapon milestones."""
+        """Record a proposed swap only until a fresh HUD confirms the new icon."""
         equip, l_name, r_name = evaluate_equip_comparison(img, modal=modal)
-        if equip and any(k in l_name for k in ('沃帕尔', '沃柏尔', '帕尔之', '柏尔之')):
-            state['has_vorpal'] = False
-            state['vorpal_ur'] = False
-            state['want_forge_depth5'] = False
-        self._track_equipped_weapon(state, r_name if equip else l_name)
+        if state.get('pending_equip'):
+            if state['pending_equip'][:2] == (l_name, r_name):
+                logger.warning('冬之塔换装后仍是同一比较窗口，停止重复点击')
+                return False
+            self._confirm_equipment(state, img)
         if equip:
-            state['frontier_deaths'] = 0
-            logger.info('冬之塔装备比较: %s -> %s (换上新装)', l_name or '?', r_name or '?')
+            icon = comparison_icon(img, modal).copy()
+            state['pending_equip'] = (l_name, r_name, icon, equipped_slot_scores(img, icon))
+            logger.info('冬之塔装备比较: %s -> %s (等待核实)', l_name or '?', r_name or '?')
             if modal is not None:
                 self.device.click(_point_button(*modal['left_btn_xy'], name='WT_EQUIP_NEW'))  # alas-lint: allow - guarded by caller modal check
             else:
                 self.device.click(assets.WINTER_TOWER_EQUIP_COMPARE)  # alas-lint: allow - guarded by WINTER_TOWER_EQUIP_COMPARE in caller
         else:
+            self._track_equipped_weapon(state, l_name)
             logger.info('冬之塔装备比较: 保留 %s (拒绝 %s)', l_name or '?', r_name or '?')
             if modal is not None:
                 self.device.click(_point_button(*modal['right_btn_xy'], name='WT_EQUIP_KEEP'))  # alas-lint: allow - guarded by caller modal check
@@ -1837,6 +1861,7 @@ class ResonanceWinterTower(ResonanceUI):
         state['next_depth'] = None
         if depth not in state.get('restored_floors', ()):
             self._try_restore_floor_memory(state, depth, grid, hud)
+        self._confirm_equipment(state, img)
         fmem = state['floors'].setdefault(depth, _new_floor_mem())
         if depth == 28:
             boss_deferred = any(p in fmem['deferred_enemies'] for p in ((2, 3), (3, 3)))
@@ -2623,7 +2648,8 @@ class ResonanceWinterTower(ResonanceUI):
                 continue
 
             if self.appear(assets.WINTER_TOWER_EQUIP_COMPARE, offset=OFFSET):
-                self._handle_equip_compare(state, img)
+                if self._handle_equip_compare(state, img) is False:
+                    return 'stalled'
                 state['action'] = Timer(1.2).start()
                 state['stall'].reset()
                 continue
@@ -2893,7 +2919,8 @@ class ResonanceWinterTower(ResonanceUI):
                 left_roi = img[max(0, ly - 16):min(720, ly + 16), max(0, lx - 55):min(1280, lx + 55)]
                 has_left_btn = left_roi.size > 0 and float(left_roi.max()) > 130.0 and float(left_roi.mean()) > 32.0
                 if '装备比较' in title_zh:
-                    self._handle_equip_compare(state, img, modal=modal)
+                    if self._handle_equip_compare(state, img, modal=modal) is False:
+                        return 'stalled'
                 elif any(k in title_zh for k in ('图鉴', '鉴', '宝典')) and combat_state(img) is None:
                     self.device.click(_box_button(MAGIC_CLOSE_BOX, 'WT_CODEX_CLOSE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                 elif '锻造成功' in title_zh:

@@ -70,7 +70,7 @@ ENDING_BACK_BOX = (28, 32, 58, 60)
 ENDING_RESTART_BOX = (1095, 632, 1228, 665)
 
 # Defense + Basic Attack (防御普攻流) equipment preference tiers
-_PROTECTED_BIS_NAMES = ('夜空', '神秘', '终稿', '终焉', '勇剑')
+_PROTECTED_BIS_NAMES = ('夜空', '神秘', '终稿', '终焉', '勇剑', '尼禄之盾')
 _WEAPON_BUILD_TIERS = (
     ('勇剑', 100),
     ('沃帕尔之剑', 95),
@@ -2265,6 +2265,28 @@ def _tier_lookup(name, table):
     return None
 
 
+def comparison_icon(image, modal=None, left=False):
+    y = (modal or {}).get('y1', 30) + 148
+    x = 280 if left else 702
+    return image[y - 36:y + 36, x - 36:x + 36]
+
+
+def _catalog_name(icon):
+    scores = sorted((_ur_match(icon, name, (64, 68, 72)), name) for name in _UR_ICONS)
+    if scores[-1][0] >= 0.80 and scores[-1][0] - scores[-2][0] >= 0.08:
+        return scores[-1][1]
+    return ''
+
+
+def equipped_slot_scores(image, icon):
+    """Compare the new item's large icon with the four small HUD slots."""
+    if icon.shape != (72, 72, 3) or float(icon.std()) < 5:
+        return (0.,) * 4
+    small = cv2.resize(icon, (27, 27), interpolation=cv2.INTER_AREA)
+    return tuple(float(cv2.matchTemplate(image[y-19:y+19, x-19:x+19], small, cv2.TM_CCOEFF_NORMED).max())
+                 for x, y in ((55, 138), (55, 196), (213, 138), (213, 196)))
+
+
 def evaluate_equip_comparison(image, modal=None):
     """Evaluate `装备比较` using Defense+Basic-Attack build rules, then green/red diff pills.
 
@@ -2276,6 +2298,9 @@ def evaluate_equip_comparison(image, modal=None):
     right_hdr = ocr_text_lines(image[y1 + 70:y1 + 110, 840:1000], scale=2, stretch=True).upper()
     left_name = ocr_text_lines(image[y1 + 130:y1 + 168, 320:580], scale=2, stretch=True)
     right_name = ocr_text_lines(image[y1 + 130:y1 + 168, 740:1000], scale=2, stretch=True)
+    # The catalog distinguishes White Bear and Final Draft even when OCR drops the ring name.
+    left_name = _catalog_name(comparison_icon(image, m, left=True)) or left_name
+    right_name = _catalog_name(comparison_icon(image, m)) or right_name
 
     # 1. Protected inherited / endgame UR BiS pieces (`夜空的神秘`, `终焉之戒`) are never replaced;
     #    cursed glass-cannon pieces (`无谋勇者戒指`, -57 DEF) are never equipped.

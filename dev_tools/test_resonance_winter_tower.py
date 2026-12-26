@@ -1611,8 +1611,16 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         task_eq = self._make_task()
         st_eq = {'has_vorpal': True, 'vorpal_ur': False, 'want_forge_depth5': True, 'frontier_deaths': 1}
         modal_eq = {'left_btn_xy': (820, 620), 'right_btn_xy': (975, 620)}
-        with mock.patch.object(wt_mod, 'evaluate_equip_comparison', return_value=(True, '沃柏尔之刃', '玛丽苏的权杖')):
-            task_eq._handle_equip_compare(st_eq, _blank_frame(20), modal=modal_eq)
+        compare = _blank_frame(20)
+        compare[142:214, 666:738] = wt._ur_icon('玛丽苏的枝杈', 72)
+        with mock.patch.object(wt_mod, 'evaluate_equip_comparison', return_value=(True, '沃柏尔之刃', '玛丽苏的枝杈')):
+            task_eq._handle_equip_compare(st_eq, compare, modal=modal_eq)
+        self.assertTrue(st_eq['has_vorpal'])
+        self.assertTrue(st_eq['want_forge_depth5'])
+        self.assertEqual(st_eq['frontier_deaths'], 1)
+        board = _blank_frame(20)
+        board[125:152, 42:69] = wt.cv2.resize(wt.comparison_icon(compare), (27, 27), interpolation=wt.cv2.INTER_AREA)
+        task_eq._confirm_equipment(st_eq, board)
         self.assertFalse(st_eq['has_vorpal'])
         self.assertFalse(st_eq['want_forge_depth5'])
         self.assertEqual(st_eq['frontier_deaths'], 0)
@@ -3936,6 +3944,42 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             res_d17_c = t_d17._step_board_explore(st_d17)
         self.assertEqual(res_d17_c, 'tapped')
         self.assertEqual(d17_clicks, ['WT_TILE_7_7'])
+
+    def test_equip_confirmation_uses_fresh_slot_and_rejects_dropped_click(self):
+        task = self._make_task()
+        task._save_run_memory = mock.Mock()
+        state = {'frontier_deaths': 1, 'want_nero_depth15': True, 'floors': {}}
+        compare = _blank_frame(20)
+        compare[142:214, 666:738] = wt._ur_icon('尼禄之盾', 72)
+        with mock.patch.object(wt, 'ocr_text_lines', return_value=''):
+            task._handle_equip_compare(state, compare)
+            task._save_run_memory.assert_not_called()
+            self.assertFalse(state.get('has_nero_shield'))
+            self.assertIs(task._handle_equip_compare(state, compare), False)
+            self.assertEqual(task.device.click.call_count, 1)
+            task._confirm_equipment(state, _blank_frame(20))
+            self.assertEqual(state['frontier_deaths'], 1)
+            self.assertTrue(state['want_nero_depth15'])
+            task._save_run_memory.assert_not_called()
+            task._handle_equip_compare(state, compare)
+            board = _blank_frame(20)
+            board[183:210, 42:69] = wt._ur_icon('尼禄之盾', 27)
+            task._confirm_equipment(state, board)
+            task._save_run_memory.assert_called_once()
+            self.assertTrue(state['has_nero_shield'])
+            self.assertFalse(state['want_nero_depth15'])
+            self.assertEqual(state['frontier_deaths'], 0)
+            compare[142:214, 666:738] = wt._ur_icon('白熊戒指', 72)
+            self.assertEqual(wt.evaluate_equip_comparison(compare)[:3], (False, '', '白熊戒指'))
+            compare[142:214, 666:738] = wt._ur_icon('终稿之戒', 72)
+            self.assertTrue(wt.evaluate_equip_comparison(compare)[0])
+
+    def test_equip_slot_scale_from_live_crops(self):
+        folder = Path(__file__).parent / 'fixtures' / 'resonance' / 'winter_tower'
+        icon = wt.load_image(str(folder / 'compare_saw.png'))
+        board = _blank_frame()
+        board[119:157, 36:74] = wt.load_image(str(folder / 'equipped_saw.png'))
+        self.assertGreater(wt.equipped_slot_scores(board, icon)[0], 0.80)
 
     def test_candy_exchange_requires_same_row_and_single_persisted_submission(self):
         task = self._make_task()
