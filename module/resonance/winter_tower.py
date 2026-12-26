@@ -50,6 +50,7 @@ from module.resonance.winter_tower_logic import (
     ENDING_BACK_BOX,
     ENDING_RESTART_BOX,
     EQUIP_KEEP_BOX,
+    EQUIP_NEW_BOX,
     FORGE_BTN_BOX,
     LETHAL_CANCEL_BOX,
     LETHAL_ITEM_BOX,
@@ -184,6 +185,7 @@ def _reset_run_state(state):
     state['d7_vault_unlocked'] = False
     state['exchange_scrolls'] = 0
     state.pop('pending_equip', None)
+    state['equip_same_tries'] = 0
     state['flags_restored'] = False
     state['want_restock_depth5'] = False
     state['restock_depth5_done'] = False
@@ -965,6 +967,7 @@ class ResonanceWinterTower(ResonanceUI):
 
     def _confirm_equipment(self, state, img):
         pending = state.pop('pending_equip', None)
+        state['equip_same_tries'] = 0
         if pending is None:
             return
         old, new, icon, before = pending
@@ -978,21 +981,33 @@ class ResonanceWinterTower(ResonanceUI):
 
     def _handle_equip_compare(self, state, img, modal=None):
         """Record a proposed swap only until a fresh HUD confirms the new icon."""
+        modal = modal if modal is not None else detect_generic_pink_modal(img)
         equip, l_name, r_name = evaluate_equip_comparison(img, modal=modal)
         if state.get('pending_equip'):
             if state['pending_equip'][:2] == (l_name, r_name):
-                logger.warning('冬之塔换装后仍是同一比较窗口，停止重复点击')
-                return False
-            self._confirm_equipment(state, img)
+                retries = state.get('equip_same_tries', 0)
+                if retries >= 1:
+                    logger.warning('冬之塔换装后仍是同一比较窗口，停止重复点击')
+                    return False
+                state['equip_same_tries'] = retries + 1
+                logger.info('冬之塔装备比较窗口未关闭，重试换上新装 (%s -> %s)', l_name or '?', r_name or '?')
+            else:
+                state['equip_same_tries'] = 0
+                self._confirm_equipment(state, img)
+        else:
+            state['equip_same_tries'] = 0
         if equip:
-            icon = comparison_icon(img, modal).copy()
-            state['pending_equip'] = (l_name, r_name, icon, equipped_slot_scores(img, icon))
-            logger.info('冬之塔装备比较: %s -> %s (等待核实)', l_name or '?', r_name or '?')
+            if not state.get('pending_equip'):
+                icon = comparison_icon(img, modal).copy()
+                state['pending_equip'] = (l_name, r_name, icon, equipped_slot_scores(img, icon))
+                logger.info('冬之塔装备比较: %s -> %s (等待核实)', l_name or '?', r_name or '?')
             if modal is not None:
                 self.device.click(_point_button(*modal['left_btn_xy'], name='WT_EQUIP_NEW'))  # alas-lint: allow - guarded by caller modal check
             else:
-                self.device.click(assets.WINTER_TOWER_EQUIP_COMPARE)  # alas-lint: allow - guarded by WINTER_TOWER_EQUIP_COMPARE in caller
+                self.device.click(_box_button(EQUIP_NEW_BOX, 'WT_EQUIP_NEW'))  # alas-lint: allow - guarded by WINTER_TOWER_EQUIP_COMPARE in caller
         else:
+            state.pop('pending_equip', None)
+            state['equip_same_tries'] = 0
             self._track_equipped_weapon(state, l_name)
             logger.info('冬之塔装备比较: 保留 %s (拒绝 %s)', l_name or '?', r_name or '?')
             if modal is not None:

@@ -3990,8 +3990,14 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             task._handle_equip_compare(state, compare)
             task._save_run_memory.assert_not_called()
             self.assertFalse(state.get('has_nero_shield'))
+            first_btn = task.device.click.call_args[0][0]
+            self.assertGreaterEqual(first_btn.button[1], 642)
+            self.assertLessEqual(first_btn.button[3], 664)
+            # First unchanged comparison retries once cleanly without saving premature state; second stops.
+            self.assertIsNone(task._handle_equip_compare(state, compare))
+            self.assertEqual(task.device.click.call_count, 2)
             self.assertIs(task._handle_equip_compare(state, compare), False)
-            self.assertEqual(task.device.click.call_count, 1)
+            self.assertEqual(task.device.click.call_count, 2)
             task._confirm_equipment(state, _blank_frame(20))
             self.assertEqual(state['frontier_deaths'], 1)
             self.assertTrue(state['want_nero_depth15'])
