@@ -943,6 +943,32 @@ class TestResonanceIsland(unittest.TestCase):
         self.assertEqual(m_multi.call_count, 2)
         m_next_multi.assert_called_once_with(task_multi)
 
+    @patch('module.base.timer.time', return_value=100)
+    def test_friend_loading_after_victory_has_separate_deadline(self, clock):
+        from module.exception import GameStuckError
+        from module.resonance import assets
+        from module.resonance.island_friends import _wait_friend_battle
+
+        loading = _blank_with()
+        loading[212:271, 606:675] = load_image(Path(__file__).parent / 'fixtures/resonance/island_loading_89.png')
+        for delay in (70, 91):
+            task = _new_island_task()
+            task.device.image = _blank_with(assets.OP_WIN, assets.OP_NEXT)
+            frames = iter([(1, loading), (delay, loading), (1, _make_friend_island(next_enabled=True))])
+
+            def screenshot():
+                elapsed, task.device.image = next(frames)
+                clock.return_value += elapsed
+
+            task.device.screenshot.side_effect = screenshot
+            if delay < 90:
+                self.assertTrue(_wait_friend_battle(task))
+            else:
+                with self.assertRaisesRegex(GameStuckError, '加载超过'):
+                    _wait_friend_battle(task)
+            self.assertGreaterEqual(task.device.stuck_record_clear.call_count, 2)
+            self.assertEqual([c[0][0].name for c in task.device.click.call_args_list], ['OP_NEXT'])
+
     def test_friend_fight_arrest_flow_and_fallbacks(self):
         from module.resonance import assets
         from module.resonance.island_friends import _wait_friend_battle

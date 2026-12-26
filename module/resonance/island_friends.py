@@ -262,8 +262,16 @@ def _wait_friend_battle(ui, arrest=False):
     auto_off = Timer(0.5, count=2).start()
     auto_retry = Timer(4)
     battle_freeze = _TransitFreezeGuard()
+    loading = Timer(90)
     arrest_state = new_arrest_state() if arrest else None
     for _ in ui.loop(timeout=240):
+        if ui.appear(assets.DIVE_BATTLE_LOADING, offset=OFFSET, similarity=0.90):
+            ui.device.stuck_record_clear()
+            battle_freeze.reset()
+            if loading.start().reached():
+                raise GameStuckError('好友岛战斗加载超过 90 秒')
+            continue
+        loading.clear()
         if ui.handle_operation_defeat():
             started = defeated = True
             battle_freeze.reset()
