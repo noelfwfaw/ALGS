@@ -2527,8 +2527,9 @@ def decide_floating_menu_action(
         if not key and any(k in top for k in ('消耗', '钥', '×')):
             return ('leave', leave_idx)
         return ('click', 0)
-    # Fallback when CnOcr drops `开门`/`打开宝箱` completely (`['', '离开']`) on a locked door/chest we can unlock.
-    if not top and leave_idx > 0 and encounter and encounter.get('is_locked'):
+    # Fallback when CnOcr drops or garbles `开门`/`打开宝箱` (e.g. `['', '离开']`, `['ii', '开']`) on an unlockable door/chest.
+    top_has_cjk = any('\u4e00' <= ch <= '\u9fff' for ch in top)
+    if (not top or (not top_has_cjk and len(top) <= 4)) and leave_idx > 0 and encounter and encounter.get('is_locked'):
         key, count = key_requirement(encounter.get('text', ''))
         if key and (keys.get(key) or 0) >= count:
             return ('click', 0)

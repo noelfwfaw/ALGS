@@ -3529,6 +3529,8 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         hud_none = {'depth': 1, 'hp': 330, 'max_hp': 330, 'hp_ratio': 1.0, 'keys': {'bronze': 0, 'blood': 0, 'master': 0}}
         self.assertEqual(wt.decide_floating_menu_action(['门', '开'], enc_bronze, hud_has, 1, 1), ('click', 0))
         self.assertEqual(wt.decide_floating_menu_action(['门', '开'], enc_bronze, hud_none, 1, 1), ('leave', 1))
+        self.assertEqual(wt.decide_floating_menu_action(['ii', '开'], enc_bronze, hud_has, 6, 6), ('click', 0))
+        self.assertEqual(wt.decide_floating_menu_action(['ii', '开'], enc_bronze, hud_none, 6, 6), ('leave', 1))
         enc_blood = {'text': '血 EI门之个门 露要染血钥。', 'is_locked': True}
         hud_blood = {'depth': 2, 'hp': 330, 'max_hp': 330, 'hp_ratio': 1.0, 'keys': {'bronze': 0, 'blood': 1, 'master': 0}}
         self.assertEqual(wt.decide_floating_menu_action(['丹门', 'a'], enc_blood, hud_blood, 2, 2), ('click', 0))
@@ -3557,6 +3559,24 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertEqual(fm_ocr['attempts'].get((1, 4)), 1)
         self.assertEqual([c[0][0].name for c in t_ocr.device.click.call_args_list], ['WT_MENU_DISMISS', 'WT_MENU_DISMISS'])
         self.assertEqual(t_ocr.device.click.call_args_list[0][0][0].area, (1030, 82, 1140, 108))
+
+        # Even if `leave[1]` triggers on a garbled row 0 without `需要`/`露要` while the key is already held,
+        # never permanently lock the door in `locked_doors`.
+        t_ocr2 = self._make_task()
+        t_ocr2.device.image = _blank_frame(72)
+        fm_ocr2 = wt_mod._new_floor_mem()
+        st_ocr2 = {
+            'current_depth': 6, 'deepest_depth': 6, 'frontier_deaths': 0,
+            'floors': {6: fm_ocr2}, 'pending_target': (5, 1, 'explore_entity', (6, 1)),
+            'last_player_pos': (6, 1), 'stall': wt_mod.Timer(90).start(), 'combat': wt_mod._new_combat_ctx(),
+        }
+        hud_has_d6 = dict(hud_has, depth=6)
+        with mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['乱码', '开']), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value=enc_bronze), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud_has_d6):
+            self.assertIsNotNone(t_ocr2._handle_floating_menu(st_ocr2, menu_ocr))
+        self.assertNotIn((5, 1), fm_ocr2['locked_doors'])
+        self.assertEqual(fm_ocr2['attempts'].get((5, 1)), 1)
 
         # 3. Pure navigation stall (`frontier_deaths=0`, `deferred_enemies={}`) must NEVER trigger 50-clarity restart,
         #    even when `fail_count` already reached 1 on that depth; combat-wall stalls (`deferred_enemies` non-empty) still can.

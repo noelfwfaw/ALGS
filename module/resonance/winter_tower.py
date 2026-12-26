@@ -1288,12 +1288,11 @@ class ResonanceWinterTower(ResonanceUI):
                 elif any(k in top_text for k in ('需要', '露要', '开门', '打开宝箱')) or encounter.get('is_locked'):
                     req_k, req_n = key_requirement(top_text + ' ' + encounter.get('text', ''))
                     if (
-                        idx < 0
-                        and not any(k in top_text for k in ('需要', '露要'))
+                        not any(k in top_text for k in ('需要', '露要'))
                         and req_k
                         and (hud['keys'].get(req_k) or 0) >= req_n
                     ):
-                        # Menu OCR was unreadable (`leave[-1]`) even though we already hold the key;
+                        # Menu OCR was unreadable (`leave[-1]` or garbled row 0) even though we already hold the key;
                         # count an attempt instead of permanently locking the door in `locked_doors`.
                         fmem['attempts'][pend_pos] = fmem['attempts'].get(pend_pos, 0) + 1
                     else:
