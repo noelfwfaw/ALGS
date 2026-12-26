@@ -4132,6 +4132,38 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             compare[142:214, 666:738] = wt._ur_icon('终稿之戒', 72)
             self.assertTrue(wt.evaluate_equip_comparison(compare)[0])
 
+    def test_d7_ring_drop_reopens_vault_before_equipment_is_confirmed(self):
+        task = self._make_task()
+        task.device.image = _blank_frame(65)
+        task._save_run_memory = mock.Mock()
+        fm = wt_mod._new_floor_mem()
+        state = dict(current_depth=7, deepest_depth=25, floors={7: fm}, frontier_deaths=0,
+                     pending_target=(2, 6, 'explore_entity', (3, 6)), want_d7_boss=True,
+                     last_player_pos=(3, 6), still_frames=2, stall=wt_mod.Timer(90).start(),
+                     restored_floors={7}, combat=wt_mod._new_combat_ctx(), no_target_streak=0)
+        hud = dict(depth=7, hp=600, max_hp=600, hp_ratio=1., atk=295, **{'def': 183},
+                   soul=100, orbs=5, keys={'blood': 0})
+        grid = [['wall'] * 8 for _ in range(8)]
+        grid[3][6], grid[2][6], grid[1][6], grid[4][6] = 'player', 'entity', 'chest', 'portal_open'
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud), \
+             mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['拾取', '离开']), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={'text': '终稿之戒﹒UR'}), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid, (3, 6))), \
+             mock.patch.object(wt_mod, 'evaluate_equip_comparison', return_value=(True, '蜂戒指', '之戒')):
+            task._handle_floating_menu(state, {'rows': [(722, 208), (722, 252)]})
+            self.assertTrue(state['d7_boss_defeated'])
+            task._handle_equip_compare(state, task.device.image)
+            self.assertEqual(task._step_board_explore(state), 'settling')
+            self.assertFalse(state.get('has_draft_ring'))
+            task.device.image[183:210, 200:227] = wt._ur_icon('终稿之戒', 27)
+            for _ in range(4):
+                if task._step_board_explore(state) == 'tapped':
+                    break
+        self.assertTrue(state['has_draft_ring'])
+        self.assertFalse(state.get('d7_boss_done'))
+        self.assertIn((2, 6), fm['walkable'])
+        self.assertIn(state['pending_target'][:2], ((2, 6), (1, 6)))
+
     def test_equip_slot_scale_from_live_crops(self):
         folder = Path(__file__).parent / 'fixtures' / 'resonance' / 'winter_tower'
         icon = wt.load_image(str(folder / 'compare_saw.png'))
@@ -4216,6 +4248,7 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
                 'has_vorpal': True, 'vorpal_ur': False, 'forge_depth': 13,
                 'forge_depth5_missing': True, 'has_nero_shield': False,
                 'nero_shield_done': False, 'd7_boss_done': False,
+                'd7_boss_defeated': True, 'has_draft_ring': True,
                 'nero_exchange_submitted': True,
                 'detour_retry_depths': {'want_nero_depth15': 23, 'want_d7_boss': None},
                 'npc_pos': {1: (1, 5), 13: (4, 2), 15: (0, 3)},
@@ -4232,6 +4265,9 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             self.assertEqual(st_load['forge_depth'], 13)
             self.assertTrue(st_load['forge_depth5_missing'])
             self.assertTrue(st_load['nero_exchange_submitted'])
+            self.assertTrue(st_load['d7_boss_defeated'])
+            self.assertTrue(st_load['has_draft_ring'])
+            self.assertFalse(st_load.get('d7_boss_done'))
             self.assertEqual(st_load['detour_retry_depths'], st_save['detour_retry_depths'])
             self.assertEqual(st_load['npc_pos'][13], (4, 2))
             self.assertEqual(st_load['npc_pos'][15], (0, 3))

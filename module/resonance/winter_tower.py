@@ -183,6 +183,9 @@ def _reset_run_state(state):
     state['no_backtrack_depths'] = set()
     state['want_d7_boss'] = False
     state['d7_boss_done'] = False
+    state['d7_boss_defeated'] = False
+    state['has_draft_ring'] = False
+    state.pop('equip_rechecked', None)
     state['d7_vault_unlocked'] = False
     state['exchange_scrolls'] = 0
     state.pop('pending_equip', None)
@@ -506,6 +509,8 @@ class ResonanceWinterTower(ResonanceUI):
                 'nero_exchange_submitted': bool(state.get('nero_exchange_submitted')),
                 'detour_retry_depths': dict(state.get('detour_retry_depths', {})),
                 'd7_boss_done': bool(state.get('d7_boss_done')),
+                'd7_boss_defeated': bool(state.get('d7_boss_defeated')),
+                'has_draft_ring': bool(state.get('has_draft_ring')),
                 'npc_pos': npc_pos_ser,
             },
             'floors': floors_out,
@@ -543,7 +548,8 @@ class ResonanceWinterTower(ResonanceUI):
             flags = mem.get('flags')
             if isinstance(flags, dict):
                 for bkey in ('has_vorpal', 'vorpal_ur', 'forge_depth5_missing', 'forge_missing',
-                             'has_nero_shield', 'nero_shield_done', 'nero_exchange_submitted', 'd7_boss_done'):
+                             'has_nero_shield', 'nero_shield_done', 'nero_exchange_submitted',
+                             'd7_boss_done', 'd7_boss_defeated', 'has_draft_ring'):
                     if flags.get(bkey):
                         state[bkey] = True
                 if isinstance(flags.get('forge_depth'), int) and not state.get('forge_depth'):
@@ -972,18 +978,26 @@ class ResonanceWinterTower(ResonanceUI):
         state['exchange_scrolls'] = 0
         self.device.click(_point_button(*modal['right_btn_xy'], name='WT_EXCHANGE_LEAVE'))  # alas-lint: allow - verified exchange modal
 
-    def _confirm_equipment(self, state, img):
+    def _confirm_equipment(self, state, img, retry=False):
         pending = state.pop('pending_equip', None)
         state.pop('equip_pair', None)
         state['equip_same_tries'] = 0
         if pending is None:
             return
         old, new, icon, before = pending
-        after = equipped_slot_scores(img, icon)
+        after = equipped_slot_scores(img, icon, new)
+        rechecked = state.pop('equip_rechecked', False)
         if not any(score >= 0.80 and score > prev + 0.10 for prev, score in zip(before, after)):
+            if retry and not rechecked:
+                state['pending_equip'] = pending
+                state['equip_rechecked'] = True
+                return False
             logger.warning('冬之塔未确认装备栏变化，保留原装备记录 (%s -> %s)', old, new)
             return
         state['frontier_deaths'] = 0
+        if new == '终稿之戒':
+            state['has_draft_ring'] = True
+            self._save_run_memory(state)
         self._track_equipped_weapon(state, new, replaced=old)
         logger.info('冬之塔装备栏已核实换装: %s -> %s', old, new)
 
@@ -991,6 +1005,9 @@ class ResonanceWinterTower(ResonanceUI):
         """Record a proposed swap only until a fresh HUD confirms the new icon."""
         modal = modal if modal is not None else detect_generic_pink_modal(img)
         equip, l_name, r_name = evaluate_equip_comparison(img, modal=modal)
+        if (state.get('d7_boss_defeated') and state.get('inspect_after_menu') == (7, (2, 6), False)
+                and r_name in ('之戒', '稿之戒')):
+            r_name = '终稿之戒'
         pair = (l_name, r_name)
         if state.get('equip_pair') == pair:
             if state['equip_same_tries'] >= 1:
@@ -1005,7 +1022,7 @@ class ResonanceWinterTower(ResonanceUI):
         if equip:
             if not state.get('pending_equip'):
                 icon = comparison_icon(img, modal).copy()
-                state['pending_equip'] = (l_name, r_name, icon, equipped_slot_scores(img, icon))
+                state['pending_equip'] = (l_name, r_name, icon, equipped_slot_scores(img, icon, r_name))
                 logger.info('冬之塔装备比较: %s -> %s (等待核实)', l_name or '?', r_name or '?')
             if modal is not None:
                 self.device.click(_point_button(*modal['left_btn_xy'], name='WT_EQUIP_NEW'))  # alas-lint: allow - guarded by caller modal check
@@ -1568,6 +1585,11 @@ class ResonanceWinterTower(ResonanceUI):
                         or any(k in (encounter.get('text') or '') for k in ('尸', '遗体', '遗1体'))
                     )
                     state['inspect_after_menu'] = (depth, pend_pos, is_corpse_loot)
+                    if (depth == 7 and pend_pos == (2, 6) and '拾取' in chosen_text
+                            and '终稿之戒' in encounter.get('text', '')):
+                        state['d7_boss_defeated'] = True
+                        logger.info('冬之塔深度 7 已识别洛德掉落终稿之戒，继续核实换装和探索宝库')
+                        self._save_run_memory(state)
                 elif any(k in chosen_text for k in ('拉下', '铜柄', '兑换', '交换', '给予', '交谈', '喝')):
                     fmem['done'].add(pend_pos)
                 elif '泉水' in chosen_text:
@@ -1951,7 +1973,8 @@ class ResonanceWinterTower(ResonanceUI):
         state['next_depth'] = None
         if depth not in state.get('restored_floors', ()):
             self._try_restore_floor_memory(state, depth, grid, hud)
-        self._confirm_equipment(state, img)
+        if self._confirm_equipment(state, img, retry=True) is False:
+            return 'settling'
         fmem = state['floors'].setdefault(depth, _new_floor_mem())
         if depth == 28:
             boss_deferred = any(p in fmem['deferred_enemies'] for p in ((2, 3), (3, 3)))
@@ -2198,10 +2221,11 @@ class ResonanceWinterTower(ResonanceUI):
             and (depth == 7 or 15 <= (depth or 0) <= 26)
             and (hud.get('def') or 0) >= 180
             and (hud.get('atk') or 0) >= 240
-            and (((hud.get('keys') or {}).get('blood') or 0) >= 1 or (depth == 7 and grid[3][6] != 'door'))
+            and (state.get('d7_boss_defeated') or ((hud.get('keys') or {}).get('blood') or 0) >= 1
+                 or (depth == 7 and grid[3][6] != 'door'))
         ):
-            logger.info('冬之塔深度 %d 战力达标 (ATK=%d DEF=%d)，折返深度 7 讨伐隐藏首领剧作家·洛德获取 UR 戒指',
-                        depth, hud['atk'], hud['def'])
+            logger.info('冬之塔深度 %d 折返深度 7 %s', depth,
+                        '继续探索宝库' if state.get('d7_boss_defeated') else '讨伐隐藏首领剧作家·洛德获取 UR 戒指')
             state['want_d7_boss'] = True
             state['d7_vault_unlocked'] = False
             self._reset_bonfires_for_detour(state)
@@ -2367,6 +2391,12 @@ class ResonanceWinterTower(ResonanceUI):
             state['bag_heal_empty'] = True
         hud['bag_stock'] = state.get('bag_stock')
         hud['bag_heal_empty'] = state.get('bag_heal_empty', False)
+        # After picking up the ring the lingering entity blocks the only path to the vault.
+        if depth == 7 and state.get('d7_boss_defeated') and grid[2][6] == 'entity':
+            fmem['deferred_enemies'].pop((2, 6), None)
+            fmem['skipped'].discard((2, 6))
+            fmem['done'].add((2, 6))
+            fmem['walkable'].add((2, 6))
         target = choose_next_board_target(
             grid, player_pos, depth, state['deepest_depth'], fmem, hud,
             warp_target_depth=warp_target,
@@ -2374,9 +2404,13 @@ class ResonanceWinterTower(ResonanceUI):
             no_backtrack_depths=no_backtrack,
         )
         if state.get('want_d7_boss') and depth == 7 and (target is None or target[2] in ('portal_advance', 'portal_climb')):
-            boss_still_alive = grid[2][6] in ('enemy', 'boss', 'entity') or grid[3][6] == 'door'
-            if boss_still_alive:
-                logger.warning('冬之塔深度 7 剧作家·洛德仍在场但暂无法推进，暂缓本次讨伐不标记已完成')
+            boss_still_alive = (grid[2][6] in ('enemy', 'boss') or grid[3][6] == 'door'
+                                or (grid[2][6] == 'entity' and not state.get('d7_boss_defeated')))
+            vault_pending = any(grid[r][c] in ('chest', 'book', 'pickup', 'key')
+                                and (r, c) not in fmem['done'] and (r, c) not in fmem['skipped']
+                                for r in range(3) for c in range(5, 8))
+            if boss_still_alive or vault_pending:
+                logger.warning('冬之塔深度 7 %s，暂缓本次探索', '守卫或门仍在' if boss_still_alive else '宝库仍有未探索物品')
                 self._defer_gear_detour(state, 'want_d7_boss')
             else:
                 logger.info('冬之塔深度 7 隐藏首领与宝库探索完成，返回高层继续推进')

@@ -2279,8 +2279,11 @@ def _catalog_name(icon):
     return ''
 
 
-def equipped_slot_scores(image, icon):
+def equipped_slot_scores(image, icon, name=''):
     """Compare the new item's large icon with the four small HUD slots."""
+    if name == '终稿之戒':
+        # Only the ring slot can confirm this drop, even if the comparison icon was still fading.
+        return (0., 0., 0., _ur_match(image[176:216, 190:232], name, (24, 26, 27, 28, 30, 32)))
     if icon.shape != (72, 72, 3) or float(icon.std()) < 5:
         return (0.,) * 4
     small = cv2.resize(icon, (27, 27), interpolation=cv2.INTER_AREA)
