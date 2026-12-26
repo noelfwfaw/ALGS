@@ -1289,10 +1289,12 @@ class ResonanceWinterTower(ResonanceUI):
                         fmem['lock_keys'][pend_pos] = (req_k, req_n)
                         if is_locked_chest_encounter(top_text, encounter.get('text', ''), fmem['tiles'].get(pend_pos)):
                             fmem.setdefault('locked_chests', set()).add(pend_pos)
-                elif top_text or encounter.get('is_depleted'):
+                elif encounter.get('is_depleted') or (top_text and idx >= 0):
                     fmem['done'].add(pend_pos)
+                elif top_text:
+                    fmem['attempts'][pend_pos] = fmem['attempts'].get(pend_pos, 0) + 1
             else:
-                if any(k in chosen_text for k in ('拾取', '拾', '开门', '丹门', '升门', '井门', '破坏', '搜刮', '刮', '调查', '查', '蓝熊', '阅读', '读', '点燃', '燃', '打开宝箱')) or (
+                if any(k in chosen_text for k in ('拾取', '拾', '取', '开门', '丹门', '升门', '井门', '破坏', '搜刮', '刮', '调查', '查', '蓝熊', '阅读', '读', '点燃', '燃', '打开宝箱')) or (
                     encounter.get('is_locked') and (idx == 0 or '门' in chosen_text or '宝箱' in chosen_text)
                 ):
                     is_corpse_loot = (
@@ -1787,7 +1789,10 @@ class ResonanceWinterTower(ResonanceUI):
             if enc_fresh and enc.get('is_depleted') and grid[pr][pc] not in ('enemy', 'boss', 'door'):
                 fmem['done'].add((pr, pc))
                 fmem['skipped'].discard((pr, pc))
-                fmem['attempts'].pop((pr, pc), None)
+                if preason == 'escape_prop' and player_pos == prev_pos:
+                    fmem['attempts'][(pr, pc)] = fmem['attempts'].get((pr, pc), 0) + 1
+                else:
+                    fmem['attempts'].pop((pr, pc), None)
                 if player_pos == (pr, pc) or (
                     grid[pr][pc] != 'wall'
                     and (

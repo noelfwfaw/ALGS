@@ -3653,13 +3653,60 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertTrue(wt.update_floor_tiles(fm_toast, g_toast, (7, 5)))
         self.assertEqual(fm_toast['tiles'][(6, 4)], 'floor')
         self.assertEqual(fm_toast['tiles'][(5, 4)], 'door_open')
-        hud_t = {'depth': 9, 'hp': 480, 'max_hp': 480, 'hp_ratio': 1.0, 'atk': 170, 'def': 117, 'soul': 701, 'orbs': 4}
+        hud_t = {'depth': 9, 'hp': 480, 'max_hp': 480, 'hp_ratio': 1.0, 'atk': 170, 'def': 117, 'soul': 701, 'orbs': 4, 'keys': {}}
         self.assertEqual(wt.choose_next_board_target(g_toast, (7, 5), 9, 9, fm_toast, hud_t), (1, 7, 'explore_entity'))
         # Meanwhile a real pickup drop on a floor tile still registers normally
         g_toast[6][4] = 'pickup'
         self.assertFalse(wt.update_floor_tiles(fm_toast, g_toast, (7, 5)))
         self.assertTrue(wt.update_floor_tiles(fm_toast, g_toast, (7, 5)))
         self.assertEqual(fm_toast['tiles'][(6, 4)], 'pickup')
+
+        # 6. Depth 16 regressions:
+        #    (a) Garbled pickup/leave OCR `['始取', '螭开']` picks up the SSR drop (`click[0]`), while `'取消'` stays leave.
+        #    (b) Unreadable `leave[-1]` menu does NOT permanently mark a drop `done`.
+        #    (c) `escape_prop` skips already-done non-walkable levers and counts failed attempts even when encounter is depleted.
+        self.assertEqual(wt.decide_floating_menu_action(['始取', '螭开'], {'name': '杀人鬼霰弹铳·SSR'}, hud_t, 16, 16), ('click', 0))
+        self.assertEqual(wt.decide_floating_menu_action(['???', '取消'], {}, hud_t, 16, 16), ('leave', 1))
+
+        t16 = self._make_task()
+        t16.device.image = _blank_frame(72)
+        fm16 = wt_mod._new_floor_mem()
+        st16 = {
+            'current_depth': 16, 'deepest_depth': 16, 'frontier_deaths': 0,
+            'floors': {16: fm16}, 'pending_target': (5, 1, 'explore_entity', (6, 1)),
+            'last_player_pos': (6, 1), 'stall': wt_mod.Timer(90).start(), 'combat': wt_mod._new_combat_ctx(),
+        }
+        menu16 = {'x1': 500, 'y1': 200, 'x2': 680, 'y2': 300, 'rows': [(590, 230), (590, 275)]}
+        with mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['怪字', '乱码']), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={'name': '杀人鬼霰弹铳'}), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=dict(hud_t, depth=16)):
+            t16._handle_floating_menu(st16, menu16)
+        self.assertNotIn((5, 1), fm16['done'])
+        self.assertEqual(fm16['attempts'].get((5, 1)), 1)
+
+        g16 = [['wall'] * 8 for _ in range(8)]
+        g16[0][4] = 'entity'
+        g16[0][5] = 'player'
+        g16[0][6] = 'lever'
+        g16[1][5] = 'floor'
+        fm_esc = wt_mod._new_floor_mem()
+        wt.update_floor_tiles(fm_esc, g16, (0, 5))
+        fm_esc['done'].update({(0, 4), (0, 6)})
+        # Already-done pulled lever (0, 6) must NOT be chosen by `escape_prop`
+        self.assertIsNone(wt.choose_next_board_target(g16, (0, 5), 16, 16, fm_esc, dict(hud_t, depth=16)))
+        # Even if `escape_prop` taps a depleted tile without moving, attempts must increment (never pop to 0)
+        st_esc = {
+            'current_depth': 16, 'deepest_depth': 16, 'frontier_deaths': 0,
+            'floors': {16: fm_esc}, 'pending_target': (0, 6, 'escape_prop', (0, 5)),
+            'last_player_pos': (0, 5), 'prev_board': None, 'still_frames': 2,
+            'stall': wt_mod.Timer(90).start(), 'no_target_streak': 0,
+            'combat': wt_mod._new_combat_ctx(), 'was_in_combat': False,
+        }
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=dict(hud_t, depth=16)), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g16, (0, 5))), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={'text': '铜柄拉杆 远处的传送门已经显形', 'is_depleted': True}):
+            t16._step_board_explore(st_esc)
+        self.assertEqual(fm_esc['attempts'].get((0, 6)), 1)
 
 
 if __name__ == '__main__':

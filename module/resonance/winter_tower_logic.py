@@ -2333,7 +2333,7 @@ def decide_floating_menu_action(
     options = [re.sub(r'[|`\'".,;:!~^*_{}\[\]\s「」]+', '', o) for o in options]
     leave_idx = -1
     for i, opt in enumerate(options):
-        if '离开' in opt or '高开' in opt or '取消' in opt:
+        if any(k in opt for k in ('离开', '高开', '螭开', '取消')):
             leave_idx = i
     # CnOcr occasionally drops the leading char on the bottom `离开` row (`['门', '开']` for `['开门', '离开']`).
     if leave_idx < 0 and len(options) >= 2 and options[-1] in ('开', '离', '高'):
@@ -2509,14 +2509,14 @@ def decide_floating_menu_action(
     # Include second-char roots because CnOcr frequently drops the leading character (`调查蓝熊` -> `查蓝熊`, `搜刮` -> `攫刮`).
     for keywords in (
         (
-            '拉下', '铜柄', '点燃', '搜刮', '刮', '阅读', '读', '拾取', '拾',
+            '拉下', '铜柄', '点燃', '搜刮', '刮', '阅读', '读', '拾取', '拾', '取',
             '调查', '查看', '查', '蓝熊', '进入', '开启', '启', '献祭', '祭',
             '兑换', '交换', '给予', '破坏', '喝', '拉', '燃',
         ),
         ('交谈',),
     ):
         for i, opt in enumerate(options):
-            if any(k in opt for k in keywords):
+            if i != leave_idx and any(k in opt for k in keywords):
                 return ('click', i)
 
     return ('leave', leave_idx)
@@ -2884,7 +2884,7 @@ def choose_next_board_target(
                         if np_pos in walls or np_pos in locked or (backtracking and np_pos in portals_mem):
                             break
                         kind = grid[nr][nc]
-                        if kind in escape_targets and np_pos not in walk_dist and attempts.get(np_pos, 0) < 1:
+                        if kind in escape_targets and np_pos not in walk_dist and (np_pos not in done or kind in WALKABLE) and attempts.get(np_pos, 0) < 1:
                             escape_cands.append((ed + step, np_pos))
                             break
                         if kind not in WALKABLE:
