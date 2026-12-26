@@ -3052,6 +3052,8 @@ def choose_next_board_target(
         escape_targets.add('portal_open')
     escape_cands = []
     for (er, ec), ed in touch.items():
+        if (er, ec) in deferred:
+            continue
         if grid[er][ec] in ('entity', 'corpse', 'chest', 'pickup', 'book') and (er, ec) in done and (er, ec) not in walls and (er, ec) not in locked:
             for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
                 for step in (1, 2):

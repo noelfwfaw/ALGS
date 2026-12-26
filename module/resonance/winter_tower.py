@@ -62,6 +62,7 @@ from module.resonance.winter_tower_logic import (
     STORY_SKIP_BOX,
     TOP_DIALOG_TAP_BOX,
     VORPAL_FORGE_SOUL_TARGET,
+    INTERACTIVE,
     WALKABLE,
     choose_next_board_target,
     choose_spell_card,
@@ -1459,6 +1460,11 @@ class ResonanceWinterTower(ResonanceUI):
             allow_free_train=allow_free_train,
             force_fountain=(pend_reason == 'fountain_heal_boss'),
         )
+        # A fading two-row fight menu can read as ['战{^', '惑'] even with a clear enemy card.
+        unclear_fight = (len(options) == 2 and encounter.get('is_enemy') and idx < 0
+                         and not any('战斗' in opt or '挑战' in opt for opt in options))
+        if unclear_fight and state['menu_tries'] == 1:
+            return 0.45
         if state.get('menu_dismiss_tries') or (state.get('menu_refused') and action == 'click'):
             action, idx = 'leave', -1
         elif state.get('menu_tries', 0) >= 3 and action == 'click':
@@ -1498,7 +1504,8 @@ class ResonanceWinterTower(ResonanceUI):
                         fmem['walls'].add(pend_pos)
                         fmem['walkable'].discard(pend_pos)
                     else:
-                        fmem['deferred_enemies'][pend_pos] = dict(encounter, single_row=idx < 0)
+                        fmem['deferred_enemies'][pend_pos] = dict(
+                            encounter, single_row=len(options) == 1, unclear_menu=bool(unclear_fight))
                 elif any('泉水' in o for o in options):
                     fmem['walkable'].add(pend_pos)
                     opt_f = next((o for o in options if '泉水' in o), '')
@@ -2452,6 +2459,22 @@ class ResonanceWinterTower(ResonanceUI):
             if state['no_target_streak'] < 5:
                 state['still_frames'] = 0
                 return 'confirm_done'
+            if any('portal_closed' in row for row in grid):
+                # Reinspect a misread guard once. The fresh menu still has to pass the combat checks.
+                retried = fmem.setdefault('guard_rechecks', set())
+                for pos, enemy in list(fmem['deferred_enemies'].items()):
+                    if (enemy.get('unclear_menu') and pos not in retried
+                            and grid[pos[0]][pos[1]] in INTERACTIVE
+                            and pos not in fmem['walls'] and pos not in fmem['locked_doors']):
+                        retried.add(pos)
+                        del fmem['deferred_enemies'][pos]
+                        fmem['attempts'].pop(pos, None)
+                        fmem['done'].discard(pos)
+                        fmem['skipped'].discard(pos)
+                        state['board_scan_cache'] = None
+                        state['no_target_streak'] = state['still_frames'] = 0
+                        logger.info('冬之塔出口未开，重新核对菜单曾识别不全的守卫 %s', pos)
+                        return 'confirm_done'
             if (
                 fmem['skipped']
                 and not fmem.get('skipped_recovery_done')

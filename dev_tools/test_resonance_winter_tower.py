@@ -2240,6 +2240,40 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
                 self.assertEqual(st_real['fail_count'], 1)
                 self.assertEqual(st_real['fail_depth'], 1)
 
+    def test_depth20_reinspect_unreadable_guard_before_closed_portal(self):
+        task = self._make_task()
+        task.device.image = _blank_frame(80)
+        grid = [['wall'] * 8 for _ in range(8)]
+        grid[4][0:2] = ['entity', 'player']
+        grid[0][3] = 'portal_closed'
+        grid[3][0] = 'lever'
+        hud = {'depth': 20, 'hp': 570, 'max_hp': 570, 'hp_ratio': 1., 'atk': 251, 'def': 168,
+               'soul': 3873, 'obs_soul': 154, 'keys': {}, 'orbs': 3}
+        state = dict(current_depth=20, deepest_depth=20, frontier_deaths=0, floors={},
+                     pending_target=(4, 0, 'explore_entity', (4, 1)), last_player_pos=(4, 1),
+                     stall=wt_mod.Timer(90).start(), prev_board=None, combat=wt_mod._new_combat_ctx())
+        enemy = dict(is_enemy=True, hp=870, atk=223, name='之魂')
+        enemy['def'] = 77
+        menu = dict(rows=[(320, 210), (320, 260)], x1=240, x2=400, y1=190, y2=280)
+        with mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['战{^', '惑']), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value=enemy), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid, (4, 1))):
+            task._handle_floating_menu(state, menu)
+            task.device.click.assert_not_called()
+            task._handle_floating_menu(state, menu)
+            mem = state['floors'][20]
+            wt.update_floor_tiles(mem, grid, (4, 1))
+            self.assertTrue(mem['deferred_enemies'][(4, 0)]['unclear_menu'])
+            for expected in ('confirm_done', 'stalled'):
+                mem['done'].add((4, 0))
+                state.update(no_target_streak=4, empty_snapshot=(20, (4, 1)), still_frames=2)
+                self.assertEqual(task._step_board_explore(state), expected)
+                if expected == 'confirm_done':
+                    self.assertEqual(wt.choose_next_board_target(grid, (4, 1), 20, 20, mem, hud),
+                                     (4, 0, 'explore_entity'))
+                    mem['deferred_enemies'][(4, 0)] = dict(enemy, unclear_menu=True)
+
     def test_one_shot_recovery_for_transiently_skipped_blocker_before_portal(self):
         # Depth 2 scenario: adjacent wolf at (0,3) was swallowed by a post-spell-learn animation and skipped,
         # blocking the lever/portal_closed at (6,7). Before stalling, one-shot recovery re-tries (0,3) once,
