@@ -1387,14 +1387,14 @@ def read_shop_held_keys(image):
     }
 
 
-def find_exchange_row(image, target_keywords=('尼禄',)):
+def find_exchange_row(image, target_keywords=('尼禄', 'UR')):
     """In `糖果兑换`, return `(cx, cy)` of the first active crimson exchange button matching `target_keywords`, or None."""
     btns = _find_crimson_modal_buttons(image)
     for cy in btns:
         if not target_keywords:
             return (1017, cy)
-        name = ocr_text_lines(image[max(0, cy - 62):max(1, cy - 16), 500:830], scale=2, stretch=True)
-        if _match_keywords(name, target_keywords):
+        name = ocr_text_lines(image[max(0, cy - 72):max(1, cy - 12), 400:830], scale=2, stretch=True)
+        if _match_keywords(name, target_keywords) or _match_keywords(name.upper(), target_keywords):
             return (1017, cy)
     return None
 

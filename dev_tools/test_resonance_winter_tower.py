@@ -3986,6 +3986,8 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         ex_img[360:400, 950:1080] = (170, 50, 70)   # Row 1 crimson button (尼禄之盾 -> pick!)
         with mock.patch.object(wt, 'ocr_text_lines', side_effect=['四叶草戒指', '尼禄之盾']):
             self.assertEqual(wt.find_exchange_row(ex_img), (1017, 379))
+        with mock.patch.object(wt, 'ocr_text_lines', side_effect=['R★★ 攻击+4防御+8', 'UR★★★★★']):
+            self.assertEqual(wt.find_exchange_row(ex_img), (1017, 379))
         with mock.patch.object(wt, 'ocr_text_lines', side_effect=['四叶草戒指', '银短铳']):
             self.assertIsNone(wt.find_exchange_row(ex_img))
 
@@ -4139,6 +4141,22 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         fm_d16 = wt_mod._new_floor_mem()
         fm_d16['layout'] = '.SP##.#....#..#....##.#..D....#....#..#.F..#D#.......#D#.......S'
         self.assertIsNone(wt.choose_next_board_target(g_d16, (7, 6), 16, 26, fm_d16, dict(hud_late, depth=16)))
+
+        # 6. Cross-floor floating menu (HUD depth=8 != state current_depth=15 after bonfire warp) must dismiss
+        #    via `离开` instead of silently returning 0.8 until menu_tries stalls.
+        t_xf = self._make_task()
+        t_xf.device.image = _blank_frame(72)
+        xf_clicks = []
+        t_xf.device.click = lambda btn: xf_clicks.append(btn.name)
+        st_xf = {'current_depth': 15, 'deepest_depth': 26, 'floors': {}, 'pending_target': (6, 6, 'bonfire_warp_underfoot', (6, 6))}
+        menu_xf = {'x1': 500, 'y1': 200, 'x2': 720, 'y2': 660, 'rows': [(610, 240), (610, 280), (610, 620)]}
+        with mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['传送至深度1', '传送至深度15', '高开']), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={}), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=dict(hud_late, depth=8)):
+            wait_xf = t_xf._handle_floating_menu(st_xf, menu_xf)
+        self.assertEqual(wait_xf, 0.8)
+        self.assertEqual(xf_clicks, ['WT_MENU_ROW_2'])
+        self.assertIsNone(st_xf['pending_target'])
 
 
 if __name__ == '__main__':

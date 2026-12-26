@@ -1253,7 +1253,17 @@ class ResonanceWinterTower(ResonanceUI):
                 self.device.click(_box_button((1030, 82, 1140, 108), 'WT_MENU_DISMISS'))  # alas-lint: allow - guarded by detect_floating_menu
                 return 0.8
         if depth is None or (hud['depth'] and hud['depth'] != depth):
-            # A menu can overlap the floor transition. Never apply the old tap to the new floor.
+            # A menu overlapped the floor transition (e.g. accidental bonfire tap right after warping);
+            # actively dismiss it so `_step_board_explore` can advance `current_depth` instead of spinning.
+            leave_idx = next((i for i, o in enumerate(options) if '离开' in o or '高开' in o or '取消' in o), -1)
+            if leave_idx < 0 and len(options) >= 2 and options[-1].strip() in ('开', '离', '高'):
+                leave_idx = len(options) - 1
+            if 0 <= leave_idx < len(menu['rows']):
+                cx, cy = menu['rows'][leave_idx]
+                self.device.click(_point_button(cx, cy, name=f'WT_MENU_ROW_{leave_idx}'))  # alas-lint: allow - guarded by detect_floating_menu
+            else:
+                self.device.click(_box_button((1030, 82, 1140, 108), 'WT_MENU_DISMISS'))  # alas-lint: allow - guarded by detect_floating_menu
+            state['pending_target'] = None
             return 0.8
         fmem = state['floors'].setdefault(depth, _new_floor_mem())
         pend = state['pending_target']
@@ -1440,7 +1450,7 @@ class ResonanceWinterTower(ResonanceUI):
         # Chest sparkle, key-float, and delayed weapon/lore modals can take ~3.5s to appear; wait before next tap.
         if action == 'click' and any(k in chosen_text for k in ('打开宝箱', '调查', '搜刮', '阅读', '兑换')):
             return 3.5
-        if action == 'click' and ('点燃' in chosen_text or chosen_text == '燃'):
+        if action == 'click' and ('点燃' in chosen_text or chosen_text == '燃' or '传送' in chosen_text):
             return 2.2
         return 1.0
 
@@ -2851,7 +2861,7 @@ class ResonanceWinterTower(ResonanceUI):
                         self.device.click(_point_button(*modal['right_btn_xy'], name='WT_FORGE_LEAVE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
                 elif '兑换' in title_zh:
                     # Reserve candies strictly for 尼禄之盾 UR instead of spending them on lower-tier gear.
-                    ex_xy = find_exchange_row(img, target_keywords=('尼禄',)) if state.get('exchange_clicks', 0) < 4 else None
+                    ex_xy = find_exchange_row(img, target_keywords=('尼禄', 'UR')) if state.get('exchange_clicks', 0) < 4 else None
                     if ex_xy is not None:
                         state['exchange_clicks'] = state.get('exchange_clicks', 0) + 1
                         state['exchange_scrolls'] = 0
