@@ -333,10 +333,8 @@ class TestResonanceOperations(unittest.TestCase):
         from module.resonance import assets
         from module.resonance.operations import ResonanceOperations
 
-        detail_img = load_image(
-            Path(__file__).resolve().parents[1] / 'screenshots' / 'resonance' / 'operations_after_arrest_detail.png'
-        )
-        win_img = np.zeros((720, 1280, 3), dtype=np.uint8)
+        detail = Path(__file__).resolve().parents[1] / 'screenshots/resonance/operations_after_arrest_detail.png'
+        detail_img = load_image(detail if detail.exists() else assets.OP_DETAIL.file)
         arrest_img = np.zeros((720, 1280, 3), dtype=np.uint8)
         x1, y1, x2, y2 = assets.OP_WIN_ARREST.area
         arrest_img[y1:y2, x1:x2] = load_image(assets.OP_WIN_ARREST.file, assets.OP_WIN_ARREST.area)

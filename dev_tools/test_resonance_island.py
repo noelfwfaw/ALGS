@@ -2027,6 +2027,41 @@ class TestResonanceIsland(unittest.TestCase):
             self.assertTrue(handle_battle_arrest(ui, state, True))
             self.assertTrue(state['max_clicked'])
 
+    def test_arrest_ignores_dim_entry_and_recognizes_changed_modal(self):
+        from module.resonance import assets
+        from module.resonance.arrest import handle_battle_arrest, new_arrest_state
+
+        ui = _new_island_task(friend_arrest=True)
+        state = new_arrest_state()
+        entry = _blank_with(assets.OP_WIN_ARREST)
+        ui.device.image = entry // 2
+        self.assertTrue(handle_battle_arrest(ui, state, True))
+        ui.device.click.assert_not_called()
+        ui.device.image = entry
+        self.assertTrue(handle_battle_arrest(ui, state, True))
+        ui.device.image = _blank_with(assets.ARREST_CONFIRM, assets.ARREST_CANCEL)
+        self.assertFalse(handle_battle_arrest(ui, state, False))
+        ui.device.image = _blank_with(assets.ARREST_CONFIRM, assets.ARREST_CANCEL, assets.ARREST_MAX)
+        self.assertTrue(handle_battle_arrest(ui, state, False))
+        self.assertTrue(handle_battle_arrest(ui, state, False))
+        self.assertEqual([c[0][0].name for c in ui.device.click.call_args_list],
+                         ['OP_WIN_ARREST', 'ARREST_MAX', 'ARREST_CONFIRM'])
+
+    @patch('module.resonance.arrest.ARREST_TOAST.ocr', return_value='逮捕令数量不足')
+    def test_arrest_rejection_stops_before_second_click(self, ocr):
+        from module.resonance import assets
+        from module.resonance.arrest import handle_battle_arrest, new_arrest_state
+
+        ui = _new_island_task(friend_arrest=True)
+        state = new_arrest_state()
+        ui.device.image = _blank_with(assets.OP_WIN_ARREST)
+        self.assertTrue(handle_battle_arrest(ui, state, True))
+        ui.device.image[347:362, 560:590] = 255
+        self.assertFalse(handle_battle_arrest(ui, state, True))
+        self.assertTrue(state['attempted'])
+        self.assertFalse(state['confirmed'])
+        ui.device.click.assert_called_once_with(assets.OP_WIN_ARREST)
+
     def test_arrest_open_skips_after_two_clicks_at_real_frame_rate(self):
         """Regression for OP_WIN_ARREST GameTooManyClickError (1.5s interval resetting 2.0s timer)."""
         from module.resonance import assets
@@ -2053,6 +2088,7 @@ class TestResonanceIsland(unittest.TestCase):
 
         clicked = [getattr(c[0][0], 'name', str(c[0][0])) for c in task.device.click.call_args_list]
         self.assertEqual(clicked.count('OP_WIN_ARREST'), 2)
+        task.device.save_screenshot.assert_called_once_with(genre='arrest_unresponsive', interval=300)
         self.assertIn('OP_NEXT', clicked)
         self.assertEqual(clicked[:3], ['OP_TEAM_START', 'OP_WIN_ARREST', 'OP_WIN_ARREST'])
 
