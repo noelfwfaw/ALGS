@@ -2444,12 +2444,31 @@ class ResonanceWinterTower(ResonanceUI):
             fmem['skipped'].discard((2, 6))
             fmem['done'].add((2, 6))
             fmem['walkable'].add((2, 6))
-        target = choose_next_board_target(
-            grid, player_pos, depth, state['deepest_depth'], fmem, hud,
-            warp_target_depth=warp_target,
-            frontier_deaths=state['frontier_deaths'],
-            no_backtrack_depths=no_backtrack,
-        )
+        # A waypoint is not the destination. Only carry the goal across a confirmed landing.
+        goal = fmem.pop('approach_goal', None)
+        target = None
+        avoid = set()
+        planning = fmem
+        if pend and pend[2] == 'approach_target' and player_pos == pend[:2] and pend[3] != player_pos:
+            planning = dict(fmem, approach_goal=goal)
+            if fmem['taps'].get((player_pos, pend[3])) and not warp_target:
+                # A -> B -> A. Avoid B for this decision only, without learning a false wall.
+                detour = dict(fmem, walls=fmem['walls'] | {pend[3]})
+                alternative = choose_next_board_target(
+                    grid, player_pos, depth, state['deepest_depth'], detour, hud,
+                    frontier_deaths=state['frontier_deaths'], no_backtrack_depths=no_backtrack,
+                )
+                if alternative and alternative[2] in ('explore_entity', 'pull_lever'):
+                    logger.info('冬之塔落脚点往返 %s ↔ %s，改道至 %s', player_pos, pend[3], alternative[:2])
+                    avoid.add(pend[3])
+                    target = alternative
+        if target is None:
+            target = choose_next_board_target(
+                grid, player_pos, depth, state['deepest_depth'], planning, hud,
+                warp_target_depth=warp_target,
+                frontier_deaths=state['frontier_deaths'],
+                no_backtrack_depths=no_backtrack,
+            )
         if state.get('want_d7_boss') and depth == 7 and (target is None or target[2] in ('portal_advance', 'portal_climb')):
             boss_still_alive = (grid[2][6] in ('enemy', 'boss') or grid[3][6] == 'door'
                                 or (grid[2][6] == 'entity' and not state.get('d7_boss_defeated')))
@@ -2675,7 +2694,7 @@ class ResonanceWinterTower(ResonanceUI):
                 }
         failed = {p for p, count in fmem['attempts'].items()
                   if count >= 2 and p != (tr, tc) and grid[p[0]][p[1]] in WALKABLE and grid[p[0]][p[1]] != 'blood'}
-        blocked = fmem['walls'] | failed
+        blocked = fmem['walls'] | failed | avoid
         if depth == 28 and not fmem.get('boss_defeated'):
             blocked = blocked | {(1, 2), (1, 4), (2, 2), (2, 4), (2, 5), (3, 2), (3, 4), (3, 5)}
         need_approach = (
@@ -2711,6 +2730,9 @@ class ResonanceWinterTower(ResonanceUI):
         if hop is not None and hop in pass_through_only:
             hop = None
         if hop is not None and hop != player_pos and hop != (tr, tc) and fmem['attempts'].get(hop, 0) < 2:
+            if reason in ('explore_entity', 'pull_lever'):
+                fmem['approach_goal'] = target
+                logger.info('冬之塔经 %s 接近 %s [%s]', hop, (tr, tc), reason)
             return self._tap_board(state, fmem, player_pos, hop, 'approach_target')
         if failed and reason != 'escape_prop' and (tr, tc) not in find_reachable(grid, player_pos, extra_walk, blocked)[1]:
             # Try a 1-step hop along the unblocked path first so transient input locks (e.g. delayed loot modal)

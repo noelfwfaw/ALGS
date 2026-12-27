@@ -2994,6 +2994,11 @@ def choose_next_board_target(
     entities = [p for p in touch if grid[p[0]][p[1]] in INTERACTIVE
                 and p not in done and p not in stairs_mem and p not in portals_mem and p not in deferred
                 and p not in locked and p not in fountains and p not in toast_floors]
+    levers = [p for p in touch if grid[p[0]][p[1]] == 'lever' and p not in done]
+    goal = floor_mem.get('approach_goal')
+    if goal and ((goal[2] == 'explore_entity' and goal[:2] in entities)
+                 or (goal[2] == 'pull_lever' and goal[:2] in levers)):
+        return goal
     blood_events = [
         p for p in floor_mem.get('blood_events', set())
         if p in touch and p not in done and grid[p[0]][p[1]] in ('blood', 'player')
@@ -3003,7 +3008,6 @@ def choose_next_board_target(
         p = min(free, key=lambda pos: (eff_kind(pos) not in ('key', 'pickup', 'book'), dist(pos)))
         return (*p, 'explore_entity')
 
-    levers = [p for p in touch if grid[p[0]][p[1]] == 'lever' and p not in done]
     if levers:
         return (*min(levers, key=dist), 'pull_lever')
 

@@ -2573,6 +2573,47 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertEqual(res, 'tapped')
         self.assertEqual(state['pending_target'][:2], (1, 6))
 
+    def test_d8_waypoint_keeps_reachable_goal_and_breaks_return_trip(self):
+        task = self._make_task()
+        task.device.image = _blank_frame(80)
+        a, b = (6, 2), (6, 6)
+        grid = [['wall'] * 8 for _ in range(8)]
+        grid[6] = ['enemy', 'corpse', 'player', 'floor', 'floor', 'pickup', 'floor', 'portal_closed']
+        grid[5][6], grid[4][6] = 'door_open', 'enemy'
+        mem = wt_mod._new_floor_mem()
+        mem['done'].update({(6, 1), (6, 5)})
+        mem['walkable'].update(mem['done'])
+        state = dict(current_depth=8, deepest_depth=8, floors={8: mem}, restored_floors={8},
+                     frontier_deaths=0, pending_target=None, stall=wt_mod.Timer(90).start())
+        hud = dict(depth=8, hp_ratio=1., soul=0, keys={})
+
+        def step(player):
+            state.update(prev_board=None, still_frames=2)
+            with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud), \
+                 mock.patch.object(wt_mod, 'read_encounter_info', return_value={}), \
+                 mock.patch.object(wt_mod, 'classify_board', return_value=(grid, player)):
+                self.assertEqual(task._step_board_explore(state), 'tapped')
+            return state['pending_target'][:2]
+
+        mem['skipped'].add((6, 0))
+        self.assertEqual(step(a), b)
+        mem['skipped'].clear()
+        grid[6][2], grid[6][6] = 'floor', 'player'
+        mem['done'].discard((6, 1))
+        self.assertEqual(step(b), (4, 6))
+        mem['skipped'].add((4, 6))
+        mem['approach_goal'] = (4, 6, 'explore_entity')
+        state['pending_target'] = (*b, 'approach_target', a)
+        self.assertNotEqual(step(b), (4, 6))
+        grid[6][2], grid[6][6] = 'player', 'floor'
+        mem['done'].add((6, 1))
+        mem['skipped'].clear()
+        state['pending_target'] = (*a, 'approach_target', b)
+        mem['taps'][(b, a)] = 1
+        self.assertEqual(step(a), (6, 0))
+        self.assertNotIn(b, mem['walls'])
+        self.assertEqual(mem['taps'][(a, b)], 1)
+
     def test_rejected_short_move_retries_one_step_before_target(self):
         task = self._make_task()
         task.device.image = _blank_frame(80)
