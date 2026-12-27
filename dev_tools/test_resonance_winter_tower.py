@@ -4939,6 +4939,87 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         find_mock.assert_called_once()
         self.assertTrue(st15['nero_exchange_submitted'])
 
+    def test_revisited_blood_entity_walkable_and_depth11_forge_fallback(self):
+        # 1. Revisited `育字的血痕` / `又是这里啊` on Depth 7 (4, 6) classified as `entity` with is_blood_tile=True
+        #    must become both `done` and `walkable` so Grimm walks through to (3, 6) instead of deferring Lord.
+        task = self._make_task()
+        task.device.image = _blank_frame(72)
+        clicks = []
+        task.device.click = lambda btn: clicks.append(btn.name)
+        task._report_progress = lambda *a, **kw: None
+        hud7 = {
+            'depth': 7, 'hp': 686, 'max_hp': 690, 'hp_ratio': 0.99,
+            'atk': 338, 'def': 214, 'soul': 6012, 'obs_soul': 837, 'orbs': 3,
+            'keys': {'bronze': 2, 'blood': 2, 'master': 2},
+        }
+        g7 = [['wall'] * 8 for _ in range(8)]
+        g7[5][6] = 'player'
+        g7[4][6] = 'entity'
+        g7[3][6] = 'door'
+        g7[2][6] = 'boss'
+        fm7 = wt_mod._new_floor_mem()
+        st7 = {
+            'current_depth': 7, 'deepest_depth': 26, 'frontier_deaths': 0,
+            'floors': {7: fm7}, 'pending_target': (4, 6, 'explore_entity', (5, 6)),
+            'last_player_pos': (5, 6), 'prev_board': None, 'still_frames': 2,
+            'stall': wt_mod.Timer(90).start(), 'no_target_streak': 0,
+            'combat': wt_mod._new_combat_ctx(), 'was_in_combat': False,
+            'want_d7_boss': True, 'd7_vault_unlocked': True,
+        }
+        enc_revisit = {'name': '育字的血痕', 'text': '育字的血痕 又是这里啊', 'is_enemy': False, 'is_depleted': False}
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud7), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g7, (5, 6))), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value=enc_revisit), \
+             mock.patch.object(wt_mod, 'is_blood_tile', return_value=True):
+            res = task._step_board_explore(st7)
+        self.assertEqual(res, 'tapped')
+        self.assertTrue(st7['want_d7_boss'])
+        self.assertIn((4, 6), fm7['done'])
+        self.assertIn((4, 6), fm7['walkable'])
+        self.assertEqual(clicks, ['WT_TILE_3_6'])
+
+        # 2. Depth 5 -> Depth 13 -> Depth 11 White Bear forge fallback when 11 is in npc_pos.
+        g_empty = [['floor'] * 8 for _ in range(8)]
+        g_empty[6][3] = 'player'
+        g_empty[3][3] = 'bonfire_lit'
+        st_f = {
+            'current_depth': 5, 'deepest_depth': 25, 'frontier_deaths': 0,
+            'has_vorpal': True, 'vorpal_ur': False, 'want_forge_depth5': True,
+            'npc_pos': {5: (6, 3), 11: (3, 1), 13: (3, 3)},
+            'floors': {}, 'pending_target': None, 'last_player_pos': (6, 3),
+            'prev_board': None, 'still_frames': 2, 'stall': wt_mod.Timer(90).start(),
+            'no_target_streak': 0, 'combat': wt_mod._new_combat_ctx(), 'was_in_combat': False,
+        }
+        for d in (5, 13, 11):
+            fm_d = wt_mod._new_floor_mem()
+            fm_d['tiles'] = {(r, c): g_empty[r][c] for r in range(8) for c in range(8) if (r, c) != (6, 3)}
+            fm_d['done'].add((3, 3))
+            st_f['floors'][d] = fm_d
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=dict(hud7, depth=5)), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g_empty, (6, 3))):
+            task._step_board_explore(st_f)
+        self.assertTrue(st_f['forge_depth5_missing'])
+        self.assertEqual(st_f['forge_depth'], 13)
+        self.assertTrue(st_f['want_forge_depth5'])
+
+        st_f.update(current_depth=13, pending_target=None, prev_board=None, still_frames=2)
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=dict(hud7, depth=13)), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g_empty, (6, 3))):
+            task._step_board_explore(st_f)
+        self.assertEqual(st_f['forge_depth'], 11)
+        self.assertTrue(st_f['want_forge_depth5'])
+        self.assertFalse(st_f.get('forge_missing'))
+
+        st_f.update(current_depth=11, pending_target=None, prev_board=None, still_frames=2)
+        g_11 = [row[:] for row in g_empty]
+        g_11[3][1] = 'floor'
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=dict(hud7, depth=11)), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g_11, (6, 3))):
+            task._step_board_explore(st_f)
+        self.assertTrue(st_f['forge_depth11_missing'])
+        self.assertFalse(st_f['want_forge_depth5'])
+        self.assertTrue(st_f['forge_missing'])
+
     def test_vorpal_flag_persistence_nero_shield_and_depth7_ur_ring_detours(self):
         """Verify persisted has_vorpal + Depth 5/13 forge, Depth 21->15 Nero Shield candy filter, and Depth 21->7 UR ring boss."""
         import tempfile

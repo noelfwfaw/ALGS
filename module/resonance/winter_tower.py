@@ -179,6 +179,7 @@ def _reset_run_state(state):
     state['want_forge_depth5'] = False
     state['forge_depth'] = None
     state['forge_depth5_missing'] = False
+    state['forge_depth11_missing'] = False
     state['forge_missing'] = False
     state['has_nero_shield'] = False
     state['want_nero_depth15'] = False
@@ -519,6 +520,7 @@ class ResonanceWinterTower(ResonanceUI):
                 'vorpal_ur': bool(state.get('vorpal_ur')),
                 'forge_depth': state.get('forge_depth') if isinstance(state.get('forge_depth'), int) else None,
                 'forge_depth5_missing': bool(state.get('forge_depth5_missing')),
+                'forge_depth11_missing': bool(state.get('forge_depth11_missing')),
                 'forge_missing': bool(state.get('forge_missing')),
                 'has_nero_shield': bool(state.get('has_nero_shield')),
                 'nero_shield_done': bool(state.get('nero_shield_done')),
@@ -564,7 +566,7 @@ class ResonanceWinterTower(ResonanceUI):
                 state['deepest_depth'] = saved_deep
             flags = mem.get('flags')
             if isinstance(flags, dict):
-                for bkey in ('has_vorpal', 'vorpal_ur', 'forge_depth5_missing', 'forge_missing',
+                for bkey in ('has_vorpal', 'vorpal_ur', 'forge_depth5_missing', 'forge_depth11_missing', 'forge_missing',
                              'has_nero_shield', 'nero_shield_done', 'nero_exchange_submitted',
                              'd7_boss_done', 'd7_boss_defeated', 'has_draft_ring'):
                     if flags.get(bkey):
@@ -988,8 +990,11 @@ class ResonanceWinterTower(ResonanceUI):
     def _forge_target_depth(self, state):
         if isinstance(state.get('forge_depth'), int):
             return state['forge_depth']
-        if state.get('forge_depth5_missing') and (state.get('deepest_depth') or 0) >= 13:
-            return 13
+        if state.get('forge_depth5_missing'):
+            if (state.get('deepest_depth') or 0) >= 13:
+                return 13
+            if (state.get('deepest_depth') or 0) >= 11 and 11 in state.get('npc_pos', {}) and not state.get('forge_depth11_missing'):
+                return 11
         return 5
 
     def _defer_gear_detour(self, state, goal, consume_retry=True):
@@ -2286,10 +2291,10 @@ class ResonanceWinterTower(ResonanceUI):
                     )
                 )
             ):
-                # Already-investigated bloodstain decal: no menu opens. Never mark an `'entity'` walkable!
+                # Already-investigated bloodstain decal (verified by `is_blood_tile` when classified as `entity`):
+                # no menu opens and the floor decal is walkable (e.g. Depth 7 `(4, 6)` corridor to `剧作家·洛德`).
                 fmem['done'].add((pr, pc))
-                if grid[pr][pc] in ('blood', 'floor'):
-                    fmem['walkable'].add((pr, pc))
+                fmem['walkable'].add((pr, pc))
             elif enc_fresh and enc.get('is_enemy') and grid[pr][pc] in ('entity', 'enemy', 'boss'):
                 fmem['deferred_enemies'][(pr, pc)] = enc
             elif player_pos == (pr, pc):
@@ -2329,7 +2334,15 @@ class ResonanceWinterTower(ResonanceUI):
             and not state.get('vorpal_ur')
             and can_detour('want_forge_depth5')
             and not state.get('forge_missing')
-            and not (state.get('forge_depth5_missing') and (state.get('deepest_depth') or depth or 0) < 13)
+            and not (
+                state.get('forge_depth5_missing')
+                and (state.get('deepest_depth') or depth or 0) < 13
+                and not (
+                    (state.get('deepest_depth') or depth or 0) >= 11
+                    and 11 in state.get('npc_pos', {})
+                    and not state.get('forge_depth11_missing')
+                )
+            )
             and (hud.get('soul') or 0) >= VORPAL_FORGE_SOUL_TARGET
             and (depth or 0) >= 6
         ):
@@ -2511,11 +2524,19 @@ class ResonanceWinterTower(ResonanceUI):
                     if (state.get('deepest_depth') or 0) >= 13:
                         logger.info('冬之塔深度 5 未发现可达梅贝尔，改赴深度 13 寻找梅贝尔锻造')
                         state['forge_depth'] = 13
+                    elif (state.get('deepest_depth') or 0) >= 11 and 11 in state.get('npc_pos', {}) and not state.get('forge_depth11_missing'):
+                        logger.info('冬之塔深度 5 未发现可达梅贝尔，改赴深度 11 寻找白熊锻造')
+                        state['forge_depth'] = 11
                     else:
                         logger.info('冬之塔深度 5 未发现可达梅贝尔，暂缓锻造折返并返回高层')
                         state['want_forge_depth5'] = False
+                elif depth == 13 and 11 in state.get('npc_pos', {}) and not state.get('forge_depth11_missing'):
+                    logger.info('冬之塔深度 13 未发现可达梅贝尔，改赴深度 11 寻找白熊锻造')
+                    state['forge_depth'] = 11
                 else:
-                    logger.info('冬之塔深度 %s 未发现可达梅贝尔，放弃锻造折返（将在深度 27 补锻造）', depth)
+                    if depth == 11:
+                        state['forge_depth11_missing'] = True
+                    logger.info('冬之塔深度 %s 未发现可达锻造 NPC，放弃锻造折返（将在深度 27 补锻造）', depth)
                     state['want_forge_depth5'] = False
                     state['forge_missing'] = True
                 self._reset_bonfires_for_detour(state)
@@ -2866,6 +2887,7 @@ class ResonanceWinterTower(ResonanceUI):
             'want_forge_depth5': False,
             'forge_depth': None,
             'forge_depth5_missing': False,
+            'forge_depth11_missing': False,
             'forge_missing': False,
             'has_nero_shield': False,
             'want_nero_depth15': False,
