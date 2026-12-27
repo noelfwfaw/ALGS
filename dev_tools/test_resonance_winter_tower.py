@@ -767,7 +767,55 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             state['combat']['watch_checked_empty'] = True
             state['combat']['want_watch'] = False
             task._handle_combat_turn(state)
+            self.assertEqual(task.device.click.call_args[0][0].name, 'WT_COMBAT_MAGIC')
+            state['combat']['last_no_spell_orbs'] = 4
+            task._handle_combat_turn(state)
             self.assertEqual(task.device.click.call_args[0][0].name, 'WT_COMBAT_DEFEND')
+
+    def test_zero_slash_casts_magic_through_mirror_shield_and_rejects_zero_magic(self):
+        one_orb_card = {
+            'row': 0, 'col': 0, 'cx': 188, 'cy': 202,
+            'thumbs': 0, 'heal': 0, 'shield': 0, 'atk': 20, 'combo': False, 'orb_cost': 1,
+        }
+        self.assertIsNone(wt.pick_best_magic_card([one_orb_card], hp_ratio=0.95, enemy_is_tough=True, orb_count=2, just_broke=False))
+        self.assertIs(
+            wt.pick_best_magic_card([one_orb_card], hp_ratio=0.95, enemy_is_tough=True, orb_count=2, just_broke=False, force_cast=True),
+            one_orb_card,
+        )
+
+        # Positive magic preview casts even when slash_dmg == 0.
+        task = self._make_task()
+        task.device.image = _blank_frame(20)
+        st = {'combat': dict(wt_mod._new_combat_ctx(), slash_dmg=0, last_orbs=2, turn_count=10, selected_card=one_orb_card)}
+        with mock.patch.object(wt_mod, 'scan_magic_cards', return_value=[one_orb_card]), \
+             mock.patch.object(wt_mod, 'read_magic_damage', return_value=1250):
+            task._handle_magic_modal(st)
+        self.assertEqual(task.device.click.call_args[0][0].name, 'WT_MAGIC_CAST')
+        self.assertEqual(st['combat']['last_no_spell_orbs'], -1)
+
+        # Zero magic preview (non-utility) closes codex and records last_no_spell_orbs so next turn falls back.
+        task2 = self._make_task()
+        task2.device.image = _blank_frame(20)
+        st2 = {'combat': dict(wt_mod._new_combat_ctx(), slash_dmg=0, last_orbs=2, turn_count=10, selected_card=one_orb_card)}
+        with mock.patch.object(wt_mod, 'scan_magic_cards', return_value=[one_orb_card]), \
+             mock.patch.object(wt_mod, 'read_magic_damage', return_value=0):
+            task2._handle_magic_modal(st2)
+        self.assertIs(task2.device.click.call_args[0][0], assets.WINTER_TOWER_MAGIC_MODAL)
+        self.assertEqual(st2['combat']['last_no_spell_orbs'], 2)
+
+        # Lethal warning survival (`try_dodge=True`) still overrides zero-slash magic.
+        task3 = self._make_task()
+        st3 = {'combat': dict(wt_mod._new_combat_ctx(), enemy_name='古王', enemy_hp=30000, watch_checked_empty=True, items_checked_empty=True, try_dodge=True), 'deepest_depth': 22}
+        with mock.patch.object(wt_mod, 'player_hp_ratio', return_value=0.10), \
+             mock.patch.object(wt_mod, 'enemy_hp_ratio', return_value=0.05), \
+             mock.patch.object(wt_mod, 'ocr_int', return_value=60), \
+             mock.patch.object(wt_mod, 'count_orbs', return_value=10), \
+             mock.patch.object(wt_mod, 'read_slash_damage', return_value=0), \
+             mock.patch.object(wt_mod, 'is_slash_disabled', return_value=False), \
+             mock.patch.object(wt_mod, 'is_break_active', return_value=False), \
+             mock.patch.object(wt_mod, 'is_mabel_body_targeted', return_value=False):
+            task3._handle_combat_turn(st3)
+        self.assertEqual(task3.device.click.call_args[0][0].name, 'WT_COMBAT_DODGE')
 
     def test_stuck_portal_clicks_are_bounded_even_with_fresh_ocr(self):
         task = self._make_task()
@@ -1262,7 +1310,8 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             task._handle_combat_turn(state)
         self.assertEqual(task.device.click.call_args[0][0].name, 'WT_COMBAT_DODGE')
 
-        # Gu Wang (`古王`) at slash == 0 with watch checked empty uses 回避 instead of 防御
+        # Gu Wang (`古王`) at slash == 0 with watch checked empty casts Magic while orbs are available,
+        # and falls back to 回避 instead of 防御 once Magic is unavailable or deals 0 damage.
         task2 = self._make_task()
         cctx2 = wt_mod._new_combat_ctx()
         cctx2.update(enemy_name='古王', enemy_hp=30000, watch_checked_empty=True)
@@ -1276,7 +1325,10 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
              mock.patch.object(wt_mod, 'is_break_active', return_value=False), \
              mock.patch.object(wt_mod, 'is_mabel_body_targeted', return_value=False):
             task2._handle_combat_turn(state2)
-        self.assertEqual(task2.device.click.call_args[0][0].name, 'WT_COMBAT_DODGE')
+            self.assertEqual(task2.device.click.call_args[0][0].name, 'WT_COMBAT_MAGIC')
+            cctx2['last_no_spell_orbs'] = 2
+            task2._handle_combat_turn(state2)
+            self.assertEqual(task2.device.click.call_args[0][0].name, 'WT_COMBAT_DODGE')
 
     def test_mabel_body_guard_and_familiar_targeting(self):
         img = _blank_frame(20)

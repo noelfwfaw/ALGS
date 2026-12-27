@@ -1176,6 +1176,11 @@ class ResonanceWinterTower(ResonanceUI):
             slash_dmg = cctx.get('slash_dmg')
             is_utility = selected['heal'] > 5 or selected['shield'] > 30 or selected['thumbs'] > 50
             cctx['selected_card'] = None
+            if (not is_utility) and magic_dmg is not None and slash_dmg == 0 and magic_dmg <= 0:
+                logger.info('冬之塔法术预览伤害为 0（免疫），改用回避/防御推进回合')
+                cctx['last_no_spell_orbs'] = orbs
+                self.device.click(assets.WINTER_TOWER_MAGIC_MODAL)  # alas-lint: allow - guarded by WINTER_TOWER_MAGIC_MODAL in caller
+                return
             if (not is_utility) and (not just_broke) and (not cctx.get('slash_disabled')) and magic_dmg is not None and slash_dmg is not None and slash_dmg > 0 and magic_dmg < int(slash_dmg * 1.05):
                 logger.info('冬之塔法术预览伤害 %d 低于普攻 %d（抗性），改用普攻', magic_dmg, slash_dmg)
                 cctx['last_no_spell_orbs'] = orbs
@@ -1187,7 +1192,14 @@ class ResonanceWinterTower(ResonanceUI):
             return
 
         cctx['selected_card'] = None
-        pick = pick_best_magic_card(cards, hp_ratio=hp_r, enemy_is_tough=tough, orb_count=orbs, just_broke=just_broke)
+        pick = pick_best_magic_card(
+            cards,
+            hp_ratio=hp_r,
+            enemy_is_tough=tough,
+            orb_count=orbs,
+            just_broke=just_broke,
+            force_cast=(cctx.get('slash_dmg') == 0 or bool(cctx.get('slash_disabled'))),
+        )
         if pick is None:
             cctx.pop('magic_pending', None)
             cctx['last_no_spell_orbs'] = orbs
@@ -1337,23 +1349,6 @@ class ResonanceWinterTower(ResonanceUI):
             self.device.click(_box_button(COMBAT_ITEMS_BOX, 'WT_COMBAT_ITEMS'))  # alas-lint: allow - guarded by combat_state == 'ready'
             return
 
-        # Mirror-shield / invulnerable bosses (e.g. Depth 22 古王): Slash deals 0 while Break is on cooldown
-        if slash == 0:
-            if not cctx['watch_checked_empty']:
-                cctx['want_watch'] = True
-                cctx['want_wine'] = False
-                logger.info('冬之塔战斗 T%d: 斩击伤害为0，检查兔子的怀表重置击溃', cctx['turn_count'])
-                self.device.click(_box_button(COMBAT_ITEMS_BOX, 'WT_COMBAT_ITEMS'))  # alas-lint: allow - guarded by combat_state == 'ready'
-                return
-            cctx['just_broke'] = False
-            if '古王' in cur_name:
-                logger.info('冬之塔战斗 T%d: 古王镜剑保护且击溃冷却中，改用回避避免破防', cctx['turn_count'])
-                self.device.click(_box_button(COMBAT_DODGE_BOX, 'WT_COMBAT_DODGE'))  # alas-lint: allow - guarded by combat_state == 'ready'
-                return
-            logger.info('冬之塔战斗 T%d: 斩击伤害为0且击溃冷却中，主动防御减伤', cctx['turn_count'])
-            self.device.click(_box_button(COMBAT_DEFEND_BOX, 'WT_COMBAT_DEFEND'))  # alas-lint: allow - guarded by combat_state == 'ready'
-            return
-
         if cctx.get('try_defend'):
             cctx['try_defend'] = False
             cctx['defended_once'] = True
@@ -1367,6 +1362,29 @@ class ResonanceWinterTower(ResonanceUI):
             cctx['just_broke'] = False
             logger.info('冬之塔战斗 T%d: 致命风险改用回避规避伤害', cctx['turn_count'])
             self.device.click(_box_button(COMBAT_DODGE_BOX, 'WT_COMBAT_DODGE'))  # alas-lint: allow - guarded by combat_state == 'ready'
+            return
+
+        # Mirror-shield / invulnerable bosses (e.g. Depth 22 古王): Slash deals 0 while Break is on cooldown
+        if slash == 0:
+            if not cctx['watch_checked_empty']:
+                cctx['want_watch'] = True
+                cctx['want_wine'] = False
+                logger.info('冬之塔战斗 T%d: 斩击伤害为0，检查兔子的怀表重置击溃', cctx['turn_count'])
+                self.device.click(_box_button(COMBAT_ITEMS_BOX, 'WT_COMBAT_ITEMS'))  # alas-lint: allow - guarded by combat_state == 'ready'
+                return
+            if orbs > 0 and orbs != cctx['last_no_spell_orbs']:
+                logger.info('冬之塔战斗 T%d: 斩击伤害为0，改用魔法造成伤害 (宝珠=%d)', cctx['turn_count'], orbs)
+                cctx['magic_pending'] = True
+                cctx['magic_rechecked'] = False
+                self.device.click(_box_button(COMBAT_MAGIC_BOX, 'WT_COMBAT_MAGIC'))  # alas-lint: allow - guarded by combat_state == 'ready'
+                return
+            cctx['just_broke'] = False
+            if '古王' in cur_name:
+                logger.info('冬之塔战斗 T%d: 古王镜剑保护且击溃冷却中，改用回避避免破防', cctx['turn_count'])
+                self.device.click(_box_button(COMBAT_DODGE_BOX, 'WT_COMBAT_DODGE'))  # alas-lint: allow - guarded by combat_state == 'ready'
+                return
+            logger.info('冬之塔战斗 T%d: 斩击伤害为0且击溃冷却中，主动防御减伤', cctx['turn_count'])
+            self.device.click(_box_button(COMBAT_DEFEND_BOX, 'WT_COMBAT_DEFEND'))  # alas-lint: allow - guarded by combat_state == 'ready'
             return
 
         # Drink 海兰里斯酒 (permanent 5 uses/fight: 2 consecutive actions before enemy counterattacks) on major bosses.

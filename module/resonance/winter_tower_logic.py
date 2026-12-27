@@ -2271,7 +2271,7 @@ def scan_magic_cards(image):
     return cards
 
 
-def pick_best_magic_card(cards, hp_ratio, enemy_is_tough=False, orb_count=1, just_broke=False):
+def pick_best_magic_card(cards, hp_ratio, enemy_is_tough=False, orb_count=1, just_broke=False, force_cast=False):
     """Rank available spell cards and return the best candidate dict or None."""
     if not cards:
         return None
@@ -2307,7 +2307,8 @@ def pick_best_magic_card(cards, hp_ratio, enemy_is_tough=False, orb_count=1, jus
     # allow heal/shield utility spells immediately, or cast during a 1.5x Break window / near-full orb tray (>= 8).
     is_utility = best_card.get('heal', 0) > 5 or best_card.get('shield', 0) > 30
     if (
-        enemy_is_tough
+        not force_cast
+        and enemy_is_tough
         and not is_utility
         and not just_broke
         and orb_count < 8
@@ -2315,7 +2316,7 @@ def pick_best_magic_card(cards, hp_ratio, enemy_is_tough=False, orb_count=1, jus
     ):
         return None
     # Outside a 1.5x Break window, conserve orbs unless we have a strong spell or a filling orb bag
-    if not just_broke and best_score < 25 and orb_count < 6 and not enemy_is_tough:
+    if not force_cast and not just_broke and best_score < 25 and orb_count < 6 and not enemy_is_tough:
         return None
     return best_card
 
