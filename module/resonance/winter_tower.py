@@ -1011,14 +1011,18 @@ class ResonanceWinterTower(ResonanceUI):
         )
         xy = find_exchange_row(img) if can_buy else None
         if xy is not None:
+            state['exchange_scrolls'] = 0
             state['nero_exchange_submitted'] = True
             if self._save_run_memory(state):
                 logger.info('冬之塔糖果兑换: 提交尼禄之盾 UR，等待核实装备')
                 self.device.click(_point_button(*xy, name='WT_EXCHANGE_BUY'))  # alas-lint: allow - verified candy row
                 return
             logger.warning('冬之塔无法保存兑换记录，跳过本局糖果兑换')
-        elif can_buy and state.get('exchange_scrolls', 0) < 5 and not state.get('same_modal_clicks'):
+        elif can_buy and state.get('exchange_scrolls', 0) < 12 and not state.get('same_modal_clicks'):
             state['exchange_scrolls'] = state.get('exchange_scrolls', 0) + 1
+            if hasattr(self.device, 'click_record_remove'):
+                self.device.click_record_remove('WT_EXCHANGE_SCROLL')
+            logger.info('冬之塔糖果兑换: 向下滚动查找尼禄之盾 (%d/12)', state['exchange_scrolls'])
             self.device.swipe((700, 480), (700, 220), duration=0.45, name='WT_EXCHANGE_SCROLL')
             return
         if state.get('want_nero_depth15'):

@@ -4530,6 +4530,72 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
                 self.assertFalse(state.get('has_nero_shield'))
                 self.assertFalse(state.get('nero_shield_done'))
 
+    def test_candy_exchange_nero_fixture_and_scroll_offsets(self):
+        from pathlib import Path
+        fixture = Path(__file__).resolve().parent / 'fixtures' / 'resonance' / 'winter_tower' / 'candy_exchange_nero.png'
+        img = wt.load_image(str(fixture))
+        modal = wt.detect_generic_pink_modal(img)
+        self.assertIsNotNone(modal)
+        self.assertIn('糖果兑换', wt.read_modal_title(img, modal))
+        self.assertEqual(wt.find_exchange_row(img), (1017, 439))
+
+        for dy in (-130, 50):
+            shifted = img.copy()
+            vp = img[161:568, 443:1141]
+            new_vp = np.full_like(vp, (28, 12, 20))
+            h = vp.shape[0]
+            if dy < 0:
+                new_vp[:h + dy] = vp[-dy:]
+            else:
+                new_vp[dy:] = vp[:h - dy]
+            shifted[161:568, 443:1141] = new_vp
+            self.assertEqual(wt.find_exchange_row(shifted), (1017, 439 + dy), dy)
+
+        gray = img.copy()
+        gray[419:459, 945:1088] = (70, 70, 70)
+        self.assertIsNone(wt.find_exchange_row(gray))
+
+    def test_candy_exchange_scrolls_past_five_and_stops_at_bottom(self):
+        task = self._make_task()
+        modal = {'right_btn_xy': (1077, 597)}
+        img = _blank_frame(20)
+
+        # 6 misses followed by a hit on frame 7 must scroll cleanly without tripping click_record limits.
+        state = {
+            'current_depth': 15, 'restored_floors': {15}, 'floors': {},
+            'want_nero_depth15': True, 'exchange_scrolls': 0, 'same_modal_clicks': 0,
+        }
+        seq = [None] * 6 + [(1017, 439)]
+        with mock.patch.object(wt_mod, 'find_exchange_row', side_effect=seq), \
+                mock.patch.object(task, '_save_run_memory', return_value=True):
+            for _ in range(7):
+                task._handle_candy_exchange(state, img, modal, '白鸦糖果兑换')
+        self.assertEqual(task.device.swipe.call_count, 6)
+        self.assertEqual(task.device.click_record_remove.call_count, 6)
+        for args, _ in task.device.click_record_remove.call_args_list:
+            self.assertEqual(args, ('WT_EXCHANGE_SCROLL',))
+        self.assertEqual([args[0].name for args, _ in task.device.click.call_args_list], ['WT_EXCHANGE_BUY'])
+        self.assertEqual(state['exchange_scrolls'], 0)
+        self.assertTrue(state['nero_exchange_submitted'])
+
+        # Bottom reached (`same_modal_clicks = 1` with no match) stops scrolling immediately and defers detour.
+        task.device.swipe.reset_mock()
+        task.device.click.reset_mock()
+        task.device.click_record_remove.reset_mock()
+        state2 = {
+            'current_depth': 15, 'deepest_depth': 21, 'restored_floors': {15}, 'floors': {},
+            'want_nero_depth15': True, 'exchange_scrolls': 6, 'same_modal_clicks': 1,
+        }
+        with mock.patch.object(wt_mod, 'find_exchange_row', return_value=None), \
+                mock.patch.object(task, '_defer_gear_detour', wraps=task._defer_gear_detour) as defer_mock, \
+                mock.patch.object(task, '_save_run_memory', return_value=True):
+            task._handle_candy_exchange(state2, img, modal, '白鸦糖果兑换')
+        task.device.swipe.assert_not_called()
+        self.assertEqual([args[0].name for args, _ in task.device.click.call_args_list], ['WT_EXCHANGE_LEAVE'])
+        defer_mock.assert_called_once_with(state2, 'want_nero_depth15')
+        self.assertFalse(state2['want_nero_depth15'])
+        self.assertEqual(state2['exchange_scrolls'], 0)
+
     def test_gear_detour_retry_requires_progress_and_resets_per_run(self):
         task = self._make_task()
         state = {'deepest_depth': 21, 'current_depth': 7, 'floors': {}, 'frontier_deaths': 0,

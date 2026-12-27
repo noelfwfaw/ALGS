@@ -1455,25 +1455,42 @@ def _ur_match(crop, name, sizes):
                 for size in sizes if size <= min(crop.shape[:2])), default=0.)
 
 
+def _exchange_card_borders(image):
+    """Return sorted y coordinates of solid horizontal card borders inside the right-hand exchange viewport."""
+    if image is None or image.shape[0] < 568 or image.shape[1] < 1138:
+        return []
+    sub = image[161:568, 445:1138].astype(np.int16)
+    border = ((sub[:, :, 0] > 75) & ((sub[:, :, 0] - sub[:, :, 1]) > 18) & (sub[:, :, 2] > 50)).mean(axis=1) > 0.85
+    return [161 + int(y) for y in np.where(border)[0]]
+
+
 def find_exchange_row(image):
     """Require one active row with both the full Nero Shield name and its UR badge."""
     btns = _find_crimson_modal_buttons(image)
+    borders = _exchange_card_borders(image)
     prev_cy = None
     target = None
     for cy in btns:
-        # Crop strictly to the right of the left item icon (`x=515..860`) and below the previous button
-        # so icon pixels and adjacent row cards never corrupt item title OCR.
-        y_top = max(168, cy - 92, prev_cy + 28 if prev_cy else 0)
+        above = [b for b in borders if b < cy - 16]
+        below = [b for b in borders if b > cy + 16]
+        card_top = above[-1] if above else max(161, prev_cy + 28 if prev_cy is not None else 161)
+        card_bot = below[0] if below else min(568, cy + 24)
         prev_cy = cy
-        if cy - 10 - y_top < 24:
+        hdr_top = card_top + 2
+        hdr_bot = min(card_bot - 2, card_top + 84)
+        if hdr_bot - hdr_top < 24:
             continue
-        name = ocr_text_lines(image[y_top:cy - 10, 515:860], scale=2, stretch=True)
+        hdr_crop = image[hdr_top:hdr_bot, 515:860]
+        spans = _split_text_lines(hdr_crop, thr=78, min_h=6, max_h=36)
+        if len(spans) > 2 and spans[1][1] > 42:
+            hdr_crop = hdr_crop[:spans[1][1], :]
+        name = ocr_text_lines(hdr_crop, scale=2, stretch=True)
         text = re.sub(r'\s+', '', name).upper()
         if '尼禄之盾' not in text or 'UR' not in text:
             continue
         if target or any(k in text for k in ('熊', '戒', '武器', '头盔', '法杖', 'SSR', 'SR')):
             return None
-        icon = image[y_top:cy + 24, 320:515]
+        icon = image[card_top:card_bot, 320:515]
         if _ur_match(icon, '尼禄之盾', range(44, 97, 4)) < 0.78:
             return None
         target = (1017, cy)
