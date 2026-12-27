@@ -1,7 +1,7 @@
 {
   "Menu": {
     "Alas": {
-      "name": "Alas",
+      "name": "AlGS",
       "help": ""
     },
     "Hazeworld": {
@@ -43,7 +43,7 @@
   },
   "Task": {
     "Alas": {
-      "name": "Alas",
+      "name": "AlGS Settings",
       "help": ""
     },
     "Restart": {

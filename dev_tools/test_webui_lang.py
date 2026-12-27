@@ -10,6 +10,23 @@ from module.webui import lang
 
 
 class WebuiLangReloadTest(unittest.TestCase):
+    def test_algs_labels_preserve_config_identifiers(self):
+        from module.webui import app
+        from pywebio.input import select
+
+        for language in lang.LANGUAGES:
+            strings = lang._load(language)
+            self.assertEqual(strings['Menu.Alas.name'], 'AlGS')
+            self.assertTrue(strings['Task.Alas.name'].startswith('AlGS'))
+
+        with patch.object(app, 'alas_template', return_value=['template-alas', 'template-mod']), \
+                patch.object(app, 'alas_instance', return_value=['alas', 'algs2']):
+            self.assertEqual(app._unused_config_name(), 'AlGS3')
+            field = select(name='copy_from', options=app._copy_from_options(), value='template-alas')
+            options = field['item_spec']['options']
+            self.assertEqual([o['label'] for o in options], ['template-AlGS', 'template-mod', 'alas', 'algs2'])
+            self.assertEqual([o['value'] for o in options if o.get('selected')], ['template-alas'])
+
     def test_dispatch_inventory_shows_four_materials_in_each_language(self):
         from module.resonance.dispatch_stock import DISPATCH_MATERIALS
         from module.webui.app import AlasGUI

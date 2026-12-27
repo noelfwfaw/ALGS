@@ -313,7 +313,7 @@ class ProcessManager:
         After update and reload, or failed to perform an update,
         restart all alas that running before update
         """
-        logger.hr("Restart alas")
+        logger.hr("Restart AlGS")
 
         # Load MOD_CONFIG_DICT
         list_mod_instance()
@@ -355,4 +355,4 @@ class ProcessManager:
             os.remove("./config/reloadalas")
         except:
             pass
-        logger.info("Start alas complete")
+        logger.info("AlGS startup complete")

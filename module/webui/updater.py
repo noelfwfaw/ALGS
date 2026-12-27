@@ -236,7 +236,7 @@ class Updater(DeployConfig, GitManager, PipManager):
         for alas in instances:
             names.append(alas.config_name + "\n")
 
-        logger.info("Waiting all running alas finish.")
+        logger.info("Waiting for all running AlGS instances to finish.")
         self._wait_update(instances, names, manual)
 
     def _wait_update(self, instances: List[ProcessManager], names, manual=True):
@@ -250,7 +250,7 @@ class Updater(DeployConfig, GitManager, PipManager):
             for alas in _instances:
                 if not alas.alive:
                     _instances.remove(alas)
-                    logger.info(f"Alas [{alas.config_name}] stopped")
+                    logger.info(f"AlGS [{alas.config_name}] stopped")
                     logger.info(f"Remains: {[alas.config_name for alas in _instances]}")
             if self.state == "cancel":
                 self.state = 1
@@ -259,7 +259,7 @@ class Updater(DeployConfig, GitManager, PipManager):
                 return
             time.sleep(0.25)
             if time.time() - start_time > 60 * 10:
-                logger.warning("Waiting alas shutdown timeout, force kill")
+                logger.warning("AlGS shutdown timed out, forcing remaining instances to stop")
                 for alas in _instances:
                     alas.stop()
                 break
@@ -267,7 +267,7 @@ class Updater(DeployConfig, GitManager, PipManager):
 
     def _run_update(self, instances, names, manual=True):
         self.state = "run update"
-        logger.info("All alas stopped, start updating")
+        logger.info("All AlGS instances stopped, starting update")
 
         if self.update(manual=manual):
             if State.restart_event is not None:

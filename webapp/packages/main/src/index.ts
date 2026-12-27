@@ -131,7 +131,7 @@ const createWindow = async () => {
       }
     }
   ]);
-  tray.setToolTip('Alas');
+  tray.setToolTip('AlGS');
   tray.setContextMenu(contextMenu);
   tray.on('click', () => {
     mainWindow?.isVisible() ? mainWindow?.hide() : mainWindow?.show()

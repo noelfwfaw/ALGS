@@ -109,6 +109,19 @@ ROGUE_SELECTOR_ROUTE = "/rogue-events"
 ROGUE_SELECTOR_DIR = Path(__file__).resolve().parents[2] / "dev_tools" / "rogue_events"
 
 
+def _unused_config_name():
+    existing = {name.casefold() for name in alas_instance()}
+    for i in range(2, 100):
+        if f"algs{i}" not in existing:
+            return f"AlGS{i}"
+    return ""
+
+
+def _copy_from_options():
+    # Keep the template ID used by get_config_mod() and load_config().
+    return [("template-AlGS", name) if name == "template-alas" else name for name in alas_template()] + alas_instance()
+
+
 class AlasGUI(RogueSettingsPanel, Frame):
     ALAS_MENU: Dict[str, Dict[str, List[str]]]
     ALAS_ARGS: Dict[str, Dict[str, Dict[str, Dict[str, str]]]]
@@ -244,7 +257,7 @@ class AlasGUI(RogueSettingsPanel, Frame):
         cls.theme = theme
         State.deploy_config.Theme = theme
         State.theme = theme
-        webconfig(theme=theme)
+        webconfig(title="AlGS", theme=theme)
 
     @use_scope("menu", clear=True)
     def alas_set_menu(self) -> None:
@@ -2153,7 +2166,7 @@ class AlasGUI(RogueSettingsPanel, Frame):
 
         def _force_restart():
             if State.restart_event is not None:
-                toast("Alas will restart in 3 seconds", duration=0, color="error")
+                toast("AlGS will restart in 3 seconds", duration=0, color="error")
                 clearup()
                 State.restart_event.set()
             else:
@@ -2253,14 +2266,6 @@ class AlasGUI(RogueSettingsPanel, Frame):
     def ui_add_alas(self) -> None:
         with popup(t("Gui.AddAlas.PopupTitle")) as s:
 
-            def get_unused_name():
-                all_name = alas_instance()
-                for i in range(2, 100):
-                    if f"alas{i}" not in all_name:
-                        return f"alas{i}"
-                else:
-                    return ""
-
             def add():
                 name = pin["AddAlas_name"]
                 origin = pin["AddAlas_copyfrom"]
@@ -2289,13 +2294,13 @@ class AlasGUI(RogueSettingsPanel, Frame):
                 put_input(
                     name="AddAlas_name",
                     label=t("Gui.AddAlas.NewName"),
-                    value=name or get_unused_name(),
+                    value=name or _unused_config_name(),
                     scope=s,
                 )
                 put_select(
                     name="AddAlas_copyfrom",
                     label=t("Gui.AddAlas.CopyFrom"),
-                    options=alas_template() + alas_instance(),
+                    options=_copy_from_options(),
                     value=origin or "template-alas",
                     scope=s,
                 )
@@ -2369,8 +2374,8 @@ class AlasGUI(RogueSettingsPanel, Frame):
             # show something
             put_markdown(
                 """
-            AlGS is a free, open-source multi-game task scheduler built on the AzurLaneAutoScript (Alas) framework. If you paid for it from any channel, please refund.
-            AlGS 是一款免费开源的多游戏任务调度脚本，基于 AzurLaneAutoScript (Alas) 框架改造。如果你在任何渠道付费购买了本软件，请退款。
+            AlGS is a free, open-source multi-game task scheduler built on the AzurLaneAutoScript framework. If you paid for it from any channel, please refund.
+            AlGS 是一款免费开源的多游戏任务调度脚本，基于 AzurLaneAutoScript 框架改造。如果你在任何渠道付费购买了本软件，请退款。
             Project repository 项目地址：`https://github.com/noelfwfaw/ALGS`
             Framework upstream 框架上游：`https://github.com/LmeSzinc/AzurLaneAutoScript`
             """
@@ -2392,7 +2397,7 @@ class AlasGUI(RogueSettingsPanel, Frame):
 
     def run(self) -> None:
         # setup gui
-        set_env(title="Alas", output_animation=False)
+        set_env(output_animation=False)
         add_css(filepath_css("alas"))
         if self.is_mobile:
             add_css(filepath_css("alas-mobile"))
@@ -2522,14 +2527,6 @@ def app_manage():
             download(filename, f.read())
 
     def _new():
-        def get_unused_name():
-            all_name = alas_instance()
-            for i in range(2, 100):
-                if f"alas{i}" not in all_name:
-                    return f"alas{i}"
-            else:
-                return ""
-
         def validate(s: str):
             if s in alas_instance():
                 return t("Gui.AppManage.NameExist")
@@ -2545,13 +2542,13 @@ def app_manage():
                 input(
                     label=t("Gui.AppManage.NewName"),
                     name="config_name",
-                    value=get_unused_name(),
+                    value=_unused_config_name(),
                     validate=validate,
                 ),
                 select(
                     label=t("Gui.AppManage.CopyFrom"),
                     name="copy_from",
-                    options=alas_template() + alas_instance(),
+                    options=_copy_from_options(),
                     value="template-alas",
                 ),
             ],
@@ -2575,7 +2572,7 @@ def app_manage():
             tdata=[
                 (
                     name,
-                    get_config_mod(name),
+                    "AlGS" if get_config_mod(name) == "alas" else get_config_mod(name),
                     put_buttons(
                         buttons=[
                             {"label": t("Gui.AppManage.Export"), "value": name},
@@ -2604,7 +2601,7 @@ def app_manage():
             scope="config_table",
         )
 
-    set_env(title="Alas", output_animation=False)
+    set_env(output_animation=False)
     run_js("$('head').append('<style>.footer{display:none}</style>')")
 
     put_html(f"<h2>{t('Gui.AppManage.PageTitle')}</h2>")
@@ -2672,13 +2669,13 @@ def clearup():
         alas.stop()
     State.clearup()
     task_handler.stop()
-    logger.info("Alas closed.")
+    logger.info("AlGS closed.")
 
 
 def app():
-    parser = argparse.ArgumentParser(description="Alas web service")
+    parser = argparse.ArgumentParser(description="AlGS web service")
     parser.add_argument(
-        "-k", "--key", type=str, help="Password of alas. No password by default"
+        "-k", "--key", type=str, help="Password for AlGS. No password by default"
     )
     parser.add_argument(
         "--cdn",
@@ -2689,7 +2686,7 @@ def app():
         "--run",
         nargs="+",
         type=str,
-        help="Run alas by config names on startup",
+        help="Run AlGS by config names on startup",
     )
     args, _ = parser.parse_known_args()
 
