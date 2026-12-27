@@ -450,7 +450,7 @@
     },
     "Enable": {
       "name": "啟用該功能",
-      "help": "將這個任務加入調度器\n委託、科研、收穫任務是強制打開的",
+      "help": "",
       "True": "已啟用",
       "False": "False"
     },
@@ -482,7 +482,7 @@
     },
     "Serial": {
       "name": "模擬器 Serial",
-      "help": "常見的模擬器 Serial 可以查詢下方列表\n填 \"auto\" 自動檢測模擬器，多個模擬器正在運行或使用不支援自動檢測的模擬器時無法使用 \"auto\"，必須手動填寫\n模擬器預設 Serial：\n- 藍疊模擬器 127.0.0.1:5555\n- 藍疊模擬器4 Hyper-v版，填\"bluestacks4-hyperv\"自動連接，多開填\"bluestacks4-hyperv-2\"以此類推\n- 藍疊模擬器5 Hyper-v版，填\"bluestacks5-hyperv\"自動連接，多開填\"bluestacks5-hyperv-1\"以此類推\n- 夜神模擬器 127.0.0.1:62001\n- 夜神模擬器64位元 127.0.0.1:59865\n- MuMu模擬器/MuMu模擬器X 127.0.0.1:7555\n- MuMu模擬器12 127.0.0.1:16384\n- 逍遙模擬器 127.0.0.1:21503\n- 雷電模擬器 emulator-5554 或 127.0.0.1:5555\n如果你使用了模擬器的多開功能，他們的 Serial 將不是預設的，可以在 console.bat 中執行 `adb devices` 查詢，或根據模擬器官方的教程填寫"
+      "help": "常見的模擬器 Serial 可以查詢下方列表\n填 \"auto\" 自動檢測模擬器，多個模擬器正在運行或使用不支援自動檢測的模擬器時無法使用 \"auto\"，必須手動填寫\n模擬器預設 Serial：\n- 藍疊模擬器 127.0.0.1:5555\n- 藍疊模擬器4 Hyper-v版，填\"bluestacks4-hyperv\"自動連接，多開填\"bluestacks4-hyperv-2\"以此類推\n- 藍疊模擬器5 Hyper-v版，填\"bluestacks5-hyperv\"自動連接，多開填\"bluestacks5-hyperv-1\"以此類推\n- 夜神模擬器 127.0.0.1:62001\n- 夜神模擬器64位元 127.0.0.1:59865\n- MuMu模擬器/MuMu模擬器X 127.0.0.1:7555\n- MuMu模擬器12 127.0.0.1:16384\n- 逍遙模擬器 127.0.0.1:21503\n- 雷電模擬器 emulator-5554 或 127.0.0.1:5555\n多開時，各執行個體的 Serial 可能不同，可用 `adb devices` 查詢。"
     },
     "PackageName": {
       "name": "遊戲伺服器",
@@ -500,7 +500,7 @@
     },
     "ServerName": {
       "name": "遊戲內伺服器",
-      "help": "選擇遊戲內所在的伺服器以啟用伺服器狀態檢測\n當伺服器維護或網路不可用時掛起直到恢復",
+      "help": "",
       "disabled": "不使用檢測",
       "hazeworld-0": "[HAZEWORLD] default",
       "lostsword-0": "[LOSTSWORD] default",
@@ -514,7 +514,7 @@
     },
     "ScreenshotMethod": {
       "name": "模擬器截圖方案",
-      "help": "使用自動選擇時，將執行一次性能測試並自動更改為最快的截圖方案\n一般情況下的速度: nemu_ipc ~= ldopengl >> DroidCast_raw >> aScreenCap_nc > ADB_nc >>> aScreenCap > uiautomator2 ~= ADB\nnemu_ipc 僅 MuMu 12 (>=3.8.13) 可用，ldopengl 僅雷電 9/14 可用；識別到對應模擬器時會自動加入性能測試，否則需要手動選擇\naScreenCap / aScreenCap_nc 僅 Android 5~9 可用\n運行 工具 - 性能測試 以尋找最快的方案",
+      "help": "使用自動選擇時，將執行一次性能測試並自動更改為最快的截圖方案\n一般情況下的速度: nemu_ipc ~= ldopengl >> DroidCast_raw >> aScreenCap_nc > ADB_nc >>> aScreenCap > uiautomator2 ~= ADB\nnemu_ipc 僅 MuMu 12 (>=3.8.13) 可用，ldopengl 僅雷電 9/14 可用；識別到對應模擬器時會自動加入性能測試，否則需要手動選擇\naScreenCap / aScreenCap_nc 僅 Android 5~9 可用",
       "auto": "自動選擇最快的",
       "ADB": "ADB",
       "ADB_nc": "ADB_nc",
@@ -584,7 +584,7 @@
     },
     "HandleError": {
       "name": "啟用異常處理",
-      "help": "處理部分異常，執行出錯時撤退"
+      "help": ""
     },
     "SaveError": {
       "name": "出錯時，保存 Log 和截圖",
@@ -592,7 +592,7 @@
     },
     "OnePushConfig": {
       "name": "錯誤推送設定",
-      "help": "發生無法處理的異常後，使用 Onepush 推送错误消息。設定參考文檔：https://github.com/LmeSzinc/AzurLaneAutoScript/wiki/Onepush-configuration-%5BCN%5D"
+      "help": "使用 OnePush 傳送錯誤通知。將 provider 留空可關閉推播。"
     },
     "ScreenshotLength": {
       "name": "出錯時，保留最後 X 張截圖",
@@ -614,7 +614,7 @@
     },
     "TaskHoardingDuration": {
       "name": "囤積任務 X 分鐘",
-      "help": "能在收穫期間降低操作遊戲的頻率\n任務觸發後，等待 X 分鐘後，一次性執行佇列中的任務"
+      "help": "任務到期後等待 X 分鐘，再集中執行這段時間內到期的任務。"
     },
     "WhenTaskQueueEmpty": {
       "name": "當任務隊列清空後",
@@ -2967,19 +2967,19 @@
       "UpToDate": "已是最新版本",
       "HaveUpdate": "有新版本可用",
       "UpdateStart": "開始更新",
-      "UpdateWait": "等待所有 Alas 完成當前任務",
+      "UpdateWait": "等待所有執行個體完成目前的任務",
       "UpdateRun": "更新中",
       "UpdateSuccess": "更新成功，正在重啟",
       "UpdateFailed": "更新失敗，可在./log/*_gui.txt中找到錯誤日誌",
       "UpdateChecking": "檢查更新中",
-      "UpdateCancel": "取消更新，重啟 Alas 中",
+      "UpdateCancel": "更新已取消，正在重新啟動",
       "UpdateFinish": "更新成功，請手動重啟",
       "Local": "本地",
       "Upstream": "上游倉庫",
       "Author": "作者",
       "Time": "提交時間",
       "Message": "提交資訊",
-      "DisabledWarn": "更新模塊未啟用，你需要手動重啟 Alas 進行更新",
+      "DisabledWarn": "更新模組未啟用，請手動重新啟動 AlGS 以進行更新",
       "DetailedHistory": "詳細提交歷史",
       "NoGitRepo": "內建更新器不可用：目前是 Release 壓縮檔安裝，沒有 .git/。請下載最新 Release 覆蓋檔案（保留 config/ 與 toolkit/），或改用 git clone 安裝以啟用自動更新。"
     },

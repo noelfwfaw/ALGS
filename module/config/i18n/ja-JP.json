@@ -450,7 +450,7 @@
     },
     "Enable": {
       "name": "このタスクを有効にする",
-      "help": "タスクをスケジューラーに登録します\n委託・研究・収穫タスクは強制的に有効です",
+      "help": "",
       "True": "有効",
       "False": "無効"
     },
@@ -482,7 +482,7 @@
     },
     "Serial": {
       "name": "エミュレーターの Serial",
-      "help": "よく使うエミュレーターの Serial は下の一覧で確認できます\n\"auto\" で自動検出しますが、複数のエミュレーターが起動している場合や自動検出に未対応のエミュレーターでは \"auto\" は使えず、手動で入力する必要があります\n\n既定の Serial：\n- BlueStacks 127.0.0.1:5555\n- BlueStacks4 Hyper-V は \"bluestacks4-hyperv\"、マルチインスタンスは \"bluestacks4-hyperv-2\" のように指定\n- BlueStacks5 Hyper-V は \"bluestacks5-hyperv\"、マルチインスタンスは \"bluestacks5-hyperv-1\" のように指定\n- NoxPlayer 127.0.0.1:62001\n- NoxPlayer64bit 127.0.0.1:59865\n- MuMuPlayer/MuMuPlayer X 127.0.0.1:7555\n- MuMuPlayer12 127.0.0.1:16384\n- MEmuPlayer 127.0.0.1:21503\n- LDPlayer emulator-5554 または 127.0.0.1:5555\nマルチインスタンスで起動している場合、Serial は既定値と異なります。console.bat で `adb devices` を実行するか、エミュレーターの公式手順に従って確認してください"
+      "help": "よく使うエミュレーターの Serial は下の一覧で確認できます\n\"auto\" で自動検出しますが、複数のエミュレーターが起動している場合や自動検出に未対応のエミュレーターでは \"auto\" は使えず、手動で入力する必要があります\n\n既定の Serial：\n- BlueStacks 127.0.0.1:5555\n- BlueStacks4 Hyper-V は \"bluestacks4-hyperv\"、マルチインスタンスは \"bluestacks4-hyperv-2\" のように指定\n- BlueStacks5 Hyper-V は \"bluestacks5-hyperv\"、マルチインスタンスは \"bluestacks5-hyperv-1\" のように指定\n- NoxPlayer 127.0.0.1:62001\n- NoxPlayer64bit 127.0.0.1:59865\n- MuMuPlayer/MuMuPlayer X 127.0.0.1:7555\n- MuMuPlayer12 127.0.0.1:16384\n- MEmuPlayer 127.0.0.1:21503\n- LDPlayer emulator-5554 または 127.0.0.1:5555\n複数のインスタンスを起動している場合は、`adb devices` で各インスタンスの Serial を確認できます。"
     },
     "PackageName": {
       "name": "ゲーム（起動するクライアント）",
@@ -500,7 +500,7 @@
     },
     "ServerName": {
       "name": "ゲーム内サーバー",
-      "help": "ゲーム内のサーバーを選択するとサーバー状態の監視が有効になります\nメンテナンス中やネットワーク不通のときは復旧まで待機します",
+      "help": "",
       "disabled": "検出しない",
       "hazeworld-0": "[HAZEWORLD] default",
       "lostsword-0": "[LOSTSWORD] default",
@@ -514,7 +514,7 @@
     },
     "ScreenshotMethod": {
       "name": "スクリーンショット方式",
-      "help": "自動選択では一度ベンチマークを実行し、最速の方式に切り替えます\n一般的な速度: nemu_ipc ~= ldopengl >> DroidCast_raw >> aScreenCap_nc > ADB_nc >>> aScreenCap > uiautomator2 ~= ADB\nnemu_ipc は MuMu プレイヤー 12 (>=3.8.13)、ldopengl は LDPlayer 9/14 専用です。対応するエミュレーターを検出するとベンチマークに自動追加され、検出できない場合は手動で選択してください\naScreenCap / aScreenCap_nc は Android 5~9 でのみ使用できます\nツール - パフォーマンステスト で最速の方式を確認できます",
+      "help": "自動選択では一度ベンチマークを実行し、最速の方式に切り替えます\n一般的な速度: nemu_ipc ~= ldopengl >> DroidCast_raw >> aScreenCap_nc > ADB_nc >>> aScreenCap > uiautomator2 ~= ADB\nnemu_ipc は MuMu プレイヤー 12 (>=3.8.13)、ldopengl は LDPlayer 9/14 専用です。対応するエミュレーターを検出するとベンチマークに自動追加され、検出できない場合は手動で選択してください\naScreenCap / aScreenCap_nc は Android 5~9 でのみ使用できます",
       "auto": "最速を自動選択",
       "ADB": "ADB",
       "ADB_nc": "ADB_nc",
@@ -584,7 +584,7 @@
     },
     "HandleError": {
       "name": "例外処理を有効にする",
-      "help": "一部の例外を処理します。戦闘中なら撤退します"
+      "help": ""
     },
     "SaveError": {
       "name": "例外発生時にログとスクリーンショットを保存",
@@ -592,7 +592,7 @@
     },
     "OnePushConfig": {
       "name": "エラー通知の設定",
-      "help": "処理できない例外が発生したとき、Onepush でエラーを通知します。設定方法: https://github.com/LmeSzinc/AzurLaneAutoScript/wiki/Onepush-configuration-%5BEN%5D"
+      "help": "OnePush でエラーを通知します。通知を無効にするには provider を空欄にしてください。"
     },
     "ScreenshotLength": {
       "name": "例外発生時に残すスクリーンショットの枚数",
@@ -614,7 +614,7 @@
     },
     "TaskHoardingDuration": {
       "name": "タスクを X 分溜めてから実行",
-      "help": "実行可能なタスクをあえて保留し、まとめて実行します\nAlas を操作する頻度を減らせます"
+      "help": "タスクの実行時刻から X 分待ち、その間に実行時刻を迎えたタスクもまとめて実行します。"
     },
     "WhenTaskQueueEmpty": {
       "name": "タスクキューが空になったら",
@@ -2964,22 +2964,22 @@
       "Actions": "操作"
     },
     "Update": {
-      "UpToDate": "今Alasは最新バージョンです",
+      "UpToDate": "最新バージョンです",
       "HaveUpdate": "新しいアップデータがあります",
       "UpdateStart": "アップデータ開始",
-      "UpdateWait": "全てのプロセスの完了を待っています",
+      "UpdateWait": "各インスタンスの実行中のタスクが完了するのを待っています",
       "UpdateRun": "アップデータ中",
       "UpdateSuccess": "アップデータ完了、再起動しています",
       "UpdateFailed": "アップデータ失敗、./log/*_gui.txtでログをチェックしてください",
       "UpdateChecking": "アップデータチェック中",
-      "UpdateCancel": "アップデータ中止、再起動しています",
+      "UpdateCancel": "更新をキャンセルしました。再起動しています",
       "UpdateFinish": "アップデータ完了、再起動してください",
       "Local": "ロケール",
       "Upstream": "オンライン",
       "Author": "提出者",
       "Time": "提出時間",
       "Message": "提出内容",
-      "DisabledWarn": "アップデータモジュールは稼働されませんのでAlasを再起動してください",
+      "DisabledWarn": "更新機能が無効です。更新するには AlGS を手動で再起動してください。",
       "DetailedHistory": "詳しい提出履歴",
       "NoGitRepo": "内蔵アップデータは利用できません：Release アーカイブには .git/ がありません。最新 Release をダウンロードして上書きするか（config/ と toolkit/ は保持）、git clone でインストールしてください。"
     },
