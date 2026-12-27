@@ -5765,6 +5765,65 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             self.assertEqual(res2, 'stalled')
             self.assertNotIn((3, 6), fmem['probed_corpses'])
 
+    def test_forge_ur_ocr_draft_ring_two_frame_confirm_and_chest_open_ocr(self):
+        # 1. Final Vorpal UR forge OCR `'剑柏尔U尺'` -> is_vorpal_ur=True, is_vorpal_target=False
+        forge_img = _blank_frame(20)
+        with mock.patch.object(wt, 'ocr_text_lines', return_value='剑柏尔U尺'):
+            info = wt.inspect_forge_modal(forge_img)
+        self.assertTrue(info['is_vorpal_ur'])
+        self.assertFalse(info['is_vorpal_target'])
+
+        # 2. Depth 7 `>`之戒 normalized to `终稿之戒` + 2-frame ring confirmation sets has_draft_ring & saves memory
+        task = self._make_task()
+        task._save_run_memory = mock.Mock()
+        compare = _blank_frame(20)
+        st = {
+            'd7_boss_defeated': True,
+            'inspect_after_menu': (7, (2, 6), False),
+            'equip_same_tries': 0,
+            'ring_before': ((316, 183), np.zeros((27, 27, 3), dtype=np.uint8)),
+        }
+        new_ring_crop = np.full((27, 27, 3), 120, dtype=np.uint8)
+        with mock.patch.object(wt_mod, 'evaluate_equip_comparison', return_value=(True, '黄蜂戒指', '>`之戒')), \
+             mock.patch.object(wt_mod, 'equipped_slot_scores', return_value=[0.0, 0.0, 0.0, 0.0]):
+            task._handle_equip_compare(st, compare)
+        self.assertEqual(st['pending_equip'][1], '终稿之戒')
+        board = _blank_frame(20)
+        board[250:282, 166:220] = 0
+        ring_after = ((321, 186), new_ring_crop)
+        with mock.patch.object(wt_mod, 'equipped_slot_scores', return_value=[0.0, 0.0, 0.0, 0.0]), \
+             mock.patch.object(wt_mod, 'ordinary_ring_changed', return_value=True):
+            # Frame 1 schedules recheck; frame 2 confirms and persists has_draft_ring.
+            self.assertIs(task._confirm_equipment(st, board, retry=True, ring=ring_after), False)
+            self.assertFalse(st.get('has_draft_ring', False))
+            task._confirm_equipment(st, board, retry=True, ring=ring_after)
+        self.assertTrue(st.get('has_draft_ring'))
+        task._save_run_memory.assert_called_once_with(st)
+
+        # 3. Wooden chest OCR `['打开宝', '离开']` clicks row 0 and arms inspect_after_menu + loot_modal_guard
+        self.assertEqual(wt.decide_floating_menu_action(['打开宝', '离开'], {}, {'keys': {}}, 7, 7), ('click', 0))
+        task2 = self._make_task()
+        task2.device.image = _blank_frame(72)
+        fmem = wt_mod._new_floor_mem()
+        st2 = {
+            'current_depth': 7, 'deepest_depth': 7, 'frontier_deaths': 0,
+            'floors': {7: fmem}, 'restored_floors': {7},
+            'pending_target': (1, 7, 'explore_entity', (1, 6)),
+            'last_player_pos': (1, 6), 'stall': wt_mod.Timer(90).start(),
+            'free_train_checked': set(), 'combat': wt_mod._new_combat_ctx(),
+        }
+        menu = {'x1': 580, 'y1': 120, 'x2': 720, 'y2': 210, 'rows': [(641, 150), (641, 195)], 'row_h': 44.0}
+        hud = {'depth': 7, 'hp': 750, 'max_hp': 750, 'hp_ratio': 1.0, 'atk': 321, 'def': 186,
+               'soul': 207, 'obs_soul': 1297, 'orbs': 0, 'keys': {'bronze': 4, 'blood': 5, 'master': 0}}
+        with mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['打开宝', '离开']), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={'name': '木宝箱', 'text': ''}), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud):
+            wait_s = task2._handle_floating_menu(st2, menu)
+        self.assertEqual(wait_s, 3.5)
+        self.assertEqual(st2.get('inspect_after_menu'), (7, (1, 7), False))
+        self.assertIsNotNone(st2.get('loot_modal_guard'))
+        self.assertEqual(task2.device.click.call_args[0][0].name, 'WT_MENU_ROW_0')
+
 
 if __name__ == '__main__':
     unittest.main()

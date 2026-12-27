@@ -1519,8 +1519,10 @@ def inspect_forge_modal(image):
     weapon = ocr_text_lines(image[208:242, 520:820], scale=2, stretch=True)
     btn = image[FORGE_BTN_BOX[1] + 4:FORGE_BTN_BOX[3] - 4, FORGE_BTN_BOX[0] + 10:FORGE_BTN_BOX[2] - 10]
     can_forge = float(btn[:, :, 0].mean()) > 110.0 and float(btn[:, :, 0].mean() - btn[:, :, 1].mean()) > 42.0
-    has_vorpal_name = any(k in weapon for k in ('沃帕尔', '沃柏尔', '帕尔之', '柏尔之'))
-    is_vorpal_ur = '勇剑' in weapon or (has_vorpal_name and 'UR' in weapon.upper())
+    has_vorpal_name = any(k in weapon for k in ('沃帕尔', '沃柏尔', '帕尔之', '柏尔之', '剑帕尔', '剑柏尔'))
+    is_vorpal_ur = any(k in weapon for k in ('勇剑', '剑帕尔', '剑柏尔')) or (
+        has_vorpal_name and ('UR' in weapon.upper() or 'U尺' in weapon.upper())
+    )
     is_vorpal_target = has_vorpal_name and not is_vorpal_ur
     return {
         'weapon': weapon,
@@ -2767,7 +2769,7 @@ def decide_floating_menu_action(
         bool(encounter and encounter.get('is_locked')) and leave_idx > 0
         and ('门' in top or (len(top) <= 3 and any(k in top for k in ('开', '丹', '升', '井'))))
     )
-    if is_door_open or '打开宝箱' in top or ('宝箱' in top and leave_idx > 0):
+    if is_door_open or '打开宝箱' in top or '打开宝' in top or ('宝箱' in top and leave_idx > 0):
         key, count = key_requirement(top)
         if not key and is_door_open:
             key, count = key_requirement((encounter or {}).get('text', ''))

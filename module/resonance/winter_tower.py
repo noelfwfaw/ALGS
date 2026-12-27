@@ -1108,6 +1108,9 @@ class ResonanceWinterTower(ResonanceUI):
                 return
             logger.info('冬之塔两帧核实戒指栏和攻防变化: %s -> %s', old, new)
             state['frontier_deaths'] = 0
+            if new == '终稿之戒':
+                state['has_draft_ring'] = True
+                self._save_run_memory(state)
             return
         state['frontier_deaths'] = 0
         if new == '终稿之戒':
@@ -1121,7 +1124,7 @@ class ResonanceWinterTower(ResonanceUI):
         modal = modal if modal is not None else detect_generic_pink_modal(img)
         equip, l_name, r_name = evaluate_equip_comparison(img, modal=modal)
         if (state.get('d7_boss_defeated') and state.get('inspect_after_menu') == (7, (2, 6), False)
-                and r_name in ('之戒', '稿之戒')):
+                and any(k in r_name for k in ('之戒', '稿之戒'))):
             r_name = '终稿之戒'
         pair = (l_name, r_name)
         if state.get('equip_pair') == pair:
@@ -1720,7 +1723,7 @@ class ResonanceWinterTower(ResonanceUI):
                 elif top_text:
                     fmem['attempts'][pend_pos] = fmem['attempts'].get(pend_pos, 0) + 1
             else:
-                if any(k in chosen_text for k in ('拾取', '拾', '取', '开门', '丹门', '升门', '井门', '破坏', '搜刮', '刮', '调查', '查', '蓝熊', '阅读', '读', '点燃', '燃', '打开宝箱')) or (
+                if any(k in chosen_text for k in ('拾取', '拾', '取', '开门', '丹门', '升门', '井门', '破坏', '搜刮', '刮', '调查', '查', '蓝熊', '阅读', '读', '点燃', '燃', '打开宝箱', '打开宝')) or (
                     encounter.get('is_locked') and (idx == 0 or '门' in chosen_text or '宝箱' in chosen_text)
                 ):
                     is_corpse_loot = (
@@ -1785,7 +1788,7 @@ class ResonanceWinterTower(ResonanceUI):
         # Chest sparkle, key-float, and delayed weapon/spell/lore modals can lock board input for ~3.5-7.5s.
         if action == 'click' and (
             is_corpse_loot
-            or any(k in chosen_text for k in ('打开宝箱', '宝箱', '调查', '查', '搜刮', '刮', '阅读', '读', '兑换'))
+            or any(k in chosen_text for k in ('打开宝箱', '打开宝', '宝箱', '调查', '查', '搜刮', '刮', '阅读', '读', '兑换'))
         ):
             state['loot_modal_guard'] = Timer(10).start()
             state['loot_chain_left'] = 2
