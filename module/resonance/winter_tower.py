@@ -185,6 +185,7 @@ def _reset_run_state(state):
     state['nero_shield_done'] = False
     state['nero_exchange_submitted'] = False
     state['detour_retry_depths'] = {}
+    state['detour_failed_goals'] = set()
     state['no_backtrack_depths'] = set()
     state['want_d7_boss'] = False
     state['d7_boss_done'] = False
@@ -523,6 +524,7 @@ class ResonanceWinterTower(ResonanceUI):
                 'nero_shield_done': bool(state.get('nero_shield_done')),
                 'nero_exchange_submitted': bool(state.get('nero_exchange_submitted')),
                 'detour_retry_depths': dict(state.get('detour_retry_depths', {})),
+                'detour_failed_goals': sorted(state.get('detour_failed_goals', ())),
                 'd7_boss_done': bool(state.get('d7_boss_done')),
                 'd7_boss_defeated': bool(state.get('d7_boss_defeated')),
                 'has_draft_ring': bool(state.get('has_draft_ring')),
@@ -578,6 +580,17 @@ class ResonanceWinterTower(ResonanceUI):
                     }
                 elif isinstance(flags.get('nero_retry_depth'), int):
                     state['detour_retry_depths'] = {'want_nero_depth15': flags['nero_retry_depth']}
+                failed_goals = flags.get('detour_failed_goals')
+                if isinstance(failed_goals, list):
+                    state['detour_failed_goals'] = {
+                        key for key in failed_goals
+                        if key in ('want_nero_depth15', 'want_forge_depth5', 'want_d7_boss')
+                    }
+                else:
+                    state['detour_failed_goals'] = {
+                        key for key, value in state.get('detour_retry_depths', {}).items()
+                        if value is None
+                    }
                 saved_npc = flags.get('npc_pos')
                 if isinstance(saved_npc, dict):
                     npc_map = state.setdefault('npc_pos', {})
@@ -979,11 +992,20 @@ class ResonanceWinterTower(ResonanceUI):
             return 13
         return 5
 
-    def _defer_gear_detour(self, state, goal):
-        """Retry a failed optional trip once, only after advancing the frontier."""
+    def _defer_gear_detour(self, state, goal, consume_retry=True):
+        """Retry an optional trip after advancing the frontier; real failures stop after 1 retry."""
         retries = state.setdefault('detour_retry_depths', {})
+        failed = state.setdefault('detour_failed_goals', set())
         frontier = state.get('deepest_depth') or state.get('current_depth') or 1
-        retries[goal] = frontier + 1 if goal not in retries and frontier < 28 else None
+        next_depth = frontier + 1 if frontier < 28 else None
+        if not consume_retry:
+            if not (goal in retries and retries[goal] is None):
+                retries[goal] = next_depth
+        elif goal not in failed:
+            failed.add(goal)
+            retries[goal] = next_depth
+        else:
+            retries[goal] = None
         state[goal] = False
         self._reset_bonfires_for_detour(state)
         logger.info('冬之塔暂停装备折返 %s，重试条件: %s', goal,
@@ -2617,7 +2639,7 @@ class ResonanceWinterTower(ResonanceUI):
             no_backtrack.add(depth)
             for goal in ('want_forge_depth5', 'want_nero_depth15', 'want_d7_boss'):
                 if state.get(goal):
-                    self._defer_gear_detour(state, goal)
+                    self._defer_gear_detour(state, goal, consume_retry=False)
             state['want_restock_depth5'] = False
             state['want_restock_depth1'] = False
             state['want_key_shop'] = None

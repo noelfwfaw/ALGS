@@ -4614,9 +4614,164 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         state.update(nero_exchange_submitted=True, pending_equip=('a', 'b'), no_backtrack_depths={21})
         wt_mod._reset_run_state(state)
         self.assertFalse(state['detour_retry_depths'])
+        self.assertFalse(state['detour_failed_goals'])
         self.assertFalse(state['no_backtrack_depths'])
         self.assertFalse(state['nero_exchange_submitted'])
         self.assertNotIn('pending_equip', state)
+
+    def test_crimson_stairs_classification_dedup_and_backtrack(self):
+        from pathlib import Path
+        wt._BOARD_TEMPLATES = None
+        tpls = wt.load_board_templates()
+        fx_dir = Path(__file__).resolve().parent / 'fixtures' / 'resonance' / 'winter_tower'
+        hud = {
+            'depth': 22, 'hp': 630, 'max_hp': 630, 'hp_ratio': 1.0,
+            'atk': 286, 'def': 175, 'soul': 3541, 'obs_soul': 1150, 'orbs': 0,
+            'keys': {'bronze': 3, 'blood': 4, 'master': 5},
+        }
+        for name in ('crimson_d22_stairs.png', 'crimson_d25_stairs.png'):
+            img = wt.load_image(str(fx_dir / name))
+            grid, _ = wt.classify_board(img, templates=tpls)
+            stairs = [(r, c) for r in range(8) for c in range(8) if grid[r][c] == 'stairs']
+            self.assertEqual(stairs, [(7, 3)], f'{name}: unexpected stairs {stairs}')
+            if name == 'crimson_d22_stairs.png':
+                dup_grid = [row[:] for row in grid]
+                dup_grid[4][4] = 'stairs'
+                wt._dedup_stairs(dup_grid, img, tpls, True)
+                self.assertEqual(dup_grid[7][3], 'stairs')
+                self.assertNotEqual(dup_grid[4][4], 'stairs')
+
+                bt_grid = [row[:] for row in grid]
+                bt_grid[7][2] = 'floor'
+                self.assertEqual(
+                    wt.choose_next_board_target(
+                        bt_grid, (6, 3), 22, 22, wt_mod._new_floor_mem(), hud, warp_target_depth=13,
+                    ),
+                    (7, 3, 'stairs_backtrack'),
+                )
+
+    def test_no_backtrack_floor_does_not_exhaust_detour_retry(self):
+        import tempfile
+        from pathlib import Path
+
+        hud_base = {
+            'hp': 750, 'max_hp': 750, 'hp_ratio': 1.0,
+            'atk': 290, 'def': 190, 'soul': 4000, 'obs_soul': 1150, 'orbs': 3,
+            'keys': {'bronze': 2, 'blood': 2, 'master': 2},
+        }
+        g_blocked = [['floor'] * 8 for _ in range(8)]
+        g_blocked[4][4] = 'player'
+        g_bf = [['floor'] * 8 for _ in range(8)]
+        g_bf[4][4] = 'player'
+        g_bf[4][5] = 'bonfire_lit'
+
+        # Case A: route-blocked intermediate floors advance retry depth without burning retry budget.
+        task = self._make_task()
+        task.device.image = _blank_frame(72)
+        task.device.click = lambda btn: None
+        task._report_progress = lambda *a, **kw: None
+        state = {
+            'current_depth': 11, 'deepest_depth': 21, 'frontier_deaths': 0,
+            'floors': {11: wt_mod._new_floor_mem(), 22: wt_mod._new_floor_mem(),
+                       23: wt_mod._new_floor_mem(), 25: wt_mod._new_floor_mem()},
+            'pending_target': None, 'last_player_pos': (4, 4), 'prev_board': None,
+            'still_frames': 2, 'stall': wt_mod.Timer(90).start(), 'no_target_streak': 0,
+            'combat': wt_mod._new_combat_ctx(), 'was_in_combat': False,
+            'has_vorpal': True, 'vorpal_ur': False, 'forge_depth': 13,
+            'want_forge_depth5': True, 'detour_retry_depths': {}, 'detour_failed_goals': set(),
+            'no_backtrack_depths': set(), 'npc_pos': {13: (0, 3)},
+        }
+        for depth, deepest, expect_retry in ((11, 21, 22), (22, 22, 23), (23, 23, 24)):
+            state.update(current_depth=depth, deepest_depth=deepest, pending_target=None,
+                         prev_board=None, still_frames=2, no_target_streak=0)
+            if depth in (22, 23):
+                state['want_forge_depth5'] = True
+            with mock.patch.object(wt_mod, 'read_hud_stats', return_value=dict(hud_base, depth=depth)), \
+                 mock.patch.object(wt_mod, 'classify_board', return_value=(g_blocked, (4, 4))):
+                task._step_board_explore(state)
+            self.assertFalse(state['want_forge_depth5'])
+            self.assertIn(depth, state['no_backtrack_depths'])
+            self.assertEqual(state['detour_retry_depths']['want_forge_depth5'], expect_retry)
+            self.assertNotIn('want_forge_depth5', state['detour_failed_goals'])
+
+        state.update(current_depth=25, deepest_depth=25, pending_target=None,
+                     prev_board=None, still_frames=2, no_target_streak=0)
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=dict(hud_base, depth=25)), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g_bf, (4, 4))):
+            res = task._step_board_explore(state)
+        self.assertEqual(res, 'tapped')
+        self.assertTrue(state['want_forge_depth5'])
+        task._defer_gear_detour(state, 'want_forge_depth5')
+        self.assertEqual(state['detour_retry_depths']['want_forge_depth5'], 26)
+        self.assertIn('want_forge_depth5', state['detour_failed_goals'])
+        task._defer_gear_detour(state, 'want_forge_depth5')
+        self.assertIsNone(state['detour_retry_depths']['want_forge_depth5'])
+
+        # Case B: 1 real destination failure followed by no-backtrack floors still retries at Depth 25.
+        state_b = {
+            'current_depth': 21, 'deepest_depth': 21, 'frontier_deaths': 0,
+            'floors': {25: wt_mod._new_floor_mem()}, 'detour_retry_depths': {},
+            'detour_failed_goals': set(), 'no_backtrack_depths': set(),
+            'want_nero_depth15': True,
+        }
+        task._defer_gear_detour(state_b, 'want_nero_depth15')
+        self.assertEqual(state_b['detour_retry_depths']['want_nero_depth15'], 22)
+        self.assertIn('want_nero_depth15', state_b['detour_failed_goals'])
+        for d in (22, 23):
+            state_b.update(current_depth=d, deepest_depth=d, want_nero_depth15=True)
+            task._defer_gear_detour(state_b, 'want_nero_depth15', consume_retry=False)
+            self.assertEqual(state_b['detour_retry_depths']['want_nero_depth15'], d + 1)
+        state_b.update(current_depth=25, deepest_depth=25, pending_target=None,
+                       prev_board=None, still_frames=2, no_target_streak=0,
+                       stall=wt_mod.Timer(90).start(), combat=wt_mod._new_combat_ctx(),
+                       was_in_combat=False, last_player_pos=(4, 4),
+                       has_nero_shield=False, nero_shield_done=False, npc_pos={15: (0, 3)})
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=dict(hud_base, depth=25)), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g_bf, (4, 4))):
+            res_b = task._step_board_explore(state_b)
+        self.assertEqual(res_b, 'tapped')
+        self.assertTrue(state_b['want_nero_depth15'])
+        task._defer_gear_detour(state_b, 'want_nero_depth15')
+        self.assertIsNone(state_b['detour_retry_depths']['want_nero_depth15'])
+        task._defer_gear_detour(state_b, 'want_nero_depth15', consume_retry=False)
+        self.assertIsNone(state_b['detour_retry_depths']['want_nero_depth15'])
+
+        # Persistence round-trip + legacy fallback (no detour_failed_goals key).
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            g_save = [['floor'] * 8 for _ in range(8)]
+            g_save[0][0] = 'stairs'
+            g_save[0][7] = 'portal_open'
+            g_save[7][0] = 'wall'
+            g_save[7][1] = 'wall'
+            g_save[7][2] = 'wall'
+            g_save[7][3] = 'wall'
+            t_save = self._make_task()
+            t_save.config.config_name = 'wt_detour_failed_test'
+            fm16 = wt_mod._new_floor_mem()
+            fm16['layout'] = wt_mod.floor_layout_fingerprint(g_save)
+            fm16['done'].add((2, 2))
+            st_save = {
+                'current_depth': 16, 'deepest_depth': 22, 'floors': {16: fm16},
+                'last_hud': {'max_hp': 660, 'atk': 226, 'def': 162},
+                'detour_retry_depths': {'want_nero_depth15': 23, 'want_d7_boss': None},
+                'detour_failed_goals': {'want_nero_depth15', 'want_d7_boss'},
+            }
+            with mock.patch.object(wt_mod, 'WINTER_TOWER_STATE_DIR', tmp_path):
+                t_save._save_run_memory(st_save)
+                t_load = self._make_task()
+                t_load.config.config_name = 'wt_detour_failed_test'
+                st_load = {'current_depth': 16, 'deepest_depth': 16, 'floors': {}}
+                self.assertTrue(t_load._try_restore_floor_memory(st_load, 16, g_save, st_save['last_hud']))
+                self.assertEqual(st_load['detour_failed_goals'], {'want_nero_depth15', 'want_d7_boss'})
+
+                legacy_mem = dict(st_save['persisted_mem'])
+                legacy_mem['flags'] = dict(legacy_mem['flags'])
+                legacy_mem['flags'].pop('detour_failed_goals', None)
+                wt_mod.save_winter_tower_memory('wt_detour_failed_test', legacy_mem, state_dir=tmp_path)
+                st_legacy = {'current_depth': 16, 'deepest_depth': 16, 'floors': {}}
+                self.assertTrue(t_load._try_restore_floor_memory(st_legacy, 16, g_save, st_save['last_hud']))
+                self.assertEqual(st_legacy['detour_failed_goals'], {'want_d7_boss'})
 
     def test_vorpal_flag_persistence_nero_shield_and_depth7_ur_ring_detours(self):
         """Verify persisted has_vorpal + Depth 5/13 forge, Depth 21->15 Nero Shield candy filter, and Depth 21->7 UR ring boss."""

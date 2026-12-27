@@ -643,11 +643,28 @@ def _dedup_stairs(grid, image, tpls, crimson_biome):
     stairs_pts = [(r, c) for r in range(GRID_SIZE) for c in range(GRID_SIZE) if grid[r][c] == 'stairs']
     if len(stairs_pts) <= 1:
         return
+    samples = tpls.get('samples')
+    stairs_refs = stairs_norm = None
+    size = 0
+    if samples is not None:
+        refs, normalized, kinds, size = samples
+        mask = kinds == _TILE_KINDS.index('stairs')
+        if mask.any():
+            stairs_refs = refs[mask].astype(np.float32)
+            stairs_norm = normalized[mask]
     scored = []
     for r, c in stairs_pts:
         full = tile_crop(image, r, c)
         inner = full[12:-12, 12:-12]
-        scored.append((_tile_sim(inner, tpls['stairs']), r, c, full))
+        sim = _tile_sim(inner, tpls['stairs'])
+        if stairs_norm is not None:
+            sm = cv2.resize(full, (size, size), interpolation=cv2.INTER_AREA).reshape(1, -1)
+            sc = cv2.gemm(_normalize_tiles(sm), stairs_norm, 1, None, 0, flags=cv2.GEMM_2_T)[0]
+            errs = np.linalg.norm(sm.astype(np.float32) - stairs_refs, axis=1) / math.sqrt(sm.shape[1])
+            valid = sc[errs < 42]
+            if valid.size:
+                sim = max(sim, float(valid.max()))
+        scored.append((sim, r, c, full))
     scored.sort(reverse=True)
     for _, r, c, full in scored[1:]:
         grid[r][c] = _tile_wall_or_floor(full, crimson_biome=crimson_biome)
