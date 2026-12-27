@@ -5824,6 +5824,77 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertIsNotNone(st2.get('loot_modal_guard'))
         self.assertEqual(task2.device.click.call_args[0][0].name, 'WT_MENU_ROW_0')
 
+    def test_destroy_obstacle_on_candle_tile_and_closed_portal_entity_recovery(self):
+        # 1. `破坏` menu sets inspect_after_menu tag `'destroy'`, arms loot_modal_guard, and waits 3.5s
+        task = self._make_task()
+        task.device.image = _blank_frame(72)
+        fmem = wt_mod._new_floor_mem()
+        st = {
+            'current_depth': 24, 'deepest_depth': 24, 'frontier_deaths': 0,
+            'floors': {24: fmem}, 'restored_floors': {24},
+            'pending_target': (6, 4, 'explore_entity', (6, 3)),
+            'last_player_pos': (6, 3), 'stall': wt_mod.Timer(90).start(),
+            'free_train_checked': set(), 'combat': wt_mod._new_combat_ctx(),
+            'still_frames': 2, 'prev_board': None, 'no_target_streak': 0,
+        }
+        menu = {'x1': 580, 'y1': 520, 'x2': 720, 'y2': 610, 'rows': [(641, 550), (641, 595)], 'row_h': 44.0}
+        hud = {'depth': 24, 'hp': 780, 'max_hp': 780, 'hp_ratio': 1.0, 'atk': 345, 'def': 202,
+               'soul': 1396, 'obs_soul': 2486, 'orbs': 0, 'keys': {'bronze': 4, 'blood': 4, 'master': 3}}
+        with mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['破坏', '离开']), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={'name': '肉块', 'text': '暗红的肉块'}), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud):
+            wait_s = task._handle_floating_menu(st, menu)
+        self.assertEqual(wait_s, 3.5)
+        self.assertEqual(st.get('inspect_after_menu'), (24, (6, 4), 'destroy'))
+        self.assertIsNotNone(st.get('loot_modal_guard'))
+
+        # 2. Processing `'destroy'` when a decorative wall candle keeps (6, 4) classified as `'entity'`
+        #    marks (6, 4) done+walkable (NOT skipped, NOT depleted_corpses) and routes through it to (7, 4).
+        grid = [['wall'] * 8 for _ in range(8)]
+        grid[6][3] = 'player'
+        grid[6][4] = 'entity'
+        grid[7][4] = 'key'
+        grid[0][3] = 'portal_closed'
+        wt.update_floor_tiles(fmem, grid, (6, 3))
+        st.pop('loot_modal_guard', None)
+        st.update(pending_target=None, still_frames=2, prev_board=None)
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={}), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid, (6, 3))):
+            res = task._step_board_explore(st)
+        self.assertEqual(res, 'tapped')
+        self.assertIn((6, 4), fmem['done'])
+        self.assertIn((6, 4), fmem['walkable'])
+        self.assertNotIn((6, 4), fmem['skipped'])
+        self.assertNotIn((6, 4), fmem.get('depleted_corpses', set()))
+        self.assertEqual(st['pending_target'][:2], (7, 4))
+
+        # 3. With a closed portal, `skipped_recovery_done` retries an inspect_after_menu-skipped `'entity'`
+        #    even when `attempts` is empty instead of stalling immediately.
+        fmem2 = wt_mod._new_floor_mem()
+        grid2 = [['wall'] * 8 for _ in range(8)]
+        grid2[5][4] = 'player'
+        grid2[6][4] = 'entity'
+        grid2[0][3] = 'portal_closed'
+        wt.update_floor_tiles(fmem2, grid2, (5, 4))
+        fmem2['skipped'].add((6, 4))
+        st2 = {
+            'current_depth': 24, 'deepest_depth': 24, 'frontier_deaths': 0,
+            'floors': {24: fmem2}, 'restored_floors': {24},
+            'pending_target': None, 'last_player_pos': (5, 4),
+            'stall': wt_mod.Timer(90).start(), 'no_target_streak': 4,
+            'empty_snapshot': (24, (5, 4)),
+            'still_frames': 2, 'prev_board': None,
+            'combat': wt_mod._new_combat_ctx(),
+        }
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={}), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid2, (5, 4))):
+            res_rec = task._step_board_explore(st2)
+        self.assertEqual(res_rec, 'confirm_done')
+        self.assertTrue(fmem2['skipped_recovery_done'])
+        self.assertNotIn((6, 4), fmem2['skipped'])
+
 
 if __name__ == '__main__':
     unittest.main()

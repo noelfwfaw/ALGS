@@ -1734,7 +1734,9 @@ class ResonanceWinterTower(ResonanceUI):
                         k in (encounter.get('name') or '') or k in (encounter.get('text') or '')
                         for k in ('血痕', '血迹')
                     )
-                    state['inspect_after_menu'] = (depth, pend_pos, True if is_corpse_loot else ('blood' if is_blood_decal else False))
+                    is_destroy = '破坏' in chosen_text
+                    inspect_tag = True if is_corpse_loot else ('blood' if is_blood_decal else ('destroy' if is_destroy else False))
+                    state['inspect_after_menu'] = (depth, pend_pos, inspect_tag)
                     if ('燃' in chosen_text or pend_reason == 'bonfire_light') and self._active_warp_target(state) is None:
                         fmem['tiles'][pend_pos] = 'bonfire_lit'
                         fmem['done'].add(pend_pos)
@@ -1788,7 +1790,7 @@ class ResonanceWinterTower(ResonanceUI):
         # Chest sparkle, key-float, and delayed weapon/spell/lore modals can lock board input for ~3.5-7.5s.
         if action == 'click' and (
             is_corpse_loot
-            or any(k in chosen_text for k in ('打开宝箱', '打开宝', '宝箱', '调查', '查', '搜刮', '刮', '阅读', '读', '兑换'))
+            or any(k in chosen_text for k in ('打开宝箱', '打开宝', '宝箱', '破坏', '调查', '查', '搜刮', '刮', '阅读', '读', '兑换'))
         ):
             state['loot_modal_guard'] = Timer(10).start()
             state['loot_chain_left'] = 2
@@ -2221,6 +2223,7 @@ class ResonanceWinterTower(ResonanceUI):
             prop_kind = inspect[2] if len(inspect) > 2 else False
             is_corpse_loot = prop_kind is True
             is_blood_decal = prop_kind == 'blood'
+            is_destroy = prop_kind == 'destroy'
             kind = grid[pos[0]][pos[1]]
             if kind in WALKABLE:
                 fmem['walkable'].add(pos)
@@ -2232,7 +2235,7 @@ class ResonanceWinterTower(ResonanceUI):
                 fmem['done'].discard(pos)
                 fmem['skipped'].discard(pos)
                 fmem['attempts'].pop(pos, None)
-            elif kind == 'corpse' or ((is_corpse_loot or is_blood_decal) and kind == 'entity'):
+            elif kind == 'corpse' or ((is_corpse_loot or is_blood_decal or is_destroy) and kind == 'entity'):
                 # Looted corpses and investigated blood decals persist visually but are walkable corridors (e.g. Depth 3/7/17).
                 fmem['tiles'][pos] = kind
                 fmem['done'].add(pos)
@@ -2784,9 +2787,10 @@ class ResonanceWinterTower(ResonanceUI):
                 and not fmem.get('skipped_recovery_done')
                 and any('portal_closed' in row or 'portal_open' in row for row in grid)
             ):
+                has_closed_portal = any('portal_closed' in row for row in grid)
                 live_skipped = {
                     p for p in fmem['skipped']
-                    if fmem['attempts'].get(p, 0) >= 2
+                    if (fmem['attempts'].get(p, 0) >= 2 or (has_closed_portal and grid[p[0]][p[1]] == 'entity'))
                     and grid[p[0]][p[1]] in ('enemy', 'boss', 'chest', 'door', 'lever', 'entity', 'pickup', 'key', 'book', 'npc', 'corpse')
                 }
                 # Change the origin before retrying an exhausted move. Never reset its tap count.
