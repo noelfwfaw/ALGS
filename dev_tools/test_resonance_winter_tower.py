@@ -5553,6 +5553,166 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             (0, 2, 'portal_climb'),
         )
 
+    @mock.patch('module.base.timer.time', return_value=100.0)
+    def test_equip_compare_clears_interrupted_tap_and_chains_loot_guard(self, clock):
+        import module.base.timer as timer_mod
+
+        now = [100.0]
+        clock.side_effect = lambda: now[0]
+        task = self._make_task()
+        task.device.image = _blank_frame(72)
+        fmem = wt_mod._new_floor_mem()
+        fmem['tiles'][(0, 6)] = 'floor'
+        fmem['attempts'][(0, 6)] = 1
+        fmem['taps'][((2, 6), (0, 6))] = 1
+        seen_state = {}
+        step = [0]
+
+        def appear_fn(btn, **kw):
+            if step[0] == 1:
+                return btn is assets.WINTER_TOWER_EQUIP_COMPARE
+            return btn is assets.WINTER_TOWER_BACK
+
+        task.appear = appear_fn
+        task._has_modal_or_dialog = lambda img: step[0] == 1
+
+        def fake_handle_eq(st, im):
+            seen_state['after_eq'] = (
+                st['pending_target'], dict(fmem['attempts']), dict(fmem['taps']),
+                st.get('loot_chain_left'), st.get('loot_modal_guard'),
+            )
+            step[0] = 2
+
+        task._handle_equip_compare = fake_handle_eq
+
+        def fake_loop(**kw):
+            for i in range(4):
+                if step[0] == 1:
+                    now[0] = 100.7
+                elif step[0] == 2:
+                    now[0] = 102.0
+                yield i
+
+        task.loop = fake_loop
+
+        def fake_explore(st):
+            seen_state['st'] = st
+            if step[0] == 0:
+                st['current_depth'] = 17
+                st['floors'][17] = fmem
+                st['pending_target'] = (0, 6, 'approach_target', (2, 6))
+                st['loot_modal_guard'] = wt_mod.Timer(10).start()
+                st['loot_chain_left'] = 2
+                step[0] = 1
+                now[0] = 100.4
+                return 'tapped'
+            return 'done'
+
+        orig_explore = task._step_board_explore
+        task._step_board_explore = fake_explore
+        with mock.patch.object(timer_mod, 'time', side_effect=lambda: now[0]), \
+             mock.patch.object(wt_mod, 'detect_combat_items_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'has_ending_screen', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_bottom_dialog', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_top_dialog', return_value=False), \
+             mock.patch.object(wt_mod, 'has_story_skip_button', return_value=False), \
+             mock.patch.object(wt_mod, 'detect_generic_pink_modal', return_value=None), \
+             mock.patch.object(wt_mod, 'detect_floating_menu', return_value=None), \
+             mock.patch.object(wt_mod, 'combat_state', return_value=None), \
+             mock.patch.object(wt_mod, 'match_winter_tower_back', return_value=False):
+            res = task._run_tower_loop()
+
+        self.assertEqual(res, 'done')
+        pend, attempts, taps, chain_left, guard = seen_state['after_eq']
+        self.assertIsNone(pend)
+        self.assertEqual(attempts, {})
+        self.assertEqual(taps, {})
+        self.assertEqual(chain_left, 2)
+        self.assertIsNotNone(guard)
+        st = seen_state['st']
+        self.assertEqual(st.get('loot_chain_left'), 1)
+        self.assertIsNotNone(st.get('loot_modal_guard'))
+        self.assertAlmostEqual(st['loot_modal_guard'].limit, 4.5)
+
+        # Unresponsive tap inside the 4.5s chained guard returns `confirm_done` without burning attempts.
+        task._step_board_explore = orig_explore
+        grid = [['wall'] * 8 for _ in range(8)]
+        grid[2][6] = 'player'
+        grid[1][6] = 'corpse'
+        grid[0][6] = 'floor'
+        grid[0][7] = 'lever'
+        fmem['walkable'].update({(1, 6), (2, 6), (0, 6)})
+        fmem['done'].add((1, 6))
+        fmem['depleted_corpses'] = {(1, 6)}
+        hud = {'depth': 17, 'hp': 670, 'max_hp': 690, 'hp_ratio': 0.97, 'atk': 215, 'def': 161,
+               'soul': 1790, 'obs_soul': 1799, 'orbs': 1, 'keys': {'bronze': 2, 'blood': 5, 'master': 5}}
+        st.update(pending_target=(0, 6, 'approach_target', (2, 6)), last_player_pos=(2, 6),
+                  prev_board=None, still_frames=2, no_target_streak=0)
+        now[0] = 102.0
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={}), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid, (2, 6))):
+            self.assertEqual(task._step_board_explore(st), 'confirm_done')
+        self.assertEqual(fmem['attempts'].get((0, 6), 0), 0)
+        self.assertIsNotNone(st.get('loot_modal_guard'))
+
+        # Moving off `prev_pos` immediately clears both `loot_modal_guard` and `loot_chain_left`.
+        grid_moved = [row[:] for row in grid]
+        grid_moved[2][6] = 'floor'
+        grid_moved[0][6] = 'player'
+        st.update(pending_target=(0, 6, 'approach_target', (2, 6)), prev_board=None, still_frames=2)
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={}), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid_moved, (0, 6))):
+            task._step_board_explore(st)
+        self.assertNotIn('loot_modal_guard', st)
+        self.assertNotIn('loot_chain_left', st)
+
+    def test_intermediate_looted_corpse_corridor_probed_once_before_stall(self):
+        task = self._make_task()
+        task.device.image = _blank_frame(72)
+        grid = [['wall'] * 8 for _ in range(8)]
+        grid[3][6] = 'corpse'  # Unrelated corpse behind player; must never be probed.
+        grid[2][6] = 'player'
+        grid[1][6] = 'corpse'  # Looted Carl's corpse forming the only 1-tile corridor.
+        grid[0][6] = 'floor'
+        grid[0][7] = 'lever'
+        fmem = wt_mod._new_floor_mem()
+        wt.update_floor_tiles(fmem, grid, (2, 6))
+        fmem['done'].update({(1, 6), (3, 6)})
+        fmem['walkable'].update({(1, 6), (2, 6), (3, 6)})
+        fmem['depleted_corpses'] = {(1, 6), (3, 6)}
+        fmem['attempts'][(0, 6)] = 2
+        state = {
+            'current_depth': 17, 'deepest_depth': 17, 'frontier_deaths': 0,
+            'floors': {17: fmem}, 'restored_floors': {17},
+            'pending_target': None, 'last_player_pos': (2, 6),
+            'still_frames': 2, 'prev_board': None,
+            'stall': wt_mod.Timer(90).start(), 'no_target_streak': 0,
+            'combat': wt_mod._new_combat_ctx(),
+        }
+        hud = {'depth': 17, 'hp': 670, 'max_hp': 690, 'hp_ratio': 0.97, 'atk': 215, 'def': 161,
+               'soul': 1790, 'obs_soul': 1799, 'orbs': 1, 'keys': {'bronze': 2, 'blood': 5, 'master': 5}}
+        clicks = []
+        task.device.click.side_effect = lambda btn: clicks.append(btn.name)
+
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={}), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid, (2, 6))):
+            res1 = task._step_board_explore(state)
+            self.assertEqual(res1, 'tapped')
+            self.assertEqual(clicks, ['WT_TILE_1_6'])
+            self.assertIn((1, 6), fmem['probed_corpses'])
+            self.assertNotIn((3, 6), fmem['probed_corpses'])
+            self.assertNotIn((0, 6), fmem['attempts'])
+
+            # If `(0, 6)` fails twice again after `(1, 6)` was already probed, stall cleanly without probing `(3, 6)`.
+            fmem['attempts'][(0, 6)] = 2
+            state.update(pending_target=None, prev_board=None, still_frames=2)
+            res2 = task._step_board_explore(state)
+            self.assertEqual(res2, 'stalled')
+            self.assertNotIn((3, 6), fmem['probed_corpses'])
+
 
 if __name__ == '__main__':
     unittest.main()

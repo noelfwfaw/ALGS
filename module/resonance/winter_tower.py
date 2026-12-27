@@ -154,6 +154,26 @@ _SHOP_KEYS = {
 }
 
 
+def _clear_interrupted_tap(state):
+    """Clear an in-flight board tap and any walkable attempt counts when a modal intercepts it."""
+    state['pending_target'] = None
+    fmem_cur = state['floors'].get(state.get('current_depth'))
+    if fmem_cur is not None:
+        fmem_cur['taps'].clear()
+        for p in [pos for pos in fmem_cur['attempts'] if fmem_cur['tiles'].get(pos) in WALKABLE]:
+            fmem_cur['attempts'].pop(p, None)
+
+
+def _chain_loot_guard(state):
+    """Refresh input-lock guard for a bounded chain of delayed loot/lore modals."""
+    prev = state.pop('loot_modal_guard', None)
+    if prev is not None and not prev.reached() and state.get('loot_chain_left', 0) > 0:
+        state['loot_chain_left'] -= 1
+        state['loot_modal_guard'] = Timer(4.5).start()
+    else:
+        state.pop('loot_chain_left', None)
+
+
 def _reset_run_state(state):
     """Reset per-run exploration/equipment/shop memory when starting a fresh Depth 1 run."""
     state['current_depth'] = None
@@ -200,6 +220,7 @@ def _reset_run_state(state):
     state.pop('pending_equip', None)
     state.pop('equip_pair', None)
     state.pop('loot_modal_guard', None)
+    state.pop('loot_chain_left', None)
     state['equip_same_tries'] = 0
     state['flags_restored'] = False
     state['want_restock_depth5'] = False
@@ -1482,6 +1503,7 @@ class ResonanceWinterTower(ResonanceUI):
         """Parse and act on a board floating action menu, updating floor memory."""
         img = self.device.image
         state.pop('loot_modal_guard', None)
+        state.pop('loot_chain_left', None)
         state['menu_tries'] = state.get('menu_tries', 0) + 1
         if state['menu_tries'] > 3:
             return None
@@ -1748,6 +1770,7 @@ class ResonanceWinterTower(ResonanceUI):
             or any(k in chosen_text for k in ('打开宝箱', '宝箱', '调查', '查', '搜刮', '刮', '阅读', '读', '兑换'))
         ):
             state['loot_modal_guard'] = Timer(10).start()
+            state['loot_chain_left'] = 2
             return 3.5
         if action == 'click' and ('点燃' in chosen_text or chosen_text == '燃' or '传送' in chosen_text):
             return 2.2
@@ -2230,6 +2253,7 @@ class ResonanceWinterTower(ResonanceUI):
             loot_guard = state.get('loot_modal_guard')
             if player_pos != prev_pos or enc_fresh:
                 state.pop('loot_modal_guard', None)
+                state.pop('loot_chain_left', None)
             elif loot_guard is not None and not loot_guard.reached():
                 # Delayed multi-drop loot animations lock board input up to ~7.5s before opening spell/lore modals.
                 tap_key = (prev_pos, (pr, pc))
@@ -2866,6 +2890,24 @@ class ResonanceWinterTower(ResonanceUI):
             step1 = find_walk_waypoint(grid, player_pos, (tr, tc), extra_walk, fmem['walls'], max_steps=1)
             if step1 is not None and step1 != player_pos and fmem['attempts'].get(step1, 0) < 2:
                 return self._tap_board(state, fmem, player_pos, step1, 'approach_target')
+            probed = fmem.setdefault('probed_corpses', set())
+            for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                nb = (player_pos[0] + dr, player_pos[1] + dc)
+                if not (0 <= nb[0] < 8 and 0 <= nb[1] < 8):
+                    continue
+                if (
+                    (nb in done_corpses or (nb in fmem.get('depleted_corpses', ()) and grid[nb[0]][nb[1]] == 'entity'))
+                    and nb not in locked_chests
+                    and nb not in fmem['deferred_enemies']
+                    and nb not in fmem['walls']
+                    and nb not in probed
+                    and (tr, tc) in find_reachable(grid, nb, extra_walk, fmem['walls'] | {player_pos})[1]
+                ):
+                    probed.add(nb)
+                    for fp in failed:
+                        fmem['attempts'].pop(fp, None)
+                    logger.info('冬之塔跨越受阻，复查相邻已搜刮遗体 %s', nb)
+                    return self._tap_board(state, fmem, player_pos, nb, 'approach_target')
             logger.warning('冬之塔绕开无效路径后仍无法接近 %s', (tr, tc))
             return 'stalled'
         return self._tap_board(state, fmem, player_pos, (tr, tc), reason)
@@ -2965,6 +3007,7 @@ class ResonanceWinterTower(ResonanceUI):
                 state['combat'] = _new_combat_ctx()
                 state['pending_target'] = None
                 state.pop('loot_modal_guard', None)
+                state.pop('loot_chain_left', None)
                 state['bag_heal_empty'] = False
                 self.device.click(assets.WINTER_TOWER_DEATH_MODAL)
                 state['action'] = Timer(2.5).start()
@@ -2977,6 +3020,9 @@ class ResonanceWinterTower(ResonanceUI):
                 return 'done'
 
             if self.appear(assets.WINTER_TOWER_BOSS_WARN, offset=OFFSET):
+                state['pending_target'] = None
+                state.pop('loot_modal_guard', None)
+                state.pop('loot_chain_left', None)
                 # Boss warning dims the HUD, so never rely on dimmed player_hp_ratio(img).
                 # If _handle_floating_menu already approved clicking 战斗 (`pending_fight`), confirm it!
                 pf = state.get('pending_fight')
@@ -3018,15 +3064,17 @@ class ResonanceWinterTower(ResonanceUI):
                 continue
 
             if self.appear(assets.WINTER_TOWER_EQUIP_COMPARE, offset=OFFSET):
-                state.pop('loot_modal_guard', None)
+                _clear_interrupted_tap(state)
                 if self._handle_equip_compare(state, img) is False:
                     return 'stalled'
+                if state.get('equip_same_tries', 0) == 0:
+                    _chain_loot_guard(state)
                 state['action'] = Timer(1.2).start()
                 state['stall'].reset()
                 continue
 
             if self.appear(assets.WINTER_TOWER_SPELL_CHOOSE, offset=OFFSET):
-                state.pop('loot_modal_guard', None)
+                _clear_interrupted_tap(state)
                 if not state['spell_card_picked']:
                     idx = choose_spell_card(img)
                     logger.info('冬之塔三选一法术: 选择卡片 %d', idx)
@@ -3038,13 +3086,16 @@ class ResonanceWinterTower(ResonanceUI):
                     state['spell_card_picked'] = False
                     state['prev_board'] = None
                     state['still_frames'] = 0
+                    _chain_loot_guard(state)
                     state['action'] = Timer(3.2).start()
                 state['stall'].reset()
                 continue
             state['spell_card_picked'] = False
 
             if self.appear(assets.WINTER_TOWER_ALTAR_MODAL, offset=OFFSET):
+                _clear_interrupted_tap(state)
                 state.pop('loot_modal_guard', None)
+                state.pop('loot_chain_left', None)
                 if state.get('last_hp_ratio', 0.0) >= 0.72:
                     logger.info('冬之塔盲愚的献祭台: HP充足，确认献祭换取永久属性')
                     self.device.click(_box_button(ALTAR_CONFIRM_BOX, 'WT_ALTAR_CONFIRM'))
@@ -3056,19 +3107,20 @@ class ResonanceWinterTower(ResonanceUI):
                 continue
 
             if self.appear(assets.WINTER_TOWER_MAGIC_MODAL, offset=OFFSET):
+                _clear_interrupted_tap(state)
+                state.pop('loot_modal_guard', None)
+                state.pop('loot_chain_left', None)
                 self._handle_magic_modal(state)
                 state['action'] = Timer(0.9).start()
                 state['stall'].reset()
                 continue
 
             if self.appear(assets.WINTER_TOWER_ITEMS_MODAL, offset=OFFSET):
+                _clear_interrupted_tap(state)
+                state.pop('loot_modal_guard', None)
+                state.pop('loot_chain_left', None)
                 prefer_large = state.get('last_hp_ratio', 1.0) < 0.45
                 use_btn, state['bag_stock'] = read_bag_heal(img, prefer_large=prefer_large)
-                fmem_cur = state['floors'].get(state.get('current_depth'))
-                if fmem_cur is not None:
-                    fmem_cur['taps'].clear()
-                    for p in [pos for pos in fmem_cur['attempts'] if fmem_cur['tiles'].get(pos) in WALKABLE]:
-                        fmem_cur['attempts'].pop(p, None)
                 if state['want_bag_heal'] and state.get('last_hp_ratio', 1.0) < 0.75:
                     if use_btn:
                         logger.info('冬之塔行囊道具: 使用泉水回复生命 (库存=%d单位)', state['bag_stock'])
@@ -3086,6 +3138,9 @@ class ResonanceWinterTower(ResonanceUI):
                 continue
 
             if self.appear(assets.WINTER_TOWER_SETTINGS_MODAL, offset=OFFSET):
+                _clear_interrupted_tap(state)
+                state.pop('loot_modal_guard', None)
+                state.pop('loot_chain_left', None)
                 if state.get('want_restart') and self._can_start_new_run():
                     self.device.click(_box_button(SETTINGS_RESTART_BOX, 'WT_SETTINGS_RESTART'))
                 else:
@@ -3095,6 +3150,9 @@ class ResonanceWinterTower(ResonanceUI):
                 continue
 
             if self.appear(assets.WINTER_TOWER_RESTART_MODAL, offset=OFFSET):
+                _clear_interrupted_tap(state)
+                state.pop('loot_modal_guard', None)
+                state.pop('loot_chain_left', None)
                 if state.get('want_restart') and self._can_start_new_run():
                     self.device.click(assets.WINTER_TOWER_RESTART_MODAL)
                     state['want_restart'] = False
@@ -3189,17 +3247,13 @@ class ResonanceWinterTower(ResonanceUI):
             if not can_skip:
                 self._wt_skip = None
             if detect_bottom_dialog(img) or is_top_dlg or can_skip:
-                state['pending_target'] = None
+                _clear_interrupted_tap(state)
                 state.pop('loot_modal_guard', None)
+                state.pop('loot_chain_left', None)
                 state['difficulty_select_tries'] = 0
                 state['difficulty_start_tries'] = 0
                 if state.pop('pending_run_start', False):
                     self._record_new_run_started()
-                fmem_cur = state['floors'].get(state.get('current_depth'))
-                if fmem_cur is not None:
-                    fmem_cur['taps'].clear()
-                    for p in [pos for pos in fmem_cur['attempts'] if fmem_cur['tiles'].get(pos) in WALKABLE]:
-                        fmem_cur['attempts'].pop(p, None)
                 dialog_menu = None if (can_skip or is_top_dlg) else detect_floating_menu(img)
                 if dialog_menu is not None and dialog_menu['rows']:
                     opts = read_floating_menu_options(img, dialog_menu)
@@ -3252,13 +3306,7 @@ class ResonanceWinterTower(ResonanceUI):
                     state['action'] = Timer(0.9).start()
                     continue
                 # A delayed modal (e.g. lore inspect or chest drop) interrupts any in-flight board tap
-                state['pending_target'] = None
-                state.pop('loot_modal_guard', None)
-                fmem_cur = state['floors'].get(state.get('current_depth'))
-                if fmem_cur is not None:
-                    fmem_cur['taps'].clear()
-                    for p in [pos for pos in fmem_cur['attempts'] if fmem_cur['tiles'].get(pos) in WALKABLE]:
-                        fmem_cur['attempts'].pop(p, None)
+                _clear_interrupted_tap(state)
 
                 # Guard against repeated identical modal frames so a missed button never triggers infinite clicks.
                 m_crop = img[modal['y1']:modal['y2'], modal['x1']:modal['x2']]
@@ -3282,6 +3330,8 @@ class ResonanceWinterTower(ResonanceUI):
                 # Check nested centered confirmation dialogs (`确认锻造` / `确认购买`) BEFORE underlying forge/shop modals.
                 confirm = detect_confirm_modal(img, modal)
                 if confirm is not None:
+                    state.pop('loot_modal_guard', None)
+                    state.pop('loot_chain_left', None)
                     state['empty_modal_waits'] = 0
                     if state.get('confirm_submitted'):
                         logger.warning('冬之塔确认弹窗已提交且结果未变化，取消以避免重复消费')
@@ -3323,6 +3373,11 @@ class ResonanceWinterTower(ResonanceUI):
                     continue
                 state['empty_modal_waits'] = 0
                 title_zh = re.sub(r'[^\u4e00-\u9fff]+', '', title)
+                if any(k in title_zh for k in ('锻造', '商店', '货摊', '白鸦', '图鉴', '鉴', '宝典', '死亡', '失败', '结算')):
+                    state.pop('loot_modal_guard', None)
+                    state.pop('loot_chain_left', None)
+                else:
+                    _chain_loot_guard(state)
                 logger.info('冬之塔弹窗: %s', title)
                 if title.startswith('学会'):
                     self._dismiss_learned_spell(modal)
@@ -3666,6 +3721,7 @@ class ResonanceWinterTower(ResonanceUI):
                 state['was_in_combat'] = True
                 state['death_counted'] = False
                 state.pop('loot_modal_guard', None)
+                state.pop('loot_chain_left', None)
                 ambush = state.pop('inspect_after_menu', None)
                 if ambush is not None and state.get('last_fight_pos') is None:
                     state['last_fight_pos'] = ambush[1]
@@ -3677,6 +3733,7 @@ class ResonanceWinterTower(ResonanceUI):
                 state['was_in_combat'] = True
                 state['death_counted'] = False
                 state.pop('loot_modal_guard', None)
+                state.pop('loot_chain_left', None)
                 ambush = state.pop('inspect_after_menu', None)
                 if ambush is not None and state.get('last_fight_pos') is None:
                     state['last_fight_pos'] = ambush[1]
