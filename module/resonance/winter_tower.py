@@ -134,6 +134,7 @@ OFFSET = (5, 5)
 CLARITY_COST_NEW_RUN = 50
 # Failing the same frontier floor twice triggers auto-restart (within DailyRuns limit).
 MAX_FRONTIER_DEATHS = 2
+MAX_BOARD_TAPS = 3
 PROGRESS_MIN_WRITE_INTERVAL = 8.0
 _SHOP_KEYS = {
     'bronze': {
@@ -1702,7 +1703,7 @@ class ResonanceWinterTower(ResonanceUI):
         # Count the physical move even when the planner alternates reasons or walks A-B-A.
         key = (player, target)
         taps = fmem['taps']
-        if taps.get(key, 0) >= 3 or state['stall'].reached():
+        if taps.get(key, 0) >= MAX_BOARD_TAPS or state['stall'].reached():
             logger.warning('冬之塔深度 %s 重复移动无进展 %s -> %s [%s]', state['current_depth'], player, target, reason)
             return 'stalled'
         taps[key] = taps.get(key, 0) + 1
@@ -2214,7 +2215,7 @@ class ResonanceWinterTower(ResonanceUI):
                     # Stable adjacent non-portal target with no movement, no menu, and no tile change:
                     # allow 1 retry after initial failure, then skip; distant targets keep 3 retries to reroute.
                     adj_limit = 2 if (is_adj and grid[pr][pc] != 'portal_open' and preason != 'portal_advance') else 3
-                    if tries >= adj_limit:
+                    if tries >= adj_limit or fmem['taps'].get((player_pos, pos), 0) >= MAX_BOARD_TAPS:
                         fmem['skipped'].add(pos)
             state['pending_target'] = None
 
@@ -2472,9 +2473,11 @@ class ResonanceWinterTower(ResonanceUI):
                 no_backtrack_depths=no_backtrack,
             )
         if target is None:
+            exhausted = {p for (start, p), n in fmem['taps'].items()
+                         if start == player_pos and n >= MAX_BOARD_TAPS}
             # Re-open any dropped pickup/key that was transiently skipped right after inspect_after_menu (0 taps).
             recovered_drop = [
-                p for p in list(fmem['skipped'])
+                p for p in fmem['skipped'] - exhausted
                 if grid[p[0]][p[1]] in ('pickup', 'key') and fmem['attempts'].get(p, 0) == 0
             ]
             if recovered_drop:
@@ -2555,7 +2558,7 @@ class ResonanceWinterTower(ResonanceUI):
                 # Reinspect a misread guard once. The fresh menu still has to pass the combat checks.
                 retried = fmem.setdefault('guard_rechecks', set())
                 for pos, enemy in list(fmem['deferred_enemies'].items()):
-                    if (enemy.get('unclear_menu') and pos not in retried
+                    if (enemy.get('unclear_menu') and pos not in retried and pos not in exhausted
                             and grid[pos[0]][pos[1]] in INTERACTIVE
                             and pos not in fmem['walls'] and pos not in fmem['locked_doors']):
                         retried.add(pos)
@@ -2570,7 +2573,7 @@ class ResonanceWinterTower(ResonanceUI):
                 # A torch flicker can pin an old wall over a live object. Inspect it, never assume passage.
                 checked = fmem.setdefault('wall_rechecks', set())
                 blocked = fmem['locked_doors'] | set(fmem['deferred_enemies'])
-                for pos in sorted(fmem['walls'] - checked - blocked - fmem['done'] - fmem['skipped']):
+                for pos in sorted(fmem['walls'] - checked - blocked - fmem['done'] - fmem['skipped'] - exhausted):
                     kind = grid[pos[0]][pos[1]]
                     if kind not in ('entity', 'pickup', 'key', 'book', 'corpse', 'lever'):
                         continue
@@ -2591,11 +2594,25 @@ class ResonanceWinterTower(ResonanceUI):
                 and not fmem.get('skipped_recovery_done')
                 and any('portal_closed' in row or 'portal_open' in row for row in grid)
             ):
-                live_skipped = [
+                live_skipped = {
                     p for p in fmem['skipped']
                     if fmem['attempts'].get(p, 0) >= 2
                     and grid[p[0]][p[1]] in ('enemy', 'boss', 'chest', 'door', 'lever', 'entity', 'pickup', 'key', 'book', 'npc', 'corpse')
-                ]
+                }
+                # Change the origin before retrying an exhausted move. Never reset its tap count.
+                if live_skipped and live_skipped <= exhausted:
+                    blocked = fmem['walls'] | fmem['locked_doors'] | set(fmem['deferred_enemies'])
+                    walk, _ = find_reachable(grid, player_pos, extra_blocked=blocked)
+                    alternatives = [
+                        p for p in walk if grid[p[0]][p[1]] == 'floor' and walk[p] <= 4
+                        and not fmem['taps'].get((player_pos, p)) and not fmem['attempts'].get(p)
+                        and any(abs(p[0] - r) + abs(p[1] - c) == 1
+                                and fmem['taps'].get((p, (r, c)), 0) < MAX_BOARD_TAPS for r, c in live_skipped)
+                    ]
+                    if alternatives:
+                        hop = min(alternatives, key=walk.get)
+                        return self._tap_board(state, fmem, player_pos, hop, 'approach_target')
+                live_skipped -= exhausted
                 if live_skipped:
                     fmem['skipped_recovery_done'] = True
                     for p in live_skipped:

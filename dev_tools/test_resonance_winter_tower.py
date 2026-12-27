@@ -2442,6 +2442,41 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
                                      (4, 0, 'explore_entity'))
                     mem['deferred_enemies'][(4, 0)] = dict(enemy, unclear_menu=True)
 
+    def test_exhausted_recovery_requires_another_reachable_origin(self):
+        task = self._make_task()
+        task.device.image = _blank_frame(80)
+        grid = [['wall'] * 8 for _ in range(8)]
+        grid[3][0], grid[4][1], grid[6][7] = 'player', 'pickup', 'portal_closed'
+        grid[4][0] = 'corpse'
+        start, target = (3, 0), (4, 1)
+        hud = dict(depth=7, hp_ratio=1., keys={}, soul=0)
+        for kind in ('wall', 'door', 'floor'):
+            grid[3][1] = kind
+            mem = wt_mod._new_floor_mem()
+            mem['done'].add((4, 0))
+            mem['skipped'].add(target)
+            mem['attempts'][target] = mem['taps'][(start, target)] = 3
+            state = dict(current_depth=7, deepest_depth=7, floors={7: mem}, restored_floors={7},
+                         frontier_deaths=0, pending_target=None, stall=wt_mod.Timer(90).start(),
+                         no_target_streak=4, still_frames=2, last_player_pos=start, empty_snapshot=(7, start))
+            if kind == 'door':
+                mem['locked_doors'].add((3, 1))
+            with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud), \
+                 mock.patch.object(wt_mod, 'classify_board', return_value=(grid, start)):
+                self.assertEqual(task._step_board_explore(state), 'tapped' if kind == 'floor' else 'stalled')
+            self.assertIn(target, mem['skipped'])
+            self.assertEqual(mem['taps'][(start, target)], 3)
+        grid[3][0:2] = ['floor', 'player']
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={}), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid, (3, 1))):
+            for _ in range(9):
+                state.update(prev_board=None, still_frames=2)
+                if task._step_board_explore(state) == 'tapped':
+                    break
+        self.assertEqual([c[0][0].name for c in task.device.click.call_args_list], ['WT_TILE_3_1', 'WT_TILE_4_1'])
+        self.assertEqual(mem['taps'][(start, target)], 3)
+
     def test_one_shot_recovery_for_transiently_skipped_blocker_before_portal(self):
         # Depth 2 scenario: adjacent wolf at (0,3) was swallowed by a post-spell-learn animation and skipped,
         # blocking the lever/portal_closed at (6,7). Before stalling, one-shot recovery re-tries (0,3) once,
