@@ -169,6 +169,19 @@ class TestWinterTowerGraphAndStrategy(unittest.TestCase):
             self.assertNotIn((0, 2), wt.find_reachable(grid, (0, 0), floor['walkable'])[0])
             self.assertIsNone(wt.find_walk_waypoint(grid, (0, 0), (0, 2), floor['walkable'], max_steps=1))
 
+    def test_short_waypoints_land_on_floor_around_props(self):
+        grid = [['wall'] * 8 for _ in range(8)]
+        grid[0][:5] = ['player', 'floor', 'floor', 'floor', 'pickup']
+        self.assertIsNone(wt.find_walk_waypoint(grid, (0, 0), (0, 4)))
+        for prop in ('corpse', 'blood', 'chest', 'entity'):
+            grid[0][2] = prop
+            self.assertEqual(wt.find_walk_waypoint(grid, (0, 0), (0, 4), {(0, 2)}), (0, 1))
+            self.assertEqual(wt.find_walk_waypoint(grid, (0, 1), (0, 4), {(0, 2)}), (0, 3))
+            self.assertIsNone(wt.find_walk_waypoint(grid, (0, 1), (0, 3), {(0, 2)}))
+        for blocker in ('wall', 'door', 'enemy', 'boss'):
+            grid[0][2] = blocker
+            self.assertIsNone(wt.find_walk_waypoint(grid, (0, 0), (0, 4), {(0, 2)}))
+
     def test_failed_waypoint_reroutes_without_crossing_enemies(self):
         grid = [['wall'] * 8 for _ in range(8)]
         grid[0] = ['player'] + ['floor'] * 6 + ['portal_open']
@@ -2559,6 +2572,22 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertNotIn((1, 7), fmem['skipped'])
         self.assertEqual(res, 'tapped')
         self.assertEqual(state['pending_target'][:2], (1, 6))
+
+    def test_rejected_short_move_retries_one_step_before_target(self):
+        task = self._make_task()
+        task.device.image = _blank_frame(80)
+        grid = [['wall'] * 8 for _ in range(8)]
+        grid[0][:5] = ['player', 'floor', 'floor', 'floor', 'pickup']
+        state = dict(current_depth=7, deepest_depth=7, floors={}, restored_floors={7},
+                     frontier_deaths=0, pending_target=None, stall=wt_mod.Timer(90).start())
+        hud = dict(depth=7, hp_ratio=1., soul=0, keys={})
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={}), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid, (0, 0))):
+            for tile in ((0, 4), (0, 1)):
+                state.update(prev_board=None, still_frames=2)
+                self.assertEqual(task._step_board_explore(state), 'tapped')
+                self.assertEqual(state['pending_target'][:2], tile)
 
     def test_d7_karl_corridor_probes_once_after_failed_crossing(self):
         task = self._make_task()

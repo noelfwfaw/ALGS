@@ -2682,11 +2682,13 @@ class ResonanceWinterTower(ResonanceUI):
             reason in ('fight_boss_or_gatekeeper', 'fight_safe_deferred', 'fountain_heal', 'fountain_heal_boss', 'pull_lever', 'bonfire_light', 'bonfire_warp')
             or (reason == 'explore_entity' and fmem['attempts'].get((tr, tc), 0) >= 1)
         )
+        # A direct move or its waypoint was just rejected. Verify the first step before trying another long hop.
+        step_limit = 1 if (pend and pend[3] == player_pos and fmem['attempts'].get(pend[:2])) else 4
         hop = None
         if need_approach and abs(tr - player_pos[0]) + abs(tc - player_pos[1]) > 1:
             adj = find_adjacent_walkable(grid, player_pos, (tr, tc), extra_walk, blocked)
             if adj is not None and adj != player_pos:
-                if adj in pass_through_only:
+                if adj in pass_through_only or grid[adj[0]][adj[1]] == 'blood':
                     # A looted corpse can still offer another search. Probe once only after crossing failed.
                     if (pend and pend[:2] == (tr, tc) and pend[3] == player_pos
                             and abs(adj[0] - player_pos[0]) + abs(adj[1] - player_pos[1]) == 1
@@ -2700,10 +2702,10 @@ class ResonanceWinterTower(ResonanceUI):
                     wp = find_walk_waypoint(grid, player_pos, (tr, tc), extra_walk, blocked, max_steps=4)
                     hop = wp if (wp is not None and fmem['attempts'].get(wp, 0) < 2) else None
                 else:
-                    wp = find_walk_waypoint(grid, player_pos, adj, extra_walk, blocked, max_steps=4)
+                    wp = find_walk_waypoint(grid, player_pos, adj, extra_walk, blocked, max_steps=step_limit)
                     hop = wp if (wp is not None and fmem['attempts'].get(wp, 0) < 2) else adj
         else:
-            wp = find_walk_waypoint(grid, player_pos, (tr, tc), extra_walk, blocked, max_steps=4)
+            wp = find_walk_waypoint(grid, player_pos, (tr, tc), extra_walk, blocked, max_steps=step_limit)
             if wp is not None and wp != player_pos and wp != (tr, tc):
                 hop = wp
         if hop is not None and hop in pass_through_only:

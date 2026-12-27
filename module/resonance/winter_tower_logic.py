@@ -1087,6 +1087,10 @@ def find_walk_waypoint(grid, start, goal, extra_walkable=None, extra_blocked=Non
                 cur = parent[cur]
             path.reverse()
             if len(path) <= max_steps:
+                # Split short crossings at the first safe landing. Tapping the prop itself can open a menu.
+                landings = ('floor', 'door_open')
+                if any(grid[r][c] not in landings for r, c in path[:-1]):
+                    return next(((r, c) for r, c in path[:-1] if grid[r][c] in landings), None)
                 return None
             # Prefer a plain floor tile, or any directly-clickable WALKABLE tile (never a pass-through corpse/prop
             # that only inspects when tapped directly instead of walking onto it).
