@@ -1027,7 +1027,8 @@ class ResonanceWinterTower(ResonanceUI):
     def _handle_candy_exchange(self, state, img, modal, title):
         # A resumed modal can precede the first validated board and its saved purchase guard.
         can_buy = (
-            '糖果兑换' in title and state.get('current_depth') == 15
+            ('糖果兑换' in title or ('白鸦' in title and '糖' in title))
+            and state.get('current_depth') == 15
             and 15 in state.get('restored_floors', ())
             and not state.get('nero_exchange_submitted') and not state.get('has_nero_shield')
         )
@@ -1681,8 +1682,12 @@ class ResonanceWinterTower(ResonanceUI):
                         any(k in chosen_text for k in ('搜刮', '刮'))
                         or any(k in (encounter.get('text') or '') for k in ('尸', '遗体', '遗1体'))
                     )
-                    state['inspect_after_menu'] = (depth, pend_pos, is_corpse_loot)
-                    if ('点燃' in chosen_text or chosen_text == '燃') and self._active_warp_target(state) is None:
+                    is_blood_decal = any(
+                        k in (encounter.get('name') or '') or k in (encounter.get('text') or '')
+                        for k in ('血痕', '血迹')
+                    )
+                    state['inspect_after_menu'] = (depth, pend_pos, True if is_corpse_loot else ('blood' if is_blood_decal else False))
+                    if ('燃' in chosen_text or pend_reason == 'bonfire_light') and self._active_warp_target(state) is None:
                         fmem['tiles'][pend_pos] = 'bonfire_lit'
                         fmem['done'].add(pend_pos)
                     if (depth == 7 and pend_pos == (2, 6) and '拾取' in chosen_text
@@ -2164,7 +2169,9 @@ class ResonanceWinterTower(ResonanceUI):
         inspect = state.pop('inspect_after_menu', None)
         if inspect and inspect[0] == depth:
             pos = inspect[1]
-            is_corpse_loot = len(inspect) > 2 and bool(inspect[2])
+            prop_kind = inspect[2] if len(inspect) > 2 else False
+            is_corpse_loot = prop_kind is True
+            is_blood_decal = prop_kind == 'blood'
             kind = grid[pos[0]][pos[1]]
             if kind in WALKABLE:
                 fmem['walkable'].add(pos)
@@ -2176,12 +2183,13 @@ class ResonanceWinterTower(ResonanceUI):
                 fmem['done'].discard(pos)
                 fmem['skipped'].discard(pos)
                 fmem['attempts'].pop(pos, None)
-            elif kind == 'corpse' or (is_corpse_loot and kind == 'entity'):
-                # Looted corpses persist visually on the floor and become walkable corridors (e.g. Depth 3/7/17).
+            elif kind == 'corpse' or ((is_corpse_loot or is_blood_decal) and kind == 'entity'):
+                # Looted corpses and investigated blood decals persist visually but are walkable corridors (e.g. Depth 3/7/17).
                 fmem['tiles'][pos] = kind
                 fmem['done'].add(pos)
                 fmem['walkable'].add(pos)
-                fmem.setdefault('depleted_corpses', set()).add(pos)
+                if kind == 'corpse' or is_corpse_loot:
+                    fmem.setdefault('depleted_corpses', set()).add(pos)
                 fmem['skipped'].discard(pos)
                 fmem['taps'].clear()
                 state['stall'].reset()
@@ -2370,6 +2378,10 @@ class ResonanceWinterTower(ResonanceUI):
                     fm7['done'].discard(p7)
                     fm7['walls'].discard(p7)
                     fm7['skipped'].discard(p7)
+                fm7['walls'].discard((4, 6))
+                fm7['skipped'].discard((4, 6))
+                if (4, 6) in fm7['done']:
+                    fm7['walkable'].add((4, 6))
 
         if state.get('want_d7_boss') and depth == 7 and not state.get('d7_vault_unlocked'):
             state['d7_vault_unlocked'] = True
@@ -2377,6 +2389,10 @@ class ResonanceWinterTower(ResonanceUI):
                 fmem['done'].discard(p7)
                 fmem['walls'].discard(p7)
                 fmem['skipped'].discard(p7)
+            fmem['walls'].discard((4, 6))
+            fmem['skipped'].discard((4, 6))
+            if (4, 6) in fmem['done']:
+                fmem['walkable'].add((4, 6))
 
         # Trigger Depth 5 Mabel shop restock once at endgame (Depth >= 25) or after a frontier death if potions < 10.
         max_d_now = max(depth or 0, state.get('deepest_depth') or 0)
@@ -3318,7 +3334,7 @@ class ResonanceWinterTower(ResonanceUI):
                             logger.info('冬之塔梅贝尔锻造: 暂时不可强化或武器未核实 (%s)', finfo['weapon'])
                             self._defer_gear_detour(state, 'want_forge_depth5')
                         self.device.click(_point_button(*modal['right_btn_xy'], name='WT_FORGE_LEAVE'))  # alas-lint: allow - guarded by detect_generic_pink_modal
-                elif '兑换' in title_zh:
+                elif '兑换' in title_zh or ('白鸦' in title_zh and '糖' in title_zh):
                     self._handle_candy_exchange(state, img, modal, title_zh)
                 elif '研修' in title_zh:
                     state['free_train_checked'].add(state['current_depth'] or 0)

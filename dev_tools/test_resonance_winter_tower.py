@@ -4844,6 +4844,101 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         target5 = wt.choose_next_board_target(g28, (6, 3), 5, 5, fm, hud28, warp_target_depth=None)
         self.assertTrue(target5 is None or target5[2] != 'bonfire_warp')
 
+    def test_detour_bonfire_stay_blood_corridor_and_ocr_garbles(self):
+        hud = {
+            'depth': 15, 'hp': 660, 'max_hp': 660, 'hp_ratio': 1.0,
+            'atk': 261, 'def': 189, 'soul': 4085, 'obs_soul': 1045, 'orbs': 3,
+            'keys': {'bronze': 2, 'blood': 2, 'master': 2},
+        }
+        # 1. Never warp away from active detour destination when stepping onto a lit bonfire.
+        m15 = [
+            '传送至深度1基', '传送至深度S', '传送至深度8', '传送至深度11',
+            '传送至深度13', '传送至深度18', '传送至深度20', '离开',
+        ]
+        self.assertEqual(
+            wt.decide_floating_menu_action(m15, {}, hud, depth=15, deepest_depth=21, warp_target_depth=15),
+            ('leave', 7),
+        )
+
+        # 2. Bonfire OCR prefix garbles (`砖送至深度1S`, `送至深度1`).
+        m20 = [
+            '传送至深度1', '传送至深度S', '传送至深度8&', '传送至深度11蕊',
+            '传送至深度13', '砖送至深度1S', '传送至深度18', '离开',
+        ]
+        self.assertEqual([d for _, d in wt._infer_bonfire_depths(m20)], [1, 5, 8, 11, 13, 15, 18])
+        self.assertEqual(
+            wt.decide_floating_menu_action(m20, {}, hud, depth=20, deepest_depth=21, warp_target_depth=15),
+            ('click', 5),
+        )
+        self.assertEqual(wt._parse_warp_depth('送至深度1'), 1)
+
+        # 3. Investigated bloodstain (`有字的血痕`) classified as `'entity'` becomes walkable+done on Depth 7 (4, 6).
+        task = self._make_task()
+        task.device.image = _blank_frame(20)
+        fm7 = wt_mod._new_floor_mem()
+        st7 = {
+            'current_depth': 7, 'deepest_depth': 21, 'frontier_deaths': 0,
+            'floors': {7: fm7}, 'last_hud': dict(hud, depth=7),
+            'pending_target': (4, 6, 'explore_entity', (5, 6)),
+            'free_train_checked': set(), 'stall': wt_mod.Timer(90).start(),
+            'want_d7_boss': True, 'd7_vault_unlocked': True,
+        }
+        menu_inv = {'rows': [(717, 383), (717, 423)], 'panel_box': (650, 340, 820, 440)}
+        with mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['调查', '离开']), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={'name': '育字的血痕', 'text': '石面上留着几行细小小的血字'}), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=dict(hud, depth=7)):
+            task._handle_floating_menu(st7, menu_inv)
+        self.assertEqual(st7['inspect_after_menu'], (7, (4, 6), 'blood'))
+
+        g7 = [['wall'] * 8 for _ in range(8)]
+        g7[5][6] = 'player'
+        g7[4][6] = 'entity'
+        g7[3][6] = 'door'
+        g7[2][6] = 'boss'
+        task.device.image = _blank_frame(72)
+        st7.update(pending_target=None, prev_board=None, still_frames=2, no_target_streak=0,
+                   last_player_pos=(5, 6), combat=wt_mod._new_combat_ctx(), was_in_combat=False)
+        clicks = []
+        task.device.click = lambda btn: clicks.append(btn.name)
+        task._report_progress = lambda *a, **kw: None
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=dict(hud, depth=7)), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g7, (5, 6))):
+            res = task._step_board_explore(st7)
+        self.assertEqual(res, 'tapped')
+        self.assertTrue(st7['want_d7_boss'])
+        self.assertIn((4, 6), fm7['walkable'])
+        self.assertIn((4, 6), fm7['done'])
+        self.assertNotIn((4, 6), fm7['skipped'])
+        self.assertEqual(clicks, ['WT_TILE_3_6'])
+
+        # 4. Bonfire `'卢燃'` OCR + White Crow `'白鸦糖'` fade-in title.
+        fm11 = wt_mod._new_floor_mem()
+        fm11['tiles'][(7, 3)] = 'bonfire_unlit'
+        st11 = {
+            'current_depth': 11, 'deepest_depth': 11, 'frontier_deaths': 0,
+            'floors': {11: fm11}, 'last_hud': dict(hud, depth=11),
+            'pending_target': (7, 3, 'bonfire_light', (6, 3)),
+            'free_train_checked': set(), 'stall': wt_mod.Timer(90).start(),
+        }
+        menu_lr = {'rows': [(733, 630), (733, 670)], 'panel_box': (650, 590, 820, 690)}
+        with mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['卢燃', '高开']), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={'name': '篝火', 'text': '篝火'}), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=dict(hud, depth=11)):
+            task._handle_floating_menu(st11, menu_lr)
+        self.assertEqual(fm11['tiles'][(7, 3)], 'bonfire_lit')
+        self.assertIn((7, 3), fm11['done'])
+
+        st15 = {
+            'current_depth': 15, 'restored_floors': {15}, 'exchange_scrolls': 0,
+            'nero_exchange_submitted': False, 'has_nero_shield': False,
+        }
+        ex_modal = {'right_btn_xy': (1080, 596)}
+        with mock.patch.object(wt_mod, 'find_exchange_row', return_value=(1017, 379)) as find_mock, \
+             mock.patch.object(task, '_save_run_memory', return_value=True):
+            task._handle_candy_exchange(st15, _blank_frame(20), ex_modal, '白鸦糖')
+        find_mock.assert_called_once()
+        self.assertTrue(st15['nero_exchange_submitted'])
+
     def test_vorpal_flag_persistence_nero_shield_and_depth7_ur_ring_detours(self):
         """Verify persisted has_vorpal + Depth 5/13 forge, Depth 21->15 Nero Shield candy filter, and Depth 21->7 UR ring boss."""
         import tempfile

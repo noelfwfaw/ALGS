@@ -2522,11 +2522,20 @@ def is_deferred_endgame_boss(encounter, hud, depth, deepest_depth=None):
 _BONFIRE_CORE_DEPTHS = (1, 3, 5, 8, 11, 15, 18, 20, 25, 26, 28)
 
 
+def _is_bonfire_warp_opt(opt):
+    return '传送' in opt or '送至' in opt or '至深度' in opt
+
+
 def _parse_warp_depth(opt):
     """Parse target depth integer (1..28) from bonfire warp text, fixing pixel-font confusions like `深度S` -> 5."""
-    if '传送' not in opt:
+    if not _is_bonfire_warp_opt(opt):
         return None
-    tail = opt.split('深度', 1)[1] if '深度' in opt else opt.split('传送', 1)[1]
+    if '深度' in opt:
+        tail = opt.split('深度', 1)[1]
+    elif '送至' in opt:
+        tail = opt.split('送至', 1)[1]
+    else:
+        tail = opt.split('传送', 1)[1]
     fixed = tail.translate(str.maketrans({
         'S': '5', 's': '5', 'O': '0', 'o': '0', 'I': '1', 'l': '1', 'Z': '2', 'B': '8',
     }))
@@ -2542,7 +2551,7 @@ def _parse_warp_depth(opt):
 
 def _infer_bonfire_depths(options):
     """Parse bonfire warp options monotonically within 1..28 using lookahead bounds."""
-    raw = [(i, _parse_warp_depth(opt)) for i, opt in enumerate(options) if '传送' in opt]
+    raw = [(i, _parse_warp_depth(opt)) for i, opt in enumerate(options) if _is_bonfire_warp_opt(opt)]
     parsed = []
     prev = 0
     n = len(raw)
@@ -2603,6 +2612,8 @@ def decide_floating_menu_action(
 
     # 1. Bonfire warp: warp to requested target (e.g. Depth 5 Mabel forge / Depth 1 key shop) or deeper floors
     warp_rows = _infer_bonfire_depths(options)
+    if warp_target_depth is not None and depth is not None and warp_target_depth == depth and warp_rows:
+        return ('leave', leave_idx)
     if warp_target_depth is not None and depth is not None and warp_target_depth != depth and warp_rows:
         for i, target_d in warp_rows:
             if target_d == warp_target_depth:
