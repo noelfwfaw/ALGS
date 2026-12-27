@@ -197,6 +197,7 @@ def _reset_run_state(state):
     state['exchange_scrolls'] = 0
     state.pop('pending_equip', None)
     state.pop('equip_pair', None)
+    state.pop('loot_modal_guard', None)
     state['equip_same_tries'] = 0
     state['flags_restored'] = False
     state['want_restock_depth5'] = False
@@ -1448,6 +1449,7 @@ class ResonanceWinterTower(ResonanceUI):
     def _handle_floating_menu(self, state, menu):
         """Parse and act on a board floating action menu, updating floor memory."""
         img = self.device.image
+        state.pop('loot_modal_guard', None)
         state['menu_tries'] = state.get('menu_tries', 0) + 1
         if state['menu_tries'] > 3:
             return None
@@ -1503,6 +1505,9 @@ class ResonanceWinterTower(ResonanceUI):
         pend = state['pending_target']
         pend_pos = (pend[0], pend[1]) if pend else None
         pend_reason = pend[2] if pend else ''
+        if pend_pos is not None and encounter.get('text'):
+            state['last_enc_text'] = encounter['text']
+            state['last_enc_pos'] = pend_pos
         hud['bag_stock'] = state.get('bag_stock')
         allow_risky = pend_reason == 'fight_boss_or_gatekeeper'
         if state['frontier_deaths'] >= 1 and pend_reason == 'fight_boss_or_gatekeeper' and hud.get('hp_ratio', 1.0) < 0.80:
@@ -1579,6 +1584,7 @@ class ResonanceWinterTower(ResonanceUI):
 
         top_text = re.sub(r'[`\'".,;:!~^*_{}\[\]\s「」]+', '', options[0]) if options else ''
         chosen_text = re.sub(r'[`\'".,;:!~^*_{}\[\]\s「」]+', '', options[idx]) if 0 <= idx < len(options) else ''
+        is_corpse_loot = False
         if pend_pos is not None:
             fmem['attempts'].pop(pend_pos, None)
             for opt in options:
@@ -1696,8 +1702,12 @@ class ResonanceWinterTower(ResonanceUI):
         state['board_scan_cache'] = None
         state['hud_ocr_cache'] = None
         state['enc_ocr_cache'] = None
-        # Chest sparkle, key-float, and delayed weapon/lore modals can take ~3.5s to appear; wait before next tap.
-        if action == 'click' and any(k in chosen_text for k in ('打开宝箱', '调查', '搜刮', '阅读', '兑换')):
+        # Chest sparkle, key-float, and delayed weapon/spell/lore modals can lock board input for ~3.5-7.5s.
+        if action == 'click' and (
+            is_corpse_loot
+            or any(k in chosen_text for k in ('打开宝箱', '宝箱', '调查', '查', '搜刮', '刮', '阅读', '读', '兑换'))
+        ):
+            state['loot_modal_guard'] = Timer(10).start()
             return 3.5
         if action == 'click' and ('点燃' in chosen_text or chosen_text == '燃' or '传送' in chosen_text):
             return 2.2
@@ -2025,6 +2035,7 @@ class ResonanceWinterTower(ResonanceUI):
             state['pending_target'] = None
             state['last_player_pos'] = None
             state.pop('bag_stock', None)
+            state.pop('loot_modal_guard', None)
             state['last_enc_text'] = None
             state['last_enc_pos'] = None
             entered_mem = state['floors'].setdefault(depth, _new_floor_mem())
@@ -2105,6 +2116,7 @@ class ResonanceWinterTower(ResonanceUI):
         if player_pos != state.get('last_player_pos'):
             state['stall'].reset()
             state['no_target_streak'] = 0
+            state.pop('loot_modal_guard', None)
         state['last_player_pos'] = player_pos
         inspect = state.pop('inspect_after_menu', None)
         if inspect and inspect[0] == depth:
@@ -2159,6 +2171,17 @@ class ResonanceWinterTower(ResonanceUI):
                 state['last_enc_text'] = enc_text
                 state['last_enc_pos'] = (pr, pc)
             is_adj = abs(pr - player_pos[0]) + abs(pc - player_pos[1]) <= 1
+            loot_guard = state.get('loot_modal_guard')
+            if player_pos != prev_pos or enc_fresh:
+                state.pop('loot_modal_guard', None)
+            elif loot_guard is not None and not loot_guard.reached():
+                # Delayed multi-drop loot animations lock board input up to ~7.5s before opening spell/lore modals.
+                tap_key = (prev_pos, (pr, pc))
+                if fmem['taps'].get(tap_key, 0) > 0:
+                    fmem['taps'][tap_key] -= 1
+                state['pending_target'] = None
+                state['still_frames'] = 0
+                return 'confirm_done'
             if enc_fresh and enc.get('is_depleted') and grid[pr][pc] not in ('enemy', 'boss', 'door'):
                 fmem['done'].add((pr, pc))
                 fmem['skipped'].discard((pr, pc))
@@ -2592,7 +2615,8 @@ class ResonanceWinterTower(ResonanceUI):
                 state['empty_snapshot'] = snapshot
                 state['no_target_streak'] = 0
             state['no_target_streak'] = state.get('no_target_streak', 0) + 1
-            if state['no_target_streak'] < 5:
+            loot_guard = state.get('loot_modal_guard')
+            if state['no_target_streak'] < 5 or (loot_guard is not None and not loot_guard.reached()):
                 state['still_frames'] = 0
                 return 'confirm_done'
             if any('portal_closed' in row for row in grid):
@@ -2859,6 +2883,7 @@ class ResonanceWinterTower(ResonanceUI):
                 self._record_tower_death(state)
                 state['combat'] = _new_combat_ctx()
                 state['pending_target'] = None
+                state.pop('loot_modal_guard', None)
                 state['bag_heal_empty'] = False
                 self.device.click(assets.WINTER_TOWER_DEATH_MODAL)
                 state['action'] = Timer(2.5).start()
@@ -2912,6 +2937,7 @@ class ResonanceWinterTower(ResonanceUI):
                 continue
 
             if self.appear(assets.WINTER_TOWER_EQUIP_COMPARE, offset=OFFSET):
+                state.pop('loot_modal_guard', None)
                 if self._handle_equip_compare(state, img) is False:
                     return 'stalled'
                 state['action'] = Timer(1.2).start()
@@ -2919,6 +2945,7 @@ class ResonanceWinterTower(ResonanceUI):
                 continue
 
             if self.appear(assets.WINTER_TOWER_SPELL_CHOOSE, offset=OFFSET):
+                state.pop('loot_modal_guard', None)
                 if not state['spell_card_picked']:
                     idx = choose_spell_card(img)
                     logger.info('冬之塔三选一法术: 选择卡片 %d', idx)
@@ -2936,6 +2963,7 @@ class ResonanceWinterTower(ResonanceUI):
             state['spell_card_picked'] = False
 
             if self.appear(assets.WINTER_TOWER_ALTAR_MODAL, offset=OFFSET):
+                state.pop('loot_modal_guard', None)
                 if state.get('last_hp_ratio', 0.0) >= 0.72:
                     logger.info('冬之塔盲愚的献祭台: HP充足，确认献祭换取永久属性')
                     self.device.click(_box_button(ALTAR_CONFIRM_BOX, 'WT_ALTAR_CONFIRM'))
@@ -3081,6 +3109,7 @@ class ResonanceWinterTower(ResonanceUI):
                 self._wt_skip = None
             if detect_bottom_dialog(img) or is_top_dlg or can_skip:
                 state['pending_target'] = None
+                state.pop('loot_modal_guard', None)
                 state['difficulty_select_tries'] = 0
                 state['difficulty_start_tries'] = 0
                 if state.pop('pending_run_start', False):
@@ -3143,6 +3172,7 @@ class ResonanceWinterTower(ResonanceUI):
                     continue
                 # A delayed modal (e.g. lore inspect or chest drop) interrupts any in-flight board tap
                 state['pending_target'] = None
+                state.pop('loot_modal_guard', None)
                 fmem_cur = state['floors'].get(state.get('current_depth'))
                 if fmem_cur is not None:
                     fmem_cur['taps'].clear()
@@ -3554,6 +3584,7 @@ class ResonanceWinterTower(ResonanceUI):
             if cst == 'animating':
                 state['was_in_combat'] = True
                 state['death_counted'] = False
+                state.pop('loot_modal_guard', None)
                 ambush = state.pop('inspect_after_menu', None)
                 if ambush is not None and state.get('last_fight_pos') is None:
                     state['last_fight_pos'] = ambush[1]
@@ -3564,6 +3595,7 @@ class ResonanceWinterTower(ResonanceUI):
             if cst == 'ready':
                 state['was_in_combat'] = True
                 state['death_counted'] = False
+                state.pop('loot_modal_guard', None)
                 ambush = state.pop('inspect_after_menu', None)
                 if ambush is not None and state.get('last_fight_pos') is None:
                     state['last_fight_pos'] = ambush[1]

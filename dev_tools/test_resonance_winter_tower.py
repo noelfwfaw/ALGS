@@ -4862,6 +4862,90 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertTrue(wt.detect_top_dialog(top_dlg))
         self.assertFalse(wt.detect_top_dialog(_blank_frame(20)))
 
+    @mock.patch('module.base.timer.time', return_value=100.0)
+    def test_corpse_ocr_drop_and_delayed_loot_guard_prevent_premature_stall(self, clock):
+        # Depth 17 `卡尔的遗体` regression: OCR `['叟刮', '离开']` must still get the 3.5s delayed-loot wait
+        # and arm `loot_modal_guard` so locked board taps during the 7.3s reward animation before `学会·火焰新星`
+        # neither poison `attempts`/`taps` nor prematurely stall the floor.
+        task = self._make_task()
+        task.device.image = _blank_frame(72)
+        grid = [['wall'] * 8 for _ in range(8)]
+        grid[3][2] = 'player'
+        grid[4][2] = 'corpse'
+        grid[5][2] = 'floor'
+        grid[6][2] = 'pickup'
+        grid[7][7] = 'portal_closed'
+        fmem = wt_mod._new_floor_mem()
+        wt.update_floor_tiles(fmem, grid, (3, 2))
+        state = {
+            'current_depth': 17, 'deepest_depth': 17, 'frontier_deaths': 0,
+            'floors': {17: fmem}, 'restored_floors': {17},
+            'pending_target': (4, 2, 'explore_entity', (3, 2)),
+            'last_player_pos': (3, 2), 'still_frames': 2, 'prev_board': None,
+            'stall': wt_mod.Timer(90).start(), 'no_target_streak': 0,
+            'combat': wt_mod._new_combat_ctx(),
+        }
+        hud = {'depth': 17, 'hp': 660, 'max_hp': 660, 'hp_ratio': 1.0, 'atk': 199, 'def': 140,
+               'soul': 1455, 'obs_soul': 566, 'orbs': 5, 'keys': {'bronze': 3, 'blood': 4, 'master': 5}}
+        menu = {'x1': 580, 'y1': 350, 'x2': 720, 'y2': 440, 'rows': [(641, 380), (641, 425)], 'row_h': 44.0}
+        with mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['叟刮', '离开']), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={}), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud):
+            wait_s = task._handle_floating_menu(state, menu)
+        self.assertEqual(wait_s, 3.5)
+        self.assertIsNotNone(state.get('loot_modal_guard'))
+        self.assertEqual(state['inspect_after_menu'], (17, (4, 2), True))
+
+        # Repeated unresponsive taps while input is locked (<10s) must return `confirm_done` without burning attempts/taps.
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={}), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid, (3, 2))):
+            for t_now in (103.6, 105.5, 107.4):
+                clock.return_value = t_now
+                state.update(prev_board=None, still_frames=2)
+                self.assertEqual(task._step_board_explore(state), 'tapped')
+                self.assertEqual(state['pending_target'][:2], (5, 2))
+                clock.return_value = t_now + 1.0
+                state.update(prev_board=None, still_frames=2)
+                self.assertEqual(task._step_board_explore(state), 'confirm_done')
+                self.assertEqual(fmem['attempts'], {})
+                self.assertEqual(fmem['taps'].get(((3, 2), (5, 2)), 0), 0)
+
+            # Once the 10s guard expires, unresponsive taps resume normal attempt accounting (strictly bounded).
+            clock.return_value = 110.5
+            state.update(prev_board=None, still_frames=2)
+            self.assertEqual(task._step_board_explore(state), 'tapped')
+            state.update(prev_board=None, still_frames=2)
+            self.assertEqual(task._step_board_explore(state), 'tapped')
+            self.assertEqual(fmem['attempts'].get((5, 2)), 1)
+
+        # Also guard the last-target `target is None` branch so a floor never exits before the delayed modal opens.
+        fmem2 = wt_mod._new_floor_mem()
+        g_done = [['wall'] * 8 for _ in range(8)]
+        g_done[3][2] = 'player'
+        g_done[3][3] = 'stairs'
+        wt.update_floor_tiles(fmem2, g_done, (3, 2))
+        fmem2['stairs'].add((3, 3))
+        fmem2['done'].add((3, 3))
+        clock.return_value = 200.0
+        st2 = {
+            'current_depth': 17, 'deepest_depth': 17, 'frontier_deaths': 0,
+            'floors': {17: fmem2}, 'restored_floors': {17},
+            'pending_target': None, 'last_player_pos': (3, 2),
+            'still_frames': 2, 'prev_board': None,
+            'stall': wt_mod.Timer(90).start(), 'no_target_streak': 5,
+            'empty_snapshot': (17, (3, 2)),
+            'loot_modal_guard': wt_mod.Timer(10).start(),
+            'combat': wt_mod._new_combat_ctx(),
+        }
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(g_done, (3, 2))):
+            clock.return_value = 207.0
+            self.assertEqual(task._step_board_explore(st2), 'confirm_done')
+            clock.return_value = 211.0
+            st2.update(prev_board=None, still_frames=2)
+            self.assertEqual(task._step_board_explore(st2), 'done')
+
 
 if __name__ == '__main__':
     unittest.main()
