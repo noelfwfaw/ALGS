@@ -4821,10 +4821,12 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         target28 = wt.choose_next_board_target(g28, (6, 3), 28, 28, wt_mod._new_floor_mem(), hud28, warp_target_depth=None)
         self.assertTrue(target28 is None or target28[2] != 'bonfire_warp')
 
-        # Lighting a bonfire with no active warp target marks it done so we don't immediately reopen it
+        # Lighting a bonfire with no active warp target updates cached tile kind and marks it done
+        # so update_floor_tiles does not wipe `done` when the bonfire transitions unlit -> lit.
         task = self._make_task()
         task.device.image = _blank_frame(20)
         fm = wt_mod._new_floor_mem()
+        fm['tiles'][(7, 3)] = 'bonfire_unlit'
         st = {
             'current_depth': 28, 'deepest_depth': 28, 'frontier_deaths': 0, 'floors': {28: fm},
             'last_hud': hud28, 'pending_target': (7, 3, 'bonfire_light', (6, 3)),
@@ -4835,7 +4837,12 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
              mock.patch.object(wt_mod, 'read_encounter_info', return_value={'name': '篝火', 'text': '篝火'}), \
              mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud28):
             task._handle_floating_menu(st, menu_light)
+        self.assertEqual(fm['tiles'][(7, 3)], 'bonfire_lit')
         self.assertIn((7, 3), fm['done'])
+        self.assertTrue(wt.update_floor_tiles(fm, g28, (6, 3)))
+        self.assertIn((7, 3), fm['done'])
+        target5 = wt.choose_next_board_target(g28, (6, 3), 5, 5, fm, hud28, warp_target_depth=None)
+        self.assertTrue(target5 is None or target5[2] != 'bonfire_warp')
 
     def test_vorpal_flag_persistence_nero_shield_and_depth7_ur_ring_detours(self):
         """Verify persisted has_vorpal + Depth 5/13 forge, Depth 21->15 Nero Shield candy filter, and Depth 21->7 UR ring boss."""

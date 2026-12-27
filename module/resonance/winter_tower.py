@@ -1683,6 +1683,7 @@ class ResonanceWinterTower(ResonanceUI):
                     )
                     state['inspect_after_menu'] = (depth, pend_pos, is_corpse_loot)
                     if ('点燃' in chosen_text or chosen_text == '燃') and self._active_warp_target(state) is None:
+                        fmem['tiles'][pend_pos] = 'bonfire_lit'
                         fmem['done'].add(pend_pos)
                     if (depth == 7 and pend_pos == (2, 6) and '拾取' in chosen_text
                             and '终稿之戒' in encounter.get('text', '')):
