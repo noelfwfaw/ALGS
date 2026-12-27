@@ -2313,6 +2313,35 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
                 self.assertEqual(st_real['fail_count'], 1)
                 self.assertEqual(st_real['fail_depth'], 1)
 
+    def test_depth7_recheck_stale_wall_before_closed_portal(self):
+        task = self._make_task()
+        task.device.image = _blank_frame(80)
+        layout = 'S...#... ##.##... ....#... .#####D# ...#...# ##.#D#.# .....#.P .#######'
+        kinds = {'S': 'stairs', '.': 'floor', '#': 'wall', 'D': 'door', 'P': 'portal_closed'}
+        grid = [[kinds[ch] for ch in row] for row in layout.split()]
+        grid[0][2], grid[4][0], grid[7][0] = 'player', 'entity', 'lever'
+        mem = wt_mod._new_floor_mem()
+        mem['walls'].update({(1, 1), (1, 3), (4, 0)})
+        mem['tiles'][(4, 0)] = 'wall'
+        hud = {'depth': 7, 'hp': 510, 'max_hp': 510, 'hp_ratio': 1., 'atk': 138,
+               'def': 93, 'soul': 531, 'keys': {}, 'orbs': 0}
+        state = dict(current_depth=7, deepest_depth=7, frontier_deaths=0, floors={7: mem},
+                     pending_target=None, last_player_pos=(0, 2), restored_floors={7},
+                     stall=wt_mod.Timer(90).start(), combat=wt_mod._new_combat_ctx())
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid, (0, 2))):
+            for expected in ('confirm_done', 'stalled'):
+                state.update(prev_board=None, no_target_streak=4, empty_snapshot=(7, (0, 2)), still_frames=2)
+                self.assertEqual(task._step_board_explore(state), expected)
+                if expected == 'confirm_done':
+                    wt.update_floor_tiles(mem, grid, (0, 2))
+                    self.assertEqual(mem['walls'], {(1, 1), (1, 3)})
+                    self.assertNotIn((4, 0), mem['walkable'])
+                    self.assertEqual(wt.choose_next_board_target(grid, (0, 2), 7, 7, mem, hud),
+                                     (4, 0, 'explore_entity'))
+                    mem['walls'].add((4, 0))
+        task.device.click.assert_not_called()
+
     def test_depth20_reinspect_unreadable_guard_before_closed_portal(self):
         task = self._make_task()
         task.device.image = _blank_frame(80)

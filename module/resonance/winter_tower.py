@@ -2192,6 +2192,7 @@ class ResonanceWinterTower(ResonanceUI):
                 log_top = ocr_text_lines(img[532:562, 46:250], scale=2, stretch=True) if is_adj and grid[pr][pc] in ('entity', 'floor') else ''
                 if any(k in log_top for k in ('墙壁', '挡住', '去路')):
                     fmem['walls'].add(pos)
+                    fmem.setdefault('wall_rechecks', set()).add(pos)
                     fmem['walkable'].discard(pos)
                     fmem['attempts'].pop(pos, None)
                     state['stall'].reset()
@@ -2554,6 +2555,25 @@ class ResonanceWinterTower(ResonanceUI):
                         state['no_target_streak'] = state['still_frames'] = 0
                         logger.info('冬之塔出口未开，重新核对菜单曾识别不全的守卫 %s', pos)
                         return 'confirm_done'
+                # A torch flicker can pin an old wall over a live object. Inspect it, never assume passage.
+                checked = fmem.setdefault('wall_rechecks', set())
+                blocked = fmem['locked_doors'] | set(fmem['deferred_enemies'])
+                for pos in sorted(fmem['walls'] - checked - blocked - fmem['done'] - fmem['skipped']):
+                    kind = grid[pos[0]][pos[1]]
+                    if kind not in ('entity', 'pickup', 'key', 'book', 'corpse', 'lever'):
+                        continue
+                    _, touch = find_reachable(grid, player_pos, fmem['walkable'] - {pos},
+                                              (fmem['walls'] - {pos}) | blocked)
+                    if pos not in touch:
+                        continue
+                    checked.add(pos)
+                    fmem['walls'].remove(pos)
+                    fmem['walkable'].discard(pos)
+                    fmem['tiles'][pos] = kind
+                    state['board_scan_cache'] = None
+                    state['no_target_streak'] = state['still_frames'] = 0
+                    logger.info('冬之塔深度 %s 出口未开，复查墙格 %s 当前识别为 %s', depth, pos, kind)
+                    return 'confirm_done'
             if (
                 fmem['skipped']
                 and not fmem.get('skipped_recovery_done')
