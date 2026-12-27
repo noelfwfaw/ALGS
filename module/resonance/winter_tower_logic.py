@@ -2519,8 +2519,11 @@ def is_deferred_endgame_boss(encounter, hud, depth, deepest_depth=None):
     return False
 
 
+_BONFIRE_CORE_DEPTHS = (1, 3, 5, 8, 11, 15, 18, 20, 25, 26, 28)
+
+
 def _parse_warp_depth(opt):
-    """Parse target depth integer from bonfire warp text, fixing pixel-font confusions like `深度S` -> 5."""
+    """Parse target depth integer (1..28) from bonfire warp text, fixing pixel-font confusions like `深度S` -> 5."""
     if '传送' not in opt:
         return None
     tail = opt.split('深度', 1)[1] if '深度' in opt else opt.split('传送', 1)[1]
@@ -2528,26 +2531,52 @@ def _parse_warp_depth(opt):
         'S': '5', 's': '5', 'O': '0', 'o': '0', 'I': '1', 'l': '1', 'Z': '2', 'B': '8',
     }))
     m = re.search(r'(\d+)', fixed)
-    return int(m.group(1)) if m else None
+    if not m:
+        return None
+    digits = m.group(1)
+    while len(digits) > 1 and int(digits) > 28:
+        digits = digits[:-1]
+    val = int(digits)
+    return val if 1 <= val <= 28 else None
 
 
 def _infer_bonfire_depths(options):
-    """Parse bonfire warp options monotonically (fixes dropped digits like `深度11` -> `深度1` after `深度8`)."""
+    """Parse bonfire warp options monotonically within 1..28 using lookahead bounds."""
+    raw = [(i, _parse_warp_depth(opt)) for i, opt in enumerate(options) if '传送' in opt]
     parsed = []
     prev = 0
-    for i, opt in enumerate(options):
-        if '传送' not in opt:
-            continue
-        d = _parse_warp_depth(opt)
-        if d is None:
-            d = prev + 1
-        elif d <= prev:
-            cand = d
-            while cand <= prev:
-                cand += 10
-            d = cand
-        prev = d
-        parsed.append((i, d))
+    n = len(raw)
+    for k, (i, d) in enumerate(raw):
+        hi = 28 - (n - 1 - k)
+        for j in range(k + 1, n):
+            dj = raw[j][1]
+            if dj is not None and dj in _BONFIRE_CORE_DEPTHS and prev + (j - k) < dj <= 28:
+                hi = min(hi, dj - (j - k))
+        if d is not None and prev < d <= hi:
+            chosen = d
+        else:
+            chosen = None
+            if d is not None and d <= prev and d < 10:
+                for step in (10, 20):
+                    cand = d + step
+                    if prev < cand <= hi:
+                        chosen = cand
+                        break
+            if chosen is None and d in (1, 2):
+                prefix = str(d)
+                for bf in _BONFIRE_CORE_DEPTHS:
+                    if prev < bf <= hi and str(bf).startswith(prefix):
+                        chosen = bf
+                        break
+            if chosen is None:
+                for bf in _BONFIRE_CORE_DEPTHS:
+                    if prev < bf <= hi:
+                        chosen = bf
+                        break
+            if chosen is None:
+                chosen = min(hi, prev + 1)
+        prev = chosen
+        parsed.append((i, chosen))
     return parsed
 
 
@@ -3037,7 +3066,7 @@ def choose_next_board_target(
         return (p[0], p[1], 'bonfire_light')
 
     # 2b. On resume/respawn next to an already-lit bonfire not yet checked this session, warp straight to deepest bonfire
-    if warp_target_depth is None:
+    if warp_target_depth is None and (depth is None or depth < 28):
         lit_bf = [p for p in touch if grid[p[0]][p[1]] == 'bonfire_lit' and p not in done]
         if lit_bf:
             p = min(lit_bf, key=dist)

@@ -1682,6 +1682,8 @@ class ResonanceWinterTower(ResonanceUI):
                         or any(k in (encounter.get('text') or '') for k in ('尸', '遗体', '遗1体'))
                     )
                     state['inspect_after_menu'] = (depth, pend_pos, is_corpse_loot)
+                    if ('点燃' in chosen_text or chosen_text == '燃') and self._active_warp_target(state) is None:
+                        fmem['done'].add(pend_pos)
                     if (depth == 7 and pend_pos == (2, 6) and '拾取' in chosen_text
                             and '终稿之戒' in encounter.get('text', '')):
                         state['d7_boss_defeated'] = True

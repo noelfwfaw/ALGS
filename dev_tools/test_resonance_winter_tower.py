@@ -4773,6 +4773,70 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
                 self.assertTrue(t_load._try_restore_floor_memory(st_legacy, 16, g_save, st_save['last_hud']))
                 self.assertEqual(st_legacy['detour_failed_goals'], {'want_d7_boss'})
 
+    def test_bonfire_warp_ocr_bounds_and_depth28_no_reopen(self):
+        # Real OCR menus from 2026-12-27_TEST.txt
+        menu1 = [
+            '传送至深度1蕊', '传送至深度3', '传送至深度S', '传送至深度8s',
+            '传送至深度11', '传送至深度1', '传送至深度18', '传送至深度20', '离开',
+        ]
+        self.assertEqual(
+            [d for _, d in wt._infer_bonfire_depths(menu1)],
+            [1, 3, 5, 8, 11, 15, 18, 20],
+        )
+        hud25 = {'hp': 720, 'max_hp': 720, 'hp_ratio': 1.0, 'atk': 262, 'def': 184, 'soul': 4612, 'keys': {}}
+        self.assertEqual(
+            wt.decide_floating_menu_action(menu1, {}, hud25, depth=25, deepest_depth=25),
+            ('leave', 8),
+        )
+
+        menu2 = [
+            '传送至深度1', '传送至深度3', '传送至深度S', '传送至深度8',
+            '传送至深度11蕊', '传送至深度1S', '传送至深度13', '传送至深度2S', '离开',
+        ]
+        self.assertEqual(
+            [d for _, d in wt._infer_bonfire_depths(menu2)],
+            [1, 3, 5, 8, 11, 15, 18, 25],
+        )
+        self.assertEqual(
+            wt.decide_floating_menu_action(menu2, {}, hud25, depth=20, deepest_depth=25),
+            ('click', 7),
+        )
+
+        menu3 = [
+            '传送至深度1恳', '传送至深度3', '传送至深度S', '传送至深度8',
+            '传送至深度1蕊', '传送至深度1S象', '传送至深度18', '传送至深度20', '传送至深度2S', '离开',
+        ]
+        self.assertEqual(
+            [d for _, d in wt._infer_bonfire_depths(menu3)],
+            [1, 3, 5, 8, 11, 15, 18, 20, 25],
+        )
+        self.assertEqual(wt._parse_warp_depth('传送至深度86'), 8)
+
+        # Depth 28 should not reopen an already-lit bonfire when warp_target_depth is None
+        g28 = [['floor'] * 8 for _ in range(8)]
+        g28[6][3] = 'player'
+        g28[7][3] = 'bonfire_lit'
+        g28[3][3] = 'boss'
+        hud28 = dict(hud25, depth=28)
+        target28 = wt.choose_next_board_target(g28, (6, 3), 28, 28, wt_mod._new_floor_mem(), hud28, warp_target_depth=None)
+        self.assertTrue(target28 is None or target28[2] != 'bonfire_warp')
+
+        # Lighting a bonfire with no active warp target marks it done so we don't immediately reopen it
+        task = self._make_task()
+        task.device.image = _blank_frame(20)
+        fm = wt_mod._new_floor_mem()
+        st = {
+            'current_depth': 28, 'deepest_depth': 28, 'frontier_deaths': 0, 'floors': {28: fm},
+            'last_hud': hud28, 'pending_target': (7, 3, 'bonfire_light', (6, 3)),
+            'free_train_checked': set(), 'stall': wt_mod.Timer(90).start(),
+        }
+        menu_light = {'rows': [(733, 630), (733, 670)], 'panel_box': (650, 590, 820, 690)}
+        with mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=['点燃', '离开']), \
+             mock.patch.object(wt_mod, 'read_encounter_info', return_value={'name': '篝火', 'text': '篝火'}), \
+             mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud28):
+            task._handle_floating_menu(st, menu_light)
+        self.assertIn((7, 3), fm['done'])
+
     def test_vorpal_flag_persistence_nero_shield_and_depth7_ur_ring_detours(self):
         """Verify persisted has_vorpal + Depth 5/13 forge, Depth 21->15 Nero Shield candy filter, and Depth 21->7 UR ring boss."""
         import tempfile
