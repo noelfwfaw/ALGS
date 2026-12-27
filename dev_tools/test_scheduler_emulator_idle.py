@@ -616,6 +616,35 @@ class SchedulerEmulatorIdleTest(unittest.TestCase):
         self.assertEqual(1, config.watch_starts)
         sleep.assert_not_called()
 
+    def test_non_close_emulator_idle_without_device_waits_without_booting(self):
+        for method in ('stay_there', 'goto_main', 'close_game', 'invalid'):
+            with self.subTest(method=method):
+                task = Task('HazeworldMain', datetime.now() + timedelta(seconds=600))
+                config = FakeConfig([task], method=method)
+                scheduler = self.make_scheduler(config)
+                scheduler.session_claim = Mock()
+                scheduler.wait_until = Mock(return_value=True)
+
+                with patch('module.device.device.Device') as device_class, \
+                        patch('module.base.resource.release_resources'):
+                    self.assertEqual('HazeworldMain', scheduler.get_next_task())
+
+                device_class.assert_not_called()
+                scheduler.session_claim.assert_not_called()
+                scheduler.wait_until.assert_called_once_with(task.next_run)
+                self.assertEqual([], config.task_calls)
+                self.assertNotIn('device', scheduler.__dict__)
+
+    def test_session_claim_without_device_returns_false_without_booting(self):
+        config = FakeConfig([])
+        scheduler = self.make_scheduler(config)
+
+        with patch('module.device.device.Device') as device_class:
+            self.assertFalse(scheduler.session_claim())
+
+        device_class.assert_not_called()
+        self.assertNotIn('device', scheduler.__dict__)
+
 
 if __name__ == '__main__':
     unittest.main()

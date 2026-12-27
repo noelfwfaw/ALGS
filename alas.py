@@ -797,12 +797,12 @@ class GameScheduler:
                 # the game that is on screen. The session wide claims (mission
                 # list, battle pass) are taken here rather than at launch, so
                 # they never sit in front of the tasks the user queued up.
-                if method != 'close_emulator':
+                has_device = has_cached_property(self, 'device')
+                if method != 'close_emulator' and has_device:
                     self.session_claim()
                 if method == 'close_emulator':
                     # Capture GUI changes during claims and emulator shutdown.
                     self.config.start_watching()
-                    has_device = has_cached_property(self, 'device')
                     if has_device:
                         device = self.device
                         if device.get_emulator_target(device.config) != device.get_emulator_target(self.config) \
@@ -904,41 +904,46 @@ class GameScheduler:
                             del_cached_property(self, 'config')
                             continue
                 elif method == 'close_game':
-                    logger.info('Close game during wait')
-                    self.device.app_stop()
+                    if has_device:
+                        logger.info('Close game during wait')
+                        self.device.app_stop()
                     release_resources()
-                    self.device.release_during_wait()
+                    if has_device:
+                        self.device.release_during_wait()
                     if not self.wait_until(task.next_run):
                         del_cached_property(self, 'config')
                         continue
-                    if task.command != 'Restart' and not market_wait_only:
+                    if has_device and task.command != 'Restart' and not market_wait_only:
                         # A market-only task must not queue a restart for
                         # itself: the recheck happens on the next wake up.
                         self.config.task_call('Restart')
                         del_cached_property(self, 'config')
                         continue
                 elif method == 'goto_main':
-                    if self.device.app_is_running():
+                    if has_device and self.device.app_is_running():
                         logger.info('Goto main page during wait')
                         self.run('goto_main')
-                    else:
+                    elif has_device:
                         logger.info('Game is not in the foreground, skip going to main page during wait')
                     release_resources()
-                    self.device.release_during_wait()
+                    if has_device:
+                        self.device.release_during_wait()
                     if not self.wait_until(task.next_run):
                         del_cached_property(self, 'config')
                         continue
                 elif method == 'stay_there':
                     logger.info('Stay there during wait')
                     release_resources()
-                    self.device.release_during_wait()
+                    if has_device:
+                        self.device.release_during_wait()
                     if not self.wait_until(task.next_run):
                         del_cached_property(self, 'config')
                         continue
                 else:
                     logger.warning(f'Invalid Optimization_WhenTaskQueueEmpty: {method}, fallback to stay_there')
                     release_resources()
-                    self.device.release_during_wait()
+                    if has_device:
+                        self.device.release_during_wait()
                     if not self.wait_until(task.next_run):
                         del_cached_property(self, 'config')
                         continue
@@ -968,6 +973,9 @@ class GameScheduler:
         if self.session_claim_time is not None and \
                 (now - self.session_claim_time).total_seconds() < SESSION_CLAIM_INTERVAL:
             logger.info('Session claim done recently, skip')
+            return False
+
+        if not has_cached_property(self, 'device'):
             return False
 
         try:
