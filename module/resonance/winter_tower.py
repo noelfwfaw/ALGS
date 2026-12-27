@@ -282,6 +282,13 @@ def _point_button(x, y, name, half=14):
     return _box_button((x - half, y - half, x + half, y + half), name)
 
 
+def _settlement_button(modal, name='WINTER_TOWER_SETTLE_CONFIRM'):
+    # With soul earnings the title moves up but the button moves down. Both layouts overlap at y=475.
+    if modal is None:
+        return _point_button(640, 475, name, half=7)
+    return _point_button((modal['x1'] + modal['x2']) // 2, modal['y2'] - 41, name, half=8)
+
+
 def _shop_budget(state, soul):
     if state.get('has_vorpal') and not state.get('vorpal_ur'):
         return max(0, soul - VORPAL_FORGE_SOUL_TARGET)
@@ -813,8 +820,8 @@ class ResonanceWinterTower(ResonanceUI):
                 self.appear_then_click(assets.CLARITY_PROMPT_CANCEL, offset=OFFSET, interval=1.5)
                 continue
             if self.appear(assets.WINTER_TOWER_SETTLE_CONFIRM, offset=(15, 35)):
-                if (settle_clicks < 2 and (not settle_clicks or retry.reached())
-                        and self.appear_then_click(assets.WINTER_TOWER_SETTLE_CONFIRM, offset=(15, 35), interval=1.5)):
+                if settle_clicks < 2 and (not settle_clicks or retry.reached()):
+                    self.device.click(_settlement_button(detect_generic_pink_modal(self.device.image)))
                     settle_clicks += 1
                     retry.reset()
                 continue
@@ -880,9 +887,7 @@ class ResonanceWinterTower(ResonanceUI):
                 elif '结算' in title:
                     if settle_clicks >= 2:
                         continue
-                    cx = (modal['x1'] + modal['x2']) // 2
-                    cy = modal['y2'] - 38
-                    self.device.click(_point_button(cx, cy, name='WT_SETTLE_CENTER'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                    self.device.click(_settlement_button(modal, 'WT_SETTLE_CENTER'))  # alas-lint: allow - verified settlement title
                     settle_clicks += 1
                 elif any(k in title for k in ('难度', '开启', '重新')):
                     self.device.click(_box_button(DIFFICULTY_CANCEL_BOX, 'WT_EXIT_CANCEL'))  # alas-lint: allow - guarded by detect_generic_pink_modal
@@ -2844,7 +2849,7 @@ class ResonanceWinterTower(ResonanceUI):
                 continue
 
             if self.appear(assets.WINTER_TOWER_SETTLE_CONFIRM, offset=(15, 35)):
-                self.device.click(assets.WINTER_TOWER_SETTLE_CONFIRM)
+                self.device.click(_settlement_button(detect_generic_pink_modal(self.device.image)))
                 self._wt_settle_wait = Timer(1.5).start()
                 return 'done'
 
@@ -3499,11 +3504,10 @@ class ResonanceWinterTower(ResonanceUI):
                     self._clear_floor_failure()
                     self._clear_run_memory()
                     if '结算' in title_zh:
-                        bx = (modal['x1'] + modal['x2']) // 2
-                        by = modal['y2'] - 38
+                        confirm = _settlement_button(modal, 'WT_VICTORY_OK')
                     else:
-                        bx, by = modal['right_btn_xy']
-                    self.device.click(_point_button(bx, by, name='WT_VICTORY_OK'))  # alas-lint: allow - guarded by detect_generic_pink_modal
+                        confirm = _point_button(*modal['right_btn_xy'], name='WT_VICTORY_OK')
+                    self.device.click(confirm)  # alas-lint: allow - guarded by detect_generic_pink_modal
                     if getattr(self.config, 'ResonanceWinterTower_RestartNewRun', False) and self._can_start_new_run():
                         logger.info('冬之塔通关完成，今日局数未达上限，准备自动重开下一局')
                         _reset_run_state(state)

@@ -2039,6 +2039,31 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertEqual(task.device.click.call_count, 3)
 
     @mock.patch('module.base.timer.time', return_value=100)
+    def test_settlement_relocates_from_bottom_on_each_confirm(self, clock):
+        task = self._make_task()
+        button = assets.WINTER_TOWER_SETTLE_CONFIRM
+        title = wt.load_image(button.file)[234:274, 560:720]
+        self.addCleanup(button.clear_offset)
+        task.appear = lambda btn, **kw: btn is button and button.match(task.device.image, **kw)
+
+        def frames(**kwargs):
+            # +0 and +155 have opposite title/button displacements. A frozen dialog gets only one retry.
+            for top, bottom, shift in [(211, 508, 0), (196, 523, -14), (196, 523, -14)]:
+                img = _blank_frame()
+                img[top:bottom + 1, 434:846] = (175, 70, 115)
+                img[top + 3:bottom - 2, 437:843] = 20
+                img[234 + shift:274 + shift, 560:720] = title
+                task.device.image = img
+                clock.return_value += 2
+                yield img
+
+        task.loop = frames
+        with self.assertRaises(wt_mod.GameStuckError):
+            task._exit_tower()
+        self.assertEqual([c[0][0].button for c in task.device.click.call_args_list],
+                         [(631, 459, 647, 475), (631, 474, 647, 490)])
+
+    @mock.patch('module.base.timer.time', return_value=100)
     def test_settlement_guard_spans_victory_and_exit(self, clock):
         task = self._make_task()
         task._clear_floor_failure = mock.Mock()
