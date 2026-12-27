@@ -2196,6 +2196,7 @@ class ResonanceWinterTower(ResonanceUI):
             elif enc_fresh and enc.get('is_enemy') and grid[pr][pc] in ('entity', 'enemy', 'boss'):
                 fmem['deferred_enemies'][(pr, pc)] = enc
             elif player_pos == (pr, pc):
+                fmem['attempts'].pop((pr, pc), None)
                 if preason != 'approach_target':
                     fmem['done'].add((pr, pc))
             elif player_pos == prev_pos:
@@ -2669,8 +2670,16 @@ class ResonanceWinterTower(ResonanceUI):
             adj = find_adjacent_walkable(grid, player_pos, (tr, tc), extra_walk, blocked)
             if adj is not None and adj != player_pos:
                 if adj in pass_through_only:
-                    # Pass-through props (empty corpses / sealed chests) cannot be tapped as waypoints;
-                    # step to a <=4-step walkable floor tile or tap the target directly across the prop.
+                    # A looted corpse can still offer another search. Probe once only after crossing failed.
+                    if (pend and pend[:2] == (tr, tc) and pend[3] == player_pos
+                            and abs(adj[0] - player_pos[0]) + abs(adj[1] - player_pos[1]) == 1
+                            and (adj in done_corpses or (adj in fmem.get('depleted_corpses', ())
+                                                        and grid[adj[0]][adj[1]] == 'entity'))
+                            and adj not in locked_chests and adj not in fmem['deferred_enemies']
+                            and adj not in fmem.setdefault('probed_corpses', set())):
+                        fmem['probed_corpses'].add(adj)
+                        logger.info('冬之塔跨越失败，复查已搜刮遗体 %s', adj)
+                        return self._tap_board(state, fmem, player_pos, adj, 'approach_target')
                     wp = find_walk_waypoint(grid, player_pos, (tr, tc), extra_walk, blocked, max_steps=4)
                     hop = wp if (wp is not None and fmem['attempts'].get(wp, 0) < 2) else None
                 else:

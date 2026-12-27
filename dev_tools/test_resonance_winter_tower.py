@@ -2525,6 +2525,35 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertEqual(res, 'tapped')
         self.assertEqual(state['pending_target'][:2], (1, 6))
 
+    def test_d7_karl_corridor_probes_once_after_failed_crossing(self):
+        task = self._make_task()
+        task.device.image = TestWinterTowerScreenshots.frame('d7_karl_corridor')
+        grid, player = wt.classify_board(task.device.image)
+        self.assertEqual((player, grid[4][:3]), ((3, 0), ['corpse', 'pickup', 'floor']))
+        hud = dict(depth=7, hp=510, max_hp=510, hp_ratio=1., atk=138, soul=575, keys={})
+        for moved in (False, True):
+            mem = wt_mod._new_floor_mem()
+            mem['done'].update({(2, 3), (4, 0)})
+            mem['walkable'].update(mem['done'])
+            state = dict(current_depth=7, deepest_depth=7, floors={7: mem}, restored_floors={7},
+                         frontier_deaths=0, pending_target=None, stall=wt_mod.Timer(90).start())
+            board = [row[:] for row in grid]
+            pos = player
+            with mock.patch.object(wt_mod, 'read_hud_stats', return_value=hud), \
+                 mock.patch.object(wt_mod, 'read_encounter_info', return_value={}), \
+                 mock.patch.object(wt_mod, 'classify_board', side_effect=lambda *a, **kw: (board, pos)):
+                for tile in ((4, 1), (4, 0), (4, 1)):
+                    state.update(prev_board=None, still_frames=2)
+                    self.assertEqual(task._step_board_explore(state), 'tapped')
+                    self.assertEqual(state['pending_target'][:2], tile)
+                    if tile == (4, 0) and moved:
+                        pos = tile
+                        board[3][0], board[4][0] = 'floor', 'player'
+            self.assertEqual(state['pending_target'][3], pos)
+            self.assertIn((4, 0), mem['walkable'])
+            self.assertNotIn((4, 0), mem['walls'])
+            self.assertEqual(mem['taps'][(player, (4, 0))], 1)
+
     def test_approach_target_on_depleted_corpse_preserves_walkable_and_steps_past(self):
         # Depth 7 scenario: multi-drop corpse `卡尔的遗体` at (4,2) finally reports `行囊已经空了` while
         # tapped with `approach_target` (attempts already 1). Must NOT discard (4,2) from walkable,
