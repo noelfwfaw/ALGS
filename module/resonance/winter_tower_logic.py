@@ -1,6 +1,6 @@
 """Offline vision, board graph, combat, and decision logic for 雷索纳斯「冬之塔」."""
 
-from collections import deque
+from collections import OrderedDict, deque
 from functools import lru_cache
 import math
 import re
@@ -125,6 +125,7 @@ _FORBIDDEN_GEAR_NAMES = ('无谋', '白熊')
 
 # Lazy-initialized OCR readers
 _TEXT_OCR = None
+_TEXT_CACHE = OrderedDict()
 _DIGIT_OCR = None
 _BOARD_TEMPLATES = None
 
@@ -179,6 +180,13 @@ def ocr_text_lines(crop, scale=2, stretch=False):
     h, w = crop.shape[:2]
     if h < 4 or w < 4:
         return ''
+    # Repeated menu rows and encounter hints are identical even across different boards.
+    key = None
+    if h <= 42:
+        key = (crop.shape, scale, stretch, crop.tobytes())
+        if key in _TEXT_CACHE:
+            _TEXT_CACHE.move_to_end(key)
+            return _TEXT_CACHE[key]
     spans = _split_text_lines(crop, thr=78, min_h=6, max_h=36) if h > 42 else [(0, h)]
     imgs = []
     for y1, y2 in spans:
@@ -192,8 +200,14 @@ def ocr_text_lines(crop, scale=2, stretch=False):
         return ''
     raw = _get_text_ocr().ocr(imgs, direct_ocr=True)
     if isinstance(raw, list):
-        return ' '.join(str(x).strip() for x in raw if str(x).strip())
-    return str(raw or '').strip()
+        text = ' '.join(str(x).strip() for x in raw if str(x).strip())
+    else:
+        text = str(raw or '').strip()
+    if key is not None and text:
+        _TEXT_CACHE[key] = text
+        if len(_TEXT_CACHE) > 128:
+            _TEXT_CACHE.popitem(last=False)
+    return text
 
 
 def ocr_int(crop, scale=2, stretch=False):

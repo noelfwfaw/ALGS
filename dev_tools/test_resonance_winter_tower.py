@@ -470,6 +470,21 @@ class TestWinterTowerGraphAndStrategy(unittest.TestCase):
 
 
 class TestWinterTowerVisionDetectors(unittest.TestCase):
+    def test_text_cache_only_reuses_exact_nonempty_lines(self):
+        crop = _blank_frame(30)[100:124, 30:190]
+        with mock.patch.object(wt, '_TEXT_CACHE', wt.OrderedDict()), \
+             mock.patch.object(wt, '_get_text_ocr') as reader:
+            ocr = reader.return_value.ocr
+            ocr.side_effect = [[''], ['离开'], ['战斗'], ['挑战'], ['接受挑战']]
+            self.assertEqual(wt.ocr_text_lines(crop), '')
+            self.assertEqual(wt.ocr_text_lines(crop), '离开')
+            self.assertEqual(wt.ocr_text_lines(crop.copy()), '离开')
+            crop[4, 7, 0] += 1
+            self.assertEqual(wt.ocr_text_lines(crop), '战斗')
+            self.assertEqual(wt.ocr_text_lines(crop, scale=3), '挑战')
+            self.assertEqual(wt.ocr_text_lines(crop, scale=3, stretch=True), '接受挑战')
+            self.assertEqual(ocr.call_count, 5)
+
     def test_combat_state_and_break(self):
         img = _blank_frame(20)
         self.assertIsNone(wt.combat_state(img))
