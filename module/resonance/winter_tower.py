@@ -67,6 +67,7 @@ from module.resonance.winter_tower_logic import (
     choose_next_board_target,
     choose_spell_card,
     classify_board,
+    combat_items_confirm_no_wine,
     combat_state,
     count_orbs,
     decide_floating_menu_action,
@@ -156,6 +157,7 @@ def _reset_run_state(state):
     state['deepest_depth'] = None
     state['next_depth'] = None
     state['run_id'] = new_run_id()
+    state.pop('wine_recheck_depth', None)
     state['persisted_mem'] = {}
     state['restored_floors'] = set()
     state['frontier_deaths'] = 0
@@ -1301,6 +1303,7 @@ class ResonanceWinterTower(ResonanceUI):
         )
         if (
             is_major_boss
+            and (state.get('deepest_depth') or 0) >= state.get('wine_recheck_depth', 0)
             and not cctx.get('wine_empty')
             and cctx.get('wine_used', 0) < 5
             and cctx.get('wine_cd', 0) <= 0
@@ -1430,6 +1433,8 @@ class ResonanceWinterTower(ResonanceUI):
             return None
         options = read_floating_menu_options(img, menu)
         encounter = read_encounter_info(img)
+        if '酒' in (encounter.get('text') or ''):
+            state.pop('wine_recheck_depth', None)
         # During fade-in, 接受挑战 can read as 接受挑s. Recheck before latching a refusal.
         if (state['menu_tries'] == 1 and len(options) == 1 and '挑战' not in options[0]
                 and '梅丽菲利亚' in (encounter.get('name') or '')):
@@ -2924,8 +2929,9 @@ class ResonanceWinterTower(ResonanceUI):
             ci_modal = detect_combat_items_modal(img)
             if ci_modal is not None:
                 cctx = state['combat']
+                names = []
                 if cctx.get('want_watch'):
-                    row_xy = find_combat_item_row(img, ci_modal, ('怀表', '兔子'))
+                    row_xy = find_combat_item_row(img, ci_modal, ('怀表', '兔子'), seen_names=names)
                     cctx['want_watch'] = False
                     if row_xy is not None:
                         logger.info('冬之塔战斗道具: 使用兔子的怀表重置击溃冷却')
@@ -2935,20 +2941,24 @@ class ResonanceWinterTower(ResonanceUI):
                         self.device.click(_point_button(*ci_modal['leave_xy'], name='WT_COMBAT_ITEM_LEAVE'))  # alas-lint: allow - guarded by detect_combat_items_modal
                 elif cctx.get('want_wine'):
                     row_xy = find_combat_item_row(img, ci_modal, ('海兰', '里斯', '兰里', '饮用后'),
-                                                  exclude=('0次', '冷却'))
+                                                  exclude=('0次', '冷却'), seen_names=names)
                     if row_xy is None and not cctx.get('wine_rechecked'):
                         cctx['wine_rechecked'] = True
                         state['action'] = Timer(0.35).start()
                         continue
                     cctx['want_wine'] = False
                     if row_xy is not None:
+                        state.pop('wine_recheck_depth', None)
                         cctx['wine_used'] = cctx.get('wine_used', 0) + 1
                         cctx['wine_cd'] = 4
                         logger.info('冬之塔战斗道具: 饮用海兰里斯酒获得连续2次行动 (%d/5)', cctx['wine_used'])
                         self.device.click(_point_button(*row_xy, name='WT_COMBAT_ITEM_WINE'))  # alas-lint: allow - guarded by detect_combat_items_modal
                     else:
-                        # The first row can still be clipped during opening. Allow one later probe in long fights.
-                        cctx['wine_empty'] = bool(cctx.get('wine_missed'))
+                        absent = not cctx.get('wine_used') and combat_items_confirm_no_wine(ci_modal, names)
+                        if absent:
+                            state['wine_recheck_depth'] = min(28, (state.get('deepest_depth') or 0) + 5)
+                            logger.info('冬之塔战斗道具: 未持有酒，推进至深度 %d 或发现酒后复查', state['wine_recheck_depth'])
+                        cctx['wine_empty'] = absent or bool(cctx.get('wine_missed'))
                         cctx['wine_missed'] = True
                         cctx['wine_cd'] = 10
                         self.device.click(_point_button(*ci_modal['leave_xy'], name='WT_COMBAT_ITEM_LEAVE'))  # alas-lint: allow - guarded by detect_combat_items_modal
@@ -2956,9 +2966,13 @@ class ResonanceWinterTower(ResonanceUI):
                     hp_now = cctx.get('last_hp_ratio', state.get('last_hp_ratio', 0.0))
                     row_xy = None
                     if hp_now < 0.42:
-                        row_xy = find_combat_item_row(img, ci_modal, (('泉', '大'), ('星', '大'), ('泉', '六'), ('泉', '·'), '60%'))
+                        row_xy = find_combat_item_row(
+                            img, ci_modal, (('泉', '大'), ('星', '大'), ('泉', '六'), ('泉', '·'), '60%'),
+                            seen_names=names)
                     if row_xy is None:
-                        row_xy = find_combat_item_row(img, ci_modal, ('星屑', '屑泉', '星泉', '泉水', '泉', '恢复', '回复', '生命'))
+                        row_xy = find_combat_item_row(
+                            img, ci_modal, ('星屑', '屑泉', '星泉', '泉水', '泉', '恢复', '回复', '生命'),
+                            seen_names=names)
                     if row_xy is None:
                         cctx['items_checked_empty'] = True
                         self.device.click(_point_button(*ci_modal['leave_xy'], name='WT_COMBAT_ITEM_LEAVE'))  # alas-lint: allow - guarded by detect_combat_items_modal
@@ -2967,6 +2981,8 @@ class ResonanceWinterTower(ResonanceUI):
                         self.device.click(_point_button(*row_xy, name='WT_COMBAT_ITEM_HEAL'))  # alas-lint: allow - guarded by detect_combat_items_modal
                     else:
                         self.device.click(_point_button(*ci_modal['leave_xy'], name='WT_COMBAT_ITEM_LEAVE'))  # alas-lint: allow - guarded by detect_combat_items_modal
+                if any('酒' in name for name in names):
+                    state.pop('wine_recheck_depth', None)
                 state['action'] = Timer(1.3).start()
                 state['stall'].reset()
                 continue

@@ -1311,7 +1311,7 @@ def _find_combat_item_buttons(image, modal):
     return buttons
 
 
-def find_combat_item_row(image, modal, keywords, exclude=()):
+def find_combat_item_row(image, modal, keywords, exclude=(), seen_names=None):
     """Find an active item row matching `keywords` inside the combat `道具` modal, returning `(cx, cy)` or None."""
     if modal is None:
         return None
@@ -1319,6 +1319,8 @@ def find_combat_item_row(image, modal, keywords, exclude=()):
     if buttons:
         for cx, cy in buttons:
             name = ocr_text_lines(image[max(0, cy - 48):max(1, cy - 14), 365:680], scale=2, stretch=True)
+            if seen_names is not None:
+                seen_names.append(name)
             if exclude and _match_keywords(name, exclude):
                 continue
             if _match_keywords(name, keywords):
@@ -1346,6 +1348,13 @@ def find_combat_item_row(image, modal, keywords, exclude=()):
         if _match_keywords(name, keywords):
             return (936, btn_cy)
     return None
+
+
+def combat_items_confirm_no_wine(modal, names):
+    """Only a complete, readable one- or two-row list rules out wine. Taller lists may scroll."""
+    return (len(names) in (1, 2)
+            and abs(modal['y2'] - modal['y1'] - (139 + 124 * len(names))) <= 10
+            and all(_match_keywords(name, ('泉水', '宝匣', '怀表')) for name in names))
 
 
 def _find_crimson_modal_buttons(image, x1=945, x2=1088, y_min=175, y_max=555):

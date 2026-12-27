@@ -606,6 +606,47 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertEqual([c[0][0].name for c in task.device.click.call_args_list],
                          ['WT_COMBAT_ITEM_WINE', 'WT_SPELL_0_0'])
 
+    def test_wine_miss_only_cached_across_fights_for_complete_lists(self):
+        task = self._make_task()
+        task.appear = lambda *a, **kw: False
+        task._handle_clarity_if_shown = lambda: None
+        task._report_progress = mock.Mock()
+        task._save_run_memory = mock.Mock()
+        task.loop = lambda **kw: range(3)
+
+        def open_items(state):
+            state['deepest_depth'] = 2
+            state['combat']['want_wine'] = True
+
+        task._handle_combat_turn = open_items
+        panel = dict(y1=166, y2=553, leave_xy=(924, 519))
+        self.assertFalse(wt.combat_items_confirm_no_wine(panel, ['泉水']))
+        self.assertFalse(wt.combat_items_confirm_no_wine(panel, ['泉水', '']))
+        self.assertFalse(wt.combat_items_confirm_no_wine(dict(y1=112, y2=609), ['泉水', '宝匣']))
+        with mock.patch.object(wt_mod, 'Timer'), \
+             mock.patch.object(wt_mod, 'combat_state', return_value='ready'), \
+             mock.patch.object(wt_mod, 'detect_combat_items_modal', side_effect=[None, panel, panel]), \
+             mock.patch.object(wt, '_find_combat_item_buttons', return_value=[(936, 302), (936, 426)]), \
+             mock.patch.object(wt, 'ocr_text_lines', side_effect=['星屑泉水', '', '星涡宝匣', ''] * 2):
+            task._run_tower_loop()
+        state = task._save_run_memory.call_args[0][0]
+        self.assertEqual(state['wine_recheck_depth'], 7)
+        self.assertTrue(state['combat']['wine_empty'])
+        del task._handle_combat_turn
+        with mock.patch.object(wt_mod, 'player_hp_ratio', return_value=0.8), \
+             mock.patch.object(wt_mod, 'enemy_hp_ratio', return_value=0.6), \
+             mock.patch.object(wt_mod, 'ocr_int', return_value=None), \
+             mock.patch.object(wt_mod, 'count_orbs', return_value=5), \
+             mock.patch.object(wt_mod, 'read_slash_damage', return_value=260), \
+             mock.patch.object(wt_mod, 'is_slash_disabled', return_value=False):
+            for depth in (4, 7):
+                state['deepest_depth'] = depth
+                state['combat'] = dict(wt_mod._new_combat_ctx(), enemy_name='齐格弗里德', enemy_hp=52000)
+                task._handle_combat_turn(state)
+                self.assertEqual(state['combat']['want_wine'], depth == 7)
+        wt_mod._reset_run_state(state)
+        self.assertNotIn('wine_recheck_depth', state)
+
     def test_magic_modal_rejects_resisted_low_damage_spell(self):
         task = self._make_task()
         state = {
