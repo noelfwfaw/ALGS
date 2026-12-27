@@ -2929,6 +2929,11 @@ def choose_next_board_target(
         touch = dict(touch)
         touch.update(extra_boss_touch)
 
+    valid_portals = {
+        p for p in portals_mem
+        if p != player_pos and grid[p[0]][p[1]] not in WALKABLE
+    }
+
     def dist(pos):
         return touch.get(pos, 999)
 
@@ -2968,6 +2973,11 @@ def choose_next_board_target(
             if stairs:
                 p = min(stairs, key=dist)
                 return (p[0], p[1], 'stairs_backtrack')
+        if warp_target_depth > depth:
+            portals = [p for p in touch if p != player_pos and (grid[p[0]][p[1]] == 'portal_open' or p in valid_portals)]
+            if portals:
+                p = min(portals, key=dist)
+                return (p[0], p[1], 'portal_climb')
 
     # 1. Fast climb back after respawn or completed detour (`depth < deepest_depth`)
     # If we just died on the frontier floor (`depth == deepest_depth - 1` and `frontier_deaths >= 1`),
@@ -2990,7 +3000,7 @@ def choose_next_board_target(
         )
         if player_pos not in done and underfoot_is_bonfire:
             return (player_pos[0], player_pos[1], 'bonfire_warp_underfoot')
-        portals = [p for p in touch if grid[p[0]][p[1]] == 'portal_open' or p in portals_mem]
+        portals = [p for p in touch if p != player_pos and (grid[p[0]][p[1]] == 'portal_open' or p in valid_portals)]
         if portals:
             p = min(portals, key=dist)
             return (p[0], p[1], 'portal_climb')
@@ -3034,7 +3044,7 @@ def choose_next_board_target(
         return k
 
     entities = [p for p in touch if grid[p[0]][p[1]] in INTERACTIVE
-                and p not in done and p not in stairs_mem and p not in portals_mem and p not in deferred
+                and p not in done and p not in stairs_mem and p not in valid_portals and p not in deferred
                 and p not in locked and p not in fountains and p not in toast_floors]
     levers = [p for p in touch if grid[p[0]][p[1]] == 'lever' and p not in done]
     goal = floor_mem.get('approach_goal')
@@ -3053,7 +3063,7 @@ def choose_next_board_target(
     if levers:
         return (*min(levers, key=dist), 'pull_lever')
 
-    portals = [p for p in touch if grid[p[0]][p[1]] == 'portal_open' or p in portals_mem]
+    portals = [p for p in touch if p != player_pos and (grid[p[0]][p[1]] == 'portal_open' or p in valid_portals)]
     gates = [p for p in entities if eff_kind(p) in ('door', 'chest')]
     if gates:
         p = max(gates, key=lambda pos: (unlocks(pos), eff_kind(pos) == 'door', -hint_idx(pos), -dist(pos)))
@@ -3136,7 +3146,7 @@ def choose_next_board_target(
                     nr, nc = er + dr * step, ec + dc * step
                     if 0 <= nr < GRID_SIZE and 0 <= nc < GRID_SIZE:
                         np_pos = (nr, nc)
-                        if np_pos in walls or np_pos in locked or (backtracking and np_pos in portals_mem):
+                        if np_pos in walls or np_pos in locked or (backtracking and np_pos in valid_portals):
                             break
                         kind = grid[nr][nc]
                         if kind in escape_targets and np_pos not in walk_dist and (np_pos not in done or kind in WALKABLE) and attempts.get(np_pos, 0) < 1:

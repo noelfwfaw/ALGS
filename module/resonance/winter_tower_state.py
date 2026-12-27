@@ -194,8 +194,14 @@ def deserialize_floor_memory(raw, live_grid, base_mem):
 
     base_mem['layout'] = raw['layout']
     has_locked_chests_field = 'locked_chests' in raw
-    for key in ('walls', 'walkable', 'stairs', 'portals', 'fountains', 'locked_doors', 'locked_chests'):
+    for key in ('walls', 'walkable', 'stairs', 'fountains', 'locked_doors', 'locked_chests'):
         base_mem.setdefault(key, set()).update(_read_pts(key))
+    for pos in _read_pts('portals'):
+        if live_grid[pos[0]][pos[1]] not in (
+            'floor', 'door_open', 'blood', 'dry_fountain', 'pit',
+            'bonfire_lit', 'bonfire_unlit', 'stairs', 'wall',
+        ):
+            base_mem.setdefault('portals', set()).add(pos)
     # Legacy saves before `locked_chests` existed recorded sealed chests in `locked_doors` as hard blockers;
     # drop non-door legacy entries so they re-verify on resume instead of permanently blocking levers behind them.
     if not has_locked_chests_field:

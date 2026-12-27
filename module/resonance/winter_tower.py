@@ -1521,8 +1521,10 @@ class ResonanceWinterTower(ResonanceUI):
         is_npc_menu = any(k in opt for opt in options for k in ('交谈', '研修', '购买', '锻造', '兑换'))
         if is_npc_menu and pend_pos is not None and depth is not None:
             state.setdefault('npc_pos', {})[depth] = pend_pos
-        if depth in (5, 13) and any('锻造' in opt for opt in options):
-            state['forge_depth'] = depth
+        if depth in (5, 11, 13) and any('锻造' in opt for opt in options):
+            cur_fd = state.get('forge_depth')
+            if depth == 5 or (depth == 11 and cur_fd != 5) or (depth == 13 and cur_fd not in (5, 11)):
+                state['forge_depth'] = depth
 
         soul = _shop_budget(state, hud.get('soul') or 0)
         max_d = max(depth or 0, state['deepest_depth'] or 0)
@@ -1531,8 +1533,7 @@ class ResonanceWinterTower(ResonanceUI):
         want_forge = bool(
             (state.get('want_forge_depth5') and depth == self._forge_target_depth(state))
             or (
-                depth == 27
-                and state.get('has_vorpal')
+                state.get('has_vorpal')
                 and not state.get('vorpal_ur')
                 and (hud.get('soul') or 0) >= VORPAL_FORGE_SOUL_TARGET
             )
@@ -2027,10 +2028,17 @@ class ResonanceWinterTower(ResonanceUI):
                 self._record_new_run_started()
             prev_depth = state['current_depth']
             prev_pend = state.get('pending_target')
-            if prev_depth is not None and depth > prev_depth and prev_pend is not None:
+            if prev_depth is not None and depth == prev_depth + 1 and prev_pend is not None:
                 prev_fmem = state['floors'].get(prev_depth)
                 if prev_fmem is not None:
-                    prev_fmem.setdefault('portals', set()).add((prev_pend[0], prev_pend[1]))
+                    ppos = (prev_pend[0], prev_pend[1])
+                    preason = prev_pend[2] if len(prev_pend) >= 3 else ''
+                    ptile = prev_fmem.get('tiles', {}).get(ppos)
+                    if (
+                        preason in ('portal_advance', 'portal_climb', 'explore_entity')
+                        and ptile not in (WALKABLE | {'wall', 'stairs', 'bonfire_unlit'})
+                    ):
+                        prev_fmem.setdefault('portals', set()).add(ppos)
             if prev_depth is not None:
                 self._save_run_memory(state)
             logger.info('冬之塔进入深度 %d (HP=%s/%s ATK=%s DEF=%s 魂=%s 观测者之魂=%s)',
@@ -2058,6 +2066,12 @@ class ResonanceWinterTower(ResonanceUI):
             return 'settling'
         state['ring_before'] = ring
         fmem = state['floors'].setdefault(depth, _new_floor_mem())
+        stale_portals = {
+            p for p in fmem.get('portals', set())
+            if grid[p[0]][p[1]] in ((WALKABLE - {'player'}) | {'wall', 'stairs', 'bonfire_unlit'})
+        }
+        if stale_portals:
+            fmem['portals'].difference_update(stale_portals)
         if depth == 28:
             boss_deferred = any(p in fmem['deferred_enemies'] for p in ((2, 3), (3, 3)))
             if depth28_boss_alive(img) or boss_deferred:

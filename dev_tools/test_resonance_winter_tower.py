@@ -5012,6 +5012,145 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
             st2.update(prev_board=None, still_frames=2)
             self.assertEqual(task._step_board_explore(st2), 'done')
 
+    def test_stale_portals_filtered_and_never_self_clicked(self):
+        from module.resonance import winter_tower_state as wts
+        grid = [['wall'] * 8 for _ in range(8)]
+        for r in range(1, 7):
+            grid[r][3] = 'floor'
+        grid[0][3] = 'portal_open'
+        grid[0][4] = 'entity'
+        grid[6][2] = 'bonfire_lit'
+        grid[7][3] = 'stairs'
+
+        raw = {
+            'layout': wts.floor_layout_fingerprint(grid),
+            'done': [], 'walls': [], 'walkable': [], 'stairs': [],
+            'portals': [[3, 3], [6, 2], [7, 3], [0, 3], [0, 4]],
+            'fountains': [], 'locked_doors': [], 'locked_chests': [],
+            'lock_keys': {}, 'fountain_prices': {}, 'fountain_leaves': {},
+        }
+        mem = wt_mod._new_floor_mem()
+        self.assertTrue(wts.deserialize_floor_memory(raw, grid, mem))
+        self.assertEqual(mem['portals'], {(0, 3), (0, 4)})
+
+        grid_play = [list(row) for row in grid]
+        grid_play[3][3] = 'player'
+        grid_play[3][4] = 'floor'
+        mem_dirty = wt_mod._new_floor_mem()
+        mem_dirty['portals'] = {(3, 3), (3, 4), (0, 3)}
+        mem_dirty['done'].add((6, 2))
+        hud = {'hp': 500, 'max_hp': 690, 'hp_ratio': 0.72, 'atk': 220, 'def': 150, 'soul': 1000, 'obs_soul': 100, 'keys': {}}
+        self.assertEqual(
+            wt.choose_next_board_target(grid_play, (3, 3), 20, 21, mem_dirty, hud, warp_target_depth=None),
+            (0, 3, 'portal_climb'),
+        )
+
+        # Transition portal recording: only 1-floor portal/explore transitions from non-walkable tiles qualify.
+        task = self._make_task()
+        task.device.image = _blank_frame(72)
+        task._save_run_memory = mock.MagicMock(return_value=True)
+        task._report_progress = mock.MagicMock()
+        g_next = [['floor'] * 8 for _ in range(8)]
+        g_next[6][3] = 'player'
+        cases = [
+            (20, 21, (3, 3, 'approach_target', (0, 3)), 'floor', False),
+            (11, 20, (7, 3, 'bonfire_warp', (7, 3)), 'bonfire_lit', False),
+            (20, 21, (0, 3, 'portal_climb', (0, 3)), 'floor', False),
+            (20, 21, (0, 3, 'portal_climb', (0, 3)), 'portal_open', True),
+        ]
+        for prev_d, next_d, pend, tile_kind, expect_saved in cases:
+            prev_fm = wt_mod._new_floor_mem()
+            ppos = (pend[0], pend[1])
+            prev_fm['tiles'][ppos] = tile_kind
+            st = {
+                'current_depth': prev_d, 'deepest_depth': next_d, 'frontier_deaths': 0,
+                'next_depth': next_d, 'floors': {prev_d: prev_fm}, 'restored_floors': {prev_d, next_d},
+                'pending_target': pend, 'last_player_pos': (3, 3),
+                'still_frames': 2, 'prev_board': None,
+                'stall': wt_mod.Timer(90).start(), 'combat': wt_mod._new_combat_ctx(),
+            }
+            with mock.patch.object(wt_mod, 'read_hud_stats', return_value=dict(hud, depth=next_d)), \
+                 mock.patch.object(wt_mod, 'classify_board', return_value=(g_next, (6, 3))):
+                task._step_board_explore(st)
+            self.assertEqual(ppos in prev_fm['portals'], expect_saved, (prev_d, next_d, pend, tile_kind))
+
+        # Active exploration self-heals stale floor/bonfire portal entries while keeping real portals.
+        grid_heal = [list(row) for row in grid]
+        grid_heal[2][3] = 'player'
+        fm20 = wt_mod._new_floor_mem()
+        fm20['portals'] = {(3, 3), (6, 2), (0, 3)}
+        st_heal = {
+            'current_depth': 20, 'deepest_depth': 21, 'frontier_deaths': 0,
+            'floors': {20: fm20}, 'restored_floors': {20},
+            'pending_target': None, 'last_player_pos': (2, 3),
+            'still_frames': 2, 'prev_board': None,
+            'stall': wt_mod.Timer(90).start(), 'combat': wt_mod._new_combat_ctx(),
+        }
+        with mock.patch.object(wt_mod, 'read_hud_stats', return_value=dict(hud, depth=20)), \
+             mock.patch.object(wt_mod, 'classify_board', return_value=(grid_heal, (2, 3))):
+            task._step_board_explore(st_heal)
+        self.assertEqual(fm20['portals'], {(0, 3)})
+
+    def test_forge_detour_depth_priority_any_floor_and_upward_portal_climb(self):
+        task = self._make_task()
+        task.device.image = _blank_frame(72)
+        menu = {'x1': 400, 'y1': 80, 'x2': 580, 'y2': 260, 'rows': [(490, 100), (490, 140), (490, 180), (490, 220)]}
+        opts = ['交谈', '购买', '锻造', '离开']
+        hud = {'depth': 5, 'hp': 560, 'max_hp': 690, 'hp_ratio': 0.81, 'atk': 226, 'def': 157, 'soul': 2882, 'keys': {}}
+
+        def run_menu(st, depth):
+            st['current_depth'] = depth
+            st['menu_tries'] = 0
+            st['menu_refused'] = False
+            st['menu_dismiss_tries'] = 0
+            st['pending_target'] = (3, 1, 'explore_entity')
+            task.device.click.reset_mock()
+            with mock.patch.object(wt_mod, 'read_floating_menu_options', return_value=opts), \
+                 mock.patch.object(wt_mod, 'read_encounter_info', return_value={'name': '梅贝尔', 'text': ''}), \
+                 mock.patch.object(wt_mod, 'read_hud_stats', return_value=dict(hud, depth=depth)):
+                task._handle_floating_menu(st, menu)
+            return [args[0].name for args, _ in task.device.click.call_args_list]
+
+        # Depth 5 beats 11 and 13; 11 beats 13.
+        st1 = {'current_depth': 5, 'deepest_depth': 21, 'frontier_deaths': 0, 'floors': {},
+               'free_train_checked': set(), 'stall': wt_mod.Timer(90).start()}
+        run_menu(st1, 5)
+        self.assertEqual(st1['forge_depth'], 5)
+        run_menu(st1, 11)
+        self.assertEqual(st1['forge_depth'], 5)
+        run_menu(st1, 13)
+        self.assertEqual(st1['forge_depth'], 5)
+
+        st2 = {'current_depth': 11, 'deepest_depth': 21, 'frontier_deaths': 0, 'floors': {},
+               'free_train_checked': set(), 'stall': wt_mod.Timer(90).start(),
+               'has_vorpal': True, 'vorpal_ur': False, 'want_forge_depth5': True}
+        clicks = run_menu(st2, 11)
+        self.assertEqual(st2['forge_depth'], 11)
+        self.assertEqual(clicks, ['WT_MENU_ROW_2'])  # Clicked `锻造`, NOT leave!
+        run_menu(st2, 13)
+        self.assertEqual(st2['forge_depth'], 11)
+        run_menu(st2, 5)
+        self.assertEqual(st2['forge_depth'], 5)
+
+        # Even when forge_depth is fixed at 13, encountering `锻造` at Depth 11 with Vorpal + >=2871 souls clicks it.
+        st3 = {'current_depth': 11, 'deepest_depth': 21, 'frontier_deaths': 0, 'floors': {},
+               'free_train_checked': set(), 'stall': wt_mod.Timer(90).start(),
+               'has_vorpal': True, 'vorpal_ur': False, 'want_forge_depth5': True, 'forge_depth': 13}
+        self.assertEqual(run_menu(st3, 11), ['WT_MENU_ROW_2'])
+
+        # When warp_target_depth (13) > current depth (11) and bonfire is done, climb straight via open portal.
+        g11 = [['floor'] * 8 for _ in range(8)]
+        g11[3][1] = 'player'
+        g11[4][2] = 'entity'
+        g11[7][3] = 'bonfire_lit'
+        g11[0][2] = 'portal_open'
+        fm11 = wt_mod._new_floor_mem()
+        fm11['done'].add((7, 3))
+        self.assertEqual(
+            wt.choose_next_board_target(g11, (3, 1), 11, 21, fm11, hud, warp_target_depth=13),
+            (0, 2, 'portal_climb'),
+        )
+
 
 if __name__ == '__main__':
     unittest.main()
