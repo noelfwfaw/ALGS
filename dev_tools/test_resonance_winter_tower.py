@@ -4456,6 +4456,44 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
         self.assertIn((2, 6), fm['walkable'])
         self.assertIn(state['pending_target'][:2], ((2, 6), (1, 6)))
 
+    def test_ring_confirmation_requires_two_stable_slot_and_stat_changes(self):
+        task = self._make_task()
+        task._save_run_memory = mock.Mock()
+        folder = Path(__file__).parent / 'fixtures' / 'resonance' / 'winter_tower'
+        old, new = _blank_frame(), _blank_frame()
+        # Last clean slot before the chest and first saved slot after it, paired with D7 log stats.
+        old[177:215, 194:232] = wt.load_image(str(folder / 'ring_before_d7.png'))
+        new[177:215, 194:232] = wt.load_image(str(folder / 'ring_after_d8.png'))
+        stats = {'depth': 7, 'atk': 143, 'def': 93}
+        after = {'depth': 7, 'atk': 137, 'def': 107}
+        for board, hud, name, success in (
+            (old, after, '草骑士戒指', False),
+            (new, stats, '草骑士戒指', False),
+            (new, dict(after, depth=8), '草骑士戒指', False),
+            (new, after, '终稿之戒', False),
+            (_blank_frame(), after, '草骑士戒指', False),
+            (new, after, '草骑士戒指', True),
+        ):
+            pending = ('刀之戒指', name, old[:72, :72], (0.,) * 4)
+            state = dict(frontier_deaths=1, ring_before=wt.ring_snapshot(old, stats), pending_equip=pending)
+            self.assertIs(task._confirm_equipment(state, new, True, wt.ring_snapshot(new, after)), False)
+            self.assertEqual(state['frontier_deaths'], 1)
+            task._confirm_equipment(state, board, True, wt.ring_snapshot(board, hud))
+            self.assertEqual(state['frontier_deaths'], int(not success))
+            self.assertFalse(state.get('has_draft_ring'))
+            self.assertNotIn('pending_equip', state)
+        task._save_run_memory.assert_not_called()
+        task.device.click.assert_not_called()
+
+    def test_ring_multiscale_match_is_restricted_to_ring_slot(self):
+        folder = Path(__file__).parent / 'fixtures' / 'resonance' / 'winter_tower'
+        icon = wt.load_image(str(folder / 'ring_blade_drop.png'))
+        board = _blank_frame()
+        board[119:157, 36:74] = wt.load_image(str(folder / 'ring_before_d7.png'))
+        self.assertEqual(wt.equipped_slot_scores(board, icon, '刀之戒指'), (0.,) * 4)
+        board[177:215, 194:232] = board[119:157, 36:74]
+        self.assertGreater(wt.equipped_slot_scores(board, icon, '刀之戒指')[3], 0.80)
+
     def test_equip_slot_scale_from_live_crops(self):
         folder = Path(__file__).parent / 'fixtures' / 'resonance' / 'winter_tower'
         icon = wt.load_image(str(folder / 'compare_saw.png'))

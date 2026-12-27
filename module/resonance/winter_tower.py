@@ -81,6 +81,8 @@ from module.resonance.winter_tower_logic import (
     comparison_icon,
     enemy_hp_ratio,
     equipped_slot_scores,
+    ordinary_ring_changed,
+    ring_snapshot,
     evaluate_equip_comparison,
     find_adjacent_walkable,
     find_combat_item_row,
@@ -189,6 +191,8 @@ def _reset_run_state(state):
     state['d7_boss_defeated'] = False
     state['has_draft_ring'] = False
     state.pop('equip_rechecked', None)
+    state.pop('ring_before', None)
+    state.pop('ring_recheck', None)
     state['d7_vault_unlocked'] = False
     state['exchange_scrolls'] = 0
     state.pop('pending_equip', None)
@@ -1025,8 +1029,9 @@ class ResonanceWinterTower(ResonanceUI):
         state['exchange_scrolls'] = 0
         self.device.click(_point_button(*modal['right_btn_xy'], name='WT_EXCHANGE_LEAVE'))  # alas-lint: allow - verified exchange modal
 
-    def _confirm_equipment(self, state, img, retry=False):
+    def _confirm_equipment(self, state, img, retry=False, ring=None):
         pending = state.pop('pending_equip', None)
+        recheck = state.pop('ring_recheck', None)
         state.pop('equip_pair', None)
         state['equip_same_tries'] = 0
         if pending is None:
@@ -1034,12 +1039,21 @@ class ResonanceWinterTower(ResonanceUI):
         old, new, icon, before = pending
         after = equipped_slot_scores(img, icon, new)
         rechecked = state.pop('equip_rechecked', False)
-        if not any(score >= 0.80 and score > prev + 0.10 for prev, score in zip(before, after)):
+        matched = any(score >= 0.80 and score > prev + 0.10 for prev, score in zip(before, after))
+        if not matched:
+            changed = ordinary_ring_changed(state.get('ring_before'), ring, old, new)
             if retry and not rechecked:
+                if changed:
+                    state['ring_recheck'] = ring
                 state['pending_equip'] = pending
                 state['equip_rechecked'] = True
                 return False
-            logger.warning('冬之塔未确认装备栏变化，保留原装备记录 (%s -> %s)', old, new)
+            if not (changed and recheck and ring[0] == recheck[0]
+                    and np.mean(np.abs(ring[1].astype(np.int16) - recheck[1])) < 8):
+                logger.warning('冬之塔未确认装备栏变化，保留原装备记录 (%s -> %s, 匹配 %.2f)', old, new, max(after))
+                return
+            logger.info('冬之塔两帧核实戒指栏和攻防变化: %s -> %s', old, new)
+            state['frontier_deaths'] = 0
             return
         state['frontier_deaths'] = 0
         if new == '终稿之戒':
@@ -1902,6 +1916,7 @@ class ResonanceWinterTower(ResonanceUI):
             and plain_walk_step
             and not state.get('was_in_combat')
             and state.get('inspect_after_menu') is None
+            and state.get('pending_equip') is None
             and state.get('bag_heal_before') is None
         )
         hud_meta = dict(hud_cache) if allow_hud_cache else {}
@@ -2023,8 +2038,10 @@ class ResonanceWinterTower(ResonanceUI):
         state['next_depth'] = None
         if depth not in state.get('restored_floors', ()):
             self._try_restore_floor_memory(state, depth, grid, hud)
-        if self._confirm_equipment(state, img, retry=True) is False:
+        ring = ring_snapshot(img, hud)
+        if self._confirm_equipment(state, img, retry=True, ring=ring) is False:
             return 'settling'
+        state['ring_before'] = ring
         fmem = state['floors'].setdefault(depth, _new_floor_mem())
         if depth == 28:
             boss_deferred = any(p in fmem['deferred_enemies'] for p in ((2, 3), (3, 3)))

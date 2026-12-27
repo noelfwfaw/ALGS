@@ -2306,6 +2306,24 @@ def _catalog_name(icon):
     return ''
 
 
+def ring_snapshot(image, hud):
+    """Capture the unobscured ring and fresh combat stats from a settled board."""
+    stats = tuple(hud.get(k) for k in ('depth', 'atk', 'def'))
+    if not all(stats):
+        return None
+    return stats, image[182:210, 199:227].copy()
+
+
+def ordinary_ring_changed(before, after, old, new):
+    if not before or not after or old == new or not all(n and '戒' in n and n not in _UR_ICONS for n in (old, new)):
+        return False
+    (depth, atk, defense), prev = before
+    (now, new_atk, new_def), cur = after
+    if depth != now or (atk, defense) == (new_atk, new_def) or min(prev.std(), cur.std()) < 12:
+        return False
+    return cv2.matchTemplate(cur, prev, cv2.TM_CCOEFF_NORMED)[0, 0] < 0.60
+
+
 def equipped_slot_scores(image, icon, name=''):
     """Compare the new item's large icon with the four small HUD slots."""
     if name == '终稿之戒':
@@ -2313,9 +2331,16 @@ def equipped_slot_scores(image, icon, name=''):
         return (0., 0., 0., _ur_match(image[176:216, 190:232], name, (24, 26, 27, 28, 30, 32)))
     if icon.shape != (72, 72, 3) or float(icon.std()) < 5:
         return (0.,) * 4
-    small = cv2.resize(icon, (27, 27), interpolation=cv2.INTER_AREA)
-    return tuple(float(cv2.matchTemplate(image[y-19:y+19, x-19:x+19], small, cv2.TM_CCOEFF_NORMED).max())
-                 for x, y in ((55, 138), (55, 196), (213, 138), (213, 196)))
+    # Item art has different padding in the comparison panel and in the HUD.
+    icons = [cv2.resize(icon, (s, s), interpolation=cv2.INTER_AREA) for s in (24, 26, 27, 28, 30, 32, 34)]
+
+    def score(x, y):
+        slot = image[y-19:y+19, x-19:x+19]
+        return max(float(cv2.matchTemplate(slot, small, cv2.TM_CCOEFF_NORMED).max()) for small in icons)
+
+    if name and '戒' in name:
+        return (0., 0., 0., score(213, 196))
+    return tuple(score(x, y) for x, y in ((55, 138), (55, 196), (213, 138), (213, 196)))
 
 
 def evaluate_equip_comparison(image, modal=None):
