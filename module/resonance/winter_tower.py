@@ -666,6 +666,12 @@ class ResonanceWinterTower(ResonanceUI):
             self.config.task_delay(minute=result[1])
             return
 
+        if result == 'stalled':
+            # Keep the frame that caused the stall before BACK replaces it with the settlement.
+            try:
+                self.device.save_screenshot(genre='winter_tower_stalled', interval=0)
+            except OSError as exc:
+                logger.warning('冬之塔受阻截图保存失败: %s', exc)
         self._exit_tower()
         if result == 'stalled' and getattr(self, '_wt_stall_depth', None):
             self._record_floor_failure(self._wt_stall_depth)

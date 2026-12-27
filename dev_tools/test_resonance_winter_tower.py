@@ -2298,15 +2298,25 @@ class TestWinterTowerTaskLoop(unittest.TestCase):
                     return 'stalled'
 
                 t._run_tower_loop = stall_loop
+                from module.device.screenshot import Screenshot
+                t.device = Screenshot.__new__(Screenshot)
+                t.device.config = types.SimpleNamespace(SCREEN_SHOT_SAVE_FOLDER=tmpdir)
+                t.device._last_save_time = {}
+                t.device.image = _blank_frame(80)
+                t.device.image[300:400, 500:600] = (173, 48, 90)
                 t._exit_tower = lambda: (_ for _ in ()).throw(GameStuckError('frozen'))
                 with self.assertRaises(GameStuckError):
                     t.run()
+                shots = list((tmp_path / 'winter_tower_stalled').glob('*.png'))
+                self.assertEqual(len(shots), 1)
+                np.testing.assert_array_equal(wt.load_image(str(shots[0])), t.device.image)
                 st_frozen = wts.load_winter_tower_state('freeze_test', state_dir=tmp_path)
                 self.assertEqual(st_frozen.get('fail_count', 0), 0)
                 self.assertIsNone(st_frozen.get('fail_depth'))
 
                 # Clean exit on genuine stall records fail_count = 1
                 t._exit_tower = lambda: True
+                t.device.save_screenshot = mock.Mock(side_effect=OSError('disk full'))
                 with self.assertRaises(TaskFailed):
                     t.run()
                 st_real = wts.load_winter_tower_state('freeze_test', state_dir=tmp_path)
